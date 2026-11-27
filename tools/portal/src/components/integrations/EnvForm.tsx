@@ -1,0 +1,69 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Alert, Box, Button, Stack } from '@mui/material';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import type { z } from 'zod';
+import { fieldsFor, isSecret, type EnvKey, type IntegrationDef } from '../../../server/catalog/index.ts';
+import { buildSchema } from '../../../server/catalog/schema.ts';
+import type { IntegrationState } from '../../../server/integrations.ts';
+import { api, ApiError } from '../../api.ts';
+import { basePath, ENV_LABEL, initialValues, type Target } from './api.ts';
+import { DynamicFields } from './DynamicFields.tsx';
+
+type Props = Readonly<{ def: IntegrationDef; target: Target; state: IntegrationState; env: EnvKey; onChange: (state: IntegrationState) => void }>;
+
+/** The settings form for one environment of one integration. */
+export function EnvForm({ def, target, state, env, onChange }: Props) {
+  const override = target.scope === 'app';
+  const fields = fieldsFor(def, target.scope);
+  const saved = state.envs[env];
+  const inherited = override ? state.global?.envs[env] : undefined;
+  const schema = buildSchema(def, target.scope, { blankSecretsAllowed: true, override }) as unknown as z.ZodType<Record<string, string>, Record<string, string>>;
+  const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const { control, handleSubmit, setError, reset, setValue, formState: { errors, isSubmitting, isDirty } } = useForm<Record<string, string>>({
+    resolver: zodResolver(schema),
+    values: initialValues(def, fields, saved, override),
+  });
+
+  const save = handleSubmit(async (values) => {
+    setStatus(null);
+    try {
+      const next = await api<IntegrationState>(`${basePath(target, def.id)}/env/${env}`, { method: 'PUT', body: values });
+      onChange(next);
+      reset({ ...values, ...Object.fromEntries(fields.filter(isSecret).map((f) => [f.key, ''])) });
+      setStatus({ ok: true, message: `${ENV_LABEL[env]} settings saved and encrypted. Run a connection test to confirm.` });
+    } catch (error) {
+      if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
+        for (const [field, message] of Object.entries(error.fields)) setError(field, { message });
+      } else setStatus({ ok: false, message: error instanceof Error ? error.message : 'Save failed' });
+    }
+  });
+
+  const copyFromStaging = () => {
+    const staging = state.envs.staging;
+    if (!staging) return;
+    for (const field of fields.filter((f) => !isSecret(f))) setValue(field.key, staging.values[field.key] ?? '', { shouldDirty: true });
+    setStatus({ ok: true, message: 'Copied staging values (not secrets). Enter production secrets, then save.' });
+  };
+
+  const clear = async () => {
+    if (!window.confirm(`Delete the ${ENV_LABEL[env].toLowerCase()} settings for ${def.name}${override ? ' in this app' : ''}?`)) return;
+    onChange(await api<IntegrationState>(`${basePath(target, def.id)}/env/${env}`, { method: 'DELETE' }));
+    setStatus(null);
+  };
+
+  return (
+    <form onSubmit={(event) => void save(event)} noValidate>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5, alignItems: 'start' }}>
+        <DynamicFields fields={fields} control={control} errors={errors} saved={saved} inherited={inherited} />
+      </Box>
+      {status && <Alert severity={status.ok ? 'success' : 'error'} sx={{ mt: 1.5 }}>{status.message}</Alert>}
+      <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap', gap: 1 }}>
+        <Button type="submit" variant="contained" disabled={isSubmitting || (!isDirty && saved?.configured)}>{isSubmitting ? 'Saving…' : `Save ${ENV_LABEL[env].toLowerCase()}`}</Button>
+        {env === 'production' && state.envs.staging?.configured && <Button variant="outlined" onClick={copyFromStaging}>Copy from staging</Button>}
+        <Box sx={{ flexGrow: 1 }} />
+        {saved?.configured && <Button color="error" onClick={() => void clear()}>Delete {ENV_LABEL[env].toLowerCase()} settings</Button>}
+      </Stack>
+    </form>
+  );
+}

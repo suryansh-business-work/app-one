@@ -1,0 +1,21 @@
+{
+  "name": "Fieldnotes",
+  "headline": "Make room for ideas.",
+  "theme": {
+    "background": "#143532",
+    "foreground": "#fff8df",
+    "accent": "#bbec98"
+  },
+  "steps": [
+    {
+      "title": "Browse your notebook",
+      "ios": "notebook.svg",
+      "android": "notebook.svg"
+    },
+    {
+      "title": "Open an entry",
+      "ios": "entry.svg",
+      "android": "entry.svg"
+    }
+  ]
+}

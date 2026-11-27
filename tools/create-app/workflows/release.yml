@@ -1,0 +1,181 @@
+name: Release
+# Started from the Standards Portal (or manually). Builds with EAS and submits to the shared Google Play and
+# App Store Connect accounts. Credentials come from repository secrets and variables that the portal syncs.
+#   test:       Play internal testing track + TestFlight
+#   production: Play production track (staged rollout) + App Store Connect (submit for review in App Store Connect)
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        options: [all, android, ios]
+        default: all
+      track:
+        description: Destination
+        type: choice
+        options: [test, production]
+        default: test
+      rollout:
+        description: Android production rollout fraction (0.01–1)
+        type: string
+        default: '0.1'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ inputs.track }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+    steps:
+      - id: plan
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          ROLLOUT: ${{ inputs.rollout }}
+        run: |
+          set -euo pipefail
+          awk -v r="$ROLLOUT" 'BEGIN { exit !(r > 0 && r <= 1) }' || { echo "::error::rollout must be between 0.01 and 1"; exit 1; }
+          case "$PLATFORM" in
+            all) echo 'platforms=["android","ios"]' >> "$GITHUB_OUTPUT" ;;
+            android|ios) echo "platforms=[\"$PLATFORM\"]" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unknown platform $PLATFORM"; exit 1 ;;
+          esac
+
+  release:
+    name: ${{ matrix.platform }} → ${{ inputs.track }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    # Environment secrets and variables come from the portal (Sync to GitHub environments).
+    # Protect production with required reviewers on the "production" environment in repository settings.
+    environment: ${{ inputs.track == 'production' && 'production' || 'staging' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 27.11.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm ci
+
+      - name: Write store credentials
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ASC_KEY: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          PLAY_KEY: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p .secrets && chmod 700 .secrets
+          if [ "$PLATFORM" = ios ]; then
+            test -n "$ASC_KEY" || { echo "::error::ASC_API_KEY_P8_BASE64 is missing. Sync secrets from the Standards Portal."; exit 1; }
+            echo "$ASC_KEY" | base64 -d > .secrets/asc.p8
+          else
+            test -n "$PLAY_KEY" || { echo "::error::GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 is missing. Sync secrets from the Standards Portal."; exit 1; }
+            echo "$PLAY_KEY" | base64 -d > .secrets/play.json
+          fi
+          chmod 600 .secrets/*
+
+      - name: Configure EAS submit profile
+        env:
+          TRACK: ${{ inputs.track }}
+          ROLLOUT: ${{ inputs.rollout }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ vars.ASC_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Generated at run time so every app shares one workflow and the values come from the portal.
+          jq --arg track "$TRACK" --argjson rollout "$ROLLOUT" \
+             --arg ascAppId "$ASC_APP_ID" --arg keyId "$ASC_API_KEY_ID" --arg issuer "$ASC_API_ISSUER_ID" --arg team "$APPLE_TEAM_ID" '
+            .submit[$track] = {
+              android: ({ serviceAccountKeyPath: "./.secrets/play.json" }
+                + (if $track == "production"
+                   then { track: "production", releaseStatus: (if $rollout < 1 then "inProgress" else "completed" end) } + (if $rollout < 1 then { rollout: $rollout } else {} end)
+                   else { track: "internal", releaseStatus: "completed" } end)),
+              ios: ({ ascApiKeyPath: "./.secrets/asc.p8", ascApiKeyId: $keyId, ascApiKeyIssuerId: $issuer }
+                + (if $ascAppId != "" then { ascAppId: $ascAppId } else {} end)
+                + (if $team != "" then { appleTeamId: $team } else {} end))
+            }' eas.json > eas.tmp.json
+          mv eas.tmp.json eas.json
+
+      - name: Inject public environment variables
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          APP_ENV: ${{ inputs.track == 'production' && 'production' || 'staging' }}
+        run: |
+          set -euo pipefail
+          # EAS builds run on Expo's servers, so client-safe values (EXPO_PUBLIC_*) are written into the build profile.
+          # Server secrets are never included in mobile builds.
+          jq --argjson vars "$VARS_JSON" --arg appEnv "$APP_ENV" '
+            .build.production.env = ((.build.production.env // {})
+              + ($vars | with_entries(select(.key | startswith("EXPO_PUBLIC_"))))
+              + { EXPO_PUBLIC_APP_ENV: $appEnv })' eas.json > eas.tmp.json
+          mv eas.tmp.json eas.json
+
+      - name: Build
+        id: build
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          eas build --platform "$PLATFORM" --profile production --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
+          jq -e '.[0].status == "FINISHED"' "$RUNNER_TEMP/build.json" > /dev/null
+          {
+            echo "id=$(jq -r '.[0].id' "$RUNNER_TEMP/build.json")"
+            echo "version=$(jq -r '.[0].appVersion // ""' "$RUNNER_TEMP/build.json")"
+            echo "build_number=$(jq -r '.[0].appBuildVersion // ""' "$RUNNER_TEMP/build.json")"
+            echo "url=$(jq -r '.[0].artifacts.buildUrl // ""' "$RUNNER_TEMP/build.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Submit to store
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TRACK: ${{ inputs.track }}
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: eas submit --platform "$PLATFORM" --profile "$TRACK" --id "$BUILD_ID" --non-interactive --wait
+
+      - name: Build summary
+        if: always()
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TRACK: ${{ inputs.track }}
+          VERSION: ${{ steps.build.outputs.version }}
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+          URL: ${{ steps.build.outputs.url }}
+        run: |
+          {
+            echo "### $PLATFORM → $TRACK"
+            echo "| Version | Build | Artifact |"
+            echo "| --- | --- | --- |"
+            echo "| ${VERSION:-n/a} | ${BUILD_NUMBER:-n/a} | ${URL:-n/a} |"
+            if [ "$PLATFORM" = ios ] && [ "$TRACK" = production ]; then echo; echo "Uploaded to App Store Connect. Submit the build for review there."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove credentials
+        if: always()
+        run: rm -rf .secrets
+
+      - name: Notify Slack
+        if: always() && vars.SLACK_CHANNEL_ID != ''
+        uses: slackapi/slack-github-action@v4.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          payload: |
+            channel: ${{ vars.SLACK_CHANNEL_ID }}
+            text: "${{ job.status == 'success' && ':white_check_mark:' || ':x:' }} ${{ github.repository }} ${{ matrix.platform }} ${{ inputs.track }} release ${{ job.status }} · version ${{ steps.build.outputs.version || 'n/a' }} (${{ steps.build.outputs.build_number || 'n/a' }}) · ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

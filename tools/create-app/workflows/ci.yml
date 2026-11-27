@@ -1,0 +1,112 @@
+name: CI
+# Runs only the jobs for the parts of the app that changed. Skipped jobs count as passing for required checks,
+# so branch protection can require every job below.
+on:
+  pull_request:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      ui: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ui == 'true' || steps.filter.outputs.ci == 'true' }}
+      server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' || steps.filter.outputs.ci == 'true' }}
+      website: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.website == 'true' || steps.filter.outputs.ci == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            ui:
+              - 'ui/**'
+            server:
+              - 'server/**'
+            website:
+              - 'website/**'
+            ci:
+              - '.github/workflows/**'
+
+  ui:
+    name: Coverage / ui
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run coverage
+
+  server:
+    name: Coverage / server
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run coverage
+
+  website:
+    name: Build / website
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  # Staging mobile builds run only when the app UI changed and every check that ran passed.
+  android:
+    needs: [changes, ui, server]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/staging' &&
+      needs.changes.outputs.ui == 'true' && needs.ui.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.server.result)
+    uses: ./.github/workflows/android.yml
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+  ios:
+    needs: [changes, ui, server]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/staging' &&
+      needs.changes.outputs.ui == 'true' && needs.ui.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.server.result)
+    uses: ./.github/workflows/ios.yml
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}

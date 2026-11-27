@@ -1,0 +1,25 @@
+{
+    "name":  "shared-project-marketing",
+    "private":  true,
+    "type":  "module",
+    "scripts":  {
+                    "studio":  "node render.mjs example studio",
+                    "render":  "node render.mjs",
+                    "typecheck":  "tsc --noEmit"
+                },
+    "dependencies":  {
+                         "@remotion/cli":  "4.0.547",
+                         "react":  "19.3.1",
+                         "react-dom":  "19.3.1",
+                         "remotion":  "4.0.547",
+                         "zod":  "4.6.7"
+                     },
+    "devDependencies":  {
+                            "@types/react":  "19.3.3",
+                            "@types/react-dom":  "19.3.0",
+                            "typescript":  "5.9.3"
+                        },
+    "engines":  {
+                    "node":  "\u003e=24"
+                }
+}

@@ -1,0 +1,150 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
+import { findAgentBinary, isSkillLinked, linkSkill, type AgentKind } from './agents.ts';
+import { currentUser, requireUser, signIn, signOut, signUp } from './auth.ts';
+import { APPS_DIR, REPO_ROOT, SKILL_DIR } from './config.ts';
+import { createApp } from './createApp.ts';
+import { dbStatus } from './db.ts';
+import { createStandard, listEditableFiles, readEditable, standardsStats, writeEditable } from './files.ts';
+import { integrationRoutes } from './integrationRoutes.ts';
+import { removeAppIntegrations } from './integrations.ts';
+import { cancelJob, deleteJob, jobDetail, listJobs, subscribe } from './jobs.ts';
+import { changeEmail, deletePhoto, getProfile, sendPhoto, signOutOtherSessions, updateProfile, uploadPhoto } from './profile.ts';
+import { getProjectConfig, removeProjectConfig } from './projectConfig.ts';
+import { readSettings, settingsSchema, writeSettings } from './settings.ts';
+import { HttpError, parseInput, standardTitleSchema } from './validate.ts';
+
+export const HANDLED = Symbol('handled');
+export type Context = { req: IncomingMessage; res: ServerResponse; url: URL; params: string[]; body: unknown };
+type Handler = (context: Context) => Promise<unknown>;
+/** Routes are private (signed-in users only) unless `public` is true. */
+type Route = { method: string; pattern: RegExp; handler: Handler; public?: boolean };
+
+const agentSchema = z.enum(['claude', 'codex']);
+const ID = '([0-9a-f-]{36})';
+
+async function agentStatus(kind: AgentKind) {
+  const settings = await readSettings();
+  const binary = findAgentBinary(kind, kind === 'claude' ? settings.claudeBinary : settings.codexBinary);
+  return { binary, skillLinked: isSkillLinked(kind) };
+}
+
+function openFolder(target: string): void {
+  if (!fs.existsSync(target)) throw new HttpError(404, `${target} does not exist`);
+  const openers: Partial<Record<NodeJS.Platform, string>> = { win32: 'explorer.exe', darwin: 'open' };
+  spawn(openers[process.platform] ?? 'xdg-open', [target], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+}
+
+export const routes: Route[] = [
+  { method: 'POST', pattern: /^\/api\/auth\/signup$/, public: true, handler: async ({ req, res, body }) => signUp(req, res, body) },
+  { method: 'POST', pattern: /^\/api\/auth\/signin$/, public: true, handler: async ({ req, res, body }) => signIn(req, res, body) },
+  {
+    method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req }) => {
+      const status = dbStatus();
+      return { user: status.connected ? await currentUser(req) : null, db: status };
+    },
+  },
+  { method: 'POST', pattern: /^\/api\/auth\/signout$/, handler: async ({ req, res }) => signOut(req, res) },
+  { method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
+  { method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
+  { method: 'PUT', pattern: /^\/api\/profile\/email$/, handler: async ({ req, body }) => changeEmail(req, body) },
+  { method: 'POST', pattern: /^\/api\/profile\/sessions\/revoke-others$/, handler: async ({ req }) => signOutOtherSessions(req) },
+  { method: 'POST', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, body }) => uploadPhoto(req, body) },
+  { method: 'DELETE', pattern: /^\/api\/profile\/photo$/, handler: async ({ req }) => deletePhoto(req) },
+  {
+    method: 'GET', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, res }) => {
+      await sendPhoto(req, res);
+      return HANDLED;
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/standards\/stats$/, handler: async () => standardsStats() },
+  {
+    method: 'GET', pattern: /^\/api\/overview$/, handler: async () => {
+      const files = await listEditableFiles();
+      const jobs = listJobs();
+      return {
+        repoRoot: REPO_ROOT,
+        skillDir: SKILL_DIR,
+        appsDir: APPS_DIR,
+        standardsCount: files.filter((file) => file.group === 'Standards').length,
+        filesCount: files.length,
+        jobs: { total: jobs.length, running: jobs.filter((job) => job.status === 'running').length },
+        agents: { claude: await agentStatus('claude'), codex: await agentStatus('codex') },
+        db: dbStatus(),
+        recentJobs: jobs.slice(0, 4),
+      };
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/files$/, handler: async () => listEditableFiles() },
+  { method: 'GET', pattern: /^\/api\/file$/, handler: async ({ url }) => readEditable(url.searchParams.get('path')) },
+  {
+    method: 'PUT', pattern: /^\/api\/file$/, handler: async ({ body }) => {
+      const input = parseInput(z.object({ path: z.string(), content: z.string().max(2_000_000), baseHash: z.string().length(64) }), body);
+      return writeEditable(input.path, input.content, input.baseHash);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/standards$/, handler: async ({ body }) => {
+      return createStandard(parseInput(z.object({ title: standardTitleSchema }), body).title);
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/settings$/, handler: async () => readSettings() },
+  { method: 'PUT', pattern: /^\/api\/settings$/, handler: async ({ body }) => writeSettings(parseInput(settingsSchema, body)) },
+  {
+    method: 'POST', pattern: /^\/api\/skills\/(claude|codex)\/link$/, handler: async ({ params }) => {
+      const kind = parseInput(agentSchema, params[0]);
+      linkSkill(kind);
+      return agentStatus(kind);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/open-folder$/, handler: async ({ body }) => {
+      const input = parseInput(z.object({ target: z.enum(['repo', 'skill', 'project']), jobId: z.string().optional() }), body);
+      const folders = { repo: () => REPO_ROOT, skill: () => SKILL_DIR, project: () => jobDetail(input.jobId ?? '').projectDir };
+      const folder = folders[input.target]();
+      openFolder(folder);
+      return { opened: folder };
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/jobs$/, handler: async () => listJobs() },
+  ...integrationRoutes,
+  // All apps are created inside <repo>/apps; the client cannot choose another location.
+  { method: 'POST', pattern: /^\/api\/jobs$/, handler: async ({ req, body }) => createApp(body, await requireUser(req)) },
+  { method: 'GET', pattern: new RegExp(`^/api/jobs/${ID}$`), handler: async ({ params }) => jobDetail(params[0] ?? '') },
+  { method: 'GET', pattern: new RegExp(`^/api/projects/${ID}/config$`), handler: async ({ params }) => getProjectConfig(params[0] ?? '') },
+  { method: 'POST', pattern: new RegExp(`^/api/jobs/${ID}/cancel$`), handler: async ({ params }) => cancelJob(params[0] ?? '') },
+  {
+    method: 'DELETE', pattern: new RegExp(`^/api/jobs/${ID}$`), handler: async ({ params, body }) => {
+      const id = params[0] ?? '';
+      const input = parseInput(z.object({ deleteFolder: z.boolean(), confirmName: z.string().max(80).optional() }), body ?? {});
+      const job = jobDetail(id);
+      if (input.deleteFolder && input.confirmName !== job.displayName) {
+        throw new HttpError(400, 'confirmName: Type the project name exactly to delete its folder');
+      }
+      await removeProjectConfig(id);
+      await removeAppIntegrations(id);
+      return deleteJob(id, input.deleteFolder);
+    },
+  },
+  {
+    method: 'GET', pattern: new RegExp(`^/api/jobs/${ID}/events$`), handler: async ({ req, res, params }) => {
+      const id = params[0] ?? '';
+      const detail = jobDetail(id);
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      for (const line of detail.logs) res.write(`event: log\ndata: ${JSON.stringify(line)}\n\n`);
+      const { logs: _logs, ...status } = detail;
+      res.write(`event: status\ndata: ${JSON.stringify(status)}\n\n`);
+      const unsubscribe = subscribe(id, (event) => {
+        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event.type === 'log' ? event.line : event.job)}\n\n`);
+      });
+      const heartbeat = setInterval(() => res.write(': ping\n\n'), 25_000);
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+      return HANDLED;
+    },
+  },
+];

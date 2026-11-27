@@ -1,0 +1,43 @@
+import { z } from 'zod';
+
+/** Shared by the server and the sign-in and sign-up forms. Depends only on Zod so the browser can import it. */
+const emailSchema = z.string().trim().toLowerCase().max(254, 'Use 254 characters or fewer').pipe(z.email('Enter a valid email address'));
+
+export const signUpSchema = z.object({
+  name: z.string().trim().min(1, 'Enter your name').max(80, 'Use 80 characters or fewer'),
+  email: emailSchema,
+  password: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
+});
+
+export const signInSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Enter your password').max(128),
+});
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Optional date of birth as YYYY-MM-DD; an empty string clears it. */
+export const dobSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === '' || ISO_DATE.test(value), 'Use the format YYYY-MM-DD')
+  .refine((value) => {
+    if (value === '') return true;
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) && value >= '1900-01-01' && date.getTime() <= Date.now();
+  }, 'Enter a real date between 1900 and today');
+
+export const profileSchema = z.object({
+  name: z.string().trim().min(1, 'Enter your name').max(80, 'Use 80 characters or fewer'),
+  dob: dobSchema,
+});
+
+export const emailChangeSchema = z.object({
+  email: emailSchema,
+  currentPassword: z.string().min(1, 'Enter your current password').max(128),
+});
+
+export type SignUpInput = z.infer<typeof signUpSchema>;
+export type SignInInput = z.infer<typeof signInSchema>;
+export type ProfileInput = z.infer<typeof profileSchema>;
+export type EmailChangeInput = z.infer<typeof emailChangeSchema>;

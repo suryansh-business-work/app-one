@@ -1,0 +1,130 @@
+import AddCircleOutline from '@mui/icons-material/AddCircleOutlineOutlined';
+import ChevronLeft from '@mui/icons-material/ChevronLeft';
+import ChevronRight from '@mui/icons-material/ChevronRight';
+import Dashboard from '@mui/icons-material/DashboardOutlined';
+import Folder from '@mui/icons-material/FolderOutlined';
+import MenuBook from '@mui/icons-material/MenuBookOutlined';
+import Hub from '@mui/icons-material/HubOutlined';
+import Person from '@mui/icons-material/PersonOutlined';
+import Search from '@mui/icons-material/Search';
+import Settings from '@mui/icons-material/SettingsOutlined';
+import { alpha, Box, IconButton, InputAdornment, Link as MuiLink, List, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { accent } from '../theme.ts';
+import { Brand, BrandMark } from './Brand.tsx';
+
+export type SidebarMode = 'full' | 'icon' | 'closed';
+export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 220, icon: 60, closed: 0 };
+
+export const NAV: Array<{ to: string; label: string; icon: ReactNode }> = [
+  { to: '/', label: 'Dashboard', icon: <Dashboard /> },
+  { to: '/standards', label: 'Standards', icon: <MenuBook /> },
+  { to: '/create', label: 'Create app', icon: <AddCircleOutline /> },
+  { to: '/projects', label: 'Projects', icon: <Folder /> },
+  { to: '/integrations', label: 'Integrations', icon: <Hub /> },
+  { to: '/config', label: 'Configuration', icon: <Settings /> },
+  { to: '/profile', label: 'Profile', icon: <Person /> },
+];
+
+const HELP_LINKS = [
+  { to: '/standards?file=agent.md', label: 'Project standards' },
+  { to: '/config?file=tools%2Fcreate-app%2FSKILL.md', label: 'Create-app skill' },
+  { to: '/config?tab=settings', label: 'Portal settings' },
+];
+
+export function isActive(pathname: string, to: string): boolean {
+  return to === '/' ? pathname === '/' : pathname.startsWith(to);
+}
+
+type Props = Readonly<{ mode: SidebarMode; onModeChange: (mode: SidebarMode) => void; onNavigate?: () => void }>;
+
+export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const full = mode === 'full';
+
+  const search = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (!query.trim()) return;
+    void navigate(`/standards?q=${encodeURIComponent(query.trim())}`);
+    onNavigate?.();
+  };
+
+  const openSearch = () => {
+    onModeChange('full');
+    setTimeout(() => searchInput.current?.focus(), 220);
+  };
+
+  return (
+    <Box
+      component="aside"
+      aria-label="Sidebar"
+      sx={{
+        width: SIDEBAR_WIDTH[mode], height: '100%', display: 'flex', flexDirection: 'column', overflowX: 'hidden',
+        bgcolor: (t) => (t.palette.mode === 'dark' ? '#111113' : '#FBFAF9'), borderRight: 1, borderColor: 'divider',
+        p: full ? 1.5 : 1, transition: 'width 200ms ease, padding 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+      }}
+    >
+      <Box sx={{ mb: 2, display: 'flex', justifyContent: full ? 'flex-start' : 'center', minHeight: 32, px: full ? 0.5 : 0, alignItems: 'center' }}>
+        {full ? <Brand compact /> : <BrandMark size={28} />}
+      </Box>
+
+      {full ? (
+        <form onSubmit={search} role="search">
+          <TextField
+            size="small" fullWidth placeholder="Search standards…" value={query} onChange={(event) => setQuery(event.target.value)} inputRef={searchInput}
+            slotProps={{ htmlInput: { 'aria-label': 'Search standards' }, input: { endAdornment: <InputAdornment position="end"><Search fontSize="small" /></InputAdornment> } }}
+          />
+        </form>
+      ) : (
+        <Tooltip title="Search standards" placement="right">
+          <IconButton onClick={openSearch} aria-label="Search standards" sx={{ alignSelf: 'center', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+            <Search fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
+
+      {full && <Typography variant="overline" color="text.secondary" sx={{ mt: 2, mb: 0, px: 1, lineHeight: 2 }}>Menu</Typography>}
+      <List component="nav" aria-label="Main navigation" sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, mt: full ? 0 : 1.5 }}>
+        {NAV.map((item) => {
+          const active = isActive(location.pathname, item.to);
+          const button = (
+            <ListItemButton
+              key={item.to} component={Link} to={item.to} onClick={onNavigate} aria-current={active ? 'page' : undefined} aria-label={full ? undefined : item.label}
+              sx={{
+                borderRadius: 1, border: 1, justifyContent: full ? 'flex-start' : 'center', px: full ? 1.25 : 1, py: 0.6, minHeight: 36,
+                borderColor: active ? alpha(accent.main, 0.55) : 'transparent',
+                background: active ? `linear-gradient(90deg, ${alpha(accent.main, 0.38)} 0%, ${alpha(accent.dark, 0.12)} 100%)` : 'transparent',
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: full ? 32 : 0, '& svg': { fontSize: 20 }, color: active ? 'text.primary' : 'text.secondary' }}>{item.icon}</ListItemIcon>
+              {full && <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: 13.5 } } }} />}
+            </ListItemButton>
+          );
+          return full ? button : <Tooltip key={item.to} title={item.label} placement="right">{button}</Tooltip>;
+        })}
+      </List>
+
+      <Box sx={{ flexGrow: 1 }} />
+      {full && (
+        <Stack spacing={0.75} sx={{ px: 1, mb: 1.5 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>Need help?</Typography>
+          {HELP_LINKS.map((link) => (
+            <MuiLink key={link.to} component={Link} to={link.to} onClick={onNavigate} variant="body2" color="text.secondary" underline="hover">{link.label}</MuiLink>
+          ))}
+        </Stack>
+      )}
+      <Tooltip title={full ? 'Collapse to icons' : 'Expand sidebar'} placement="right">
+        <IconButton
+          onClick={() => onModeChange(full ? 'icon' : 'full')} aria-label={full ? 'Collapse sidebar to icons' : 'Expand sidebar'}
+          sx={{ alignSelf: full ? 'flex-end' : 'center', border: 1, borderColor: 'divider', borderRadius: 1 }}
+        >
+          {full ? <ChevronLeft fontSize="small" /> : <ChevronRight fontSize="small" />}
+        </IconButton>
+      </Tooltip>
+    </Box>
+  );
+}

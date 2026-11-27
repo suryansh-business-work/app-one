@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1100" viewBox="0 0 600 1100">
+  <rect width="600" height="1100" rx="42" fill="#faf5de"/>
+  <g transform="translate(64)" font-family="Arial,sans-serif" fill="#173935">
+    <text y="106" font-size="24" letter-spacing="4">FIELDNOTES</text>
+    <text y="248" font-size="60" font-weight="700">Field trip ideas</text>
+    <g font-size="36"><text y="385">Visit the glasshouse.</text><text y="460">Sketch the fern beds.</text><text y="535">Collect leaf rubbings.</text></g>
+  </g>
+</svg>
