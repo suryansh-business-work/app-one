@@ -1,8 +1,8 @@
 import type { IntegrationDef } from './types.ts';
 
 const UUID = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
-const HOST = '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$';
-const IP_OR_HOST = '^((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}|([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})$';
+const HOST = String.raw`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`;
+const IP_OR_HOST = String.raw`^((25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}|([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$`;
 
 /** Shared store, build, developer and infrastructure accounts. */
 export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
@@ -16,7 +16,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
       { key: 'keyId', label: 'Key ID', type: 'text', required: true, pattern: '^[A-Z0-9]{10}$', patternMessage: 'Enter the 10-character Key ID', help: 'Use a key with the App Manager role.' },
       { key: 'privateKey', label: 'Private key (.p8)', type: 'multiline-secret', required: true, pattern: '-----BEGIN PRIVATE KEY-----', patternMessage: 'Paste the whole .p8 file', help: 'Including the BEGIN and END lines.' },
       { key: 'teamId', label: 'Team ID', type: 'text', pattern: '^[A-Z0-9]{10}$', help: 'From the Apple Developer membership page.' },
-      { key: 'vendorNumber', label: 'Vendor number', type: 'text', pattern: '^\\d{6,12}$', help: 'Payments and Financial Reports. Needed for download analytics.' },
+      { key: 'vendorNumber', label: 'Vendor number', type: 'text', pattern: String.raw`^\d{6,12}$`, help: 'Payments and Financial Reports. Needed for download analytics.' },
     ],
   },
   {
@@ -25,8 +25,8 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     docsUrl: 'https://developers.google.com/android-publisher/getting_started',
     brand: { color: '#01875F', monogram: 'GP' },
     fields: [
-      { key: 'serviceAccountJson', label: 'Service account JSON key', type: 'multiline-secret', required: true, pattern: '"type":\\s*"service_account"', patternMessage: 'Paste the service account JSON key file', help: 'Invite it in Play Console → Users and permissions with release and report access.' },
-      { key: 'developerId', label: 'Developer account ID', type: 'text', pattern: '^\\d{10,25}$', help: 'The number in the Play Console URL. Needed for install analytics.' },
+      { key: 'serviceAccountJson', label: 'Service account JSON key', type: 'multiline-secret', required: true, pattern: String.raw`"type":\s*"service_account"`, patternMessage: 'Paste the service account JSON key file', help: 'Invite it in Play Console → Users and permissions with release and report access.' },
+      { key: 'developerId', label: 'Developer account ID', type: 'text', pattern: String.raw`^\d{10,25}$`, help: 'The number in the Play Console URL. Needed for install analytics.' },
       { key: 'reportsBucket', label: 'Reports bucket', type: 'text', pattern: '^[a-z0-9][a-z0-9._-]{2,62}$', placeholder: 'pubsite_prod_rev_…', help: 'Defaults to pubsite_prod_rev_<developer ID>.' },
     ],
   },
@@ -47,8 +47,8 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     brand: { color: '#181717', monogram: 'GH' },
     fields: [
       { key: 'owner', label: 'Owner', type: 'text', required: true, pattern: '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$', help: 'User or organization that owns app repositories.' },
-      { key: 'defaultBranch', label: 'Staging branch', type: 'text', required: true, defaultValue: 'staging', pattern: '^[\\w./-]+$', help: 'Branch that staging builds and releases use.' },
-      { key: 'identifierPrefix', label: 'App identifier prefix', type: 'text', required: true, pattern: '^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+$', placeholder: 'com.example', help: 'New apps get <prefix>.<name> as bundle ID and package.' },
+      { key: 'defaultBranch', label: 'Staging branch', type: 'text', required: true, defaultValue: 'staging', pattern: String.raw`^[\w./-]+$`, help: 'Branch that staging builds and releases use.' },
+      { key: 'identifierPrefix', label: 'App identifier prefix', type: 'text', required: true, pattern: String.raw`^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`, placeholder: 'com.example', help: 'New apps get <prefix>.<name> as bundle ID and package.' },
       { key: 'token', label: 'Token', type: 'secret', pattern: '^[A-Za-z0-9_]+$', help: 'Fine-grained token with Actions, Environments, Secrets and Variables write. Blank uses your GitHub CLI login.' },
     ],
   },

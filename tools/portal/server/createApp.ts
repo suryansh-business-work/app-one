@@ -1,18 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import { buildAgentCommand, findAgentBinary, isSkillLinked } from './agents.ts';
 import type { PublicUser } from './auth.ts';
 import { catalogFor, getDef } from './catalog/index.ts';
 import { notifySlack } from './clients/slack.ts';
 import { APPS_DIR } from './config.ts';
-import { createAppExtrasSchema } from './integrationSchemas.ts';
+import { createAppExtrasSchema, promptSchema } from './integrationSchemas.ts';
 import { saveEnv, setEnabled } from './integrations.ts';
 import { startJob, type JobSummary } from './jobs.ts';
+import { autoPublish, briefDirs, commitMessage, writeBrief } from './pipeline.ts';
 import { initRelease, releaseDefaults } from './releases.ts';
 import { readSettings } from './settings.ts';
 import { assertUsableSlug, displayNameSchema, HttpError, parseInput, toSlug } from './validate.ts';
 
-const inputSchema = z.object({ displayName: displayNameSchema, agent: z.enum(['claude', 'codex']) }).extend(createAppExtrasSchema.shape);
+const inputSchema = z.object({ displayName: displayNameSchema, agent: z.enum(['claude', 'codex']), prompt: promptSchema }).extend(createAppExtrasSchema.shape);
 
 /**
  * The details sent to the create-app skill: identifiers, and for each chosen integration the environment variables
@@ -42,12 +45,21 @@ export async function createApp(body: unknown, user: PublicUser): Promise<JobSum
   const settings = await readSettings();
   const binary = findAgentBinary(input.agent, input.agent === 'claude' ? settings.claudeBinary : settings.codexBinary);
   if (!binary) throw new HttpError(400, `The ${input.agent} CLI was not found. Set its path in Configuration → Portal settings.`);
-  if (!isSkillLinked(input.agent)) throw new HttpError(400, `The create-app skill is not linked for ${input.agent}. Link it from the Dashboard.`);
+  if (!isSkillLinked(input.agent)) throw new HttpError(400, `The portal skills are not linked for ${input.agent}. Link them from the Dashboard.`);
 
   fs.mkdirSync(APPS_DIR, { recursive: true });
   const ids = await releaseDefaults(slug);
-  const command = buildAgentCommand(input.agent, binary, input.displayName, APPS_DIR, settings.claudePermissionMode, skillDetails(ids, integrations));
-  const job = startJob({ agent: input.agent, displayName: input.displayName, slug, command });
+  const id = randomUUID();
+  const brief = writeBrief(id, { displayName: input.displayName, kind: 'create', prompt: input.prompt });
+  const command = buildAgentCommand(
+    input.agent, binary, { skill: 'create-app', args: `${input.displayName} (${skillDetails(ids, integrations)}, brief ${brief})` },
+    APPS_DIR, settings.claudePermissionMode, briefDirs(),
+  );
+  const job = startJob({
+    id, kind: 'create', agent: input.agent, displayName: input.displayName, slug, projectDir: path.join(APPS_DIR, slug), command,
+    prompt: input.prompt, label: `/create-app ${input.displayName}`,
+    afterSuccess: (log) => autoPublish(id, commitMessage(slug, 'create', input.displayName, input.prompt), log),
+  });
 
   await initRelease(job.id, slug, input.slackChannelId);
   for (const id of integrations) await setEnabled('app', job.id, id, true);

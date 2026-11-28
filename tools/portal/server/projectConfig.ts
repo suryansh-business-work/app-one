@@ -3,7 +3,8 @@ import path from 'node:path';
 import { getDb } from './db.ts';
 import { jobDetail, type JobSummary } from './jobs.ts';
 
-const PROJECT_FOLDERS = ['website', 'ui', 'server', 'marketing', '.github/workflows'] as const;
+// Apps have no workflows of their own: the repository's .github/workflows/apps-*.yml check and release every app.
+const PROJECT_FOLDERS = ['website', 'ui', 'server', 'marketing', 'docs'] as const;
 
 export type ProjectConfig = {
   project: JobSummary & { projectExists: boolean; insideApps: boolean };

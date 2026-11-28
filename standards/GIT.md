@@ -2,7 +2,7 @@
 
 ## Git Standards
 
-Use task-specific Conventional Commits, protected branches and reviewed PRs. Push only to existing `staging`. If the configured PR flow requires another writable branch, clarify the branch policy before pushing. Production deployment requires explicit authorization and the project release workflow.
+Use task-specific Conventional Commits, protected branches and reviewed PRs. Push only to existing `staging`. All apps share this repository; the Standards Portal commits only the app's `apps/<slug>/` folder with a Conventional Commit scoped to the app (for example, `feat(pet-care): …`) and pushes it to `staging` after a successful create or prompt run. If the configured PR flow requires another writable branch, clarify the branch policy before pushing. Production deployment requires explicit authorization and the project release workflow.
 
 ## Branches and commits
 

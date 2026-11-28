@@ -1,0 +1,49 @@
+# App One Standards
+
+Shared engineering standards and tools for building our apps (website, mobile app, server and marketing) the same way every time. Every app lives in this one repository, in its own folder under `apps/`.
+
+## What's inside
+
+| Folder | What it is |
+| --- | --- |
+| [standards/](standards/) | The rules every app follows: stack, architecture, security, testing, CI/CD, releases and more. Start with [agent.md](agent.md) for the full list. |
+| [tools/create-app/](tools/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`website/`, `ui/`, `server/`, `marketing/`) from a written request. |
+| [tools/update-app/](tools/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
+| [tools/portal/](tools/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
+| [tools/react-remotion/](tools/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
+| [apps/](apps/README.md) | The apps, one independent folder each. |
+| [.github/workflows/](.github/workflows/) | One CI and one release workflow for every app. |
+
+## How an app is made
+
+1. **Describe it.** In the portal, select **Create app**, enter a name and what the app should do.
+2. **Plan and build.** The agent writes `docs/PLAN.md` against the standards, then builds the app in `apps/<slug>/` with tests.
+3. **Publish.** The portal commits the app and pushes it to `staging`.
+4. **Test builds.** GitHub Actions checks the app and sends it to Google Play internal testing and TestFlight.
+5. **Keep going.** Change the app from its **Prompts** tab; each prompt follows the same steps. Production releases start from the **Release** tab and need approval.
+
+## Quick start
+
+Needs Node.js 24 or later.
+
+```sh
+cd tools/portal
+npm ci
+npm run db:start   # starts local MongoDB
+npm start          # builds and runs the portal
+```
+
+Open http://localhost:4800, sign up, link the skills from the Dashboard, and set up the shared accounts on **Integrations**. Keep this repository on the `staging` branch so the portal can publish apps.
+
+Or run the skills directly in Claude Code:
+
+```text
+/create-app My App
+/update-app my-app
+```
+
+## Rules of thumb
+
+- Read the standards that apply before each change.
+- Never commit secrets. Use `.env` locally (ignored by Git) and GitHub environment secrets (`<slug>-staging`, `<slug>-production`).
+- Back up `tools/portal/data/secret.key`; saved API keys can't be decrypted without it.

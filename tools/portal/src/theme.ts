@@ -10,8 +10,8 @@ const tokens = {
   monoFontFamily: '"Cascadia Code", "Consolas", ui-monospace, monospace',
   accent: { main: '#E8875A', light: '#F6B08A', dark: '#B4532A', contrastText: '#1A0E08' },
   surfaces: {
-    dark: { default: '#0B0B0D', paper: '#151517', sidebar: '#111113', raised: '#1D1D20', text: '#F2F2F3', textSecondary: '#A1A1AA', border: 'rgba(255,255,255,0.08)' },
-    light: { default: '#F5F3F1', paper: '#FFFFFF', sidebar: '#FBFAF9', raised: '#F7F4F1', text: '#16161A', textSecondary: '#5F5F68', border: 'rgba(22,22,26,0.10)' },
+    dark: { default: '#0B0B0D', paper: '#151517', sidebar: '#111113', raised: '#1D1D20', text: '#F2F2F3', textSecondary: '#A1A1AA', border: 'rgba(255,255,255,0.08)', scrollbar: 'rgba(255,255,255,0.18)', scrollbarHover: 'rgba(255,255,255,0.30)' },
+    light: { default: '#F5F3F1', paper: '#FFFFFF', sidebar: '#FBFAF9', raised: '#F7F4F1', text: '#16161A', textSecondary: '#5F5F68', border: 'rgba(22,22,26,0.10)', scrollbar: 'rgba(22,22,26,0.22)', scrollbarHover: 'rgba(22,22,26,0.36)' },
   },
 };
 
@@ -52,7 +52,25 @@ export function createPortalTheme(mode: ThemeMode) {
       MuiTabs: { styleOverrides: { root: { minHeight: 36 } } },
       MuiAlert: { styleOverrides: { root: { paddingTop: 2, paddingBottom: 2 } } },
       MuiMenuItem: { defaultProps: { dense: true } },
-      MuiCssBaseline: { styleOverrides: { body: { backgroundColor: s.default } } },
+      // Scrollbars and native controls follow the theme (standards/THEME.md). `scrollbar-color` covers Chrome, Edge
+      // and Firefox; the ::-webkit-scrollbar rules are the Safari fallback.
+      MuiCssBaseline: {
+        styleOverrides: {
+          html: { colorScheme: mode },
+          body: { backgroundColor: s.default },
+          '*': { scrollbarWidth: 'thin', scrollbarColor: `${s.scrollbar} transparent` },
+          '*::-webkit-scrollbar': { width: 10, height: 10 },
+          '*::-webkit-scrollbar-track': { background: 'transparent' },
+          '*::-webkit-scrollbar-thumb': {
+            backgroundColor: s.scrollbar,
+            borderRadius: tokens.radius,
+            border: '2px solid transparent',
+            backgroundClip: 'content-box',
+          },
+          '*::-webkit-scrollbar-thumb:hover': { backgroundColor: s.scrollbarHover },
+          '*::-webkit-scrollbar-corner': { background: 'transparent' },
+        },
+      },
       MuiPaper: { defaultProps: { elevation: 0 }, styleOverrides: { root: { backgroundImage: 'none' } } },
       MuiCard: {
         defaultProps: { variant: 'outlined' },

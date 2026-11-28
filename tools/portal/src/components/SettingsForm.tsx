@@ -1,4 +1,4 @@
-import { Alert, Button, FormControl, FormControlLabel, FormLabel, MenuItem, Paper, Radio, RadioGroup, Skeleton, Stack, TextField } from '@mui/material';
+import { Alert, Button, FormControl, FormControlLabel, FormHelperText, FormLabel, MenuItem, Paper, Radio, RadioGroup, Skeleton, Stack, Switch, TextField } from '@mui/material';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 import { api, useApi, type Settings } from '../api.ts';
 
@@ -59,6 +59,12 @@ export function SettingsForm() {
           </TextField>
           <TextField label="Claude CLI path" value={form.claudeBinary} onChange={(event) => update('claudeBinary', event.target.value)} helperText="Leave empty to detect it from PATH or the VS Code extension." />
           <TextField label="Codex CLI path" value={form.codexBinary} onChange={(event) => update('codexBinary', event.target.value)} helperText="Leave empty to detect it from PATH or the VS Code extension." />
+          <FormControl>
+            <FormControlLabel control={<Switch checked={form.autoPublish} onChange={(event) => update('autoPublish', event.target.checked)} />} label="Auto publish" />
+            <FormHelperText sx={{ mx: 0 }}>
+              After a successful create or prompt run, sync the app's GitHub environments, commit apps/&lt;name&gt; and push it to the release branch. CI then checks the app and sends test builds to Google Play internal testing and TestFlight. The repository must be on that branch (staging by default).
+            </FormHelperText>
+          </FormControl>
           {status && <Alert severity={status.ok ? 'success' : 'error'}>{status.message}</Alert>}
           <Stack direction="row">
             <Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</Button>

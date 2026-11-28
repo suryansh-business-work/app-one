@@ -4,26 +4,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { AgentCommand, AgentKind } from './agents.ts';
-import { APPS_DIR, DATA_DIR } from './config.ts';
+import { APPS_DIR, BRIEF_DIR, DATA_DIR } from './config.ts';
 import { parseClaudeLine, type LogKind, type LogLine } from './logParser.ts';
 import { HttpError } from './validate.ts';
 
 export type JobStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+/** `create` runs make a project (they are the projects list); `change` runs apply a prompt to an existing project. */
+export type JobKind = 'create' | 'change';
+
+/** What happened after a successful run: commit and push of apps/<slug> (see pipeline.ts). */
+export type PublishState = {
+  status: 'pushed' | 'up-to-date' | 'failed' | 'off';
+  at: number;
+  sha?: string;
+  branch?: string;
+  repo?: string;
+  error?: string;
+};
 
 export type JobSummary = {
   id: string;
+  kind: JobKind;
+  /** The project a change run belongs to; null for create runs. */
+  parentId: string | null;
   agent: AgentKind;
   displayName: string;
   slug: string;
   projectDir: string;
+  /** The request sent to the agent. Empty for runs created before prompts existed. */
+  prompt: string;
   status: JobStatus;
   startedAt: number;
   endedAt: number | null;
   exitCode: number | null;
+  publish: PublishState | null;
 };
 
 export type JobDetail = JobSummary & { projectExists: boolean; insideApps: boolean; logs: LogLine[] };
 export type JobEvent = { type: 'log'; line: LogLine } | { type: 'status'; job: JobSummary };
+export type RunLogger = (kind: LogKind, text: string) => void;
 
 type Job = JobSummary & { listeners: Set<(event: JobEvent) => void>; child: ChildProcess | null; cancelRequested: boolean };
 
@@ -49,11 +68,12 @@ function logFile(id: string): string {
 /** Loads earlier runs; any run still marked running belonged to a previous portal process. */
 export function loadJobs(): void {
   try {
-    const stored = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8')) as JobSummary[];
+    const stored = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8')) as Array<Partial<JobSummary> & Pick<JobSummary, 'id' | 'status'>>;
     for (const item of stored) {
       if (!JOB_ID.test(item.id)) continue;
       const status = item.status === 'running' ? 'failed' : item.status;
-      jobs.set(item.id, { ...item, status, endedAt: item.endedAt ?? Date.now(), listeners: new Set(), child: null, cancelRequested: false });
+      const defaults = { kind: 'create' as const, parentId: null, prompt: '', publish: null, endedAt: null, exitCode: null };
+      jobs.set(item.id, { ...defaults, ...(item as JobSummary), status, endedAt: item.endedAt ?? Date.now(), listeners: new Set(), child: null, cancelRequested: false });
     }
   } catch {
     // No earlier runs.
@@ -94,15 +114,28 @@ function finish(job: Job, status: JobStatus, exitCode: number | null): void {
   emit(job, { type: 'status', job: summary(job) });
 }
 
+function detail(job: Job, logs: LogLine[] = []): JobDetail {
+  return { ...summary(job), projectExists: fs.existsSync(job.projectDir), insideApps: isDeletableProjectDir(job.projectDir), logs };
+}
+
+/** Projects: one per create run, newest first. Change runs are listed per project with listRuns. */
 export function listJobs(): JobDetail[] {
-  return [...jobs.values()]
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .map((job) => ({ ...summary(job), projectExists: fs.existsSync(job.projectDir), insideApps: isDeletableProjectDir(job.projectDir), logs: [] }));
+  return [...jobs.values()].filter((job) => job.kind === 'create').sort((a, b) => b.startedAt - a.startedAt).map((job) => detail(job));
+}
+
+/** A project's runs, newest first: its change runs and the create run that made it. */
+export function listRuns(projectId: string): JobDetail[] {
+  const project = getJob(projectId);
+  return [...jobs.values()].filter((job) => job.id === project.id || job.parentId === project.id).sort((a, b) => b.startedAt - a.startedAt).map((job) => detail(job));
+}
+
+export function runningCount(): number {
+  return [...jobs.values()].filter((job) => job.status === 'running').length;
 }
 
 export function jobDetail(id: string): JobDetail {
   const job = getJob(id);
-  return { ...summary(job), projectExists: fs.existsSync(job.projectDir), insideApps: isDeletableProjectDir(job.projectDir), logs: readLogs(id) };
+  return detail(job, readLogs(id));
 }
 
 export function subscribe(id: string, listener: (event: JobEvent) => void): () => void {
@@ -111,22 +144,40 @@ export function subscribe(id: string, listener: (event: JobEvent) => void): () =
   return () => job.listeners.delete(listener);
 }
 
-export function startJob(input: { agent: AgentKind; displayName: string; slug: string; command: AgentCommand }): JobSummary {
-  const projectDir = path.join(input.command.cwd, input.slug);
-  if (fs.existsSync(projectDir)) throw new HttpError(409, `${projectDir} already exists. Choose another name or folder.`);
+export type StartJobInput = {
+  id?: string;
+  kind: JobKind;
+  parentId?: string | null;
+  agent: AgentKind;
+  displayName: string;
+  slug: string;
+  projectDir: string;
+  command: AgentCommand;
+  prompt: string;
+  /** Shown in the first log line, for example "/create-app Pet Care". */
+  label: string;
+  /** Runs after the agent succeeds (commit, push, sync). The run stays "running" until it finishes. */
+  afterSuccess?: (log: RunLogger) => Promise<PublishState | null>;
+};
+
+export function startJob(input: StartJobInput): JobSummary {
+  const { projectDir } = input;
+  if (input.kind === 'create' && fs.existsSync(projectDir)) throw new HttpError(409, `${projectDir} already exists. Choose another name.`);
+  if (input.kind === 'change' && !fs.existsSync(projectDir)) throw new HttpError(409, `${projectDir} does not exist`);
   if ([...jobs.values()].some((job) => job.status === 'running' && job.projectDir === projectDir)) {
     throw new HttpError(409, 'A run for this project is already in progress');
   }
 
   fs.mkdirSync(LOG_DIR, { recursive: true });
   const job: Job = {
-    id: randomUUID(), agent: input.agent, displayName: input.displayName, slug: input.slug, projectDir,
-    status: 'running', startedAt: Date.now(), endedAt: null, exitCode: null,
+    id: input.id ?? randomUUID(), kind: input.kind, parentId: input.parentId ?? null, agent: input.agent, displayName: input.displayName,
+    slug: input.slug, projectDir, prompt: input.prompt, status: 'running', startedAt: Date.now(), endedAt: null, exitCode: null, publish: null,
     listeners: new Set(), child: null, cancelRequested: false,
   };
+  if (!JOB_ID.test(job.id) || jobs.has(job.id)) throw new HttpError(400, 'Invalid run ID');
   jobs.set(job.id, job);
   persist();
-  addLog(job, 'info', `Running ${input.agent} in ${input.command.cwd}: ${input.agent === 'claude' ? '/' : '$'}create-app ${input.displayName}`);
+  addLog(job, 'info', `Running ${input.agent} in ${input.command.cwd}: ${input.label}`);
 
   const child = spawn(input.command.command, input.command.args, { cwd: input.command.cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   job.child = child;
@@ -144,19 +195,45 @@ export function startJob(input: { agent: AgentKind; displayName: string; slug: s
     finish(job, 'failed', null);
   });
   child.on('close', (code) => {
+    job.child = null;
     if (job.cancelRequested) {
       addLog(job, 'info', 'Run cancelled');
       finish(job, 'cancelled', code);
     } else if (code === 0 && fs.existsSync(projectDir)) {
-      addLog(job, 'result', `Project created at ${projectDir}`);
-      finish(job, 'succeeded', code);
+      addLog(job, 'result', input.kind === 'create' ? `Project created at ${projectDir}` : `Change applied in ${projectDir}`);
+      if (!input.afterSuccess) {
+        finish(job, 'succeeded', code);
+        return;
+      }
+      void input.afterSuccess((kind, text) => addLog(job, kind, text))
+        .then((publish) => {
+          job.publish = publish;
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : 'unknown error';
+          addLog(job, 'error', `Publish failed: ${message}`);
+          job.publish = { status: 'failed', at: Date.now(), error: message };
+        })
+        .finally(() => finish(job, 'succeeded', code));
     } else {
-      addLog(job, 'error', code === 0 ? `The agent finished but ${projectDir} was not created. Read the log above for questions or errors.` : `The agent exited with code ${code}`);
+      const missing = input.kind === 'create' ? `The agent finished but ${projectDir} was not created. Read the log above for questions or errors.` : `The agent finished but ${projectDir} is missing.`;
+      addLog(job, 'error', code === 0 ? missing : `The agent exited with code ${code}`);
       finish(job, 'failed', code);
     }
   });
 
   return summary(job);
+}
+
+/** Publishes a finished run again (for example, after fixing a push error) and records the result on the run. */
+export async function recordPublish(id: string, task: (log: RunLogger) => Promise<PublishState>): Promise<PublishState> {
+  const job = getJob(id);
+  if (job.status !== 'succeeded') throw new HttpError(409, job.status === 'running' ? 'Wait for the run to finish' : 'Only successful runs can be published');
+  const publish = await task((kind, text) => addLog(job, kind, text));
+  job.publish = publish;
+  persist();
+  emit(job, { type: 'status', job: summary(job) });
+  return publish;
 }
 
 /** True only for a direct child folder of apps/, after resolving symbolic links and junctions. */
@@ -171,12 +248,13 @@ export function isDeletableProjectDir(projectDir: string): boolean {
 }
 
 /**
- * Removes a project from the portal (its run log and list entry). With `deleteFolder`, also deletes the project folder,
- * which is allowed only for folders directly inside apps/.
+ * Removes a project from the portal (its runs, logs and list entry). With `deleteFolder`, also deletes the project
+ * folder, which is allowed only for folders directly inside apps/.
  */
 export async function deleteJob(id: string, deleteFolder: boolean): Promise<{ removed: true; folderDeleted: boolean }> {
   const job = getJob(id);
-  if (job.status === 'running') throw new HttpError(409, 'Cancel the run before deleting the project');
+  const runs = [...jobs.values()].filter((run) => run.id === job.id || run.parentId === job.id);
+  if (runs.some((run) => run.status === 'running')) throw new HttpError(409, 'Cancel the run before deleting the project');
   let folderDeleted = false;
   if (deleteFolder && fs.existsSync(job.projectDir)) {
     if (!isDeletableProjectDir(job.projectDir)) {
@@ -187,15 +265,18 @@ export async function deleteJob(id: string, deleteFolder: boolean): Promise<{ re
     });
     folderDeleted = true;
   }
-  fs.rmSync(logFile(id), { force: true });
-  jobs.delete(id);
+  for (const run of runs) {
+    fs.rmSync(logFile(run.id), { force: true });
+    fs.rmSync(path.join(BRIEF_DIR, `${run.id}.md`), { force: true });
+    jobs.delete(run.id);
+  }
   persist();
   return { removed: true, folderDeleted };
 }
 
 export function cancelJob(id: string): JobSummary {
   const job = getJob(id);
-  if (job.status !== 'running' || !job.child?.pid) throw new HttpError(409, 'This run is not in progress');
+  if (job.status !== 'running' || !job.child?.pid) throw new HttpError(409, job.status === 'running' ? 'The agent has finished; the app is being published' : 'This run is not in progress');
   job.cancelRequested = true;
   if (process.platform === 'win32') {
     spawn(path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'System32', 'taskkill.exe'), ['/pid', String(job.child.pid), '/T', '/F'], { windowsHide: true });

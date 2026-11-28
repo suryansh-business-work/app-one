@@ -69,6 +69,7 @@ export function DeleteProjectDialog({ project, onClose, onDeleted }: Props) {
               </>
             )}
             <DialogContentText variant="body2">The run log and saved settings for this project, including its Postal API key, are deleted from the portal.</DialogContentText>
+            <DialogContentText variant="body2">Its portal databases (CRM leads, variables, posts, templates and the tracking plan) are deleted too. Databases on a custom MongoDB server are left untouched.</DialogContentText>
           </Stack>
         )}
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}

@@ -62,6 +62,8 @@ async function assertRealPathInside(absolute: string): Promise<void> {
 function groupOf(relative: string): string {
   if (relative.startsWith('standards/')) return 'Standards';
   if (relative.startsWith('tools/create-app/')) return 'Create-app skill';
+  if (relative.startsWith('tools/update-app/')) return 'Update-app skill';
+  if (relative.startsWith('.github/')) return 'Workflows';
   return relative.includes('/') ? 'Tools' : 'Root';
 }
 

@@ -6,11 +6,11 @@ Block deployment if tests, linting, security scans, or build checks fail. After 
 
 ## Change-based pipelines
 
-- Run only the jobs affected by a change. Detect changed paths at the start of each workflow (for example, with `dorny/paths-filter`) and gate each job on its folder: `ui/` runs UI tests and mobile builds, `server/` runs server tests, `website/` builds the website.
+- Run only the jobs affected by a change. All apps share one repository, so detect changed paths per app at the start of each workflow: `apps/<slug>/ui/` runs that app's UI tests and test builds, `apps/<slug>/server/` its server tests, `apps/<slug>/website/` its website build. New apps are picked up without workflow changes.
 - Run everything when workflow files change and on manual runs, so pipeline changes are always fully tested.
-- Keep required job names stable. A job skipped by a path condition counts as passing for branch protection.
+- Keep required job names stable. Require one always-reported result job (`CI result`) rather than per-app job names, which change as apps are added.
 - Cache dependencies per lockfile, cancel superseded PR runs with `concurrency`, and never cancel release runs.
-- Start store releases only through `release.yml` (from the [Standards Portal](../tools/portal/README.md) or a manual run). Protect production with a GitHub environment that requires approval. See [Mobile builds, CI and releases](Build.md) and [Release Management](RELEASE.md).
+- Start store releases only through `apps-release.yml` (from `apps-ci.yml` for test builds after a staging push, the [Standards Portal](../tools/portal/README.md), or a manual run). Protect production with a GitHub environment that requires approval. See [Mobile builds, CI and releases](Build.md) and [Release Management](RELEASE.md).
 
 ## PR cost report
 

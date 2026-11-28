@@ -7,6 +7,8 @@ export const SKILL_DIR = path.join(REPO_ROOT, 'tools', 'create-app');
 /** Every app created from the portal lives here, inside the standards repository. */
 export const APPS_DIR = path.join(REPO_ROOT, 'apps');
 export const DATA_DIR = process.env.PORTAL_DATA_DIR ?? path.join(PORTAL_DIR, 'data');
+/** Requests (prompts) handed to the agent as files, one per run. Git-ignored with the rest of data/. */
+export const BRIEF_DIR = path.join(DATA_DIR, 'briefs');
 export const DIST_DIR = path.join(PORTAL_DIR, 'dist');
 
 export const HOST = '127.0.0.1';

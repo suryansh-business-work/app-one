@@ -1,18 +1,26 @@
 import type { PublicUser } from './auth.ts';
 import { androidTracks, type AndroidTrack } from './clients/google.ts';
 import { findIosApp, iosBuilds, iosVersions, type IosApp, type IosBuild, type IosVersion } from './clients/apple.ts';
-import { dispatchWorkflow, setRepoValues, workflowRuns, type WorkflowRun } from './clients/github.ts';
+import { ENVIRONMENTS, type Environment } from './catalog/index.ts';
+import { dispatchWorkflow, ensureEnvironment, setRepoValues, workflowRuns, type WorkflowRun } from './clients/github.ts';
 import { notifySlack } from './clients/slack.ts';
 import { getDb } from './db.ts';
+import { originRepo } from './git.ts';
 import { releaseConfigSchema, releaseTriggerSchema, type ReleaseConfigInput } from './integrationSchemas.ts';
 import { isConfigured, maybeLoadIntegration } from './integrations.ts';
 import { jobDetail } from './jobs.ts';
 import { HttpError, parseInput } from './validate.ts';
 
-export const RELEASE_WORKFLOW = 'release.yml';
+/** Every app lives in this repository's apps/ folder and shares these root workflows (.github/workflows). */
+export const RELEASE_WORKFLOW = 'apps-release.yml';
+export const CI_WORKFLOW = 'apps-ci.yml';
 const STORE_KINDS = ['apple', 'google', 'expo', 'github', 'slack'] as const;
 type StoreKind = (typeof STORE_KINDS)[number];
-export const CI_WORKFLOW = 'ci.yml';
+
+/** Each app has its own GitHub environments in the shared repository, for example pet-care-staging. */
+export function appEnvironment(slug: string, environment: Environment): string {
+  return `${slug}-${environment}`;
+}
 
 type ReleaseEvent = { at: Date; by: string; platform: string; track: string; rolloutPercent: number };
 type ReleaseDoc = { _id: string; release?: ReleaseConfigInput | null; releaseHistory?: ReleaseEvent[] };
@@ -26,7 +34,7 @@ export type ReleaseView = {
 
 const configs = () => getDb().collection<ReleaseDoc>('projectConfigs');
 
-/** Suggested identifiers from the global GitHub settings: <prefix>.<slug> and <owner>/<slug>. */
+/** Suggested identifiers: <prefix>.<slug> from the global GitHub settings, and this repository's GitHub remote. */
 export async function releaseDefaults(slug: string): Promise<ReleaseConfigInput> {
   const github = await maybeLoadIntegration('github');
   const slack = await maybeLoadIntegration('slack');
@@ -34,7 +42,7 @@ export async function releaseDefaults(slug: string): Promise<ReleaseConfigInput>
   return {
     iosBundleId: `${prefix}.${slug.replaceAll('-', '')}`,
     androidPackage: `${prefix}.${slug.replaceAll('-', '')}`,
-    githubRepo: `${github?.owner ?? 'owner'}/${slug}`,
+    githubRepo: (await originRepo()) ?? `${github?.owner ?? 'owner'}/repository`,
     branch: github?.defaultBranch ?? 'staging',
     slackChannelId: slack?.defaultChannelId ?? '',
   };
@@ -70,26 +78,39 @@ async function requireRelease(id: string): Promise<ReleaseConfigInput> {
   return release;
 }
 
-/** Copies the shared store, Expo and Slack credentials into the app repository as GitHub secrets and variables. */
+/**
+ * Syncs release values to the shared repository. Store, Expo and Slack credentials are the same for every app, so they
+ * are repository secrets and variables. The app's own identifiers go into its <slug>-staging and <slug>-production
+ * environments, so apps never overwrite each other's values.
+ */
 export async function syncRepoSecrets(id: string): Promise<{ secrets: string[]; variables: string[] }> {
+  const { slug } = jobDetail(id);
   const release = await requireRelease(id);
   const [apple, google, expo, slack] = await Promise.all((['apple', 'google', 'expo', 'slack'] as const).map((kind) => maybeLoadIntegration(kind)));
   const secrets: Record<string, string> = {};
-  const variables: Record<string, string> = { IOS_BUNDLE_ID: release.iosBundleId, ANDROID_PACKAGE: release.androidPackage };
+  const shared: Record<string, string> = {};
+  const perApp: Record<string, string> = { IOS_BUNDLE_ID: release.iosBundleId, ANDROID_PACKAGE: release.androidPackage };
   if (expo?.token) secrets.EXPO_TOKEN = expo.token;
   if (slack?.botToken) secrets.SLACK_BOT_TOKEN = slack.botToken;
-  if (release.slackChannelId || slack?.defaultChannelId) variables.SLACK_CHANNEL_ID = release.slackChannelId || slack?.defaultChannelId || '';
+  if (release.slackChannelId || slack?.defaultChannelId) perApp.SLACK_CHANNEL_ID = release.slackChannelId || slack?.defaultChannelId || '';
   if (apple?.privateKey) {
     secrets.ASC_API_KEY_P8_BASE64 = Buffer.from(apple.privateKey).toString('base64');
-    variables.ASC_API_KEY_ID = apple.keyId ?? '';
-    variables.ASC_API_ISSUER_ID = apple.issuerId ?? '';
-    if (apple.teamId) variables.APPLE_TEAM_ID = apple.teamId;
+    shared.ASC_API_KEY_ID = apple.keyId ?? '';
+    shared.ASC_API_ISSUER_ID = apple.issuerId ?? '';
+    if (apple.teamId) shared.APPLE_TEAM_ID = apple.teamId;
     const app = await findIosApp(release.iosBundleId).catch(() => null);
-    if (app) variables.ASC_APP_ID = app.id;
+    if (app) perApp.ASC_APP_ID = app.id;
   }
   if (google?.serviceAccountJson) secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 = Buffer.from(google.serviceAccountJson).toString('base64');
   if (Object.keys(secrets).length === 0) throw new HttpError(400, 'Configure at least Expo in Integrations before syncing');
-  return setRepoValues(release.githubRepo, secrets, variables);
+  const repoValues = await setRepoValues(release.githubRepo, secrets, shared);
+  await Promise.all(ENVIRONMENTS.map(async (environment) => {
+    const name = appEnvironment(slug, environment);
+    await ensureEnvironment(release.githubRepo, name, environment === 'production');
+    await setRepoValues(release.githubRepo, {}, perApp, name);
+  }));
+  const envNames = ENVIRONMENTS.map((environment) => appEnvironment(slug, environment)).join(', ');
+  return { secrets: repoValues.secrets, variables: [...repoValues.variables, ...Object.keys(perApp).map((name) => `${name} (${envNames})`)] };
 }
 
 /** Starts the app's release workflow: test (Play internal testing + TestFlight) or production (Play production + App Store Connect). */
@@ -101,7 +122,7 @@ export async function triggerRelease(id: string, body: unknown, user: PublicUser
     throw new HttpError(400, 'confirmName: Type the project name exactly to release to production');
   }
   await dispatchWorkflow(release.githubRepo, RELEASE_WORKFLOW, release.branch, {
-    platform: input.platform, track: input.track, rollout: String(input.rolloutPercent / 100),
+    app: job.slug, platform: input.platform, track: input.track, rollout: String(input.rolloutPercent / 100),
   });
   const event: ReleaseEvent = { at: new Date(), by: user.email, platform: input.platform, track: input.track, rolloutPercent: input.rolloutPercent };
   await configs().updateOne({ _id: job.id }, { $push: { releaseHistory: { $each: [event], $position: 0, $slice: 20 } } }, { upsert: true });
@@ -110,10 +131,19 @@ export async function triggerRelease(id: string, body: unknown, user: PublicUser
   return { started: true, repo: release.githubRepo };
 }
 
+/**
+ * This app's runs in the shared repository: releases are named "<slug> → <track>", and CI runs started by the
+ * portal's commits carry the app in the Conventional Commit scope, for example "feat(pet-care): …".
+ */
 export async function releaseRuns(id: string): Promise<{ release: WorkflowRun[] | null; ci: WorkflowRun[] | null; repo: string }> {
+  const { slug } = jobDetail(id);
   const release = await requireRelease(id);
-  const [releaseList, ciList] = await Promise.all([workflowRuns(release.githubRepo, RELEASE_WORKFLOW), workflowRuns(release.githubRepo, CI_WORKFLOW)]);
-  return { release: releaseList, ci: ciList, repo: release.githubRepo };
+  const [releaseList, ciList] = await Promise.all([workflowRuns(release.githubRepo, RELEASE_WORKFLOW, 50), workflowRuns(release.githubRepo, CI_WORKFLOW, 50)]);
+  return {
+    release: releaseList?.filter((run) => run.title.startsWith(`${slug} `)).slice(0, 10) ?? null,
+    ci: ciList?.filter((run) => run.title.includes(`(${slug})`)).slice(0, 10) ?? null,
+    repo: release.githubRepo,
+  };
 }
 
 type Outcome<T> = { data: T; error: null } | { data: null; error: string };

@@ -22,6 +22,14 @@ export const releaseTriggerSchema = z.object({
 
 const domainsSchema = z.object({ appDomain: host, apiDomain: host });
 
+/** What the user asks the agent to build or change. Saved as a brief file, never passed on the command line. */
+export const promptSchema = z
+  .string()
+  .trim()
+  .min(10, 'Describe it in at least 10 characters')
+  .max(8000, 'Use 8,000 characters or fewer')
+  .refine((value) => !value.includes('\0'), 'Remove control characters');
+
 /** Extra create-app inputs from the wizard. */
 export const createAppExtrasSchema = z.object({
   slackChannelId: channelId,

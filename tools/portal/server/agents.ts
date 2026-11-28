@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { REPO_ROOT, SKILL_DIR } from './config.ts';
+import { REPO_ROOT } from './config.ts';
 import { HttpError } from './validate.ts';
 
 export type AgentKind = 'claude' | 'codex';
@@ -71,48 +71,64 @@ export function findAgentBinary(kind: AgentKind, override: string): string | nul
   return fromPath(kind) ?? fromVsCodeExtensions(kind);
 }
 
-export function skillLinkPath(kind: AgentKind): string {
-  return path.join(os.homedir(), kind === 'claude' ? '.claude' : '.codex', 'skills', 'create-app');
+/** Skills the portal runs: create-app makes a new app, update-app applies a prompt to an existing one. */
+export const SKILLS = ['create-app', 'update-app'] as const;
+export type SkillName = (typeof SKILLS)[number];
+
+export function skillDir(skill: SkillName): string {
+  return path.join(REPO_ROOT, 'tools', skill);
 }
 
-export function isSkillLinked(kind: AgentKind): boolean {
-  return fs.existsSync(path.join(skillLinkPath(kind), 'SKILL.md'));
+export function skillLinkPath(kind: AgentKind, skill: SkillName = 'create-app'): string {
+  return path.join(os.homedir(), kind === 'claude' ? '.claude' : '.codex', 'skills', skill);
 }
 
-/** Links the create-app skill into the agent's user skill folder with a junction (no admin rights needed). */
+/** Whether one skill, or with no skill named every portal skill, is linked for the agent. */
+export function isSkillLinked(kind: AgentKind, skill?: SkillName): boolean {
+  const skills = skill ? [skill] : SKILLS;
+  return skills.every((name) => fs.existsSync(path.join(skillLinkPath(kind, name), 'SKILL.md')));
+}
+
+/** Links every portal skill into the agent's user skill folder with a junction (no admin rights needed). */
 export function linkSkill(kind: AgentKind): void {
-  if (isSkillLinked(kind)) return;
-  const linkPath = skillLinkPath(kind);
-  if (fs.existsSync(linkPath)) {
-    throw new HttpError(409, `${linkPath} exists but does not contain SKILL.md. Remove or rename it, then try again.`);
+  for (const skill of SKILLS) {
+    if (isSkillLinked(kind, skill)) continue;
+    const linkPath = skillLinkPath(kind, skill);
+    if (fs.existsSync(linkPath)) {
+      throw new HttpError(409, `${linkPath} exists but does not contain SKILL.md. Remove or rename it, then try again.`);
+    }
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(skillDir(skill), linkPath, 'junction');
   }
-  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
-  fs.symlinkSync(SKILL_DIR, linkPath, 'junction');
 }
 
+/**
+ * Builds the agent command for a skill invocation. `args` carries the app name or folder, validated identifiers and
+ * the path of the brief file holding the user's request; the request text itself never goes on the command line.
+ * `extraDirs` are folders outside the repository that the agent may read (the brief folder).
+ */
 export function buildAgentCommand(
   kind: AgentKind,
   binary: string,
-  displayName: string,
-  parentDir: string,
+  invocation: { skill: SkillName; args: string },
+  cwd: string,
   permissionMode: ClaudePermissionMode,
-  details = '',
+  extraDirs: string[] = [],
 ): AgentCommand {
-  // details carries validated identifiers only (bundle ID, package, Slack channel), never free text.
-  const prompt = details ? `${displayName} (${details})` : displayName;
+  const dirs = [REPO_ROOT, ...extraDirs].flatMap((directory) => ['--add-dir', directory]);
   if (kind === 'claude') {
     return {
       command: binary,
-      args: ['-p', `/create-app ${prompt}`, '--permission-mode', permissionMode, '--output-format', 'stream-json', '--verbose', '--add-dir', REPO_ROOT],
-      cwd: parentDir,
+      args: ['-p', `/${invocation.skill} ${invocation.args}`, '--permission-mode', permissionMode, '--output-format', 'stream-json', '--verbose', ...dirs],
+      cwd,
     };
   }
   return {
     command: binary,
     args: [
       'exec', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true',
-      '--skip-git-repo-check', '--add-dir', REPO_ROOT, '-C', parentDir, `$create-app ${prompt}`,
+      '--skip-git-repo-check', ...dirs, '-C', cwd, `$${invocation.skill} ${invocation.args}`,
     ],
-    cwd: parentDir,
+    cwd,
   };
 }

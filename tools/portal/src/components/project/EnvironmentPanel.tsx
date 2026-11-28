@@ -30,8 +30,8 @@ export function EnvironmentPanel({ projectId, refreshKey }: Readonly<{ projectId
     return `Wrote ${result.count} variables to ${result.path}.${result.gitignoreUpdated ? ' Added .env* to .gitignore.' : ''}`;
   });
   const sync = () => run('Sync to GitHub', async () => {
-    const results = await api<Array<{ environment: string; secrets: string[]; variables: string[] }>>(`/projects/${projectId}/env/sync-github`, { method: 'POST' });
-    return results.map((r) => `${r.environment}: ${r.secrets.length} secrets, ${r.variables.length} variables`).join(' · ');
+    const results = await api<Array<{ environment: string; githubEnvironment: string; secrets: string[]; variables: string[] }>>(`/projects/${projectId}/env/sync-github`, { method: 'POST' });
+    return results.map((r) => `${r.githubEnvironment}: ${r.secrets.length} secrets, ${r.variables.length} variables`).join(' · ');
   });
 
   return (

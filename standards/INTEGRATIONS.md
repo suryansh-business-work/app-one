@@ -35,7 +35,7 @@ Add a new integration by adding a definition to the portal catalog (`tools/porta
 ## Variables and secrets
 
 - Name variables in upper snake case with the provider prefix (`MSG91_AUTH_KEY`, `GA_MEASUREMENT_ID`). The catalog is the source of truth for names.
-- Store secrets encrypted in the portal and in GitHub **environment** secrets (`staging`, `production`). Store non-secret values as environment variables. Never commit `.env` files; commit `.env.example` only.
+- Store secrets encrypted in the portal and in each app's GitHub **environment** secrets (`<slug>-staging`, `<slug>-production`) in the shared repository. Store non-secret values as environment variables. Never commit `.env` files; commit `.env.example` only.
 - Mark a value public only if it is designed to be embedded in clients (restricted Maps client key, GA measurement ID, Meta app ID, LinkedIn client ID, domains). Public values are also exported as `EXPO_PUBLIC_*` and injected into EAS builds; everything else stays on the server.
 - Validate configuration with Zod at startup and fail fast on missing required values.
 - Rotate credentials at least yearly and immediately after suspected exposure, per [Security](SECURITY.md).

@@ -18,9 +18,10 @@ export const recordsSchema = z.array(recordSchema).max(50);
 
 /** Values arrive from forms as strings; booleans as "true"/"false" and records as a JSON string. */
 function fieldSchema(field: FieldSpec, blankAllowed: boolean): z.ZodType<string> {
-  let schema = z.string().trim().max(field.type === 'multiline-secret' ? 20_000 : 2000);
   const pattern = field.pattern ? new RegExp(field.pattern) : null;
-  return schema.superRefine((value, ctx) => {
+  // A missing field counts as blank, so optional inputs can be omitted from requests.
+  const base = z.preprocess((value) => value ?? '', z.string().trim().max(field.type === 'multiline-secret' ? 20_000 : 2000));
+  return base.superRefine((value, ctx) => {
     if (value === '') {
       if (field.required && !blankAllowed) ctx.addIssue({ code: 'custom', message: `Enter ${field.label.toLowerCase()}` });
       return;

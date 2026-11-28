@@ -15,13 +15,18 @@ function Row({ label, children }: Readonly<{ label: string; children: ReactNode 
   );
 }
 
-export function StepReview({ state, appsDir, requiredIds }: Readonly<{ state: WizardState; appsDir: string; requiredIds: string[] }>) {
+type Props = Readonly<{ state: WizardState; appsDir: string; requiredIds: string[]; autoPublish: boolean }>;
+
+export function StepReview({ state, appsDir, requiredIds, autoPublish }: Props) {
   const slug = toSlug(state.name);
   const ids = [...new Set([...requiredIds, ...state.integrations])];
   const host = (value: string) => value || <Typography component="span" variant="body2" color="text.secondary">not set</Typography>;
   return (
     <Box>
       <Row label="App">{state.name} <Typography component="span" variant="caption" color="text.secondary" sx={{ fontFamily: monoFont }}>({joinPath(appsDir, slug)})</Typography></Row>
+      <Row label="Request">
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 200, overflowY: 'auto' }}>{state.prompt}</Typography>
+      </Row>
       <Row label="Agent">{state.agent === 'claude' ? 'Claude Code' : 'Codex'}</Row>
       <Row label="Slack channel">{state.slackChannelId || 'Default channel'}</Row>
       {(['staging', 'production'] as const).map((env) => (
@@ -38,7 +43,9 @@ export function StepReview({ state, appsDir, requiredIds }: Readonly<{ state: Wi
         </Stack>
       </Row>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-        Next: the agent scaffolds the app (several minutes). Then open the app to push it to GitHub, sync environments, apply DNS and start a test release.
+        {autoPublish
+          ? `Next: the agent writes a plan and builds the app (this can take a while). The portal then syncs its GitHub environments, commits apps/${slug} and pushes it. CI checks the app and sends test builds to Google Play internal testing and TestFlight. Apply DNS from the app page.`
+          : 'Next: the agent writes a plan and builds the app (this can take a while). Auto publish is off, so open the app afterwards and select Publish on its Prompts tab.'}
       </Typography>
     </Box>
   );
