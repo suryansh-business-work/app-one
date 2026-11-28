@@ -28,7 +28,9 @@ Every app has two deployed environments, **staging** and **production**, with se
 | Email and messaging | Postal (HTTP API and SMTP, required by [Email](EMAIL.md)), MSG91 (SMS and OTP with DLT templates), AiSensy (WhatsApp) |
 | Maps and analytics | Google Maps Platform, Google Analytics 4 |
 | Social media | Facebook, Instagram, Threads, LinkedIn |
-| Infrastructure | Cloudflare, DNS configuration |
+| Infrastructure | Cloudflare, DNS configuration, MongoDB (the app database, required by [Database](DATABASE.md)), Server (SSH deploy) |
+
+Deployment-only values, such as the SSH key, host key and server folder, go only to the app's GitHub environments for the deployment pipeline. They are never written to the app's `.env` files and app code never reads them.
 
 Add a new integration by adding a definition to the portal catalog (`tools/portal/server/catalog/`) with its fields, environment variable names and, where the provider allows, a read-only connection test.
 

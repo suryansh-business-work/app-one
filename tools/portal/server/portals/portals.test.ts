@@ -52,7 +52,7 @@ test('every portal definition is complete and internally consistent', () => {
 
 test('every app gets the five requested portals', () => {
   assert.deepEqual(PORTALS.map((p) => p.id), ['crm', 'tech', 'marketing', 'communication', 'analytics']);
-  assert.deepEqual(getPortal('tech')?.integrations, ['cloudflare', 'dns']);
+  assert.deepEqual(getPortal('tech')?.integrations, ['cloudflare', 'dns', 'mongodb', 'ssh']);
   assert.deepEqual(getPortal('communication')?.integrations, ['postal', 'msg91', 'aisensy', 'google-maps']);
 });
 

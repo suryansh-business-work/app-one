@@ -8,7 +8,7 @@ export const TECH_PORTAL: PortalDef = {
   icon: 'tech',
   tagline: 'Env, Cloudflare and DNS',
   description: 'Environment variables, Cloudflare, DNS records, infrastructure and the databases behind every portal.',
-  integrations: ['cloudflare', 'dns'],
+  integrations: ['cloudflare', 'dns', 'mongodb', 'ssh'],
   modules: [
     {
       id: 'variables', name: 'Variables', singular: 'Variable',
@@ -53,7 +53,7 @@ export const TECH_PORTAL: PortalDef = {
     { id: 'overview', label: 'Overview', kind: 'overview' },
     { id: 'environment', label: 'Environments', kind: 'environment', description: 'What each environment receives from integrations and custom variables.' },
     { id: 'variables', label: 'Variables', kind: 'module', module: 'variables' },
-    { id: 'integrations', label: 'Cloudflare & DNS', kind: 'integrations' },
+    { id: 'integrations', label: 'Integrations', kind: 'integrations' },
     { id: 'dns', label: 'DNS records', kind: 'dns' },
     { id: 'services', label: 'Infrastructure', kind: 'module', module: 'services' },
     { id: 'databases', label: 'Databases', kind: 'databases', description: 'Each portal of this app keeps its records in its own MongoDB database.' },

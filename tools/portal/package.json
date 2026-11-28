@@ -13,7 +13,8 @@
     "db:start": "node scripts/local-mongo.mjs start",
     "db:stop": "node scripts/local-mongo.mjs stop",
     "db:status": "node scripts/local-mongo.mjs status",
-    "db:docker": "docker compose up -d --wait"
+    "db:docker": "docker compose up -d --wait",
+    "app:context": "node server/appContext.ts"
   },
   "engines": {
     "node": ">=24"

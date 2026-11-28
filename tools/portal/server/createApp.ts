@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { buildAgentCommand, findAgentBinary, isSkillLinked } from './agents.ts';
 import type { PublicUser } from './auth.ts';
-import { catalogFor, getDef } from './catalog/index.ts';
+import { catalogFor, getDef, runtimeFields } from './catalog/index.ts';
 import { notifySlack } from './clients/slack.ts';
 import { APPS_DIR } from './config.ts';
 import { createAppExtrasSchema, promptSchema } from './integrationSchemas.ts';
@@ -25,10 +25,12 @@ function skillDetails(ids: { iosBundleId: string; androidPackage: string }, inte
   const parts = [`iOS bundle ID ${ids.iosBundleId}`, `Android package ${ids.androidPackage}`, 'environments staging and production'];
   const described = integrations.map((id) => {
     const def = getDef(id);
-    const vars = (def?.fields ?? []).filter((f) => f.envVar && (!f.scopes || f.scopes.includes('app'))).map((f) => (f.public ? `${f.envVar}+EXPO_PUBLIC_${f.envVar}` : f.envVar));
+    const vars = (def ? runtimeFields(def) : []).map((f) => (f.public ? `${f.envVar}+EXPO_PUBLIC_${f.envVar}` : f.envVar));
     return vars.length ? `${id}: ${vars.join(' ')}` : '';
   }).filter(Boolean);
   if (described.length) parts.push(`integrations ${described.join('; ')}`);
+  // Deployment-only integrations have no runtime variables; the server must still be deployable to them.
+  if (integrations.includes('ssh')) parts.push('server deployed over SSH');
   return parts.join(', ');
 }
 

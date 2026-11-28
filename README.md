@@ -7,11 +7,11 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 | Folder | What it is |
 | --- | --- |
 | [standards/](standards/) | The rules every app follows: stack, architecture, security, testing, CI/CD, releases and more. Start with [agent.md](agent.md) for the full list. |
-| [tools/create-app/](tools/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`website/`, `ui/`, `server/`, `marketing/`) from a written request. |
+| [tools/create-app/](tools/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`server/`, `ui/`, `website/`, `marketing/`) from an app folder (`app.md`, notes, design references) or a written request. |
 | [tools/update-app/](tools/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
 | [tools/portal/](tools/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
 | [tools/react-remotion/](tools/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
-| [apps/](apps/README.md) | The apps, one independent folder each. |
+| [apps/](apps/README.md) | The apps, one independent folder each. Start a new one by copying [apps/_template/](apps/_template/). |
 | [.github/workflows/](.github/workflows/) | One CI and one release workflow for every app. |
 
 ## How an app is made
@@ -35,12 +35,15 @@ npm start          # builds and runs the portal
 
 Open http://localhost:4800, sign up, link the skills from the Dashboard, and set up the shared accounts on **Integrations**. Keep this repository on the `staging` branch so the portal can publish apps.
 
-Or run the skills directly in Claude Code:
+Or run the skills directly in Claude Code. Copy `apps/_template/` to `apps/my-app/`, describe the app in `app.md`, add design references to `resource/`, then:
 
 ```text
-/create-app My App
+/create-app my-app             # build, run locally, then ask for approval
+/create-app my-app marketing   # store banners and walkthrough video, after approval
 /update-app my-app
 ```
+
+Integrations (including MongoDB and the SSH deploy server) always come from the portal. See [apps/README.md](apps/README.md).
 
 ## Rules of thumb
 

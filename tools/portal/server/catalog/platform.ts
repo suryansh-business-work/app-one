@@ -87,4 +87,28 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
       { key: 'records', label: 'Additional records', type: 'records', defaultValue: '[]', help: 'For example, SPF, DKIM and DMARC TXT records from Postal.', scopes: ['app'] },
     ],
   },
+  {
+    id: 'mongodb', name: 'MongoDB (app database)', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: true, requiredBy: 'standards/DATABASE.md',
+    description: 'The database the app’s server stores its records in, separate for staging and production.',
+    docsUrl: 'https://www.mongodb.com/docs/manual/reference/connection-string/',
+    brand: { color: '#00684A', monogram: 'MDB' },
+    fields: [
+      { key: 'uri', label: 'Connection string', type: 'secret', required: true, pattern: String.raw`^mongodb(\+srv)?://\S+$`, patternMessage: 'Enter a connection string that starts with mongodb:// or mongodb+srv://', placeholder: 'mongodb+srv://user:password@cluster/app?retryWrites=true&w=majority', help: 'A replica set connection string (see standards/DATABASE.md).', envVar: 'MONGODB_URI' },
+      { key: 'dbName', label: 'Database name', type: 'text', pattern: '^[A-Za-z0-9_-]{1,63}$', patternMessage: 'Use letters, numbers, hyphens and underscores', placeholder: 'pet_care_staging', help: 'Leave blank to use the database named in the connection string.', envVar: 'MONGODB_DB_NAME', scopes: ['app'] },
+    ],
+  },
+  {
+    id: 'ssh', name: 'Server (SSH deploy)', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: true,
+    description: 'The VPS the app’s server is deployed to over SSH. Used by the deployment pipeline only, never by the app.',
+    docsUrl: 'https://man.openbsd.org/ssh',
+    brand: { color: '#4D4D4D', monogram: 'SSH' },
+    fields: [
+      { key: 'host', label: 'Host', type: 'text', required: true, pattern: IP_OR_HOST, patternMessage: 'Enter an IPv4 address or host name', placeholder: '203.0.113.10', help: 'Server address.', envVar: 'DEPLOY_SSH_HOST', deployOnly: true },
+      { key: 'port', label: 'Port', type: 'number', defaultValue: '22', help: 'SSH port.', envVar: 'DEPLOY_SSH_PORT', deployOnly: true },
+      { key: 'user', label: 'User', type: 'text', required: true, pattern: '^[a-z_][a-z0-9_-]{0,31}$', patternMessage: 'Enter a Linux user name such as deploy', placeholder: 'deploy', help: 'A non-root user that owns the app folder.', envVar: 'DEPLOY_SSH_USER', deployOnly: true },
+      { key: 'privateKey', label: 'Private key', type: 'multiline-secret', required: true, pattern: '^-----BEGIN [A-Z ]*PRIVATE KEY-----', patternMessage: 'Paste the whole private key, starting with -----BEGIN', help: 'A key used only for deployment, without a passphrase. Add its public key to the user’s authorized_keys.', envVar: 'DEPLOY_SSH_KEY', deployOnly: true },
+      { key: 'knownHosts', label: 'Host key (known_hosts line)', type: 'text', required: true, placeholder: '203.0.113.10 ssh-ed25519 AAAA…', help: 'Output of ssh-keyscan for the host, so deployments refuse an unknown server.', envVar: 'DEPLOY_SSH_KNOWN_HOSTS', deployOnly: true },
+      { key: 'path', label: 'App folder on the server', type: 'text', required: true, pattern: '^/[A-Za-z0-9._/-]+$', patternMessage: 'Enter an absolute path such as /srv/pet-care/staging', placeholder: '/srv/pet-care/staging', help: 'Where this app and environment are deployed.', envVar: 'DEPLOY_PATH', deployOnly: true, scopes: ['app'] },
+    ],
+  },
 ];

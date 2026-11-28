@@ -65,10 +65,11 @@ Integrations are tiles (logo, enable switch, **Configure**, **Test connection**,
 | Email and messaging | Postal (HTTP API and SMTP), MSG91 (SMS/OTP), AiSensy (WhatsApp) | Staging and production |
 | Maps and analytics | Google Maps Platform, Google Analytics 4 | Staging and production |
 | Social media | Facebook, Instagram, Threads, LinkedIn | Staging and production |
-| Infrastructure | Cloudflare (shared), DNS configuration (staging and production) | |
+| Infrastructure | Cloudflare (shared), DNS configuration, MongoDB (app database), Server (SSH deploy) | DNS, MongoDB and SSH: staging and production |
 
 - Secrets are encrypted with AES-256-GCM (key in `data/secret.key`) and never sent back to the browser; only a hint is shown. Leave a secret blank to keep it.
 - Connection tests are read-only where the provider allows. MSG91 can only be fully verified with a live OTP to a test number (its balance check returns 0 for invalid keys too), and AiSensy only with a live message, so both show **warning** until then. The Postal test checks the API key and, if set, logs in over SMTP with STARTTLS or TLS; it never sends credentials over an unencrypted connection.
+- MongoDB is always included in new apps (required by the database standard); its test connects and pings the database. Server (SSH deploy) values are marked deployment-only: they are synced to the GitHub environments but never written to `server/.env.*`.
 - To add a service, add a definition to `server/catalog/` (fields, environment variable names, scopes) and, optionally, a tester in `server/testers.ts`. The forms, validation, `.env` export and GitHub sync follow automatically.
 
 ### App environments and DNS
@@ -80,7 +81,7 @@ The app's Integrations tab also shows:
 
 ### Creating an app
 
-**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal is always included) → Review. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
+**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [apps/README.md](../../apps/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
 
 ## Release and analytics (per app)
 
@@ -134,7 +135,7 @@ Every app has five portals at `/projects/<project id>/portal/<portal>`. The side
 | Portal | Path | What it holds |
 | --- | --- | --- |
 | CRM | `portal/crm` | Lead management: leads with stage, source, deal value, owner and follow-up date, as a table or a board by stage. KPIs: leads, open pipeline, won value, conversion rate, follow-ups due. |
-| Tech | `portal/tech` | Environments, custom environment variables, Cloudflare and DNS integrations, DNS records, an infrastructure inventory and every portal database of the app. |
+| Tech | `portal/tech` | Environments, custom environment variables, Cloudflare, DNS, MongoDB and SSH integrations, DNS records, an infrastructure inventory and every portal database of the app. |
 | Marketing | `portal/marketing` | Facebook, Instagram, Threads and LinkedIn, and a content calendar of posts per channel. |
 | Communication | `portal/communication` | Postal, MSG91, AiSensy and Google Maps, and the email, SMS (DLT) and WhatsApp templates with their approval status. |
 | Analytics | `portal/analytics` | Store downloads, Google Analytics 4 and the event tracking plan from the [analytics standard](../../standards/ANALYTICS.md). |
@@ -194,7 +195,17 @@ The portal finds the agent CLI on `PATH` or in the newest VS Code extension (Cla
 
 Prompts use `/update-app <slug> (brief <file>)` the same way. Both skills must be linked into `~/.claude/skills/` and `~/.codex/skills/`. The Dashboard shows the link status and links them with one click, using junctions (no admin rights needed).
 
-A run counts as **Created** only if the agent exits successfully and the project folder exists. With Auto publish on, the run stays in progress until publishing finishes.
+A run counts as **Created** only if the agent exits successfully and the project folder exists. With Auto publish on, the run stays in progress until publishing finishes. Portal runs cannot ask for approval, so create-app stops after building and verifying the app; run `/create-app <slug> marketing` once you have approved it.
+
+When create-app runs from the command line, it asks the portal what the app needs:
+
+```sh
+npm run app:context -- <folder>                  # integrations, variable names, missing values (no secret values)
+npm run app:context -- <folder> --write          # also writes apps/<folder>/server/.env.staging
+npm run app:context -- <folder> --env production
+```
+
+It reads the portal's data and changes nothing in the portal. A folder the portal manages uses the app's own integration settings; any other folder gets the shared (global) values of every enabled app integration, plus the required ones.
 
 ## Security
 

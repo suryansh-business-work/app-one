@@ -48,6 +48,7 @@ type Job = JobSummary & { listeners: Set<(event: JobEvent) => void>; child: Chil
 
 const JOBS_FILE = path.join(DATA_DIR, 'projects.json');
 const LOG_DIR = path.join(DATA_DIR, 'logs');
+const BUILT_PARTS = ['server', 'ui', 'website', 'marketing', 'docs'];
 const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const jobs = new Map<string, Job>();
 
@@ -160,9 +161,20 @@ export type StartJobInput = {
   afterSuccess?: (log: RunLogger) => Promise<PublishState | null>;
 };
 
+/**
+ * A folder the user prepared for create-app (apps/README.md): it has app.md and nothing built yet. Projects are created
+ * in place in such a folder; any other existing folder is refused so a build never overwrites an app.
+ */
+export function isPreparedAppFolder(projectDir: string): boolean {
+  if (!fs.existsSync(path.join(projectDir, 'app.md'))) return false;
+  return !BUILT_PARTS.some((part) => fs.existsSync(path.join(projectDir, part)));
+}
+
 export function startJob(input: StartJobInput): JobSummary {
   const { projectDir } = input;
-  if (input.kind === 'create' && fs.existsSync(projectDir)) throw new HttpError(409, `${projectDir} already exists. Choose another name.`);
+  if (input.kind === 'create' && fs.existsSync(projectDir) && !isPreparedAppFolder(projectDir)) {
+    throw new HttpError(409, `${projectDir} already exists. Choose another name, or keep only app.md, notes and resource/ in it.`);
+  }
   if (input.kind === 'change' && !fs.existsSync(projectDir)) throw new HttpError(409, `${projectDir} does not exist`);
   if ([...jobs.values()].some((job) => job.status === 'running' && job.projectDir === projectDir)) {
     throw new HttpError(409, 'A run for this project is already in progress');

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { envKeysFor, ENVIRONMENTS, getDef, isSecret, type Environment, type IntegrationDef } from './catalog/index.ts';
+import { CATALOG, catalogFor, envKeysFor, ENVIRONMENTS, getDef, isSecret, type Environment, type IntegrationDef } from './catalog/index.ts';
 import { ensureEnvironment, setRepoValues } from './clients/github.ts';
 import { enabledAppIntegrations, resolve } from './integrations.ts';
 import { jobDetail } from './jobs.ts';
@@ -36,6 +36,19 @@ export async function buildAppEnv(appId: string, environment: Environment): Prom
   return result;
 }
 
+/**
+ * The environment for an app folder the portal does not manage yet (for example one built with /create-app from the
+ * command line): every app integration that is enabled and configured globally, plus the ones the standards require.
+ */
+export async function buildDefaultEnv(environment: Environment): Promise<AppEnv & { integrations: string[] }> {
+  const result: AppEnv = { environment, variables: { APP_ENV: environment }, secrets: {}, missing: [] };
+  const defs = catalogFor('app');
+  const configs = await Promise.all(defs.map((def) => resolve(def.id, envKeysFor(def).includes(environment) ? environment : 'shared')));
+  const used = defs.filter((def, index) => configs[index] || def.requiredBy);
+  for (const def of used) addIntegrationValues(result, def, configs[defs.indexOf(def)] ?? {});
+  return { ...result, integrations: used.map((def) => def.id) };
+}
+
 function addIntegrationValues(result: AppEnv, def: IntegrationDef, config: Record<string, string>): void {
   for (const field of def.fields.filter((f) => f.envVar && (!f.scopes || f.scopes.includes('app')))) {
     const value = config[field.key] ?? '';
@@ -59,13 +72,24 @@ export async function appEnvSummary(appId: string): Promise<AppEnvSummary[]> {
 
 const quote = (value: string) => (/^[\w@%+=:,./-]*$/.test(value) ? value : JSON.stringify(value));
 
+/** Deployment-only values (for example the SSH key) go to GitHub environments, never to an app's local files. */
+const DEPLOY_ONLY_VARS = new Set(CATALOG.flatMap((def) => def.fields.flatMap((field) => (field.deployOnly && field.envVar ? [field.envVar] : []))));
+
+export type DotEnvResult = { path: string; count: number; gitignoreUpdated: boolean };
+
 /** Writes server/.env.<environment> for local development and makes sure .env files are Git-ignored. */
-export async function writeDotEnv(appId: string, environment: Environment): Promise<{ path: string; count: number; gitignoreUpdated: boolean }> {
+export async function writeDotEnv(appId: string, environment: Environment): Promise<DotEnvResult> {
   const { projectDir } = jobDetail(appId);
+  return writeEnvFile(projectDir, await buildAppEnv(appId, environment));
+}
+
+export async function writeEnvFile(projectDir: string, env: AppEnv): Promise<DotEnvResult> {
+  const { environment } = env;
   const serverDir = path.join(projectDir, 'server');
   if (!(await fs.stat(serverDir).catch(() => null))?.isDirectory()) throw new HttpError(400, `${serverDir} does not exist yet`);
-  const env = await buildAppEnv(appId, environment);
-  const entries = Object.entries({ ...env.variables, ...env.secrets }).sort(([a], [b]) => a.localeCompare(b));
+  const entries = Object.entries({ ...env.variables, ...env.secrets })
+    .filter(([name]) => !DEPLOY_ONLY_VARS.has(name))
+    .sort(([a], [b]) => a.localeCompare(b));
   const file = path.join(serverDir, `.env.${environment}`);
   const header = `# Managed by Standards Portal (${environment}). Edit integrations in the portal; manual changes are overwritten.\n`;
   await fs.writeFile(file, header + entries.map(([k, v]) => `${k}=${quote(v)}`).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 });
