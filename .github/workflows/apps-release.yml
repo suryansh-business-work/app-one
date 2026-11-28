@@ -1,11 +1,18 @@
-name: Release
-# Started from the Standards Portal (or manually). Builds with EAS and submits to the shared Google Play and
-# App Store Connect accounts. Credentials come from repository secrets and variables that the portal syncs.
+name: App release
+run-name: ${{ inputs.app }} → ${{ inputs.track }} (${{ inputs.platform }})
+# Builds one app from apps/<app>/ui with EAS and submits it to the shared Google Play and App Store Connect accounts.
+# Started from the Standards Portal, a manual run, or apps-ci.yml after a staging push that changed the app's ui/.
 #   test:       Play internal testing track + TestFlight
 #   production: Play production track (staged rollout) + App Store Connect (submit for review in App Store Connect)
+# Shared credentials are repository secrets; each app's identifiers and integration values live in its own GitHub
+# environments, <app>-staging and <app>-production, which the portal syncs.
 on:
   workflow_dispatch:
     inputs:
+      app:
+        description: App folder in apps/
+        type: string
+        required: true
       platform:
         description: Platform
         type: choice
@@ -20,23 +27,41 @@ on:
         description: Android production rollout fraction (0.01–1)
         type: string
         default: '0.1'
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      platform:
+        type: string
+        default: all
+      track:
+        type: string
+        default: test
+      rollout:
+        type: string
+        default: '0.1'
 permissions:
   contents: read
-concurrency:
-  group: release-${{ inputs.track }}
-  cancel-in-progress: false
 jobs:
   plan:
+    name: Plan ${{ inputs.app }}
     runs-on: ubuntu-latest
     outputs:
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
+      - uses: actions/checkout@v4
       - id: plan
         env:
+          APP: ${{ inputs.app }}
           PLATFORM: ${{ inputs.platform }}
+          TRACK: ${{ inputs.track }}
           ROLLOUT: ${{ inputs.rollout }}
         run: |
           set -euo pipefail
+          [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::app must be a folder name in apps/"; exit 1; }
+          test -f "apps/$APP/ui/eas.json" || { echo "::error::apps/$APP/ui/eas.json not found"; exit 1; }
+          case "$TRACK" in test|production) ;; *) echo "::error::unknown track $TRACK"; exit 1 ;; esac
           awk -v r="$ROLLOUT" 'BEGIN { exit !(r > 0 && r <= 1) }' || { echo "::error::rollout must be between 0.01 and 1"; exit 1; }
           case "$PLATFORM" in
             all) echo 'platforms=["android","ios"]' >> "$GITHUB_OUTPUT" ;;
@@ -45,32 +70,43 @@ jobs:
           esac
 
   release:
-    name: ${{ matrix.platform }} → ${{ inputs.track }}
+    name: ${{ inputs.app }} ${{ matrix.platform }} → ${{ inputs.track }}
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # Environment secrets and variables come from the portal (Sync to GitHub environments).
-    # Protect production with required reviewers on the "production" environment in repository settings.
-    environment: ${{ inputs.track == 'production' && 'production' || 'staging' }}
+    # Protect every <app>-production environment with required reviewers so production releases need approval.
+    environment: ${{ inputs.app }}-${{ inputs.track == 'production' && 'production' || 'staging' }}
+    concurrency:
+      group: release-${{ inputs.app }}-${{ inputs.track }}-${{ matrix.platform }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
     defaults:
       run:
-        working-directory: ui
+        working-directory: apps/${{ inputs.app }}/ui
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: apps/${{ inputs.app }}/ui/package-lock.json
       - uses: expo/expo-github-action@v8
         with:
           eas-version: 27.11.0
           token: ${{ secrets.EXPO_TOKEN }}
       - run: npm ci
+
+      - name: Link EAS project
+        run: |
+          set -euo pipefail
+          # Apps created by the portal may not have an EAS project yet. This creates or links it for this run;
+          # commit the project ID it writes to app.json to skip this step (standards/Build.md).
+          if [ -f app.json ] && ! jq -e '.expo.extra.eas.projectId // empty' app.json > /dev/null; then
+            eas init --non-interactive --force
+          fi
 
       - name: Write store credentials
         env:
@@ -81,10 +117,10 @@ jobs:
           set -euo pipefail
           mkdir -p .secrets && chmod 700 .secrets
           if [ "$PLATFORM" = ios ]; then
-            test -n "$ASC_KEY" || { echo "::error::ASC_API_KEY_P8_BASE64 is missing. Sync secrets from the Standards Portal."; exit 1; }
+            test -n "$ASC_KEY" || { echo "::error::ASC_API_KEY_P8_BASE64 is missing. Configure App Store Connect in the Standards Portal and publish the app again."; exit 1; }
             echo "$ASC_KEY" | base64 -d > .secrets/asc.p8
           else
-            test -n "$PLAY_KEY" || { echo "::error::GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 is missing. Sync secrets from the Standards Portal."; exit 1; }
+            test -n "$PLAY_KEY" || { echo "::error::GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 is missing. Configure Google Play in the Standards Portal and publish the app again."; exit 1; }
             echo "$PLAY_KEY" | base64 -d > .secrets/play.json
           fi
           chmod 600 .secrets/*
@@ -131,8 +167,16 @@ jobs:
         id: build
         env:
           PLATFORM: ${{ matrix.platform }}
+          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ vars.ASC_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          if [ "$PLATFORM" = ios ]; then
+            # Lets EAS use the App Store Connect API key to manage iOS signing without an interactive Apple login.
+            export EXPO_ASC_API_KEY_PATH="$PWD/.secrets/asc.p8" EXPO_ASC_KEY_ID="$ASC_API_KEY_ID" EXPO_ASC_ISSUER_ID="$ASC_API_ISSUER_ID"
+            if [ -n "$APPLE_TEAM_ID" ]; then export EXPO_APPLE_TEAM_ID="$APPLE_TEAM_ID"; fi
+          fi
           eas build --platform "$PLATFORM" --profile production --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
           jq -e '.[0].status == "FINISHED"' "$RUNNER_TEMP/build.json" > /dev/null
           {
@@ -152,6 +196,7 @@ jobs:
       - name: Build summary
         if: always()
         env:
+          APP: ${{ inputs.app }}
           PLATFORM: ${{ matrix.platform }}
           TRACK: ${{ inputs.track }}
           VERSION: ${{ steps.build.outputs.version }}
@@ -159,7 +204,7 @@ jobs:
           URL: ${{ steps.build.outputs.url }}
         run: |
           {
-            echo "### $PLATFORM → $TRACK"
+            echo "### $APP $PLATFORM → $TRACK"
             echo "| Version | Build | Artifact |"
             echo "| --- | --- | --- |"
             echo "| ${VERSION:-n/a} | ${BUILD_NUMBER:-n/a} | ${URL:-n/a} |"
@@ -178,4 +223,4 @@ jobs:
           token: ${{ secrets.SLACK_BOT_TOKEN }}
           payload: |
             channel: ${{ vars.SLACK_CHANNEL_ID }}
-            text: "${{ job.status == 'success' && ':white_check_mark:' || ':x:' }} ${{ github.repository }} ${{ matrix.platform }} ${{ inputs.track }} release ${{ job.status }} · version ${{ steps.build.outputs.version || 'n/a' }} (${{ steps.build.outputs.build_number || 'n/a' }}) · ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            text: "${{ job.status == 'success' && ':white_check_mark:' || ':x:' }} ${{ inputs.app }} ${{ matrix.platform }} ${{ inputs.track }} release ${{ job.status }} · version ${{ steps.build.outputs.version || 'n/a' }} (${{ steps.build.outputs.build_number || 'n/a' }}) · ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

@@ -90,7 +90,8 @@ export function DashboardPage() {
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
               <ListRow icon={<MenuBook fontSize="small" />} title="Edit standards" to="/standards" />
               <ListRow icon={<Settings fontSize="small" />} title="Create-app skill" to="/config?file=tools%2Fcreate-app%2FSKILL.md" />
-              <ListRow icon={<Settings fontSize="small" />} title="CI workflows" to="/config?file=tools%2Fcreate-app%2Fworkflows%2Fcoverage.yml" />
+              <ListRow icon={<Settings fontSize="small" />} title="Update-app skill" to="/config?file=tools%2Fupdate-app%2FSKILL.md" />
+              <ListRow icon={<Settings fontSize="small" />} title="Apps CI workflow" to="/config?file=.github%2Fworkflows%2Fapps-ci.yml" />
               <ListRow icon={<Settings fontSize="small" />} title="Portal settings" to="/config?tab=settings" />
             </Box>
           </CardContent>

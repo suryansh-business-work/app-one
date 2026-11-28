@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { envKeysFor, ENVIRONMENTS, getDef, isSecret, type Environment } from './catalog/index.ts';
+import { CATALOG, catalogFor, envKeysFor, ENVIRONMENTS, getDef, isSecret, type Environment, type IntegrationDef } from './catalog/index.ts';
 import { ensureEnvironment, setRepoValues } from './clients/github.ts';
 import { enabledAppIntegrations, resolve } from './integrations.ts';
 import { jobDetail } from './jobs.ts';
-import { requireRelease } from './releases.ts';
+import { customVariables } from './portals/variables.ts';
+import { appEnvironment, requireRelease } from './releases.ts';
 import { HttpError } from './validate.ts';
 
 export type AppEnv = {
@@ -22,24 +23,44 @@ export type AppEnvSummary = Omit<AppEnv, 'secrets' | 'variables'> & { variables:
  */
 export async function buildAppEnv(appId: string, environment: Environment): Promise<AppEnv> {
   const result: AppEnv = { environment, variables: { APP_ENV: environment }, secrets: {}, missing: [] };
-  for (const id of await enabledAppIntegrations(appId)) {
-    const def = getDef(id);
-    if (!def) continue;
-    const key = envKeysFor(def).includes(environment) ? environment : 'shared';
-    const config = await resolve(id, key, appId) ?? {};
-    for (const field of def.fields.filter((f) => f.envVar && (!f.scopes || f.scopes.includes('app')))) {
-      const value = config[field.key] ?? '';
-      const name = field.envVar ?? '';
-      if (!value) {
-        if (field.required) result.missing.push({ integration: def.name, field: field.label });
-        continue;
-      }
-      if (isSecret(field) && !field.public) result.secrets[name] = value;
-      else result.variables[name] = value;
-      if (field.public) result.variables[`EXPO_PUBLIC_${name}`] = value;
-    }
+  const defs = (await enabledAppIntegrations(appId)).flatMap((id) => getDef(id) ?? []);
+  const configs = await Promise.all(defs.map((def) => resolve(def.id, envKeysFor(def).includes(environment) ? environment : 'shared', appId)));
+  defs.forEach((def, index) => addIntegrationValues(result, def, configs[index] ?? {}));
+  // Custom variables from the Tech portal come last, so a name defined there replaces the integration value.
+  for (const variable of await customVariables(appId, environment)) {
+    delete result.secrets[variable.name];
+    delete result.variables[variable.name];
+    if (variable.sensitive) result.secrets[variable.name] = variable.value;
+    else result.variables[variable.name] = variable.value;
   }
   return result;
+}
+
+/**
+ * The environment for an app folder the portal does not manage yet (for example one built with /create-app from the
+ * command line): every app integration that is enabled and configured globally, plus the ones the standards require.
+ */
+export async function buildDefaultEnv(environment: Environment): Promise<AppEnv & { integrations: string[] }> {
+  const result: AppEnv = { environment, variables: { APP_ENV: environment }, secrets: {}, missing: [] };
+  const defs = catalogFor('app');
+  const configs = await Promise.all(defs.map((def) => resolve(def.id, envKeysFor(def).includes(environment) ? environment : 'shared')));
+  const used = defs.filter((def, index) => configs[index] || def.requiredBy);
+  for (const def of used) addIntegrationValues(result, def, configs[defs.indexOf(def)] ?? {});
+  return { ...result, integrations: used.map((def) => def.id) };
+}
+
+function addIntegrationValues(result: AppEnv, def: IntegrationDef, config: Record<string, string>): void {
+  for (const field of def.fields.filter((f) => f.envVar && (!f.scopes || f.scopes.includes('app')))) {
+    const value = config[field.key] ?? '';
+    const name = field.envVar ?? '';
+    if (!value) {
+      if (field.required) result.missing.push({ integration: def.name, field: field.label });
+      continue;
+    }
+    if (isSecret(field) && !field.public) result.secrets[name] = value;
+    else result.variables[name] = value;
+    if (field.public) result.variables[`EXPO_PUBLIC_${name}`] = value;
+  }
 }
 
 export async function appEnvSummary(appId: string): Promise<AppEnvSummary[]> {
@@ -51,13 +72,24 @@ export async function appEnvSummary(appId: string): Promise<AppEnvSummary[]> {
 
 const quote = (value: string) => (/^[\w@%+=:,./-]*$/.test(value) ? value : JSON.stringify(value));
 
+/** Deployment-only values (for example the SSH key) go to GitHub environments, never to an app's local files. */
+const DEPLOY_ONLY_VARS = new Set(CATALOG.flatMap((def) => def.fields.flatMap((field) => (field.deployOnly && field.envVar ? [field.envVar] : []))));
+
+export type DotEnvResult = { path: string; count: number; gitignoreUpdated: boolean };
+
 /** Writes server/.env.<environment> for local development and makes sure .env files are Git-ignored. */
-export async function writeDotEnv(appId: string, environment: Environment): Promise<{ path: string; count: number; gitignoreUpdated: boolean }> {
+export async function writeDotEnv(appId: string, environment: Environment): Promise<DotEnvResult> {
   const { projectDir } = jobDetail(appId);
+  return writeEnvFile(projectDir, await buildAppEnv(appId, environment));
+}
+
+export async function writeEnvFile(projectDir: string, env: AppEnv): Promise<DotEnvResult> {
+  const { environment } = env;
   const serverDir = path.join(projectDir, 'server');
   if (!(await fs.stat(serverDir).catch(() => null))?.isDirectory()) throw new HttpError(400, `${serverDir} does not exist yet`);
-  const env = await buildAppEnv(appId, environment);
-  const entries = Object.entries({ ...env.variables, ...env.secrets }).sort(([a], [b]) => a.localeCompare(b));
+  const entries = Object.entries({ ...env.variables, ...env.secrets })
+    .filter(([name]) => !DEPLOY_ONLY_VARS.has(name))
+    .sort(([a], [b]) => a.localeCompare(b));
   const file = path.join(serverDir, `.env.${environment}`);
   const header = `# Managed by Standards Portal (${environment}). Edit integrations in the portal; manual changes are overwritten.\n`;
   await fs.writeFile(file, header + entries.map(([k, v]) => `${k}=${quote(v)}`).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 });
@@ -68,14 +100,17 @@ export async function writeDotEnv(appId: string, environment: Environment): Prom
   return { path: file, count: entries.length, gitignoreUpdated: !covered };
 }
 
-/** Creates the staging and production GitHub environments and syncs each one's variables and secrets. */
-export async function syncGithubEnvironments(appId: string): Promise<Array<{ environment: Environment; secrets: string[]; variables: string[] }>> {
+/**
+ * Creates the app's GitHub environments in the shared repository (<slug>-staging and <slug>-production) and syncs each
+ * one's variables and secrets.
+ */
+export async function syncGithubEnvironments(appId: string): Promise<Array<{ environment: Environment; githubEnvironment: string; secrets: string[]; variables: string[] }>> {
+  const { slug } = jobDetail(appId);
   const release = await requireRelease(appId);
-  const results = [];
-  for (const environment of ENVIRONMENTS) {
+  return Promise.all(ENVIRONMENTS.map(async (environment) => {
     const env = await buildAppEnv(appId, environment);
-    await ensureEnvironment(release.githubRepo, environment);
-    results.push({ environment, ...(await setRepoValues(release.githubRepo, env.secrets, env.variables, environment)) });
-  }
-  return results;
+    const githubEnvironment = appEnvironment(slug, environment);
+    await ensureEnvironment(release.githubRepo, githubEnvironment, environment === 'production');
+    return { environment, githubEnvironment, ...(await setRepoValues(release.githubRepo, env.secrets, env.variables, githubEnvironment)) };
+  }));
 }

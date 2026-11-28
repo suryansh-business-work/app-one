@@ -7,14 +7,16 @@ import { effectiveEnv, type Target } from './api.ts';
 import { ConfigureDialog } from './ConfigureDialog.tsx';
 import { IntegrationTile } from './IntegrationTile.tsx';
 
-type Props = Readonly<{ target: Target; states: IntegrationState[]; onChange: (state: IntegrationState) => void }>;
+/** `only` limits the grid to some integrations, for example the ones a portal manages. */
+type Props = Readonly<{ target: Target; states: IntegrationState[]; onChange: (state: IntegrationState) => void; only?: readonly string[] }>;
 
 /** Searchable, category-filtered grid of integration tiles with a shared configure dialog. */
-export function IntegrationGrid({ target, states, onChange }: Props) {
+export function IntegrationGrid({ target, states: allStates, onChange, only }: Props) {
+  const states = only ? allStates.filter((state) => only.includes(state.id)) : allStates;
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [openId, setOpenId] = useState<string | null>(null);
-  const defs = catalogFor(target.scope);
+  const defs = catalogFor(target.scope).filter((def) => !only || only.includes(def.id));
   const open = openId ? getDef(openId) : undefined;
   const openState = states.find((state) => state.id === openId);
 

@@ -4,13 +4,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { findAgentBinary, isSkillLinked, linkSkill, type AgentKind } from './agents.ts';
 import { currentUser, requireUser, signIn, signOut, signUp } from './auth.ts';
+import { startChange } from './changeApp.ts';
 import { APPS_DIR, REPO_ROOT, SKILL_DIR } from './config.ts';
 import { createApp } from './createApp.ts';
 import { dbStatus } from './db.ts';
 import { createStandard, listEditableFiles, readEditable, standardsStats, writeEditable } from './files.ts';
 import { integrationRoutes } from './integrationRoutes.ts';
 import { removeAppIntegrations } from './integrations.ts';
-import { cancelJob, deleteJob, jobDetail, listJobs, subscribe } from './jobs.ts';
+import { cancelJob, deleteJob, jobDetail, listJobs, listRuns, runningCount, subscribe } from './jobs.ts';
+import { republish } from './pipeline.ts';
+import { portalRoutes } from './portals/routes.ts';
+import { removePortalData } from './portals/service.ts';
 import { changeEmail, deletePhoto, getProfile, sendPhoto, signOutOtherSessions, updateProfile, uploadPhoto } from './profile.ts';
 import { getProjectConfig, removeProjectConfig } from './projectConfig.ts';
 import { readSettings, settingsSchema, writeSettings } from './settings.ts';
@@ -70,7 +74,7 @@ export const routes: Route[] = [
         appsDir: APPS_DIR,
         standardsCount: files.filter((file) => file.group === 'Standards').length,
         filesCount: files.length,
-        jobs: { total: jobs.length, running: jobs.filter((job) => job.status === 'running').length },
+        jobs: { total: jobs.length, running: runningCount() },
         agents: { claude: await agentStatus('claude'), codex: await agentStatus('codex') },
         db: dbStatus(),
         recentJobs: jobs.slice(0, 4),
@@ -110,9 +114,15 @@ export const routes: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/jobs$/, handler: async () => listJobs() },
   ...integrationRoutes,
+  ...portalRoutes,
   // All apps are created inside <repo>/apps; the client cannot choose another location.
   { method: 'POST', pattern: /^\/api\/jobs$/, handler: async ({ req, body }) => createApp(body, await requireUser(req)) },
   { method: 'GET', pattern: new RegExp(`^/api/jobs/${ID}$`), handler: async ({ params }) => jobDetail(params[0] ?? '') },
+  // Prompts: change an existing app with the update-app skill; each prompt is a run listed under its project.
+  { method: 'GET', pattern: new RegExp(`^/api/projects/${ID}/runs$`), handler: async ({ params }) => listRuns(params[0] ?? '') },
+  { method: 'POST', pattern: new RegExp(`^/api/projects/${ID}/prompts$`), handler: async ({ params, body }) => startChange(params[0] ?? '', body) },
+  // Commit and push a finished run's app again (for example, after pulling newer commits).
+  { method: 'POST', pattern: new RegExp(`^/api/jobs/${ID}/publish$`), handler: async ({ params }) => republish(params[0] ?? '') },
   { method: 'GET', pattern: new RegExp(`^/api/projects/${ID}/config$`), handler: async ({ params }) => getProjectConfig(params[0] ?? '') },
   { method: 'POST', pattern: new RegExp(`^/api/jobs/${ID}/cancel$`), handler: async ({ params }) => cancelJob(params[0] ?? '') },
   {
@@ -123,6 +133,9 @@ export const routes: Route[] = [
       if (input.deleteFolder && input.confirmName !== job.displayName) {
         throw new HttpError(400, 'confirmName: Type the project name exactly to delete its folder');
       }
+      // Check before removing anything, so a refused delete never leaves a project without its settings or portal data.
+      if (job.status === 'running') throw new HttpError(409, 'Cancel the run before deleting the project');
+      if (job.kind === 'create') await removePortalData(id);
       await removeProjectConfig(id);
       await removeAppIntegrations(id);
       return deleteJob(id, input.deleteFolder);

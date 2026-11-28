@@ -8,6 +8,8 @@ export const settingsSchema = z.object({
   claudePermissionMode: z.enum(['auto', 'acceptEdits', 'bypassPermissions']),
   claudeBinary: z.string().trim().max(400),
   codexBinary: z.string().trim().max(400),
+  /** After a successful run, commit and push apps/<slug> and sync its GitHub environments (CI then sends test builds). */
+  autoPublish: z.boolean(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
@@ -19,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   claudePermissionMode: 'auto',
   claudeBinary: '',
   codexBinary: '',
+  autoPublish: true,
 };
 
 export async function readSettings(): Promise<Settings> {

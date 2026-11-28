@@ -29,7 +29,17 @@ export type FieldSpec = {
   public?: boolean;
   /** Limit the field to one scope, for example a root domain that only makes sense globally. */
   scopes?: Scope[];
+  /**
+   * Used by the deployment pipeline only (for example an SSH key): synced to the GitHub environment but never written
+   * to the app's local .env files or listed as a variable the app's code reads.
+   */
+  deployOnly?: boolean;
 };
+
+/** Fields an app's own code reads at runtime (deployment-only values are excluded). */
+export function runtimeFields(def: IntegrationDef): FieldSpec[] {
+  return def.fields.filter((field) => field.envVar && !field.deployOnly && (!field.scopes || field.scopes.includes('app')));
+}
 
 export type IntegrationDef = {
   id: string;

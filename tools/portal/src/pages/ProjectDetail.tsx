@@ -2,19 +2,20 @@ import ArrowBack from '@mui/icons-material/ArrowBack';
 import DeleteOutline from '@mui/icons-material/DeleteOutlineOutlined';
 import { Alert, Box, Button, Skeleton, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AnalyticsTab } from '../components/analytics/AnalyticsTab.tsx';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { portalPath } from '../../server/portals/registry.ts';
 import { DeleteProjectDialog } from '../components/project/DeleteProjectDialog.tsx';
 import { ReleaseTab } from '../components/release/ReleaseTab.tsx';
 import type { ProjectConfig } from '../../server/projectConfig.ts';
 import { api, useApi, vscodeUrl, type JobSummary } from '../api.ts';
 import { AppIntegrationsTab } from '../components/project/AppIntegrationsTab.tsx';
 import { ProjectOverview } from '../components/project/ProjectOverview.tsx';
+import { PromptTab } from '../components/project/PromptTab.tsx';
 import { RunLog } from '../components/project/RunLog.tsx';
 import { StatusChip } from '../components/StatusChip.tsx';
 import { monoFont } from '../theme.ts';
 
-const TABS = ['overview', 'integrations', 'release', 'analytics', 'log'] as const;
+const TABS = ['overview', 'prompts', 'integrations', 'release', 'log'] as const;
 type TabKey = (typeof TABS)[number];
 
 export function ProjectDetailPage() {
@@ -35,6 +36,8 @@ export function ProjectDetailPage() {
     await api(`/jobs/${id}/cancel`, { method: 'POST' }).catch(() => undefined);
   };
 
+  // Store analytics moved to the Analytics portal; old links land there.
+  if (params.get('tab') === 'analytics') return <Navigate to={portalPath(id, 'analytics', 'store')} replace />;
   if (error) return <Alert severity="error" action={<Button onClick={() => void reload()}>Retry</Button>}>{error}</Alert>;
   if (!data) return <Skeleton variant="rounded" height={420} />;
   const { project } = data;
@@ -60,15 +63,15 @@ export function ProjectDetailPage() {
       />
       <Tabs variant="scrollable" scrollButtons="auto" value={tab} onChange={(_, value: TabKey) => setParams(value === 'overview' ? {} : { tab: value })} aria-label="Project sections">
         <Tab value="overview" label="Overview" />
+        <Tab value="prompts" label="Prompts" />
         <Tab value="integrations" label="Integrations" />
         <Tab value="release" label="Release" />
-        <Tab value="analytics" label="Analytics" />
         <Tab value="log" label="Run log" />
       </Tabs>
       {tab === 'overview' && <ProjectOverview config={data} onOpenIntegrations={() => setParams({ tab: 'integrations' })} />}
+      {tab === 'prompts' && <PromptTab projectId={id} projectExists={project.projectExists} />}
       {tab === 'integrations' && <AppIntegrationsTab projectId={id} projectName={project.displayName} />}
       {tab === 'release' && <ReleaseTab projectId={id} projectName={project.displayName} />}
-      {tab === 'analytics' && <AnalyticsTab projectId={id} />}
       {/* Keep the log mounted so status updates continue on other tabs. */}
       <Box sx={{ display: tab === 'log' ? 'block' : 'none' }}>
         <RunLog id={id} onStatus={onStatus} />

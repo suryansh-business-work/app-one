@@ -23,7 +23,7 @@ export function CreateAppPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<WizardState>({
-    name: '', agent: 'claude', slackChannelId: '', domainsTouched: false, integrations: [...REQUIRED, 'dns'],
+    name: '', prompt: '', agent: 'claude', slackChannelId: '', domainsTouched: false, integrations: [...REQUIRED, 'dns'],
     domains: suggestDomains('', ''),
   });
   const update = (changes: Partial<WizardState>) => setState((current) => ({ ...current, ...changes }));
@@ -58,7 +58,7 @@ export function CreateAppPage() {
   if (!overview.data || !settings.data || !globals.data) return <Skeleton variant="rounded" height={420} />;
 
   const agentStatus = overview.data.agents[state.agent];
-  const canContinue = step === 0 ? toSlug(state.name) !== '' && !!agentStatus.binary && agentStatus.skillLinked : true;
+  const canContinue = step === 0 ? toSlug(state.name) !== '' && state.prompt.trim().length >= 10 && !!agentStatus.binary && agentStatus.skillLinked : true;
 
   const submit = async () => {
     setBusy(true);
@@ -67,7 +67,7 @@ export function CreateAppPage() {
       const hasDomains = (['staging', 'production'] as const).some((env) => state.domains[env].appDomain || state.domains[env].apiDomain);
       const job = await api<JobSummary>('/jobs', {
         method: 'POST',
-        body: { displayName: state.name, agent: state.agent, slackChannelId: state.slackChannelId, integrations: state.integrations, domains: hasDomains ? state.domains : undefined },
+        body: { displayName: state.name, prompt: state.prompt, agent: state.agent, slackChannelId: state.slackChannelId, integrations: state.integrations, domains: hasDomains ? state.domains : undefined },
       });
       void navigate(`/projects/${job.id}`);
     } catch (err) {
@@ -80,7 +80,7 @@ export function CreateAppPage() {
     <Stack spacing={2} sx={{ maxWidth: 960 }}>
       <Box>
         <Typography variant="h4" component="h2">Create app</Typography>
-        <Typography variant="body2" color="text.secondary">Scaffolds website, ui, server, marketing and CI in apps/, with staging and production environments and the services you choose.</Typography>
+        <Typography variant="body2" color="text.secondary">Describe the app and the agent plans and builds it in apps/ against the standards: website, mobile app, server and marketing, with staging and production environments and the services you choose. It is then committed and pushed, and CI sends test builds to Google Play internal testing and TestFlight.</Typography>
       </Box>
       <Stepper activeStep={step} alternativeLabel>{STEPS.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}</Stepper>
       <Card>
@@ -88,7 +88,7 @@ export function CreateAppPage() {
           {step === 0 && <StepBasics state={state} update={update} overview={overview.data} settings={settings.data} />}
           {step === 1 && <StepDomains state={state} update={update} rootDomains={rootDomains} />}
           {step === 2 && <StepIntegrations state={state} update={update} globalStates={globals.data} />}
-          {step === 3 && <StepReview state={state} appsDir={overview.data.appsDir} requiredIds={REQUIRED} />}
+          {step === 3 && <StepReview state={state} appsDir={overview.data.appsDir} requiredIds={REQUIRED} autoPublish={settings.data.autoPublish} />}
           {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
           <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
             <Button onClick={() => setStep(step - 1)} disabled={step === 0 || busy}>Back</Button>

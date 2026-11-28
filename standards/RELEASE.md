@@ -14,7 +14,7 @@ Version apps and packages with Semantic Versioning. Generate the changelog from 
 
 ## Store pipeline
 
-- Use one Google Play developer account, one App Store Connect account (API key) and one Expo account for all apps, configured once in the Standards Portal's Integrations page. Each app has its own bundle ID, package, repository, Slack channel and store listing.
+- Use one Google Play developer account, one App Store Connect account (API key) and one Expo account for all apps, configured once in the Standards Portal's Integrations page. Each app has its own bundle ID, package, `apps/<slug>/` folder, GitHub environments, Slack channel and store listing, in the shared repository.
 - Push every release through two stages: **test** (Google Play internal testing and TestFlight) and then **production** (Google Play production with a staged rollout, and App Store Connect upload followed by review submission).
 - Let EAS increment build numbers remotely, and record each release with who started it, platforms, destination and rollout.
 - Store credentials only as encrypted portal settings and GitHub secrets, and rotate them per [Security](SECURITY.md).

@@ -49,7 +49,7 @@ export async function testGithub(): Promise<string> {
   const owner = config?.owner;
   if (!owner) return `Signed in as ${user.login ?? 'unknown'}.`;
   const ownerResponse = await github(`/users/${encodeURIComponent(owner)}`);
-  return ownerResponse.status === 404 ? `Signed in as ${user.login}, but the owner ${owner} was not found.` : `Signed in as ${user.login}. Apps are created under ${owner}.`;
+  return ownerResponse.status === 404 ? `Signed in as ${user.login}, but the owner ${owner} was not found.` : `Signed in as ${user.login}. Owner ${owner} found.`;
 }
 
 export async function repoExists(repo: string): Promise<boolean> {
@@ -62,13 +62,13 @@ export async function dispatchWorkflow(repo: string, workflow: string, ref: stri
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ref, inputs }),
   });
-  if (response.status === 404) throw new HttpError(404, `${repo} has no ${workflow} workflow on ${ref}, or the token cannot access the repository. Push the create-app workflows first.`);
+  if (response.status === 404) throw new HttpError(404, `${repo} has no ${workflow} workflow on ${ref}, or the token cannot access the repository. Push .github/workflows/${workflow} to ${ref} first.`);
 }
 
 export type WorkflowRun = { id: number; title: string; status: string; conclusion: string | null; branch: string; event: string; createdAt: string; url: string; actor: string };
 
-export async function workflowRuns(repo: string, workflow: string): Promise<WorkflowRun[] | null> {
-  const response = await github(`/repos/${repo}/actions/workflows/${workflow}/runs?per_page=10`);
+export async function workflowRuns(repo: string, workflow: string, perPage = 10): Promise<WorkflowRun[] | null> {
+  const response = await github(`/repos/${repo}/actions/workflows/${workflow}/runs?per_page=${perPage}`);
   if (response.status === 404) return null;
   const data = (await response.json()) as { workflow_runs?: Array<Record<string, unknown> & { actor?: { login?: string } }> };
   return (data.workflow_runs ?? []).map((item) => ({
@@ -78,11 +78,22 @@ export async function workflowRuns(repo: string, workflow: string): Promise<Work
   }));
 }
 
-/** Creates a deployment environment if it does not exist (existing protection rules are kept). */
-export async function ensureEnvironment(repo: string, name: string): Promise<void> {
-  const existing = await github(`/repos/${repo}/environments/${encodeURIComponent(name)}`);
+/**
+ * Creates a deployment environment if it does not exist (existing protection rules are kept). With `protect`, a new
+ * environment requires approval from the signed-in GitHub user, so production releases wait for a reviewer. GitHub
+ * refuses reviewers on some private-repository plans; the environment is then created without them.
+ */
+export async function ensureEnvironment(repo: string, name: string, protect = false): Promise<void> {
+  const url = `/repos/${repo}/environments/${encodeURIComponent(name)}`;
+  const existing = await github(url);
   if (existing.status !== 404) return;
-  const created = await github(`/repos/${repo}/environments/${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{}' });
+  const put = (body: unknown) => github(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  let created: Response | null = null;
+  if (protect) {
+    const user = (await (await github('/user')).json()) as { id?: number };
+    if (user.id) created = await put({ reviewers: [{ type: 'User', id: user.id }] }).catch(() => null);
+  }
+  created ??= await put({});
   if (created.status === 404) throw new HttpError(404, `${repo} was not found, or the token cannot manage its environments`);
 }
 

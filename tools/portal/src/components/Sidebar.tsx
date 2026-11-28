@@ -13,6 +13,7 @@ import { useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { accent } from '../theme.ts';
 import { Brand, BrandMark } from './Brand.tsx';
+import { AppNav } from './portal/AppNav.tsx';
 
 export type SidebarMode = 'full' | 'icon' | 'closed';
 export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 220, icon: 60, closed: 0 };
@@ -107,6 +108,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
           return full ? button : <Tooltip key={item.to} title={item.label} placement="right">{button}</Tooltip>;
         })}
       </List>
+      <AppNav full={full} onNavigate={onNavigate} />
 
       <Box sx={{ flexGrow: 1 }} />
       {full && (

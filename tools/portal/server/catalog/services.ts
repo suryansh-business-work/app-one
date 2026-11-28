@@ -1,6 +1,6 @@
 import type { IntegrationDef } from './types.ts';
 
-const PHONE = '^\\+?[1-9]\\d{7,14}$';
+const PHONE = String.raw`^\+?[1-9]\d{7,14}$`;
 const PHONE_MESSAGE = 'Enter the number in international format, for example +919876543210';
 const META_TOKEN = '^[A-Za-z0-9|_.-]{20,}$';
 
@@ -30,7 +30,10 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
       { key: 'authKey', label: 'Auth key', type: 'secret', required: true, pattern: '^[A-Za-z0-9]{16,64}$', help: 'MSG91 dashboard → API → Auth key.', envVar: 'MSG91_AUTH_KEY' },
       { key: 'senderId', label: 'Sender ID', type: 'text', required: true, pattern: '^[A-Z]{6}$', patternMessage: 'Enter the 6-letter DLT-approved sender ID', help: 'DLT-approved header.', envVar: 'MSG91_SENDER_ID' },
       { key: 'otpTemplateId', label: 'OTP template ID', type: 'text', pattern: '^[A-Za-z0-9]{10,40}$', help: 'Template used for one-time passwords.', envVar: 'MSG91_OTP_TEMPLATE_ID' },
-      { key: 'dltEntityId', label: 'DLT entity ID', type: 'text', pattern: '^\\d{10,25}$', help: 'Principal entity ID registered with the DLT platform (India).', envVar: 'MSG91_DLT_ENTITY_ID' },
+      { key: 'dltEntityId', label: 'DLT entity ID', type: 'text', pattern: String.raw`^\d{10,25}$`, help: 'Principal entity ID registered with the DLT platform (India).', envVar: 'MSG91_DLT_ENTITY_ID' },
+    ],
+    testInputs: [
+      { key: 'mobile', label: 'Send a test OTP to (optional)', type: 'text', pattern: PHONE, patternMessage: PHONE_MESSAGE, help: 'Uses the OTP template. Without a number, only the account balance is checked.' },
     ],
   },
   {
@@ -61,7 +64,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     fields: [
       { key: 'measurementId', label: 'Measurement ID', type: 'text', required: true, pattern: '^G-[A-Z0-9]{6,12}$', patternMessage: 'Measurement IDs look like G-ABC123DEF4', help: 'Admin → Data streams.', envVar: 'GA_MEASUREMENT_ID', public: true },
       { key: 'apiSecret', label: 'Measurement Protocol API secret', type: 'secret', pattern: '^[A-Za-z0-9_-]{10,}$', help: 'Data stream → Measurement Protocol API secrets.', envVar: 'GA_API_SECRET' },
-      { key: 'propertyId', label: 'Property ID', type: 'text', pattern: '^\\d{6,12}$', help: 'Numeric property ID, for reporting.', envVar: 'GA_PROPERTY_ID' },
+      { key: 'propertyId', label: 'Property ID', type: 'text', pattern: String.raw`^\d{6,12}$`, help: 'Numeric property ID, for reporting.', envVar: 'GA_PROPERTY_ID' },
     ],
   },
   {
@@ -69,9 +72,9 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     description: 'Meta app for Facebook Login and posting to the brand Page.',
     docsUrl: 'https://developers.facebook.com/docs/development/create-an-app', brand: { color: '#0866FF', monogram: 'FB' },
     fields: [
-      { key: 'appId', label: 'Meta app ID', type: 'text', required: true, pattern: '^\\d{10,20}$', help: 'developers.facebook.com → Your app.', envVar: 'META_APP_ID', public: true },
+      { key: 'appId', label: 'Meta app ID', type: 'text', required: true, pattern: String.raw`^\d{10,20}$`, help: 'developers.facebook.com → Your app.', envVar: 'META_APP_ID', public: true },
       { key: 'appSecret', label: 'App secret', type: 'secret', required: true, pattern: '^[0-9a-f]{32}$', help: 'App settings → Basic.', envVar: 'META_APP_SECRET' },
-      { key: 'pageId', label: 'Page ID', type: 'text', pattern: '^\\d{6,20}$', help: 'The brand Page to post to.', envVar: 'FACEBOOK_PAGE_ID' },
+      { key: 'pageId', label: 'Page ID', type: 'text', pattern: String.raw`^\d{6,20}$`, help: 'The brand Page to post to.', envVar: 'FACEBOOK_PAGE_ID' },
       { key: 'pageAccessToken', label: 'Page access token', type: 'secret', pattern: META_TOKEN, help: 'Long-lived Page token.', envVar: 'FACEBOOK_PAGE_ACCESS_TOKEN' },
     ],
   },
@@ -80,7 +83,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     description: 'Instagram professional account for publishing and insights.',
     docsUrl: 'https://developers.facebook.com/docs/instagram-platform', brand: { color: '#FF0069', monogram: 'IG' },
     fields: [
-      { key: 'userId', label: 'Instagram user ID', type: 'text', pattern: '^\\d{6,25}$', help: 'Leave blank to read it from the token.', envVar: 'INSTAGRAM_USER_ID' },
+      { key: 'userId', label: 'Instagram user ID', type: 'text', pattern: String.raw`^\d{6,25}$`, help: 'Leave blank to read it from the token.', envVar: 'INSTAGRAM_USER_ID' },
       { key: 'accessToken', label: 'Access token', type: 'secret', required: true, pattern: META_TOKEN, help: 'Long-lived token with publishing permissions.', envVar: 'INSTAGRAM_ACCESS_TOKEN' },
     ],
   },
@@ -89,7 +92,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     description: 'Threads profile for publishing posts and replies.',
     docsUrl: 'https://developers.facebook.com/docs/threads', brand: { color: '#000000', monogram: 'TH' },
     fields: [
-      { key: 'userId', label: 'Threads user ID', type: 'text', pattern: '^\\d{6,25}$', help: 'Leave blank to read it from the token.', envVar: 'THREADS_USER_ID' },
+      { key: 'userId', label: 'Threads user ID', type: 'text', pattern: String.raw`^\d{6,25}$`, help: 'Leave blank to read it from the token.', envVar: 'THREADS_USER_ID' },
       { key: 'accessToken', label: 'Access token', type: 'secret', required: true, pattern: META_TOKEN, help: 'Long-lived Threads token.', envVar: 'THREADS_ACCESS_TOKEN' },
     ],
   },
@@ -101,7 +104,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
       { key: 'clientId', label: 'Client ID', type: 'text', required: true, pattern: '^[A-Za-z0-9]{10,20}$', help: 'LinkedIn Developers → Auth.', envVar: 'LINKEDIN_CLIENT_ID', public: true },
       { key: 'clientSecret', label: 'Client secret', type: 'secret', required: true, help: 'LinkedIn Developers → Auth.', envVar: 'LINKEDIN_CLIENT_SECRET' },
       { key: 'accessToken', label: 'Access token', type: 'secret', help: 'Token with openid and posting scopes, for the connection test and posting.', envVar: 'LINKEDIN_ACCESS_TOKEN' },
-      { key: 'organizationId', label: 'Organization ID', type: 'text', pattern: '^\\d{4,15}$', help: 'Company page ID for posts.', envVar: 'LINKEDIN_ORGANIZATION_ID' },
+      { key: 'organizationId', label: 'Organization ID', type: 'text', pattern: String.raw`^\d{4,15}$`, help: 'Company page ID for posts.', envVar: 'LINKEDIN_ORGANIZATION_ID' },
     ],
   },
 ];

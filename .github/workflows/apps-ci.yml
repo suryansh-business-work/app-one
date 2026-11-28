@@ -1,0 +1,159 @@
+name: Apps CI
+# One workflow for every app in apps/. It finds the apps and parts (ui, server, website) that changed and checks only
+# those. On a push to staging, every app whose ui/ changed is then sent to Google Play internal testing and TestFlight
+# through apps-release.yml. Require the "CI result" check in branch protection: it is always reported.
+on:
+  pull_request:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App folder in apps/ (leave empty for every app)
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: apps-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  detect:
+    name: Detect changed apps
+    runs-on: ubuntu-latest
+    outputs:
+      checks: ${{ steps.detect.outputs.checks }}
+      has_checks: ${{ steps.detect.outputs.has_checks }}
+      releases: ${{ steps.detect.outputs.releases }}
+      has_releases: ${{ steps.detect.outputs.has_releases }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_APP: ${{ inputs.app }}
+        run: |
+          set -euo pipefail
+          apps=()
+          if [ -d apps ]; then
+            for dir in apps/*/; do
+              app=$(basename "$dir")
+              [[ "$app" =~ ^[a-z0-9][a-z0-9-]*$ ]] && apps+=("$app")
+            done
+          fi
+
+          everything=false
+          changed=''
+          case "$EVENT" in
+            workflow_dispatch)
+              everything=true
+              if [ -n "$INPUT_APP" ]; then
+                [[ "$INPUT_APP" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -d "apps/$INPUT_APP" ] || { echo "::error::apps/$INPUT_APP does not exist"; exit 1; }
+                apps=("$INPUT_APP")
+              fi
+              ;;
+            pull_request)
+              changed=$(git diff --name-only "$BASE_SHA"...HEAD)
+              ;;
+            push)
+              # A new branch has no previous commit to compare with, so every app is checked.
+              if [ -z "$BEFORE" ] || [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+                everything=true
+              else
+                changed=$(git diff --name-only "$BEFORE" HEAD)
+              fi
+              ;;
+          esac
+          # Pipeline changes are always fully tested (standards/CI_CD.md).
+          if grep -q '^\.github/workflows/apps-' <<<"$changed"; then pipeline=true; else pipeline=false; fi
+
+          checks='[]'
+          releases='[]'
+          for app in "${apps[@]}"; do
+            for part in ui server website; do
+              [ -f "apps/$app/$part/package.json" ] || continue
+              if $everything || $pipeline || grep -q "^apps/$app/$part/" <<<"$changed"; then
+                checks=$(jq -c --arg app "$app" --arg part "$part" '. + [{ app: $app, part: $part }]' <<<"$checks")
+              fi
+            done
+            if [ "$EVENT" = push ] && [ -f "apps/$app/ui/eas.json" ] && { $everything || grep -q "^apps/$app/ui/" <<<"$changed"; }; then
+              releases=$(jq -c --arg app "$app" '. + [$app]' <<<"$releases")
+            fi
+          done
+
+          {
+            echo "checks={\"include\":$checks}"
+            echo "has_checks=$(jq 'length > 0' <<<"$checks")"
+            echo "releases=$releases"
+            echo "has_releases=$(jq 'length > 0' <<<"$releases")"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Changed apps"
+            echo "Checks: $(jq -r 'map(.app + "/" + .part) | join(", ") | if . == "" then "none" else . end' <<<"$checks")"
+            echo
+            echo "Test releases: $(jq -r 'join(", ") | if . == "" then "none" else . end' <<<"$releases")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    name: ${{ matrix.app }} / ${{ matrix.part }}
+    needs: detect
+    if: needs.detect.outputs.has_checks == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.detect.outputs.checks) }}
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}/${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/${{ matrix.app }}/${{ matrix.part }}/package-lock.json
+      - run: npm ci
+      # ui and server must reach 100% lines, statements, functions and branches (standards/TESTING.md).
+      - name: Coverage
+        if: matrix.part != 'website'
+        run: npm run coverage
+      - name: Build
+        if: matrix.part == 'website'
+        run: npm run build
+
+  result:
+    name: CI result
+    needs: [detect, check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          DETECT: ${{ needs.detect.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          [ "$DETECT" = success ] || { echo "::error::Change detection failed"; exit 1; }
+          case "$CHECK" in success|skipped) echo "All app checks passed." ;; *) echo "::error::App checks failed"; exit 1 ;; esac
+
+  # Test builds start only after every check in this push passed. Production releases are started from the portal.
+  test-release:
+    name: Test release
+    needs: [detect, check]
+    if: >-
+      always() && github.event_name == 'push' && needs.detect.result == 'success' &&
+      needs.detect.outputs.has_releases == 'true' &&
+      contains(fromJSON('["success", "skipped"]'), needs.check.result)
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.detect.outputs.releases) }}
+    uses: ./.github/workflows/apps-release.yml
+    with:
+      app: ${{ matrix.app }}
+      platform: all
+      track: test
+      rollout: '1'
+    secrets: inherit

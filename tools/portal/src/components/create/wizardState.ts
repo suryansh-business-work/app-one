@@ -3,6 +3,8 @@ import type { AgentKind } from '../../api.ts';
 export type Domains = { appDomain: string; apiDomain: string };
 export type WizardState = {
   name: string;
+  /** What the app should do. The agent plans and builds the app from it. */
+  prompt: string;
   agent: AgentKind;
   slackChannelId: string;
   domains: { staging: Domains; production: Domains };

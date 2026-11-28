@@ -13,6 +13,7 @@ const StandardsPage = lazy(() => import('./pages/Standards.tsx').then((m) => ({ 
 const CreateAppPage = lazy(() => import('./pages/CreateApp.tsx').then((m) => ({ default: m.CreateAppPage })));
 const ProjectsPage = lazy(() => import('./pages/Projects.tsx').then((m) => ({ default: m.ProjectsPage })));
 const ProjectDetailPage = lazy(() => import('./pages/ProjectDetail.tsx').then((m) => ({ default: m.ProjectDetailPage })));
+const PortalPage = lazy(() => import('./pages/PortalPage.tsx').then((m) => ({ default: m.PortalPage })));
 const ConfigurationPage = lazy(() => import('./pages/Configuration.tsx').then((m) => ({ default: m.ConfigurationPage })));
 const IntegrationsPage = lazy(() => import('./pages/Integrations.tsx').then((m) => ({ default: m.IntegrationsPage })));
 const ProfilePage = lazy(() => import('./pages/Profile.tsx').then((m) => ({ default: m.ProfilePage })));
@@ -88,6 +89,7 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
                 <Route path="/create" element={<CreateAppPage />} />
                 <Route path="/projects" element={<ProjectsPage />} />
                 <Route path="/projects/:id" element={<ProjectDetailPage />} />
+                <Route path="/projects/:id/portal/:portal" element={<PortalPage />} />
                 <Route path="/config" element={<ConfigurationPage />} />
                 <Route path="/integrations" element={<IntegrationsPage />} />
                 <Route path="/profile" element={<ProfilePage />} />

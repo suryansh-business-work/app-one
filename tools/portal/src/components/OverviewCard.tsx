@@ -31,7 +31,7 @@ function AgentRow({ kind, status, onChanged }: { kind: AgentKind; status: AgentS
 
   let value: ReactNode = <StatusPill ok label="Ready" />;
   if (!status.binary) value = <StatusPill ok={false} label="CLI not found" />;
-  else if (!status.skillLinked) value = <Button size="small" variant="outlined" onClick={() => void link()}>Link skill</Button>;
+  else if (!status.skillLinked) value = <Button size="small" variant="outlined" onClick={() => void link()}>Link skills</Button>;
 
   return (
     <Row label={label}>

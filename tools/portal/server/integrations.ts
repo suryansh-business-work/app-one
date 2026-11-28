@@ -9,7 +9,7 @@ export type TestLevel = 'success' | 'warning' | 'error';
 type SecretDoc = { enc: string; hint: string };
 type EnvDoc = { values: Record<string, string>; secrets: Record<string, SecretDoc>; updatedAt: Date; updatedBy: string; lastTest?: { level: TestLevel; message: string; at: Date } | null };
 export type Mode = 'inherit' | 'override';
-type ConfigDoc = { _id: string; scope: Scope; scopeId: string; integrationId: string; enabled: boolean; mode: Mode; envs: Partial<Record<EnvKey, EnvDoc>>; updatedAt: Date };
+type ConfigDoc = { _id: string; scope: Scope; scopeId: string; integrationId: string; enabled: boolean; mode: Mode; envs?: Partial<Record<EnvKey, EnvDoc>>; updatedAt: Date };
 
 export type EnvView = {
   configured: boolean; values: Record<string, string>; secrets: Record<string, { saved: boolean; hint: string }>;
@@ -63,7 +63,7 @@ function envView(def: IntegrationDef, scope: Scope, env: EnvDoc | undefined): En
 }
 
 function envViews(def: IntegrationDef, scope: Scope, doc: ConfigDoc | null): Partial<Record<EnvKey, EnvView>> {
-  return Object.fromEntries(envKeysFor(def).map((key) => [key, envView(def, scope, doc?.envs[key])]));
+  return Object.fromEntries(envKeysFor(def).map((key) => [key, envView(def, scope, doc?.envs?.[key])]));
 }
 
 export async function listStates(scope: Scope, scopeId: string): Promise<IntegrationState[]> {
@@ -110,7 +110,7 @@ export async function saveEnv(scope: Scope, scopeId: string, id: string, env: st
   const def = requireDef(id, scope);
   const key = requireEnv(def, env);
   const input = parseInput(buildSchema(def, scope, { blankSecretsAllowed: true, override: scope === 'app' }), body);
-  const existing = (await configs().findOne({ _id: docId(scope, scopeId, id) }))?.envs[key];
+  const existing = (await configs().findOne({ _id: docId(scope, scopeId, id) }))?.envs?.[key];
   const values: Record<string, string> = {};
   const secrets: Record<string, SecretDoc> = {};
   for (const field of fieldsFor(def, scope)) {
@@ -157,10 +157,10 @@ export async function resolve(id: string, env: EnvKey, appId?: string, options: 
     configs().findOne({ _id: docId('global', GLOBAL_ID, id) }),
     appId ? configs().findOne({ _id: docId('app', appId, id) }) : Promise.resolve(null),
   ]);
-  const global = globalDoc && (globalDoc.enabled || options.ignoreEnabled) ? decrypt(globalDoc.envs[env]) : {};
+  const global = globalDoc && (globalDoc.enabled || options.ignoreEnabled) ? decrypt(globalDoc.envs?.[env]) : {};
   if (!appId) return Object.keys(global).length ? global : null;
   if (!appDoc || (!appDoc.enabled && !options.ignoreEnabled)) return null;
-  const merged = appDoc.mode === 'override' ? { ...global, ...nonBlank(decrypt(appDoc.envs[env])) } : global;
+  const merged = appDoc.mode === 'override' ? { ...global, ...nonBlank(decrypt(appDoc.envs?.[env])) } : global;
   return Object.keys(merged).length ? merged : null;
 }
 

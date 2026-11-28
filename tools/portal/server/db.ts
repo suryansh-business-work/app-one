@@ -7,6 +7,7 @@ export const MONGODB_URI =
 
 const RETRY_MS = 5000;
 let database: Db | null = null;
+let mongoClient: MongoClient | null = null;
 let lastError: string | null = null;
 
 export type DbStatus = { connected: boolean; error: string | null };
@@ -56,6 +57,8 @@ export function connectDb(): void {
       await ensureCollections(db);
       await db.collection('integrationConfigs').createIndexes([{ key: { scope: 1, scopeId: 1 } }]);
       await migrateLegacyIntegrations(db);
+      await db.collection('portalSettings').createIndexes([{ key: { appId: 1 } }]);
+      mongoClient = client;
       database = db;
       lastError = null;
       console.log('Connected to MongoDB');
@@ -70,6 +73,12 @@ export function connectDb(): void {
 export function getDb(): Db {
   if (!database) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in tools/portal.');
   return database;
+}
+
+/** The portal's MongoDB connection. Per-app portal databases on the same server reuse it (server/portals/database.ts). */
+export function getClient(): MongoClient {
+  if (!mongoClient) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in tools/portal.');
+  return mongoClient;
 }
 
 export function dbStatus(): DbStatus {

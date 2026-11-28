@@ -10,6 +10,7 @@ import { testGithub } from './clients/github.ts';
 import { testGoogle } from './clients/google.ts';
 import { testSlack } from './clients/slack.ts';
 import { planDns } from './dns.ts';
+import { errorText, testConnection } from './portals/database.ts';
 import { GLOBAL_ID, getState, recordTest, requireDef, requireEnv, resolve, type IntegrationState } from './integrations.ts';
 import { HttpError, parseInput } from './validate.ts';
 
@@ -35,6 +36,16 @@ const TESTERS: Record<string, Tester> = {
   threads: testThreads,
   linkedin: testLinkedin,
   cloudflare: testCloudflare,
+  mongodb: async (config) => {
+    // mongodb+srv and replica set strings both parse as URLs; the path names the default database.
+    const dbName = config.dbName || URL.parse(config.uri ?? '')?.pathname.slice(1) || 'admin';
+    try {
+      await testConnection(config.uri ?? '', dbName);
+      return ok(`Connected and reached the ${dbName} database.`);
+    } catch (error) {
+      return { level: 'error', message: `Could not connect: ${errorText(error)}` };
+    }
+  },
   dns: async (config, _inputs, context) => {
     if (context.scope === 'global') {
       const cloudflare = await resolve('cloudflare', 'shared', undefined, { ignoreEnabled: true });

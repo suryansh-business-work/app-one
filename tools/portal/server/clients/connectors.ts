@@ -25,7 +25,7 @@ export async function testPostal(config: Config, inputs: Config): Promise<TestOu
       headers: { 'content-type': 'application/json', 'x-server-api-key': config.apiKey ?? '' },
       body: JSON.stringify({ to: [inputs.to], from: `${config.fromName} <${config.fromAddress}>`, subject: 'Standards Portal connection test', plain_body: 'This email confirms the Postal settings work.' }),
     });
-    if (status >= 400 || body.status !== 'success') throw new HttpError(502, `Postal API: ${text((body.data as Json | undefined)?.message) || `HTTP ${status}`}`);
+    if (status >= 400 || body.status !== 'success') throw new HttpError(502, `Postal API: ${text((body.data as Json | undefined)?.message) || 'HTTP ' + String(status)}`);
     parts.push(`API sent a test email to ${inputs.to}`);
   } else {
     const response = await fetchService('Postal', `${config.apiUrl}/api/v1/send/message`, { method: 'POST', headers: { 'x-server-api-key': config.apiKey ?? '', 'content-type': 'application/json' }, body: '{}' });
@@ -41,11 +41,25 @@ export async function testPostal(config: Config, inputs: Config): Promise<TestOu
   return ok(`${parts.join('. ')}.`);
 }
 
-export async function testMsg91(config: Config): Promise<TestOutcome> {
+/**
+ * MSG91's balance endpoint returns 0 both for an invalid key and for an empty balance, so only a positive balance
+ * or a live OTP to a test number proves the key works.
+ */
+export async function testMsg91(config: Config, inputs: Config): Promise<TestOutcome> {
+  if (inputs.mobile) {
+    if (!config.otpTemplateId) throw new HttpError(400, 'Add the OTP template ID to send a test OTP');
+    const mobile = inputs.mobile.replace(/^\+/, '');
+    const { status, body } = await json('MSG91', `https://control.msg91.com/api/v5/otp?template_id=${encodeURIComponent(config.otpTemplateId)}&mobile=${encodeURIComponent(mobile)}`, {
+      method: 'POST', headers: { authkey: config.authKey ?? '', 'content-type': 'application/json' }, body: '{}',
+    });
+    if (status >= 400 || text(body.type) !== 'success') throw new HttpError(502, `MSG91: ${text(body.message) || 'HTTP ' + String(status)}`);
+    return ok(`MSG91 sent a test OTP to +${mobile}.`);
+  }
   const response = await fetchService('MSG91', `https://control.msg91.com/api/balance.php?authkey=${encodeURIComponent(config.authKey ?? '')}&type=4`);
   const body = (await response.text()).trim();
-  if (/^\d+(\.\d+)?$/.test(body)) return ok(`Auth key accepted. Transactional SMS balance: ${body}.`);
-  throw new HttpError(502, `MSG91 rejected the auth key: ${body.slice(0, 160) || `HTTP ${response.status}`}`);
+  if (!/^\d+(\.\d+)?$/.test(body)) throw new HttpError(502, `MSG91 rejected the auth key: ${body.slice(0, 160) || 'HTTP ' + String(response.status)}`);
+  if (Number(body) > 0) return ok(`Auth key accepted. Transactional SMS balance: ${body}.`);
+  return warn('Not verified: MSG91 reports a balance of 0 for both invalid keys and empty accounts. Enter a test number to send a live OTP.');
 }
 
 export async function testAisensy(config: Config, inputs: Config): Promise<TestOutcome> {
@@ -54,7 +68,7 @@ export async function testAisensy(config: Config, inputs: Config): Promise<TestO
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ apiKey: config.apiKey, campaignName: config.campaignName, destination: inputs.destination.replace(/^\+/, ''), userName: 'Standards Portal test', templateParams: [] }),
   });
-  if (status >= 400) throw new HttpError(502, `AiSensy: ${text(body.message) || text(body.errorMessage) || `HTTP ${status}`}`);
+  if (status >= 400) throw new HttpError(502, `AiSensy: ${text(body.message) || text(body.errorMessage) || 'HTTP ' + String(status)}`);
   return ok(`AiSensy accepted a message to ${inputs.destination} using campaign ${config.campaignName}.`);
 }
 
@@ -103,13 +117,13 @@ export async function testLinkedin(config: Config): Promise<TestOutcome> {
   if (!config.accessToken) return warn('Client ID and secret saved. LinkedIn cannot verify them without a sign-in; add an access token to test.');
   const { status, body } = await json('LinkedIn', 'https://api.linkedin.com/v2/userinfo', { headers: { authorization: `Bearer ${config.accessToken}` } });
   if (status === 403) throw new HttpError(502, 'LinkedIn: the token lacks the openid and profile scopes');
-  if (status >= 400) throw new HttpError(502, `LinkedIn: ${text(body.message) || `HTTP ${status}`}`);
+  if (status >= 400) throw new HttpError(502, `LinkedIn: ${text(body.message) || 'HTTP ' + String(status)}`);
   return ok(`Token valid for ${text(body.name) || 'the LinkedIn member'}.`);
 }
 
 export async function cloudflareZone(token: string, zoneId: string): Promise<string> {
   const { status, body } = await json('Cloudflare', `https://api.cloudflare.com/client/v4/zones/${zoneId}`, { headers: { authorization: `Bearer ${token}` } });
-  if (status >= 400 || body.success !== true) throw new HttpError(502, `Cloudflare zone: ${text((body.errors as Json[] | undefined)?.[0]?.message) || `HTTP ${status}`}`);
+  if (status >= 400 || body.success !== true) throw new HttpError(502, `Cloudflare zone: ${text((body.errors as Json[] | undefined)?.[0]?.message) || 'HTTP ' + String(status)}`);
   return text((body.result as Json).name);
 }
 
