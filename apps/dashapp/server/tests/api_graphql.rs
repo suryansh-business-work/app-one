@@ -243,3 +243,26 @@ async fn health_endpoint_reflects_database() {
         json!({ "status": "degraded", "database": false })
     );
 }
+
+#[test]
+fn contact_input_round_trips_and_rejects_other_values() {
+    use async_graphql::{InputType, Value, value};
+    use dashapp_server::graphql::SubmitContactInput;
+    let round_trip = SubmitContactInput::parse(Some(value!({
+        "name": "Ada",
+        "email": "ada@example.com",
+        "message": "Hello from the tests",
+    })))
+    .map(|input| input.to_value())
+    .ok();
+    let expected = value!({
+        "name": "Ada",
+        "email": "ada@example.com",
+        "company": null,
+        "message": "Hello from the tests",
+        "website": null,
+    });
+    assert_eq!(round_trip, Some(expected));
+    assert!(SubmitContactInput::parse(Some(Value::from(1))).is_err());
+    assert!(SubmitContactInput::parse(None).is_err());
+}

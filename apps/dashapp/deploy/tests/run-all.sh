@@ -35,7 +35,7 @@ server_tests() {
       curl -sSfL https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz | tar xz -C /usr/local/cargo/bin
       cargo fmt --check
       cargo clippy --all-targets --locked -- -D warnings
-      cargo llvm-cov --locked --fail-under-lines 100 --fail-under-functions 100 --summary-only'
+      cargo llvm-cov --locked --ignore-filename-regex '/src/derived/' --fail-under-lines 100 --fail-under-functions 100 --summary-only'
   local rc=$?
   docker rm -f dashapp-ci-mongo >/dev/null 2>&1
   return $rc

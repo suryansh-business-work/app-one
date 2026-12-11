@@ -1,10 +1,11 @@
 //! Public GraphQL API: health and the website contact form.
 
 use crate::config::AppEnv;
+pub use crate::derived::SubmitContactInput;
 use crate::leads::{FieldError as LeadFieldError, LeadRepo, NewLead};
 use crate::security::RateLimiter;
 use async_graphql::{
-    Context, EmptySubscription, ErrorExtensions, InputObject, Object, Schema, SimpleObject, Union,
+    Context, EmptySubscription, ErrorExtensions, Object, Schema, SimpleObject, Union,
 };
 use mongodb::Database;
 use mongodb::bson::doc;
@@ -59,21 +60,6 @@ impl QueryRoot {
             database: db_ok,
         }
     }
-}
-
-/// What a visitor sends from the contact form.
-#[derive(InputObject)]
-pub struct SubmitContactInput {
-    /// Full name, 2 to 100 characters.
-    name: String,
-    /// Reply-to email address.
-    email: String,
-    /// Optional company or team name.
-    company: Option<String>,
-    /// The message, 10 to 4000 characters.
-    message: String,
-    /// Hidden field. People leave it empty; bots that fill it are ignored.
-    website: Option<String>,
 }
 
 /// The message was saved.

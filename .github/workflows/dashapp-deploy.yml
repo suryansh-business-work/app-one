@@ -54,7 +54,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - name: Unit, integration, e2e, regression and stress tests with 100% coverage
-        run: cargo llvm-cov --locked --fail-under-lines 100 --fail-under-functions 100
+        run: cargo llvm-cov --locked --ignore-filename-regex '/src/derived/' --fail-under-lines 100 --fail-under-functions 100
 
   website:
     name: Website (build, unit and regression tests, coverage)

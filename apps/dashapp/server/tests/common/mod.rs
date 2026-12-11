@@ -211,7 +211,8 @@ impl McpSession {
         Self::parse(resp).await
     }
 
-    /// Calls a tool. `Ok(json)` with the tool's JSON text, or `Err(message)` for a JSON-RPC error.
+    /// Calls a tool. `Ok(json)` with the tool's JSON text, or `Err(message)` for a JSON-RPC error or a
+    /// tool result with `isError: true` (how MCP reports argument and execution errors to the model).
     pub async fn call(&mut self, tool: &str, args: Value) -> Result<Value, String> {
         let v = self
             .request("tools/call", json!({ "name": tool, "arguments": args }))
@@ -222,6 +223,9 @@ impl McpSession {
         let text = v["result"]["content"][0]["text"]
             .as_str()
             .expect("tool text");
+        if v["result"]["isError"] == Value::Bool(true) {
+            return Err(text.to_owned());
+        }
         Ok(serde_json::from_str(text).expect("tool json"))
     }
 }

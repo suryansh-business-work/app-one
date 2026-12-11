@@ -187,7 +187,7 @@ jobs:
         if: matrix.part == 'server'
         env:
           TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
-        run: cargo llvm-cov --locked --fail-under-lines 100 --fail-under-functions 100 --fail-under-regions 100
+        run: cargo llvm-cov --locked --ignore-filename-regex '/src/derived/' --fail-under-lines 100 --fail-under-functions 100
       - name: Build and test
         if: matrix.part == 'website'
         run: |

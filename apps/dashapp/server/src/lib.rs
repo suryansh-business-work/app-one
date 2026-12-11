@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod config;
+pub mod derived;
 pub mod graphql;
 pub mod leads;
 pub mod mcp;

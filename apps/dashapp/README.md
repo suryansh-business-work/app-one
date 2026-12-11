@@ -52,7 +52,7 @@ The repository's [.mcp.json](../../.mcp.json) connects Claude Code to both MCP s
 
 | Suite | Where | Command |
 | --- | --- | --- |
-| Server unit, integration, e2e (binary + signals), regression, stress | `server/tests/`, unit tests in `src/` | `cargo llvm-cov --fail-under-lines 100 --fail-under-functions 100` (needs `TEST_MONGODB_URI`, a replica set) |
+| Server unit, integration, e2e (binary + signals), regression, stress | `server/tests/`, unit tests in `src/` | `cargo llvm-cov --ignore-filename-regex /src/derived/ --fail-under-lines 100 --fail-under-functions 100` (needs `TEST_MONGODB_URI`, a replica set) |
 | Website unit and regression (built HTML, CSP, SEO) | `website/tests/unit`, `website/tests/regression` | `npm run build && npm test` (100% coverage of `src/scripts`) |
 | Website e2e (Playwright, desktop + Pixel 7) | `website/tests/e2e` | `BASE_URL=http://127.0.0.1:18080 MCP_TOKEN=... npx playwright test` against the test stack |
 | Deployment regression (Nginx, Compose, scripts, `nginx -t`) | `deploy/tests/regression.sh` | `bash deploy/tests/regression.sh` |

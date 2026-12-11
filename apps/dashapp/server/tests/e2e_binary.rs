@@ -25,8 +25,13 @@ impl Server {
         if let Ok(p) = std::env::var("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", p); // keep coverage from the child process
         }
+        // An empty value removes the variable, e.g. ("RUST_LOG", "") runs with the default log level.
         for (k, v) in env {
-            cmd.env(k, v);
+            if v.is_empty() {
+                cmd.env_remove(k);
+            } else {
+                cmd.env(k, v);
+            }
         }
         let mut child = cmd.spawn().expect("spawn server");
         let stdout = child.stdout.take().expect("stdout");
@@ -86,7 +91,8 @@ fn env<'a>(uri: &'a str, db: &'a str, bind: &'a str) -> Vec<(&'a str, &'a str)> 
 
 #[test]
 fn missing_configuration_exits_with_failure() {
-    let s = Server::spawn(&[("APP_ENV", "production")]);
+    // Without RUST_LOG the server falls back to the `info` level, so the error is still logged.
+    let s = Server::spawn(&[("APP_ENV", "production"), ("RUST_LOG", "")]);
     assert!(
         s.wait_for("dashapp-server stopped")
             .contains("MONGODB_URI is required")
