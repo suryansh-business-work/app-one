@@ -2,6 +2,8 @@
 
 Every project sends email through self-hosted [Postal](https://github.com/postalserver/postal) on a VPS. Do not add another email provider or SDK (SendGrid, SES, Mailgun, Gmail SMTP) without an approved ADR. [Postal documentation](https://docs.postalserver.io/)
 
+This standard covers email that apps send. Team mailboxes on a project domain, where people read and reply to mail, are set up per [Mailbox Setup](MAIL_SETUP.md).
+
 ## Postal server
 
 - Run Postal on a dedicated VPS with the official Docker-based install. Define the VPS, firewall and DNS records in Terraform per [Operations](OPERATIONS.md).
