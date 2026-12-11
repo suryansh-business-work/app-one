@@ -53,7 +53,8 @@ else
 fi
 
 echo "== Mail ($MAIL)"
-check "mail login 200"                test "$(code "$MAIL/login")" = 200
+# /login is the sign-in page (200), or redirects to /setup until the primary admin exists.
+check "mail login reachable"          bash -c "case \"\$(curl -s -o /dev/null -m 15 -w '%{http_code} %{redirect_url}' '$MAIL/login')\" in 200\ *|30[278]\ */setup) exit 0;; *) exit 1;; esac"
 # /setup is Mailflare's first-run wizard (a page, or a redirect to /login once the admin exists).
 check "mail /setup reachable"         bash -c "case \"\$(curl -s -o /dev/null -m 15 -w '%{http_code}' '$MAIL/setup')\" in 200|302|303|307|308) exit 0;; *) exit 1;; esac"
 # Register refuses an empty request: 400 before setup, 403 once the primary admin exists. Never 2xx or 5xx.
