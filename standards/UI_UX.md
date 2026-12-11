@@ -6,12 +6,14 @@ Use platform UI dialogs for alerts, confirmations and prompts.
 
 | Surface | UI library |
 | --- | --- |
-| Android and iOS apps | Tamagui |
+| Android and iOS apps | Compose Multiplatform with Material 3 |
 | mWeb (web app) | MUI |
 | Portals: admin panels, dashboards, back-office and internal tools, including the [Standards Portal](../tools/portal/README.md) | MUI with `@mui/icons-material` |
 | Public website | Astro |
 
 Build portals with React and MUI components only. Do not add another component library (Ant Design, Chakra, Bootstrap, Tailwind UI kits) to a portal. Use MUI X for advanced components such as date pickers and data grids, and apply the shared tokens and themes from [Themes](THEME.md) through the MUI theme.
+
+Build the Android and iOS app with Compose Multiplatform Material 3 components and the common UI module's components, themed through `MaterialTheme` per [Themes](THEME.md). Do not add another Compose component library or wrap web views for app screens.
 
 ## Dates and times
 
@@ -19,7 +21,7 @@ Build portals with React and MUI components only. Do not add another component l
 - Wrap the app once in `LocalizationProvider` with `AdapterDateFns` and the viewer's date-fns locale, so pickers and displayed dates share one locale, per [Localization](LOCALIZATION_STANDARDS.md).
 - Format displayed dates and times with date-fns `format` and the same locale (for example, `PP` for dates, `PPp` for date and time, and `formatDistanceToNow` for relative times) instead of `toLocaleString`.
 - Set limits on the picker (`disableFuture`, `minDate`, `maxDate`), allow clearing optional dates, and validate the same rules on the server. Store dates as ISO 8601 (`YYYY-MM-DD` for dates, UTC timestamps for instants).
-- On Android and iOS, use the platform date and time pickers.
+- On Android and iOS, use the Material 3 `DatePicker`, `DateRangePicker` and `TimePicker` dialogs from Compose Multiplatform, with the same limits and clearing rules. Hold values as kotlinx-datetime types (`LocalDate`, `LocalTime`, `Instant`) and format them with the viewer's locale per [Localization](LOCALIZATION_STANDARDS.md).
 
 ## Themes and design tokens
 
@@ -28,7 +30,7 @@ Follow [Themes](THEME.md) for design tokens, the ten built-in themes, occasion t
 ## Shape and corner radius
 
 - Keep every corner radius at **4px or less** on all platforms: cards, panels, dialogs, menus, popovers, tooltips, buttons, inputs, chips, tags, avatars, images, table containers, chart bars and navigation items. Do not use pill or fully rounded shapes.
-- Define the radius once as tokens (`radius.none = 0`, `radius.sm = 2px`, `radius.md = 4px`) and set the MUI theme `shape.borderRadius`, Tamagui radius tokens and Astro CSS variables from them. In MUI `sx`, `borderRadius: 1` equals one theme radius (4px); never use values above 1.
+- Define the radius once as tokens (`radius.none = 0`, `radius.sm = 2px`, `radius.md = 4px`) and set the MUI theme `shape.borderRadius`, the Material 3 `Shapes` in Compose (every size at 4.dp or less) and Astro CSS variables from them. In MUI `sx`, `borderRadius: 1` equals one theme radius (4px); never use values above 1.
 - Exceptions, because the shape carries meaning: radio buttons, switch thumbs, status dots, progress spinners and notification badges may stay circular.
 - Check radius in code review and in visual regression tests for every theme.
 
@@ -76,9 +78,9 @@ Every product with accounts provides a profile page where users can:
 
 ## Tables, tabs and icons
 
-Reuse table and URL-based tab components from the common UI module on mWeb and portals. Use `@mui/icons-material` on mWeb and portals and `@expo/vector-icons` on native. Keep local fallback assets and manifests synchronized. Avoid Unicode icons.
+Reuse table and URL-based tab components from the common UI module on mWeb and portals. Use `@mui/icons-material` on mWeb and portals and Material Symbols on native, imported as vector drawables into Compose Multiplatform resources (`composeResources/drawable/`) so the app bundles only the icons it uses. Keep local fallback assets and manifests synchronized. Avoid Unicode icons.
 
 ## UI/UX
 
-Provide loading, empty, error, success, disabled, populated, and offline states for each applicable flow. Use layout-matched skeletons for full-page loads and local spinners for actions or section updates. Announce loading status and keep unaffected controls usable. Wrap every screen in the Error Boundary from the common UI module. Isolate render failures, log redacted diagnostics, and offer accessible Retry and Report an Issue actions.
+Provide loading, empty, error, success, disabled, populated, and offline states for each applicable flow. Use layout-matched skeletons for full-page loads and local spinners for actions or section updates. Announce loading status and keep unaffected controls usable. Wrap every web screen in the Error Boundary from the common UI module. Compose has no error boundaries, so in the mobile app catch failures in the ViewModel and render them as an error state of the screen's UI state. Isolate render failures, log redacted diagnostics, and offer accessible Retry and Report an Issue actions.
 

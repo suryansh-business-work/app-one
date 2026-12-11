@@ -30,7 +30,7 @@ Record the data, purpose, users and markets served, organization’s role, recip
 
 ## Enforce in code
 
-- Enforce purpose, permission and privacy choices on the Node.js server for GraphQL, MCP, exports and background jobs. Allowlist Zod inputs and response fields. Keep personal data out of URLs, diagnostic logs and crash payloads unless specifically approved and protected.
+- Enforce purpose, permission and privacy choices on the Rust server for GraphQL, MCP, exports and background jobs. Allowlist input fields (serde `deny_unknown_fields`) and response fields. Keep personal data out of URLs, diagnostic logs and crash payloads unless specifically approved and protected.
 - Where opt-in is required, initialize optional SDKs only after permission. Record the purpose, notice version, timestamp and choice. Apply withdrawal and opt-out to web, native, server-side events and downstream recipients. Recheck queued events at delivery.
 - Give privacy requests an owner, jurisdiction-specific deadline and auditable outcome. Verify identity proportionately for access, export or deletion. Support authorized agents, exceptions, extensions and appeals where applicable. Protect exports with scoped, expiring access.
 - Apply retention by data category. Propagate deletion to MongoDB, caches, processors and device SQLite on reconnect. Safeguard records under a documented retention exception. Expire backups on schedule and reapply deletions before restored data returns to service.

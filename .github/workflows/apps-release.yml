@@ -1,6 +1,7 @@
 name: App release
 run-name: ${{ inputs.app }} → ${{ inputs.track }} (${{ inputs.platform }})
-# Builds one app from apps/<app>/ui with EAS and submits it to the shared Google Play and App Store Connect accounts.
+# Builds one app from apps/<app>/ui (Kotlin Multiplatform + Compose Multiplatform) and uploads it to the shared Google
+# Play and App Store Connect accounts: Android with Gradle on Linux, iOS with Xcode on macOS, both through fastlane.
 # Started from the Standards Portal, a manual run, or apps-ci.yml after a staging push that changed the app's ui/.
 #   test:       Play internal testing track + TestFlight
 #   production: Play production track (staged rollout) + App Store Connect (submit for review in App Store Connect)
@@ -60,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::app must be a folder name in apps/"; exit 1; }
-          test -f "apps/$APP/ui/eas.json" || { echo "::error::apps/$APP/ui/eas.json not found"; exit 1; }
+          test -f "apps/$APP/ui/settings.gradle.kts" || { echo "::error::apps/$APP/ui/settings.gradle.kts not found (ui/ must be a Kotlin Multiplatform project)"; exit 1; }
           case "$TRACK" in test|production) ;; *) echo "::error::unknown track $TRACK"; exit 1 ;; esac
           awk -v r="$ROLLOUT" 'BEGIN { exit !(r > 0 && r <= 1) }' || { echo "::error::rollout must be between 0.01 and 1"; exit 1; }
           case "$PLATFORM" in
@@ -72,7 +73,8 @@ jobs:
   release:
     name: ${{ inputs.app }} ${{ matrix.platform }} → ${{ inputs.track }}
     needs: plan
-    runs-on: ubuntu-latest
+    # Android builds on Linux; iOS needs Xcode, so it builds on macOS.
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 150
     # Protect every <app>-production environment with required reviewers so production releases need approval.
     environment: ${{ inputs.app }}-${{ inputs.track == 'production' && 'production' || 'staging' }}
@@ -88,110 +90,185 @@ jobs:
         working-directory: apps/${{ inputs.app }}/ui
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Gradle builds the shared Kotlin code for both platforms; Xcode calls it for the iOS framework.
+      - uses: actions/setup-java@v4
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/${{ inputs.app }}/ui/package-lock.json
-      - uses: expo/expo-github-action@v8
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
         with:
-          eas-version: 27.11.0
-          token: ${{ secrets.EXPO_TOKEN }}
-      - run: npm ci
-
-      - name: Link EAS project
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles(format('apps/{0}/ui/gradle/libs.versions.toml', inputs.app)) }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install fastlane
         run: |
-          set -euo pipefail
-          # Apps created by the portal may not have an EAS project yet. This creates or links it for this run;
-          # commit the project ID it writes to app.json to skip this step (standards/Build.md).
-          if [ -f app.json ] && ! jq -e '.expo.extra.eas.projectId // empty' app.json > /dev/null; then
-            eas init --non-interactive --force
-          fi
+          gem install fastlane -v '~> 2.228' --no-document
+          # A wrapper committed from Windows may lack the executable bit.
+          chmod +x gradlew
 
       - name: Write store credentials
         env:
           PLATFORM: ${{ matrix.platform }}
           ASC_KEY: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           PLAY_KEY: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 }}
+          UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           mkdir -p .secrets && chmod 700 .secrets
           if [ "$PLATFORM" = ios ]; then
             test -n "$ASC_KEY" || { echo "::error::ASC_API_KEY_P8_BASE64 is missing. Configure App Store Connect in the Standards Portal and publish the app again."; exit 1; }
-            echo "$ASC_KEY" | base64 -d > .secrets/asc.p8
+            echo "$ASC_KEY" | base64 --decode > .secrets/asc.p8
           else
             test -n "$PLAY_KEY" || { echo "::error::GOOGLE_SERVICE_ACCOUNT_JSON_BASE64 is missing. Configure Google Play in the Standards Portal and publish the app again."; exit 1; }
-            echo "$PLAY_KEY" | base64 -d > .secrets/play.json
+            test -n "$UPLOAD_KEYSTORE" || { echo "::error::ANDROID_UPLOAD_KEYSTORE_BASE64 is missing. Add the shared Android upload key as a repository secret (standards/Build.md)."; exit 1; }
+            echo "$PLAY_KEY" | base64 --decode > .secrets/play.json
+            echo "$UPLOAD_KEYSTORE" | base64 --decode > .secrets/upload.keystore
           fi
           chmod 600 .secrets/*
 
-      - name: Configure EAS submit profile
-        env:
-          TRACK: ${{ inputs.track }}
-          ROLLOUT: ${{ inputs.rollout }}
-          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
-          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ vars.ASC_API_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      - name: Write release lanes
         run: |
           set -euo pipefail
           # Generated at run time so every app shares one workflow and the values come from the portal.
-          jq --arg track "$TRACK" --argjson rollout "$ROLLOUT" \
-             --arg ascAppId "$ASC_APP_ID" --arg keyId "$ASC_API_KEY_ID" --arg issuer "$ASC_API_ISSUER_ID" --arg team "$APPLE_TEAM_ID" '
-            .submit[$track] = {
-              android: ({ serviceAccountKeyPath: "./.secrets/play.json" }
-                + (if $track == "production"
-                   then { track: "production", releaseStatus: (if $rollout < 1 then "inProgress" else "completed" end) } + (if $rollout < 1 then { rollout: $rollout } else {} end)
-                   else { track: "internal", releaseStatus: "completed" } end)),
-              ios: ({ ascApiKeyPath: "./.secrets/asc.p8", ascApiKeyId: $keyId, ascApiKeyIssuerId: $issuer }
-                + (if $ascAppId != "" then { ascAppId: $ascAppId } else {} end)
-                + (if $team != "" then { appleTeamId: $team } else {} end))
-            }' eas.json > eas.tmp.json
-          mv eas.tmp.json eas.json
+          # Apps do not commit fastlane files (standards/Build.md).
+          mkdir -p fastlane
+          cat > fastlane/Fastfile <<'RUBY'
+          def ui_dir
+            ENV.fetch("UI_DIR")
+          end
 
-      - name: Inject public environment variables
+          # APP_VERSION_NAME in ui/gradle.properties is the version for both platforms (standards/MOBILE.md).
+          def version_name
+            File.read(File.join(ui_dir, "gradle.properties"))[/^APP_VERSION_NAME=(.+)$/, 1].to_s.strip
+          end
+
+          def write_outputs(values)
+            File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |file| values.each { |key, value| file.puts("#{key}=#{value}") } }
+          end
+
+          platform :android do
+            lane :release do
+              package = ENV.fetch("ANDROID_PACKAGE")
+              json_key = File.join(ui_dir, ".secrets/play.json")
+              production = ENV.fetch("TRACK") == "production"
+              rollout = ENV.fetch("ROLLOUT").to_f
+              # Play rejects reused version codes, so continue after the highest code on any track.
+              codes = %w[internal alpha beta production].flat_map do |track|
+                google_play_track_version_codes(package_name: package, track: track, json_key: json_key)
+              rescue StandardError
+                []
+              end
+              build = (codes.max || 0) + 1
+              # Runs ./gradlew :composeApp:bundleRelease, signed with the upload key from the environment.
+              gradle(project_dir: ui_dir, task: ":composeApp:bundleRelease", properties: { "APP_BUILD_NUMBER" => build.to_s })
+              aab = Dir[File.join(ui_dir, "composeApp/build/outputs/bundle/release/*.aab")].first or UI.user_error!("No release bundle was built")
+              write_outputs(version: version_name, build_number: build, artifact: aab)
+              staged = production && rollout < 1
+              upload_to_play_store({
+                package_name: package, json_key: json_key, aab: aab,
+                track: production ? "production" : "internal",
+                release_status: staged ? "inProgress" : "completed",
+                rollout: staged ? rollout.to_s : nil,
+                skip_upload_metadata: true, skip_upload_changelogs: true, skip_upload_images: true, skip_upload_screenshots: true
+              }.compact)
+            end
+          end
+
+          platform :ios do
+            lane :release do
+              bundle_id = ENV.fetch("IOS_BUNDLE_ID")
+              team_id = ENV["APPLE_TEAM_ID"].to_s.empty? ? nil : ENV["APPLE_TEAM_ID"]
+              setup_ci
+              api_key = app_store_connect_api_key(
+                key_id: ENV.fetch("ASC_API_KEY_ID"), issuer_id: ENV.fetch("ASC_API_ISSUER_ID"),
+                key_filepath: File.join(ui_dir, ".secrets/asc.p8")
+              )
+              # Signing certificates and profiles come read-only from the shared match repository.
+              match({ type: "appstore", readonly: true, app_identifier: bundle_id, api_key: api_key, team_id: team_id }.compact)
+              profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].fetch(bundle_id)
+              build = latest_testflight_build_number(api_key: api_key, app_identifier: bundle_id, initial_build_number: 0).to_i + 1
+              build_app(
+                project: File.join(ui_dir, "iosApp/iosApp.xcodeproj"), scheme: "iosApp", configuration: "Release",
+                export_method: "app-store", output_directory: File.join(ui_dir, "build/release"),
+                xcargs: [
+                  "PRODUCT_BUNDLE_IDENTIFIER=#{bundle_id}", "MARKETING_VERSION=#{version_name}", "CURRENT_PROJECT_VERSION=#{build}",
+                  "CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY='Apple Distribution'", "PROVISIONING_PROFILE_SPECIFIER='#{profile}'",
+                  team_id ? "DEVELOPMENT_TEAM=#{team_id}" : nil
+                ].compact.join(" "),
+                export_options: { provisioningProfiles: { bundle_id => profile } }
+              )
+              ipa = lane_context[SharedValues::IPA_OUTPUT_PATH]
+              write_outputs(version: version_name, build_number: build, artifact: ipa)
+              apple_id = ENV["ASC_APP_ID"].to_s.empty? ? nil : ENV["ASC_APP_ID"]
+              upload_to_testflight({
+                api_key: api_key, ipa: ipa, app_identifier: bundle_id, apple_id: apple_id,
+                skip_waiting_for_build_processing: true
+              }.compact)
+            end
+          end
+          RUBY
+
+      - name: Export public build configuration
         env:
           VARS_JSON: ${{ toJSON(vars) }}
           APP_ENV: ${{ inputs.track == 'production' && 'production' || 'staging' }}
         run: |
           set -euo pipefail
-          # EAS builds run on Expo's servers, so client-safe values (EXPO_PUBLIC_*) are written into the build profile.
-          # Server secrets are never included in mobile builds.
-          jq --argjson vars "$VARS_JSON" --arg appEnv "$APP_ENV" '
-            .build.production.env = ((.build.production.env // {})
-              + ($vars | with_entries(select(.key | startswith("EXPO_PUBLIC_"))))
-              + { EXPO_PUBLIC_APP_ENV: $appEnv })' eas.json > eas.tmp.json
-          mv eas.tmp.json eas.json
+          # BuildKonfig compiles PUBLIC_* values into the app at build time (standards/INTEGRATIONS.md). Only client-safe
+          # values are passed: variables named PUBLIC_*, or EXPO_PUBLIC_* as the portal still exports them. Server secrets
+          # never reach mobile builds.
+          jq -r --arg appEnv "$APP_ENV" '
+            (to_entries
+              | map(select(.key | test("^(EXPO_)?PUBLIC_[A-Z0-9_]+$")) | .key |= sub("^EXPO_"; ""))
+              | from_entries) + { PUBLIC_APP_ENV: $appEnv }
+            | to_entries[] | "\(.key)<<__PUBLIC_VALUE__\n\(.value)\n__PUBLIC_VALUE__"' <<<"$VARS_JSON" >> "$GITHUB_ENV"
 
-      - name: Build
+      - name: iOS tests
+        if: matrix.platform == 'ios'
+        run: ./gradlew iosSimulatorArm64Test
+
+      - name: Build and upload
         id: build
         env:
           PLATFORM: ${{ matrix.platform }}
+          TRACK: ${{ inputs.track }}
+          ROLLOUT: ${{ inputs.rollout }}
+          ANDROID_PACKAGE: ${{ vars.ANDROID_PACKAGE }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
           ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ vars.ASC_API_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MATCH_GIT_URL: ${{ vars.MATCH_GIT_URL }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$PLATFORM" = ios ]; then
-            # Lets EAS use the App Store Connect API key to manage iOS signing without an interactive Apple login.
-            export EXPO_ASC_API_KEY_PATH="$PWD/.secrets/asc.p8" EXPO_ASC_KEY_ID="$ASC_API_KEY_ID" EXPO_ASC_ISSUER_ID="$ASC_API_ISSUER_ID"
-            if [ -n "$APPLE_TEAM_ID" ]; then export EXPO_APPLE_TEAM_ID="$APPLE_TEAM_ID"; fi
+            test -n "$IOS_BUNDLE_ID" || { echo "::error::IOS_BUNDLE_ID is missing in the app's GitHub environment. Sync the app from the Standards Portal."; exit 1; }
+            test -n "$MATCH_GIT_URL" || { echo "::error::MATCH_GIT_URL is missing. Set up fastlane match for iOS signing (standards/Build.md)."; exit 1; }
+          else
+            test -n "$ANDROID_PACKAGE" || { echo "::error::ANDROID_PACKAGE is missing in the app's GitHub environment. Sync the app from the Standards Portal."; exit 1; }
+            # composeApp/build.gradle.kts signs the release bundle with these values.
+            export ANDROID_KEYSTORE_PATH="$PWD/.secrets/upload.keystore"
           fi
-          eas build --platform "$PLATFORM" --profile production --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
-          jq -e '.[0].status == "FINISHED"' "$RUNNER_TEMP/build.json" > /dev/null
-          {
-            echo "id=$(jq -r '.[0].id' "$RUNNER_TEMP/build.json")"
-            echo "version=$(jq -r '.[0].appVersion // ""' "$RUNNER_TEMP/build.json")"
-            echo "build_number=$(jq -r '.[0].appBuildVersion // ""' "$RUNNER_TEMP/build.json")"
-            echo "url=$(jq -r '.[0].artifacts.buildUrl // ""' "$RUNNER_TEMP/build.json")"
-          } >> "$GITHUB_OUTPUT"
+          export UI_DIR="$PWD" FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1
+          fastlane "$PLATFORM" release
+          echo "url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Submit to store
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          TRACK: ${{ inputs.track }}
-          BUILD_ID: ${{ steps.build.outputs.id }}
-        run: eas submit --platform "$PLATFORM" --profile "$TRACK" --id "$BUILD_ID" --non-interactive --wait
+      - name: Keep the signed build
+        if: steps.build.outputs.artifact != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app }}-${{ matrix.platform }}-${{ inputs.track }}-${{ steps.build.outputs.build_number }}
+          path: ${{ steps.build.outputs.artifact }}
+          retention-days: 30
 
       - name: Build summary
         if: always()

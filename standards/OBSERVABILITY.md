@@ -6,7 +6,8 @@ Use structured logs, crash reporting, and performance monitoring. Propagate trac
 
 ## Instrumentation
 
-- Instrument the server, web and native apps with OpenTelemetry or an approved equivalent. Propagate W3C trace context from the client through GraphQL, the database and external calls.
+- Instrument the server, web and native apps with OpenTelemetry or an approved equivalent. Propagate W3C trace context from the client through GraphQL, the database and external calls; in the mobile app, add the `traceparent` header in the shared Ktor client.
+- Report mobile crashes from both platforms with symbolication: upload the R8 mapping file for Android and the dSYMs (including the Kotlin framework's) for iOS with every release build.
 - Emit structured JSON logs with `timestamp`, `level`, `service`, `environment`, `traceId`, `userId` (pseudonymous) and `operation`.
 - Use log levels consistently: `error` for failures that need action, `warn` for degraded but handled conditions, `info` for business events, `debug` only outside production.
 - Redact passwords, tokens, OTPs, payment data and personal data before logs leave the process. Test redaction.

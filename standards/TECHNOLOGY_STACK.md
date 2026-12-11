@@ -2,22 +2,25 @@
 
 | Area | Technology | Use |
 | --- | --- | --- |
-| Language | TypeScript | Enable strict mode for backend and UI code. |
-| Backend API | Node.js, GraphQL, DataLoader | Serve the API with Node.js. Batch related resolver reads with a request-scoped DataLoader. |
-| API consumers | GraphQL Code Generator | Generate a separate TypeScript types file next to each GraphQL operation with the `near-operation-file` preset. |
-| Validation and forms | Zod, React Hook Form | Validate API inputs with Zod. Connect React forms to Zod schemas with `zodResolver`. |
-| Server database | MongoDB | Persist server-side application records. |
-| Offline storage | SQLite | Persist local records and queue operations for synchronization. |
+| Language | TypeScript, Kotlin | Use TypeScript in strict mode for web code (web app, portals, website, tools). Use Kotlin for the Android and iOS app. |
+| Backend API | Rust (stable, 2024 edition), Tokio, Axum, async-graphql, DataLoader | Serve the API from a Rust binary with Axum and async-graphql. Batch related resolver reads with async-graphql's request-scoped `DataLoader`. |
+| API consumers | GraphQL Code Generator (React), Apollo Kotlin (mobile) | In React, generate a separate TypeScript types file next to each GraphQL operation with the `near-operation-file` preset. In the mobile app, generate Kotlin models from the `.graphql` operation files with Apollo Kotlin. |
+| Validation and forms | serde, validator, Zod, React Hook Form, Kotlin validators | On the server, deserialize inputs into typed structs with serde (`deny_unknown_fields`) and check them with `validator`. In React, validate forms with Zod schemas through `zodResolver`. In the mobile app, validate with the shared Kotlin validators in `commonMain`. Both mirror the server rules. |
+| Server database | MongoDB (official `mongodb` Rust driver) | Persist server-side application records. |
+| Offline storage | SQLDelight (SQLite) on mobile, IndexedDB on web | Persist local records and queue operations for synchronization. |
 | Web app | React, MUI, `@mui/icons-material` | Build the web app and all portals (admin, dashboards, internal tools) with MUI, and use the common UI module for shared components. |
-| Android and iOS | Expo, React Native, Tamagui, `@expo/vector-icons` | Build native apps with Expo and React Native, using Tamagui for components and theming. |
+| Android and iOS | Kotlin Multiplatform, Compose Multiplatform, Material 3 | Build one Kotlin codebase in `ui/` for both platforms: shared logic and UI in `commonMain`, platform code only in `androidMain` and `iosMain`. Use Material 3 components themed from the design tokens, and Material Symbols as vector resources for icons. Follow the [mobile standard](MOBILE.md). |
+| Mobile libraries | Ktor client, Apollo Kotlin, kotlinx.serialization, kotlinx.coroutines and Flow, Koin, Compose Navigation, AndroidX Lifecycle ViewModel, SQLDelight, DataStore, kotlinx-datetime, Coil 3 | Use these multiplatform libraries for networking, GraphQL, JSON, async work, dependency injection, navigation, screen state, offline storage, preferences, dates and images. Add another library only when none of these covers the need, per [Coding Standards](CODING_STANDARDS.md). |
+| Mobile build | Gradle (Kotlin DSL) with a version catalog, BuildKonfig, fastlane | Declare every dependency and plugin version in `gradle/libs.versions.toml` and commit the Gradle wrapper. Generate build configuration with BuildKonfig. Build Android with Gradle and iOS with Xcode, and upload both with fastlane. Follow [Mobile builds, CI and releases](Build.md). |
 | Website | Astro, TypeScript | Build every project's public website in `website/`. Apply common design tokens through CSS variables. |
 | Marketing | React, Remotion, TypeScript | Use the [shared marketing project](../tools/react-remotion/README.md) to render banners, App Store and Play Store images, and app walkthrough videos. |
-| Localization | i18next, react-i18next, expo-localization | Resolve translations in React and detect device locale in Expo. Approved equivalents follow the [localization standard](LOCALIZATION_STANDARDS.md). |
-| Formatting and date inputs | Intl/ICU, MUI X date pickers, date-fns | Format locale-sensitive values with Intl/ICU or an equivalent. Use MUI X pickers with date-fns on MUI screens. |
-| Charts and dashboards | Chart.js, `react-chartjs-2`, `react-grid-layout` | Render charts with Chart.js on web and build drag-and-drop dashboard layouts with `react-grid-layout`. Native apps render the same shared chart spec with the approved native chart library. Follow the [analytics standard](ANALYTICS.md). |
+| Localization | i18next, react-i18next (React), Compose Multiplatform resources (mobile) | Resolve translations with i18next in React. In the mobile app, bundle strings as Compose Multiplatform resources and detect the device locale through the platform APIs. Approved equivalents follow the [localization standard](LOCALIZATION_STANDARDS.md). |
+| Formatting and date inputs | Intl/ICU, MUI X date pickers, date-fns, kotlinx-datetime | Format locale-sensitive values with Intl/ICU or an equivalent. Use MUI X pickers with date-fns on MUI screens. In the mobile app, use kotlinx-datetime for dates and time zones, the platform formatters for display, and the Material 3 date and time pickers. |
+| Charts and dashboards | Chart.js, `react-chartjs-2`, `react-grid-layout`, Vico | Render charts with Chart.js on web and build drag-and-drop dashboard layouts with `react-grid-layout`. The mobile app renders the same shared chart spec with Vico. Follow the [analytics standard](ANALYTICS.md). |
 | SSL/TLS | Certbot, Let's Encrypt, Nginx | Issue and auto-renew HTTPS certificates for every public hostname, with Nginx terminating TLS. Follow the [SSL standard](SSL.md). |
 | Email | Postal (self-hosted on a VPS) | Send all transactional and marketing email from the server through the Postal HTTP API. Follow the [email standard](EMAIL.md). |
-| Tool integrations | Model Context Protocol (MCP) | Expose application capabilities through authorized MCP tools where needed. |
-| Code quality | ESLint, Prettier, SonarQube | Check linting, formatting and the quality gate in CI. |
+| Tool integrations | Model Context Protocol (MCP), `rmcp` | Expose application capabilities through authorized MCP tools served by the Rust server with the official `rmcp` SDK (Streamable HTTP). |
+| Code quality | rustfmt, Clippy, ESLint, Prettier, ktlint, detekt, SonarQube | Check linting, formatting and the quality gate in CI: rustfmt and Clippy on the server, ESLint and Prettier on web code, ktlint and detekt in the mobile app. |
+| Testing | `cargo llvm-cov`, kotlin.test, Kover, Maestro | Measure server coverage with `cargo llvm-cov` and mobile coverage with Kover. Write mobile tests with kotlin.test and Compose UI tests, and mobile end-to-end flows with Maestro. Follow the [testing standard](TESTING.md). |
 | Version control and CI | Git, GitHub Actions | Track changes in Git and run the configured PR and staging checks in GitHub Actions. |
 | Infrastructure | Terraform | Define reproducible server infrastructure. |

@@ -5,7 +5,7 @@ Every public hostname (website, web app, portals, API, Postal and other services
 ## Installation
 
 - Install Certbot with the method the Certbot site recommends for the server's OS (currently snap on Ubuntu/Debian), not an outdated OS package. Install it through the server provisioning scripts so every VPS is configured the same way, per [Operations](OPERATIONS.md).
-- Run Nginx (or the project's reverse proxy) in front of every application. Node.js apps listen only on localhost or the private network, and the proxy terminates TLS.
+- Run Nginx (or the project's reverse proxy) in front of every application. Application servers (Rust APIs, containers) listen only on localhost or the private Docker network, and the proxy terminates TLS.
 - Use one ACME client per hostname. If a component manages its own certificates (for example, Postal's bundled Caddy), do not also issue that hostname with Certbot.
 
 ## Issuing certificates

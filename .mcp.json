@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "dashapp": {
+      "type": "http",
+      "url": "https://dashapp.cloud/mcp",
+      "headers": { "Authorization": "Bearer ${DASHAPP_MCP_TOKEN}" }
+    },
+    "dashapp-mail": {
+      "type": "http",
+      "url": "https://mail.dashapp.cloud/mcp",
+      "headers": { "Authorization": "Bearer ${MAILFLARE_MCP_KEY}" }
+    }
+  }
+}

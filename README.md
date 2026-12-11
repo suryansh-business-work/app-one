@@ -1,6 +1,6 @@
 # App One Standards
 
-Shared engineering standards and tools for building our apps (website, mobile app, server and marketing) the same way every time. Every app lives in this one repository, in its own folder under `apps/`.
+Shared engineering standards and tools for building our apps (website, mobile app, server and marketing) the same way every time. Every Android and iOS app is one Kotlin Multiplatform + Compose Multiplatform codebase; the server is Rust, the website Astro, and web apps and portals React + MUI. Every app lives in this one repository, in its own folder under `apps/`.
 
 ## What's inside
 
@@ -19,12 +19,12 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 1. **Describe it.** In the portal, select **Create app**, enter a name and what the app should do.
 2. **Plan and build.** The agent writes `docs/PLAN.md` against the standards, then builds the app in `apps/<slug>/` with tests.
 3. **Publish.** The portal commits the app and pushes it to `staging`.
-4. **Test builds.** GitHub Actions checks the app and sends it to Google Play internal testing and TestFlight.
+4. **Test builds.** GitHub Actions checks the app, builds Android with Gradle and iOS with Xcode, and sends them with fastlane to Google Play internal testing and TestFlight.
 5. **Keep going.** Change the app from its **Prompts** tab; each prompt follows the same steps. Production releases start from the **Release** tab and need approval.
 
 ## Quick start
 
-Needs Node.js 24 or later.
+Needs Node.js 24 or later for the portal. Building apps also needs JDK 21 and the Android SDK for `ui/` (plus Xcode on macOS for iOS) and stable Rust for `server/`.
 
 ```sh
 cd tools/portal
