@@ -1,6 +1,7 @@
 // Regression tests on the built site (run `npm run build` first). Each check guards a defect or a standard.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 const dist = join(import.meta.dirname, '../../dist');
@@ -62,5 +63,27 @@ describe('built site', () => {
     const radii = [...css.matchAll(/border-radius:\s*([0-9.]+)px/g)].map((m) => Number(m[1]));
     expect(radii.every((r) => r <= 4), `radii: ${radii.join(', ')}`).toBe(true);
     expect(css).toContain('--radius-md:4px');
+  });
+
+  // The page script must stay tiny: three.js is a lazy chunk fetched only when a <dash-scene> nears the viewport.
+  it('home page loads boot.js and keeps three.js out of the initial script', () => {
+    const html = read('index.html');
+    expect(html).toContain('src="/boot.js"');
+    expect(existsSync(join(dist, 'boot.js'))).toBe(true);
+    const entries = [...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g)].map((m) => m[1] ?? '');
+    expect(entries.length).toBeGreaterThan(0);
+    for (const src of entries) {
+      const code = readFileSync(join(dist, src));
+      expect(gzipSync(code).length, `${src} gzip bytes`).toBeLessThan(20_000);
+      expect(code.toString('utf8')).not.toContain('WebGLRenderer');
+    }
+  });
+
+  it('self-hosts the display and body fonts (CSP allows only same-origin fonts)', () => {
+    const files = readdirSync(join(dist, '_astro'));
+    expect(files.some((f) => /michroma.*\.woff2$/i.test(f))).toBe(true);
+    expect(files.some((f) => /inter.*\.woff2$/i.test(f))).toBe(true);
+    const css = files.filter((f) => f.endsWith('.css')).map((f) => read(join('_astro', f))).join('\n');
+    expect(css).not.toMatch(/url\(\s*["']?https?:/);
   });
 });

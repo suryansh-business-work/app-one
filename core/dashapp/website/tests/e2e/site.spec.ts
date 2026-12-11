@@ -19,10 +19,47 @@ test.describe('website', () => {
     await page.goto('/');
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
-    await page.getByRole('link', { name: 'Talk to us' }).click();
+    await page.getByRole('link', { name: 'Talk to us', exact: true }).click();
     await expect(page).toHaveURL(/#contact$/);
     await expect(page.getByLabel('Name')).toBeInViewport();
-    if (!isMobile) await expect(page.getByRole('link', { name: 'Features' })).toBeVisible();
+    if (!isMobile) await expect(page.locator('header').getByRole('link', { name: 'Features' })).toBeVisible();
+  });
+
+  // The scroll-driven scene: custom elements lazy-load three.js and draw once visible.
+  test('3D scenes render and the feature tabs drive the active step', async ({ page, isMobile }) => {
+    const problems: string[] = [];
+    page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+    page.on('pageerror', (e) => problems.push(e.message));
+    await page.goto('/');
+    await expect(page.locator('dash-scene.hero-scene')).toHaveAttribute('data-ready', 'true', { timeout: 15_000 });
+    await expect(page.locator('dash-scene.hero-scene canvas')).toBeVisible();
+
+    const tab = page.locator('.tabs [data-tab="2"]');
+    await tab.scrollIntoViewIfNeeded();
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-current', 'true');
+    await expect(page.locator('dash-scene[kind="blocks"]')).toHaveAttribute('data-ready', 'true', { timeout: 15_000 });
+    if (!isMobile) await expect(page.getByRole('heading', { name: 'A portal for every app' })).toBeVisible();
+    expect(problems).toEqual([]);
+  });
+
+  test('reduced motion shows the static layout without pinned scenes', async ({ browser }) => {
+    const ctx = await browser.newContext({ reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    await expect(page.locator('html')).not.toHaveClass(/motion/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Four steps, two approvals' })).toBeVisible();
+    await ctx.close();
+  });
+
+  test('no horizontal scroll at 320px', async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 640 } });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await ctx.close();
   });
 
   test('privacy page and 404', async ({ page }) => {

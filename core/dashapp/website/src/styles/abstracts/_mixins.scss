@@ -1,0 +1,22 @@
+// Breakpoints and state mixins shared by every stylesheet.
+$bp-sm: 34rem;
+$bp-md: 44rem;
+$bp-lg: 56rem;
+
+@mixin down($bp) {
+  @media (max-width: $bp) { @content; }
+}
+
+@mixin dark {
+  @media (prefers-color-scheme: dark) { @content; }
+}
+
+@mixin reduced-motion {
+  @media (prefers-reduced-motion: reduce) { @content; }
+}
+
+// html.js is set by /boot.js before first paint; html.motion only when the visitor has not asked for reduced motion.
+@mixin js { html.js & { @content; } }
+@mixin no-js { html:not(.js) & { @content; } }
+@mixin motion { html.motion & { @content; } }
+@mixin static { html:not(.motion) & { @content; } }

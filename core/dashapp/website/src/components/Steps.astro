@@ -1,0 +1,58 @@
+---
+import { steps } from '../data/home';
+---
+<section id="how" class="how" data-how>
+  <div class="how-head">
+    <p class="label how-tag">How it works</p>
+    <h2 class="display how-h2"><span class="mask"><span class="mask-in">Four steps,</span></span> <span class="mask"><span class="mask-in" style="--delay:120ms">two approvals</span></span></h2>
+  </div>
+
+  <div class="how-box" data-through>
+    <dash-scene kind="box" aria-hidden="true"></dash-scene>
+  </div>
+
+  <ol class="cols">
+    {steps.map((s, i) => (
+      <li class="col" data-col data-i={i}>
+        <svg class={`art art-${i + 1}`} viewBox="0 0 200 160" aria-hidden="true" focusable="false">
+          {i === 0 && (
+            <>
+              <rect class="a-bar b1" x="40" y="40" width="100" height="8" />
+              <rect class="a-bar b2" x="40" y="62" width="120" height="8" />
+              <rect class="a-bar b3" x="40" y="84" width="76" height="8" />
+              <rect class="a-bar b4" x="40" y="106" width="104" height="8" />
+              <rect class="a-cursor" x="148" y="104" width="6" height="12" />
+            </>
+          )}
+          {i === 1 && (
+            <>
+              <rect class="a-slab s1" x="60" y="100" width="80" height="14" />
+              <rect class="a-slab s2" x="60" y="82" width="80" height="14" />
+              <rect class="a-slab s3" x="60" y="64" width="80" height="14" />
+              <rect class="a-slab s4 accent" x="60" y="46" width="80" height="14" />
+            </>
+          )}
+          {i === 2 && (
+            <>
+              <rect class="a-screen" x="62" y="26" width="76" height="116" />
+              <rect class="a-line l1" x="72" y="44" width="56" height="6" />
+              <rect class="a-line l2" x="72" y="60" width="40" height="6" />
+              <rect class="a-line l3" x="72" y="76" width="48" height="6" />
+              <path class="a-check" pathLength="1" d="M78 112 L94 126 L124 98" />
+            </>
+          )}
+          {i === 3 && (
+            <>
+              <path class="a-route" pathLength="1" d="M30 120 H80 V70 H130" />
+              <rect class="a-node" x="22" y="112" width="16" height="16" />
+              <rect class="a-store st1" x="130" y="40" width="40" height="22" />
+              <rect class="a-store st2 accent" x="130" y="62" width="40" height="22" />
+            </>
+          )}
+        </svg>
+        <h3 class="display"><span class="col-n">{s.n}</span> {s.title}</h3>
+        <p>{s.body}</p>
+      </li>
+    ))}
+  </ol>
+</section>

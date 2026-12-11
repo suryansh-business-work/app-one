@@ -1,0 +1,76 @@
+// How it works: big heading, a dark stage with the opening box, then four step columns that rise in.
+// Each .col gets --rise (arrival) and --p (its artwork's progress) from the motion script; both default to 1.
+@use '../abstracts/mixins' as *;
+
+.how { background: var(--color-surface-page); padding-top: var(--space-24); }
+.how-head { text-align: center; padding-inline: var(--space-6); }
+.how-tag { margin-bottom: var(--space-6); }
+.how-h2 {
+  font-size: clamp(1.8rem, 6vw, 5.4rem); margin: 0 auto var(--space-16); max-width: 14em;
+  .mask { display: inline-block; vertical-align: top; }
+}
+
+.how-box {
+  position: relative; height: clamp(17rem, 52svh, 34rem); overflow: hidden; background-color: var(--color-surface-inverse);
+  background-image: repeating-linear-gradient(115deg, rgb(255 255 255 / 0.045) 0 5.5rem, transparent 5.5rem 11rem);
+  dash-scene { position: absolute; inset: 0; }
+}
+
+.cols {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; padding: 0; margin: 0;
+  @include down($bp-lg) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @include down($bp-sm) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.col {
+  --p: 1;
+  display: flex; flex-direction: column; justify-content: flex-end; min-height: 26rem;
+  padding: var(--space-8) var(--space-6) var(--space-12);
+  border-left: 1px solid var(--color-border); background: var(--color-surface-card);
+  @include js { transform: translate3d(0, calc((1 - var(--rise, 1)) * 9rem), 0); }
+
+  &:nth-child(1) { background: var(--color-surface-inverse); color: var(--color-text-inverse); border-left: 0; p { color: var(--color-text-inverse-secondary); } }
+  &:nth-child(2) { background: var(--color-surface-sunken); }
+  &:nth-child(4) { background: var(--color-surface-page); }
+
+  p { font-size: var(--text-sm); margin: 0; color: var(--color-text-secondary); line-height: 1.55; max-width: 28ch; }
+  h3 { font-size: clamp(0.95rem, 1.35vw, 1.3rem); margin-bottom: var(--space-3); }
+
+  @include down($bp-lg) { min-height: 20rem; border-top: 1px solid var(--color-border); &:nth-child(3) { border-left: 0; } }
+  @include down($bp-sm) { border-left: 0; }
+}
+.col-n { font-size: 0.65rem; color: var(--color-accent); vertical-align: 0.4em; margin-right: 0.4em; -webkit-text-stroke-width: 0; }
+
+// ---------- Step artwork: SVG driven by --p ----------
+.art {
+  flex: 1; width: 100%; max-height: 13rem; margin-bottom: var(--space-6); overflow: visible;
+  * { fill: currentColor; stroke: none; opacity: 0.85; }
+  .accent, .a-cursor, .a-node { fill: var(--color-accent); opacity: 1; }
+  .a-screen { fill: none; stroke: currentColor; stroke-width: 2; }
+  .a-check, .a-route { fill: none; stroke: var(--color-accent); stroke-width: 3; stroke-dasharray: 1; opacity: 1; }
+}
+
+.art-1 {
+  .a-bar { transform-box: fill-box; transform-origin: left center; }
+  .b1 { transform: scaleX(clamp(0, calc(var(--p) * 2.2), 1)); }
+  .b2 { transform: scaleX(clamp(0, calc(var(--p) * 2.2 - 0.3), 1)); }
+  .b3 { transform: scaleX(clamp(0, calc(var(--p) * 2.2 - 0.6), 1)); }
+  .b4 { transform: scaleX(clamp(0, calc(var(--p) * 2.2 - 0.9), 1)); }
+  .a-cursor { opacity: clamp(0, calc((var(--p) - 0.85) * 8), 1); }
+}
+.art-2 {
+  .s2 { transform: translateY(calc((1 - var(--p)) * -16px)); }
+  .s3 { transform: translateY(calc((1 - var(--p)) * -32px)); }
+  .s4 { transform: translateY(calc((1 - var(--p)) * -48px)); }
+}
+.art-3 {
+  .a-line { transform-box: fill-box; transform-origin: left center; }
+  .l1 { transform: scaleX(clamp(0, calc(var(--p) * 3), 1)); }
+  .l2 { transform: scaleX(clamp(0, calc(var(--p) * 3 - 0.5), 1)); }
+  .l3 { transform: scaleX(clamp(0, calc(var(--p) * 3 - 1), 1)); }
+  .a-check { stroke-dashoffset: calc(1 - clamp(0, calc((var(--p) - 0.5) * 2), 1)); }
+}
+.art-4 {
+  .a-route { stroke-dashoffset: calc(1 - clamp(0, calc(var(--p) * 1.3), 1)); }
+  .a-store { opacity: clamp(0, calc((var(--p) - 0.7) * 4), 0.85); &.accent { opacity: clamp(0, calc((var(--p) - 0.7) * 4), 1); } }
+}

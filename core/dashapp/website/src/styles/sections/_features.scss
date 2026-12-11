@@ -1,0 +1,111 @@
+// Pinned feature selector: [tabs] [3D stage] [detail panel]. Scrolling or clicking a tab changes the step.
+@use '../abstracts/mixins' as *;
+
+.features {
+  position: relative;
+  background: var(--color-surface-page);
+  border-bottom: 1px solid var(--color-border);
+  @include motion { height: calc(100svh + var(--steps) * 80svh); }
+}
+
+.features-pin {
+  display: grid;
+  grid-template-columns: minmax(13rem, 18rem) minmax(0, 1fr) minmax(17rem, 25rem);
+  min-height: 100svh;
+  padding-top: var(--header-h);
+  @include motion { position: sticky; top: 0; height: 100svh; min-height: 0; }
+  @include no-js { display: block; }
+  @include down($bp-lg) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+}
+
+// ---------- Left: title, tabs, note ----------
+.feat-side {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--color-border);
+  min-height: 0;
+  @include down($bp-lg) { border-right: 0; border-bottom: 1px solid var(--color-border); }
+}
+
+.feat-title {
+  font-size: 0.72rem;
+  line-height: 1.5;
+  padding: var(--space-6);
+  margin: 0;
+  border-bottom: 1px solid var(--color-border);
+  -webkit-text-stroke-width: 0.02em;
+  @include down($bp-lg) { padding: var(--space-3) var(--space-4); font-size: 0.62rem; }
+}
+
+.tabs {
+  list-style: none; margin: 0; padding: 0;
+  @include no-js { display: none; }
+  @include down($bp-lg) { display: flex; overflow-x: auto; scrollbar-width: none; }
+}
+
+.tab {
+  display: block; width: 100%; text-align: left;
+  font: inherit; font-size: var(--text-xs); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--color-text-secondary); background: transparent; border: 0; border-bottom: 1px solid var(--color-border);
+  padding: 1.15rem var(--space-6); cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast);
+  &:hover { color: var(--color-text-primary); background: var(--color-surface-card); }
+  &[aria-current='true'] { background: var(--color-surface-inverse); color: var(--color-text-inverse); box-shadow: inset 3px 0 0 var(--color-accent); }
+  @include down($bp-lg) { white-space: nowrap; width: auto; border-bottom: 0; border-right: 1px solid var(--color-border); padding: 0.85rem var(--space-4); }
+}
+
+.feat-note {
+  margin-top: auto; padding: var(--space-6); display: grid; gap: var(--space-3);
+  a { text-decoration: none; &:hover { color: var(--color-text-primary); } }
+  @include down($bp-lg) { display: none; }
+}
+.feat-lead { font-size: var(--text-sm); color: var(--color-text-secondary); margin: 0; line-height: 1.5; }
+
+// ---------- Centre: the 3D stage ----------
+.feat-stage {
+  position: relative; background-color: var(--color-surface-sunken); overflow: hidden; min-height: 22rem;
+  dash-scene { position: absolute; inset: 0; }
+  @include no-js { display: none; }
+  @include down($bp-lg) { min-height: 0; }
+}
+
+// ---------- Right: counter and the active feature ----------
+.feat-panel {
+  display: flex; flex-direction: column; border-left: 1px solid var(--color-border); min-height: 0;
+  @include down($bp-lg) { border-left: 0; }
+}
+.feat-count {
+  font-family: var(--font-display); font-size: 1.7rem; margin: 0; padding: var(--space-6);
+  @include no-js { display: none; }
+  @include down($bp-lg) { display: none; }
+}
+.count-of { font-size: 0.7rem; color: var(--color-text-secondary); }
+.feat-rule {
+  display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-6) var(--space-6); margin: 0;
+  @include no-js { display: none; }
+  @include down($bp-lg) { display: none; }
+}
+.rule-line { flex: 1; height: 1px; background: var(--color-border); }
+
+.feat-articles {
+  margin-top: auto; background: var(--color-surface-card); border-top: 1px solid var(--color-border); display: grid;
+  @include no-js { display: block; }
+}
+
+.feat {
+  grid-area: 1 / 1;
+  padding: var(--space-8) var(--space-6) var(--space-12);
+  h3 { font-size: clamp(1rem, 1.5vw, 1.45rem); margin-bottom: var(--space-4); }
+  p { font-size: var(--text-sm); color: var(--color-text-secondary); margin: 0; line-height: 1.6; }
+  @include down($bp-lg) { padding: var(--space-4) var(--space-4) var(--space-6); }
+  @include no-js { border-bottom: 1px solid var(--color-border); }
+  @include js {
+    opacity: 0; visibility: hidden; transform: translate3d(0, 0.9rem, 0);
+    transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), visibility 0s linear var(--motion-base);
+    &[data-active='true'] { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+  }
+}
+.feat-mark {
+  display: block; width: 0.6rem; height: 0.6rem; background: var(--color-accent); margin-bottom: var(--space-6);
+  @include down($bp-lg) { margin-bottom: var(--space-3); }
+}

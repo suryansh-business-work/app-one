@@ -1,0 +1,166 @@
+// Hero + statement on one pinned stage. The motion script sets --a..--e (0..1 sub-progress of the stage) and --m on .intro.
+@use '../abstracts/mixins' as *;
+
+dash-scene { display: block; position: relative; canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } }
+
+$band-skew: clamp(1.5rem, 6svh, 4rem);
+
+.intro {
+  position: relative;
+  @include motion { height: 560svh; @include down($bp-md) { height: 460svh; } }
+}
+
+.intro-pin {
+  position: relative;
+  min-height: 100svh;
+  overflow: clip;
+  border-bottom: 1px solid var(--color-border);
+  @include motion { position: sticky; top: 0; height: 100svh; min-height: 0; }
+}
+
+.intro-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.7;
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 80%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 80%, transparent);
+}
+
+.layer {
+  position: relative;
+  min-height: 100svh;
+  @include motion { position: absolute; inset: 0; min-height: 0; }
+}
+
+// ---------- Hero ----------
+.hero {
+  &-scene {
+    position: absolute; left: 1vw; top: 17svh; width: min(58vw, 120svh); height: 72svh;
+    @include motion { transform: translate3d(calc(var(--a, 0) * -70vw), 0, 0); }
+    @include down($bp-md) { left: -20vw; width: 120vw; top: 36svh; height: 48svh; }
+  }
+  &-note {
+    position: absolute; left: max(var(--space-6), calc(var(--rail) * 0.5)); top: 30svh; max-width: 11rem; margin: 0; line-height: 1.5;
+    @include motion { opacity: calc(1 - var(--a, 0) * 4); }
+    @include down($bp-md) { display: none; }
+  }
+  &-meta {
+    position: absolute; right: max(var(--space-6), var(--rail)); top: calc(var(--header-h) + 5svh);
+    list-style: none; margin: 0; padding: 0; text-align: right; line-height: 1.9;
+    @include motion { opacity: calc(1 - var(--a, 0) * 4); }
+    @include down($bp-md) { display: none; }
+  }
+  &-h1 {
+    position: absolute; inset: 0; margin: 0; font-size: var(--text-2xl); pointer-events: none;
+    .h1-top, .h1-bottom { @include motion { transform: translate3d(calc(var(--a, 0) * -85vw), 0, 0); } }
+  }
+  &-cta {
+    position: absolute; left: 0; bottom: 0; display: flex; align-items: stretch; pointer-events: auto;
+    @include motion { transform: translate3d(0, calc(var(--a, 0) * 110%), 0); }
+  }
+  &-go {
+    display: flex; align-items: center; background: var(--color-surface-card); color: var(--color-text-primary); text-decoration: none;
+    border: 1px solid var(--color-border); border-bottom: 0; border-left: 0;
+    &:hover .go-arrow { width: 4.5rem; }
+  }
+  &-more {
+    align-self: center; margin-left: var(--space-6); text-decoration: none;
+    &:hover { color: var(--color-text-primary); }
+    @include down($bp-md) { display: none; }
+  }
+}
+
+.h1-top {
+  position: absolute; left: clamp(7rem, 33vw, 36rem); top: calc(var(--header-h) + 6svh);
+  display: flex; flex-direction: column; align-items: flex-start;
+  .ln:last-child { align-self: flex-end; }
+  @include down($bp-md) { left: var(--space-6); top: calc(var(--header-h) + 3svh); }
+}
+.h1-bottom {
+  position: absolute; left: clamp(8rem, 41vw, 45rem); bottom: 17svh;
+  display: flex; flex-direction: column; align-items: flex-start;
+  .ln:nth-child(2) { align-self: flex-end; }
+  @include down($bp-md) { left: var(--space-6); bottom: 14svh; }
+}
+.h1-sub {
+  display: block; margin-top: var(--space-4); max-width: 17rem;
+  font-family: var(--font-sans); font-size: var(--text-md); font-weight: 400; line-height: 1.4; letter-spacing: 0;
+  text-transform: none; -webkit-text-stroke: 0; color: var(--color-text-secondary);
+}
+
+.go-arrow {
+  display: grid; place-items: center; width: 3.5rem; align-self: stretch; min-height: 3.5rem;
+  background: var(--color-accent); color: #fff; font-size: 1.1rem;
+  transition: width var(--motion-base) var(--ease-out);
+}
+.go-text {
+  padding: 0 var(--space-12) 0 var(--space-8);
+  font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+  @include down($bp-md) { padding: 0 var(--space-6); }
+}
+
+// ---------- Statement ----------
+.statement {
+  min-height: 90svh;
+  &::before {
+    content: ''; position: absolute; left: 0; top: 36svh; width: clamp(8rem, 22vw, 24rem); height: 30svh; pointer-events: none;
+    background: repeating-linear-gradient(115deg, transparent 0 1.6rem, var(--color-border) 1.6rem calc(1.6rem + 1px));
+    clip-path: polygon(3rem 0, 100% 0, calc(100% - 3rem) 100%, 0 100%);
+    @include motion { opacity: calc(var(--b, 0) - var(--d, 0)); }
+    @include static { display: none; }
+  }
+  @include static { padding: var(--space-24) 0 var(--space-16); }
+}
+
+.statement-lead {
+  position: absolute; left: max(var(--space-6), var(--rail)); top: calc(var(--header-h) + 5svh);
+  width: min(26rem, 80vw); font-size: var(--text-sm); line-height: 1.55; margin: 0;
+  @include motion { opacity: calc(var(--c, 0) - var(--d, 0) * 1.6); }
+  @include static { position: relative; inset: auto; margin: 0 var(--space-6) var(--space-8); }
+  @include down($bp-md) { font-size: 0.8rem; }
+}
+.statement-tag {
+  position: absolute; right: max(var(--space-6), var(--rail)); top: calc(var(--header-h) + 5svh); margin: 0; text-align: right;
+  @include motion { opacity: calc(var(--b, 0) - var(--d, 0) * 2); }
+  @include static { position: relative; inset: auto; text-align: left; margin: 0 var(--space-6) var(--space-3); }
+  @include down($bp-md) { display: none; }
+}
+.statement-h2 {
+  position: absolute; left: max(var(--space-6), calc(var(--rail) + 6vw)); top: 43svh; margin: 0; font-size: var(--text-2xl); max-width: 14em;
+  @include motion { opacity: calc(var(--b, 0) * 3); transform: translate3d(0, calc(var(--d, 0) * -33svh), 0); }
+  @include static { position: relative; inset: auto; margin: 0 var(--space-6) var(--space-12); }
+  @include down($bp-md) { left: var(--space-6); max-width: 9em; font-size: clamp(1.4rem, 8vw, 2.4rem); }
+}
+
+// The accent band: slides in (--b), then breaks into diagonal stripes (--m) that thin out while it leaves (--c).
+.band {
+  display: none;
+  @include motion {
+    display: block; position: absolute; left: -2vw; right: -2vw; top: calc(43svh - 1.2rem);
+    height: clamp(6rem, 25svh, 13rem); background: var(--color-accent); pointer-events: none;
+    clip-path: polygon(#{$band-skew} 0, 100% 0, calc(100% - #{$band-skew}) 100%, 0 100%);
+    transform: translate3d(calc((var(--b, 0) - 1) * 105% + var(--c, 0) * 105%), 0, 0);
+    mask-image: repeating-linear-gradient(115deg, #000 0, #000 calc((1 - var(--m, 0)) * 3.4rem), transparent calc((1 - var(--m, 0)) * 3.4rem), transparent 3.4rem);
+    -webkit-mask-image: repeating-linear-gradient(115deg, #000 0, #000 calc((1 - var(--m, 0)) * 3.4rem), transparent calc((1 - var(--m, 0)) * 3.4rem), transparent 3.4rem);
+  }
+}
+
+.stack-panel {
+  position: absolute; left: max(var(--space-6), var(--rail)); right: 0; bottom: 7svh;
+  @include motion { opacity: var(--d, 0); transform: translate3d(0, calc((1 - var(--d, 0)) * 40svh), 0); }
+  @include static { position: relative; inset: auto; padding-inline: var(--space-6); }
+}
+.stack-label { margin: 0 0 var(--space-6); }
+.stack-row {
+  display: flex; gap: var(--space-12); width: max-content; list-style: none; margin: 0 0 var(--space-8); padding: 0;
+  li { font-size: clamp(1.1rem, 2.6vw, 2.4rem); white-space: nowrap; margin: 0; }
+  @include motion { transform: translate3d(min(0px, calc((100vw - 100% - var(--rail)) * var(--e, 0))), 0, 0); }
+  @include static { flex-wrap: wrap; width: auto; }
+}
+.stack-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4);
+  padding: var(--space-4) var(--space-6) var(--space-4) 0; margin-right: max(var(--space-6), var(--rail));
+  border-top: 1px solid var(--color-border);
+  .label { margin: 0; }
+  a { text-decoration: none; &:hover { color: var(--color-text-primary); } }
+}

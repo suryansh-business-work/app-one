@@ -1,7 +1,7 @@
 ---
 // Contact form. Posts to the Rust GraphQL API (`submitContact`) and shows field errors beside each field (standards/FORMS.md).
 ---
-<form id="contact-form" class="card form" novalidate>
+<form id="contact-form" class="form" novalidate>
   <div class="field">
     <label for="cf-name">Name</label>
     <input id="cf-name" name="name" autocomplete="name" required minlength="2" maxlength="100" aria-describedby="cf-name-error" />
@@ -38,22 +38,28 @@
   if (form instanceof HTMLFormElement) bindContactForm(form, (url, init) => fetch(url, init));
 </script>
 
-<style>
-  .form { display: grid; gap: var(--space-4); }
+<style lang="scss">
+  .form {
+    display: grid; gap: var(--space-4);
+    background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+    padding: var(--space-6); box-shadow: inset 3px 0 0 var(--color-accent);
+  }
   .field { display: grid; gap: var(--space-1); }
-  label { font-weight: 600; font-size: var(--text-sm); }
-  .optional { font-weight: 400; color: var(--color-text-secondary); }
+  label { font-weight: 600; font-size: var(--text-xs); letter-spacing: 0.08em; text-transform: uppercase; }
+  .optional { font-weight: 400; color: var(--color-text-secondary); text-transform: none; letter-spacing: 0; }
   input, textarea {
     font: inherit; color: var(--color-text-primary); background: var(--color-surface-page);
-    border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-3);
+    border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-3);
+    &:focus-visible { border-color: var(--color-focus); }
+    &[aria-invalid='true'] { border-color: var(--color-error); }
   }
-  input:focus-visible, textarea:focus-visible { border-color: var(--color-focus); }
-  [aria-invalid='true'] { border-color: var(--color-error); }
   .error { color: var(--color-error); font-size: var(--text-sm); margin: 0; min-height: 1.2em; }
   .note { font-size: var(--text-sm); color: var(--color-text-secondary); margin: 0; }
-  .status { margin: 0; font-weight: 500; }
-  .status[data-state='ok'] { color: var(--color-success); }
-  .status[data-state='error'] { color: var(--color-error); }
+  .status {
+    margin: 0; font-weight: 500;
+    &[data-state='ok'] { color: var(--color-success); }
+    &[data-state='error'] { color: var(--color-error); }
+  }
   button[disabled] { opacity: 0.6; cursor: progress; }
   .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 </style>

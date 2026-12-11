@@ -1,0 +1,22 @@
+---
+import ContactForm from './ContactForm.astro';
+---
+<section id="contact" class="contact" data-contact>
+  <svg class="circuit" viewBox="0 0 1200 600" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <path class="wire wire-base" d="M0 180 H220 V300 H380" />
+    <path class="wire wire-base" d="M0 250 H160 V330 H380" />
+    <path class="wire wire-base" d="M1200 140 H980 V260 H820" />
+    <path class="wire wire-base" d="M1200 330 H1040 V400 H820" />
+    <path class="wire wire-hot" pathLength="1" d="M0 400 H260 V300 H380" />
+    <path class="wire wire-hot" pathLength="1" d="M1200 460 H900 V330 H820" />
+  </svg>
+  <div class="contact-in">
+    <div class="contact-copy">
+      <p class="label contact-tag">Contact</p>
+      <h2 class="display contact-h2"><span class="mask" data-reveal-mask><span class="mask-in">Tell us what you want to build</span></span></h2>
+      <p class="lead" data-reveal>Send a short description. We read every message and reply by email.</p>
+    </div>
+    <ContactForm />
+  </div>
+  <dash-scene class="contact-scene" kind="stack" aria-hidden="true"></dash-scene>
+</section>
