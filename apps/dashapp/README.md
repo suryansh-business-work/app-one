@@ -81,4 +81,4 @@ One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `
 
 ## Mail DNS
 
-Mailflare receives on port 25 and sends through the Postfix relay. These records go in Hostinger DNS (values from the server; see the handover notes): MX `mail.dashapp.cloud`, SPF `v=spf1 ip4:148.135.136.107 -all`, DKIM `mail._domainkey`, DMARC `_dmarc`, CAA `letsencrypt.org`, and reverse DNS (PTR) `148.135.136.107 → mail.dashapp.cloud` in hPanel.
+Mailflare receives on port 25 and sends through the Postfix relay. These records go in Hostinger DNS (values from the server; see the handover notes): MX `mail.dashapp.cloud`, SPF `v=spf1 mx a:mail.dashapp.cloud -all`, DKIM `mail._domainkey`, DMARC `_dmarc`, CAA `letsencrypt.org`, and reverse DNS (PTR) `148.135.136.107 → mail.dashapp.cloud` in hPanel. Full setup, DNS values and checks: [Mailbox Setup](../../standards/MAIL_SETUP.md).
