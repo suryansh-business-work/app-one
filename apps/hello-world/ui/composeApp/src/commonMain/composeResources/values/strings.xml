@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Hello World</string>
+    <string name="title">Say hello</string>
+    <string name="name_label">Your name</string>
+    <string name="name_hint">Leave it empty to greet the world</string>
+    <string name="greet">Greet</string>
+    <string name="greeting_loading">Asking the server…</string>
+    <string name="error_unavailable">The server could not be reached. Check your connection and try again.</string>
+    <string name="retry">Retry</string>
+    <string name="error_too_long">Use 50 characters or fewer</string>
+    <string name="error_control">Remove special characters such as tabs or line breaks</string>
+</resources>
