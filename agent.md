@@ -21,6 +21,7 @@ Manage these standards, the create-app skill and its configuration from the loca
 - [Accessibility](standards/ACCESSIBILITY.md)
 - [Offline Support](standards/OFFLINE_SUPPORT.md)
 - [Email](standards/EMAIL.md) applies to every email a project sends, through self-hosted Postal.
+- [Mailbox Setup](standards/MAIL_SETUP.md) applies to team mailboxes on a project domain, through self-hosted Mailflare: first-run setup, DNS records and verification.
 - [Integrations and Environments](standards/INTEGRATIONS.md) applies to every third-party service, credential and environment (staging and production).
 - [Security](standards/SECURITY.md)
 - [Authentication and Authorization](standards/AUTH.md)
