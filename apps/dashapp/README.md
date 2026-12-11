@@ -7,6 +7,10 @@
 | `mail.dashapp.cloud` | Mailflare webmail, admin and its own MCP (`/mcp`) | `mailflare` (`ghcr.io/hieunc229/mailflare`) |
 | internal only | MongoDB 8, single-node replica set with auth | `mongo` |
 | internal only | Postfix relay that DKIM-signs Mailflare's outgoing mail | `postfix` |
+| `app.dashapp.cloud` | [Standards Portal](../../tools/portal/README.md#run-on-a-server); sign-up only for `PORTAL_ALLOWED_EMAILS` | `portal` (`suryanshbusiness/dashapp-portal`) |
+| internal only | MongoDB 8 for the portal (it creates a database per app, so it is kept apart from the leads) | `portal-mongo` |
+
+Mailflare's first-run wizard is at `https://mail.dashapp.cloud/setup`: whoever completes it becomes the primary admin, and Mailflare then closes registration (register answers 403). Further mailboxes are created by an admin under **Admin → Accounts**.
 
 Nginx on the host terminates TLS with Let's Encrypt certificates from Certbot (auto-renewed by the snap timer, Nginx reloaded by a deploy hook). Only ports 22, 80, 443 and 25 are open (ufw).
 
@@ -71,7 +75,7 @@ Deploys run only from GitHub Actions ([dashapp-deploy.yml](../../.github/workflo
 4. Deploy through the `production` environment: `ssh root@<host> deploy <sha> < bundle.tgz`. The key can run only [deploy/ci-deploy.sh](deploy/ci-deploy.sh), which installs the listed deployment files, pins `IMAGE_TAG` in `/opt/dashapp/.env`, runs `deploy.sh`, and restores the previous tag if the API or website is unhealthy.
 5. Production sanity checks, then the images are tagged `latest`.
 
-Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DASHAPP_MCP_TOKEN`.
+Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DASHAPP_MCP_TOKEN`, `PORTAL_ALLOWED_EMAILS` (who may sign up on the portal; each deploy writes it into `portal.env`).
 
 One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `deploy/` in `/opt/dashapp`, and the deploy key's public half in `/root/.ssh/authorized_keys` as `restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 ...`. `deploy.sh` creates the secrets on first run (`mongo.env`, `api.env`, `mailflare.env`, `mongo/keyfile`, mode 600, server only), issues certificates, installs the Nginx config and starts the containers.
 

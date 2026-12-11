@@ -30,14 +30,20 @@ for f in "${FILES[@]}"; do
   install -D -m "$mode" "$tmp/$f" "$DIR/$f.new"
   mv -f "$DIR/$f.new" "$DIR/$f"
 done
+# Optional: who may sign up on the portal, written by the workflow from the PORTAL_ALLOWED_EMAILS secret.
+if [ -f "$tmp/portal-allowed-emails" ]; then
+  install -m 0600 "$tmp/portal-allowed-emails" "$DIR/portal-allowed-emails.new"
+  mv -f "$DIR/portal-allowed-emails.new" "$DIR/portal-allowed-emails"
+fi
 
 previous=$(sed -n 's/^IMAGE_TAG=//p' "$DIR/.env" 2>/dev/null || true)
 printf 'IMAGE_TAG=%s\n' "$sha" > "$DIR/.env.new" && mv -f "$DIR/.env.new" "$DIR/.env"
 echo "deploying $sha (previous: ${previous:-latest})"
 
 healthy() {
-  for _ in $(seq 1 30); do
-    curl -fsS -m 5 http://127.0.0.1:8080/health | grep -q '"status":"ok"' && curl -fsS -m 5 -o /dev/null http://127.0.0.1:8081/ && return 0
+  for _ in $(seq 1 60); do  # first start also initialises the portal database and clones the repository
+    curl -fsS -m 5 http://127.0.0.1:8080/health | grep -q '"status":"ok"' && curl -fsS -m 5 -o /dev/null http://127.0.0.1:8081/ &&
+      curl -fsS -m 5 -o /dev/null http://127.0.0.1:4800/ && return 0
     sleep 2
   done
   return 1
@@ -52,5 +58,5 @@ fi
 
 echo "deploy of $sha failed: restoring ${previous:-latest}" >&2
 printf 'IMAGE_TAG=%s\n' "${previous:-latest}" > "$DIR/.env"
-docker compose up -d api website >&2 || true
+docker compose up -d api website portal >&2 || true
 exit 1

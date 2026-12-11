@@ -23,8 +23,8 @@ check "deploy.sh runs with set -euo pipefail" grep -q '^set -euo pipefail' deplo
 # 2026-12-11: boky/postfix keeps rspamd DKIM keys in /var/lib/rspamd/dkim; a wrong mount regenerates the key on restart.
 check "DKIM keys persisted at the rspamd path" grep -q 'dkim-keys:/var/lib/rspamd/dkim' docker-compose.yml
 
-# 2026-12-11: Mailflare makes the first registrant admin; first-run setup must never be public.
-check "mail host blocks /setup and register" grep -q 'location ~ \^/(setup|api/auth/register)(/|\$)' nginx/dashapp.conf
+# 2026-12-11: the owner runs Mailflare's first-run /setup publicly; Nginx must not block it.
+check "mail host does not block /setup or register" bash -c "! grep -qE 'location .*(setup|api/auth/register)' nginx/dashapp.conf"
 
 # Only Nginx and SMTP face the internet.
 check "MongoDB publishes no port" bash -c "! awk '/^  mongo:/,/^  api:/' docker-compose.yml | grep -q 'ports:'"
@@ -48,13 +48,23 @@ check "no secret values in deploy files" bash -c "! grep -rEn '(PASSWORD|TOKEN|S
 # Deploys run only through GitHub Actions and the forced-command script.
 wf=../../../.github/workflows/dashapp-deploy.yml
 ci_files=$(sed -n 's/^FILES=(\(.*\))$/\1/p' ci-deploy.sh | tr ' ' '\n' | sort | tr '\n' ' ')
-wf_files=$(grep -o 'tar -czf "$RUNNER_TEMP/deploy.tgz" .*' "$wf" 2>/dev/null | cut -d' ' -f4- | tr ' ' '\n' | sort | tr '\n' ' ')
+wf_files=$(grep -o 'tar -czf "$RUNNER_TEMP/deploy.tgz" .*' "$wf" 2>/dev/null | cut -d" " -f4- | tr " " "\n" | grep -vx portal-allowed-emails | sort | tr '\n' ' ')
 check "workflow bundles exactly the files ci-deploy.sh installs" test -n "$ci_files" -a "$ci_files" = "$wf_files"
 check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ] || exit 1; done"
 check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
 check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
-check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 2
+check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
 check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
+
+# Standards Portal on app.dashapp.cloud.
+check "workflow bundles the portal sign-up allowlist" grep -q "deploy.tgz.* portal-allowed-emails$" "$wf"
+check "ci-deploy installs the allowlist with mode 600" grep -q "install -m 0600 \"\$tmp/portal-allowed-emails\"" ci-deploy.sh
+check "allowlist file is git-ignored" grep -qx "portal-allowed-emails" .gitignore
+check "portal env limits sign-up and trusts only the proxy" bash -c "grep -qx 'PORTAL_PUBLIC_ORIGIN=https://app.dashapp.cloud' deploy.sh && grep -q '^PORTAL_ALLOWED_EMAILS=' deploy.sh && grep -qx 'PORTAL_TRUST_PROXY=1' deploy.sh"
+check "portal port binds to 127.0.0.1 only" grep -q "\"127.0.0.1:4800:4800\"" docker-compose.yml
+check "portal proxy streams job logs (buffering off)" bash -c "awk '/server_name app.dashapp.cloud;/,/^}/' nginx/dashapp.conf | grep -q 'proxy_buffering off;'"
+check "portal password endpoints are rate limited" bash -c "awk '/server_name app.dashapp.cloud;/,/^}/' nginx/dashapp.conf | grep -q 'limit_req zone=portal_auth'"
+check "app.dashapp.cloud certificate is issued by deploy.sh" grep -q -- "--cert-name app.dashapp.cloud" deploy.sh
 
 # Full Nginx syntax check with dummy certificates (needs Docker).
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then

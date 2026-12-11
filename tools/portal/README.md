@@ -20,6 +20,22 @@ npm start          # builds the UI and starts the server
 
 Open http://localhost:4800, create an account on the sign-up page, and sign in. Use `npm run serve` to start without rebuilding.
 
+## Run on a server
+
+The portal also runs as a container behind a TLS proxy; https://app.dashapp.cloud is deployed this way by [dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml) (see [apps/dashapp](../../apps/dashapp/README.md)). The `Dockerfile` builds the UI and runs the server with git installed; `docker-entrypoint.sh` clones the repository into `/repo` on first start. With no public origin set, nothing below changes local use.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORTAL_PUBLIC_ORIGIN` | The https origin, e.g. `https://app.dashapp.cloud`. Its host and origin pass the DNS-rebinding and cross-site checks, and the session cookie becomes `Secure`. |
+| `PORTAL_ALLOWED_EMAILS` | Comma-separated emails that may sign up. On a public portal nobody else can; everyone signs in with their own account. |
+| `PORTAL_TRUST_PROXY` | `1` to take the client IP from `X-Real-IP` for rate limits and login history. Only behind a proxy that sets it. |
+| `PORTAL_BIND_HOST`, `PORTAL_PORT` | Listen address (`0.0.0.0` in the container) and port (4800). Publish the port on 127.0.0.1 only. |
+| `PORTAL_REPO_ROOT`, `PORTAL_REPO_URL`, `PORTAL_REPO_BRANCH` | Where the repository clone lives, what to clone and which branch. |
+| `PORTAL_MONGODB_URI`, `PORTAL_DATA_DIR` | Database and data folder (the encryption key for saved secrets lives in the data folder). |
+| `GITHUB_TOKEN` | Optional fine-grained token with contents write on the repository, so publishing can push. Without it pushes fail. |
+
+Agent runs (Create app, Prompts) need the Claude Code or Codex CLI and its credentials inside the container; set the CLI path under Configuration.
+
 ## Database
 
 The portal stores users and sessions in MongoDB, run as a single-node replica set (`rs0`) per the [database standard](../../standards/DATABASE.md).

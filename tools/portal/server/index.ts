@@ -5,12 +5,12 @@ import { requireUser } from './auth.ts';
 import { DEV_PORT, DIST_DIR, HOST, PORT } from './config.ts';
 import { connectDb } from './db.ts';
 import { loadJobs } from './jobs.ts';
+import { PUBLIC_MODE, trustedHostsAndOrigins } from './publicMode.ts';
 import { HANDLED, routes } from './routes.ts';
 import { HttpError } from './validate.ts';
 
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
-const ALLOWED_HOSTS = new Set([PORT, DEV_PORT].flatMap((port) => [`127.0.0.1:${port}`, `localhost:${port}`]));
-const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((host) => `http://${host}`));
+const { hosts: ALLOWED_HOSTS, origins: ALLOWED_ORIGINS } = trustedHostsAndOrigins(PUBLIC_MODE, [PORT, DEV_PORT]);
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
@@ -26,7 +26,7 @@ function sendJson(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-/** Blocks DNS-rebinding and cross-site requests: only this machine's portal pages may call the API. */
+/** Blocks DNS-rebinding and cross-site requests: only the portal's own pages (local, or the public origin) may call the API. */
 function assertTrustedRequest(req: IncomingMessage): void {
   if (!ALLOWED_HOSTS.has(req.headers.host ?? '')) throw new HttpError(403, 'Unknown host');
   if (req.method === 'GET' || req.method === 'HEAD') return;
@@ -110,5 +110,5 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 loadJobs();
 connectDb();
 http.createServer((req, res) => void handle(req, res)).listen(PORT, HOST, () => {
-  console.log(`Standards portal running at http://localhost:${PORT}`);
+  console.log(`Standards portal running at ${PUBLIC_MODE.origin ?? `http://localhost:${PORT}`} (listening on ${HOST}:${PORT})`);
 });

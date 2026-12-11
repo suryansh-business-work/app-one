@@ -7,6 +7,7 @@
 set -uo pipefail
 SITE="${SITE:-https://dashapp.cloud}"
 MAIL="${MAIL:-https://mail.dashapp.cloud}"
+PORTAL="${PORTAL:-https://app.dashapp.cloud}"
 IP="${SERVER_IP:-148.135.136.107}"
 pass=0; fail=0
 ok()  { echo "PASS  $1"; pass=$((pass + 1)); }
@@ -53,8 +54,10 @@ fi
 
 echo "== Mail ($MAIL)"
 check "mail login 200"                test "$(code "$MAIL/login")" = 200
-check "mail /setup blocked"           test "$(code "$MAIL/setup")" = 404
-check "mail register blocked"         test "$(code -X POST "$MAIL/api/auth/register")" = 404
+# /setup is Mailflare's first-run wizard (a page, or a redirect to /login once the admin exists).
+check "mail /setup reachable"         bash -c "case \"\$(curl -s -o /dev/null -m 15 -w '%{http_code}' '$MAIL/setup')\" in 200|302|303|307|308) exit 0;; *) exit 1;; esac"
+# Register refuses an empty request: 400 before setup, 403 once the primary admin exists. Never 2xx or 5xx.
+check "mail register refuses empty"   bash -c "case \"\$(curl -s -o /dev/null -m 15 -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' '$MAIL/api/auth/register')\" in 400|403) exit 0;; *) exit 1;; esac"
 check "mail http -> https"            test "$(redirect "http://mail.dashapp.cloud/")" = "301 https://mail.dashapp.cloud/"
 # GitHub-hosted runners block outbound port 25, so the deploy workflow sets SKIP_SMTP=1.
 if [ -n "${SKIP_SMTP:-}" ]; then
@@ -63,8 +66,19 @@ else
   check "SMTP 220 banner on port 25"  bash -c "exec 3<>/dev/tcp/$IP/25; timeout 10 head -c 3 <&3 | grep -q 220"
 fi
 
+echo "== Standards Portal ($PORTAL)"
+check "portal page 200"               test "$(code "$PORTAL/")" = 200
+check "portal is the Standards Portal" bash -c "curl -s -m 15 '$PORTAL/' | grep -qi '<div id=\"root\"'"
+check "portal http -> https"          test "$(redirect "http://app.dashapp.cloud/")" = "301 https://app.dashapp.cloud/"
+check "portal API needs a session"    test "$(code "$PORTAL/api/settings")" = 401
+# Sign-up is limited to the allowlist: an unknown email is refused, nothing is created.
+check "portal refuses unknown sign-up" test "$(code -X POST -H 'content-type: application/json' -H 'x-portal-request: 1' -H "origin: $PORTAL" \
+  -d '{"name":"Sanity","email":"sanity-check@example.invalid","password":"not-a-real-password-123"}' "$PORTAL/api/auth/signup")" = 403
+check "portal blocks cross-site writes" test "$(code -X POST -H 'content-type: application/json' -H 'x-portal-request: 1' -H 'origin: https://evil.example' \
+  -d '{}' "$PORTAL/api/auth/signin")" = 403
+
 echo "== TLS"
-for h in dashapp.cloud mail.dashapp.cloud; do
+for h in dashapp.cloud mail.dashapp.cloud app.dashapp.cloud; do
   days=$(cert_days "$h")
   check "$h certificate valid > 14 days ($days)" test "$days" -gt 14
   check "$h refuses TLS 1.1"          bash -c "! echo | openssl s_client -connect $h:443 -servername $h -tls1_1 2>/dev/null | grep -q 'BEGIN CERTIFICATE'"

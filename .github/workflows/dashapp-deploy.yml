@@ -1,19 +1,22 @@
 name: dashapp deploy
-# Tests, builds and deploys apps/dashapp (dashapp.cloud and mail.dashapp.cloud) on every push to main that changes it.
+# Tests, builds and deploys apps/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it.
 # Nothing is deployed by hand: the VPS accepts only this workflow's key, and that key can run nothing but
 # apps/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
 # images -> deploy (production environment) -> production sanity -> retag :latest.
-# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DASHAPP_MCP_TOKEN.
+# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DASHAPP_MCP_TOKEN,
+# PORTAL_ALLOWED_EMAILS (comma-separated emails that may sign up on the portal).
 on:
   push:
     branches: [main]
     paths:
       - apps/dashapp/**
+      - tools/portal/**
       - .github/workflows/dashapp-deploy.yml
   # Pull requests run everything up to e2e and stress; only main deploys.
   pull_request:
     paths:
       - apps/dashapp/**
+      - tools/portal/**
       - .github/workflows/dashapp-deploy.yml
   workflow_dispatch:
 permissions:
@@ -24,6 +27,7 @@ concurrency:
 env:
   API_REPO: suryanshbusiness/dashapp-api
   WEBSITE_REPO: suryanshbusiness/dashapp-website
+  PORTAL_REPO: suryanshbusiness/dashapp-portal
 
 jobs:
   server:
@@ -73,6 +77,24 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  portal:
+    name: Portal (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tools/portal/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   infra:
     name: Deployment regression checks
     runs-on: ubuntu-latest
@@ -82,7 +104,7 @@ jobs:
 
   images:
     name: Build and push images
-    needs: [server, website, infra]
+    needs: [server, website, portal, infra]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +127,13 @@ jobs:
           tags: ${{ env.WEBSITE_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-website
           cache-to: type=gha,scope=dashapp-website,mode=max
+      - uses: docker/build-push-action@v6
+        with:
+          context: tools/portal
+          push: true
+          tags: ${{ env.PORTAL_REPO }}:${{ github.sha }}
+          cache-from: type=gha,scope=dashapp-portal
+          cache-to: type=gha,scope=dashapp-portal,mode=max
 
   e2e:
     name: E2E and stress on the built images
@@ -136,7 +165,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Bundle deployment files
         working-directory: apps/dashapp/deploy
-        run: tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js
+        env:
+          PORTAL_ALLOWED_EMAILS: ${{ secrets.PORTAL_ALLOWED_EMAILS }}
+        run: |
+          printf '%s\n' "$PORTAL_ALLOWED_EMAILS" > portal-allowed-emails
+          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
       - name: Deploy over the restricted key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -170,3 +203,4 @@ jobs:
         run: |
           docker buildx imagetools create -t "$API_REPO:latest" "$API_REPO:$GITHUB_SHA"
           docker buildx imagetools create -t "$WEBSITE_REPO:latest" "$WEBSITE_REPO:$GITHUB_SHA"
+          docker buildx imagetools create -t "$PORTAL_REPO:latest" "$PORTAL_REPO:$GITHUB_SHA"

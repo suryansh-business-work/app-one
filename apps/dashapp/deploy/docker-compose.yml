@@ -66,12 +66,48 @@ services:
       - mailflare-data:/data
     networks: [mail]
 
+  # Standards Portal on app.dashapp.cloud. It creates a database per app, so it gets its own MongoDB instead of
+  # sharing the leads database. Sign-up is limited to PORTAL_ALLOWED_EMAILS (portal.env).
+  portal-mongo:
+    image: mongo:8
+    restart: unless-stopped
+    command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all"]
+    env_file: portal-mongo.env
+    volumes:
+      - portal-mongo-data:/data/db
+      - ./mongo/portal-keyfile:/etc/mongo/keyfile:ro
+    networks: [portal]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'portal-mongo:27017' }] }).ok }\" | grep -q 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  portal:
+    image: suryanshbusiness/dashapp-portal:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: portal.env
+    depends_on:
+      portal-mongo:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4800:4800"
+    volumes:
+      - portal-data:/data
+      - portal-repo:/repo
+    networks: [portal]
+
 networks:
   backend:
   frontend:
   mail:
+  portal:
 
 volumes:
   mongo-data:
   mailflare-data:
   dkim-keys:
+  portal-mongo-data:
+  portal-data:
+  portal-repo:

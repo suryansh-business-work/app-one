@@ -47,6 +47,33 @@ SMTP_URL=smtp://postfix:587
 MCP_ENCRYPTION_KEY=$(rand 48)
 EOF
 fi
+if [ ! -f mongo/portal-keyfile ]; then
+  openssl rand -base64 756 > mongo/portal-keyfile
+  chown 999:999 mongo/portal-keyfile
+  chmod 400 mongo/portal-keyfile
+fi
+if [ ! -f portal-mongo.env ]; then
+  cat > portal-mongo.env <<EOF
+MONGO_INITDB_ROOT_USERNAME=root
+MONGO_INITDB_ROOT_PASSWORD=$(rand 40)
+EOF
+fi
+# shellcheck disable=SC1091
+. ./portal-mongo.env
+if [ ! -f portal.env ]; then
+  cat > portal.env <<EOF
+PORTAL_PUBLIC_ORIGIN=https://app.dashapp.cloud
+PORTAL_TRUST_PROXY=1
+PORTAL_MONGODB_URI=mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@portal-mongo:27017/standards-portal?replicaSet=rs0&authSource=admin
+PORTAL_REPO_URL=https://github.com/suryansh-business-work/app-one.git
+PORTAL_ALLOWED_EMAILS=
+EOF
+fi
+# Who may sign up on the portal comes from the PORTAL_ALLOWED_EMAILS GitHub secret, installed by ci-deploy.sh.
+if [ -f portal-allowed-emails ]; then
+  allowed=$(tr -d '\r\n ' < portal-allowed-emails)
+  sed -i "s|^PORTAL_ALLOWED_EMAILS=.*|PORTAL_ALLOWED_EMAILS=${allowed}|" portal.env
+fi
 umask 022
 
 # ---- Certificates (HTTP-01 via webroot; Nginx keeps serving the challenge path) ----
@@ -61,6 +88,12 @@ if [ ! -f /etc/letsencrypt/live/dashapp.cloud/fullchain.pem ] || [ ! -f /etc/let
     --cert-name dashapp.cloud -d dashapp.cloud -d www.dashapp.cloud ${CERTBOT_EXTRA:-}
   certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
     --cert-name mail.dashapp.cloud -d mail.dashapp.cloud ${CERTBOT_EXTRA:-}
+fi
+# Hosts added later get their certificate from the live config: its first port-80 server is the default for
+# every name and serves the challenge path, so the sites keep running.
+if [ ! -f /etc/letsencrypt/live/app.dashapp.cloud/fullchain.pem ]; then
+  certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
+    --cert-name app.dashapp.cloud -d app.dashapp.cloud ${CERTBOT_EXTRA:-}
 fi
 rm -f /etc/nginx/sites-enabled/default
 cp nginx/tls.conf /etc/nginx/snippets/dashapp-tls.conf
