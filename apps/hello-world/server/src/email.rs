@@ -141,7 +141,10 @@ mod tests {
             .send(&message())
             .await
             .unwrap_err();
-        assert_eq!(err.to_string(), "Postal refused the message: Invalid API key");
+        assert_eq!(
+            err.to_string(),
+            "Postal refused the message: Invalid API key"
+        );
         let url = mock_postal(json!({ "status": "error" }), Duration::ZERO).await;
         let err = mailer(url, Duration::from_secs(5))
             .send(&message())

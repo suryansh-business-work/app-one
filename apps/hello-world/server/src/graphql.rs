@@ -2,7 +2,9 @@
 
 use crate::config::AppEnv;
 use crate::greeting;
-use async_graphql::{Context, EmptyMutation, EmptySubscription, Object, Schema, SimpleObject, Union};
+use async_graphql::{
+    Context, EmptyMutation, EmptySubscription, Object, Schema, SimpleObject, Union,
+};
 use mongodb::Database;
 use mongodb::bson::doc;
 

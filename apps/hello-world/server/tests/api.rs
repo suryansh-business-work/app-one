@@ -33,21 +33,44 @@ async fn refuses_invalid_names_with_a_field_error() {
 #[tokio::test]
 async fn reports_health_over_http_and_graphql() {
     let app = TestApp::start(AppEnv::Staging).await;
-    let resp = app.http.get(format!("{}/health", app.base)).send().await.unwrap();
+    let resp = app
+        .http
+        .get(format!("{}/health", app.base))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 200);
-    assert_eq!(resp.json::<Value>().await.unwrap(), json!({ "status": "ok", "database": true }));
-    let v = app.graphql("{ getHealth { status database } }", json!({})).await;
-    assert_eq!(v["data"]["getHealth"], json!({ "status": "ok", "database": true }));
+    assert_eq!(
+        resp.json::<Value>().await.unwrap(),
+        json!({ "status": "ok", "database": true })
+    );
+    let v = app
+        .graphql("{ getHealth { status database } }", json!({}))
+        .await;
+    assert_eq!(
+        v["data"]["getHealth"],
+        json!({ "status": "ok", "database": true })
+    );
     app.cleanup().await;
 }
 
 #[tokio::test]
 async fn reports_a_degraded_database() {
     let app = TestApp::start_broken(AppEnv::Staging).await;
-    let resp = app.http.get(format!("{}/health", app.base)).send().await.unwrap();
+    let resp = app
+        .http
+        .get(format!("{}/health", app.base))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 503);
-    let v = app.graphql("{ getHealth { status database } }", json!({})).await;
-    assert_eq!(v["data"]["getHealth"], json!({ "status": "degraded", "database": false }));
+    let v = app
+        .graphql("{ getHealth { status database } }", json!({}))
+        .await;
+    assert_eq!(
+        v["data"]["getHealth"],
+        json!({ "status": "degraded", "database": false })
+    );
     // The greeting does not need the database.
     assert_eq!(app.greet(json!("Asha")).await["message"], "Hello, Asha!");
     let mut mcp = app.mcp().await;
@@ -60,8 +83,17 @@ async fn reports_a_degraded_database() {
 #[tokio::test]
 async fn production_hides_the_schema() {
     let app = TestApp::start(AppEnv::Production).await;
-    let v = app.graphql("{ __schema { types { name } } }", json!({})).await;
-    assert!(v["errors"].is_array(), "introspection must be off: {v}");
+    let v = app
+        .graphql("{ __schema { types { name } } }", json!({}))
+        .await;
+    // async-graphql answers introspection with a null schema when it is turned off.
+    assert!(v["data"]["__schema"].is_null(), "introspection must be off: {v}");
+    let staging = TestApp::start(AppEnv::Staging).await;
+    let v = staging
+        .graphql("{ __schema { types { name } } }", json!({}))
+        .await;
+    assert!(v["data"]["__schema"]["types"].is_array(), "staging keeps it: {v}");
+    staging.cleanup().await;
     assert_eq!(app.greet(json!("Asha")).await["message"], "Hello, Asha!");
     app.cleanup().await;
 }
@@ -103,7 +135,10 @@ async fn mcp_greets_and_audits_without_the_name() {
         mcp.call("greet", json!({})).await.unwrap(),
         json!({ "message": "Hello, World!" })
     );
-    let err = mcp.call("greet", json!({ "name": "a".repeat(51) })).await.unwrap_err();
+    let err = mcp
+        .call("greet", json!({ "name": "a".repeat(51) }))
+        .await
+        .unwrap_err();
     assert!(err.contains("50 characters"), "{err}");
     assert_eq!(
         mcp.call("get_health", json!({})).await.unwrap(),
@@ -127,9 +162,18 @@ async fn mcp_greets_and_audits_without_the_name() {
         .collect();
     assert_eq!(
         outcomes,
-        vec![("greet", "ok"), ("greet", "ok"), ("greet", "invalid"), ("get_health", "ok")]
+        vec![
+            ("greet", "ok"),
+            ("greet", "ok"),
+            ("greet", "invalid"),
+            ("get_health", "ok")
+        ]
     );
-    assert!(entries.iter().all(|d| !d.contains_key("name") && !d.contains_key("args")));
+    assert!(
+        entries
+            .iter()
+            .all(|d| !d.contains_key("name") && !d.contains_key("args"))
+    );
     app.cleanup().await;
 }
 
@@ -173,6 +217,9 @@ async fn schema_setup_is_repeatable_and_enforced() {
         .collection::<Document>(audit::COLLECTION)
         .insert_one(doc! { "tool": "greet", "outcome": "ok", "at": 1, "name": "Asha" })
         .await;
-    assert!(bad.is_err(), "the validator must refuse unknown fields and wrong types");
+    assert!(
+        bad.is_err(),
+        "the validator must refuse unknown fields and wrong types"
+    );
     app.cleanup().await;
 }

@@ -84,7 +84,10 @@ impl ServerHandler for HelloMcp {
 }
 
 /// The Streamable HTTP service mounted at `/mcp`.
-pub fn service(db: Database, public_host: &str) -> StreamableHttpService<HelloMcp, LocalSessionManager> {
+pub fn service(
+    db: Database,
+    public_host: &str,
+) -> StreamableHttpService<HelloMcp, LocalSessionManager> {
     StreamableHttpService::new(
         move || Ok(HelloMcp::new(db.clone())),
         LocalSessionManager::default().into(),

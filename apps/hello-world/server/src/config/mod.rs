@@ -173,6 +173,9 @@ pub(crate) mod tests {
             with(&[("MCP_TOKEN", "short")]),
             ConfigError::Invalid("MCP_TOKEN", _)
         ));
-        assert_eq!(with(&[("MCP_TOKEN", " ")]), ConfigError::Missing("MCP_TOKEN"));
+        assert_eq!(
+            with(&[("MCP_TOKEN", " ")]),
+            ConfigError::Missing("MCP_TOKEN")
+        );
     }
 }
