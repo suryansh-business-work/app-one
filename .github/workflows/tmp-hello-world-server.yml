@@ -1,0 +1,42 @@
+# TEMPORARY: builds and tests apps/hello-world/server on this feature branch (no local Docker or Rust).
+# Delete before merging.
+name: tmp hello-world server
+on:
+  push:
+    branches: [feat/hello-world]
+    paths: [apps/hello-world/server/**, .github/workflows/tmp-hello-world-server.yml]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/hello-world/server
+    env:
+      TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }" 2>/dev/null | grep -q 1 && exit 0
+            sleep 2
+          done
+          exit 1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo generate-lockfile
+      - run: cargo fmt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-generated
+          path: |
+            apps/hello-world/server/Cargo.lock
+            apps/hello-world/server/src
+            apps/hello-world/server/tests
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo llvm-cov --locked --fail-under-lines 100 --fail-under-functions 100 --show-missing-lines

@@ -1,0 +1,19 @@
+---
+import Base from '../layouts/Base.astro';
+import GreetForm from '../components/GreetForm.astro';
+---
+<Base title="Hello World" description="Type your name and get a friendly hello from the Hello World server. Also on Android and iOS.">
+  <section class="section">
+    <div class="container">
+      <h1>Hello, World!</h1>
+      <p class="lead">Type your name and the Hello World server greets you. Leave it empty and it greets the whole world.</p>
+      <GreetForm />
+      <p class="note">The same greeting is in the Hello World app for Android and iOS. Your name is not saved.</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  h1 { font-size: var(--text-2xl); }
+  .note { margin-top: var(--space-6); font-size: var(--text-sm); color: var(--color-text-secondary); }
+</style>
