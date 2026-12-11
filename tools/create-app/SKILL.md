@@ -7,7 +7,7 @@ description: Plan and build a complete product (server, ui, website, marketing) 
 
 When the user asks to edit this skill, edit the skill only. Reply to the user in the language they write in; write code and repository docs in English.
 
-Every app lives in the standards library's own Git repository, in `apps/<slug>/`, next to the other apps. Resolve this skill's real directory to find the library two levels above it, and work there whatever the current directory is. Each app is self-contained, but they all share one repository, one set of root workflows (`.github/workflows/apps-ci.yml` and `apps-release.yml`) and the shared store accounts. The folder layout is described in [`apps/README.md`](../../apps/README.md).
+Every app lives in the standards library's own Git repository, in `apps/<slug>/`, next to the other apps. Resolve this skill's real directory to find the library two levels above it, and work there whatever the current directory is. Each app is self-contained, but they all share one repository, one set of root workflows (`.github/workflows/apps-ci.yml` and `apps-release.yml`) and the shared store accounts. The folder layout is described in [`README.md`](README.md).
 
 ## 1. Find the app folder and read everything
 

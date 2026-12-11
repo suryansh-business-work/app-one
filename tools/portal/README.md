@@ -97,7 +97,7 @@ The app's Integrations tab also shows:
 
 ### Creating an app
 
-**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [apps/README.md](../../apps/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
+**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [tools/create-app/README.md](../create-app/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
 
 ## Release and analytics (per app)
 

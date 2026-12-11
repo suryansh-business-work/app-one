@@ -11,7 +11,7 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 | [tools/update-app/](tools/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
 | [tools/portal/](tools/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
 | [tools/react-remotion/](tools/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
-| [apps/](apps/README.md) | The apps built with `/create-app`, one independent folder each. Start a new one by copying [tools/create-app/template/](tools/create-app/template/). |
+| [apps/](apps/) | The apps built with `/create-app`, one independent folder each. Start a new one by copying [tools/create-app/template/](tools/create-app/template/). |
 | [core/](core/) | The company's own infrastructure, not built with `/create-app`: [core/dashapp/](core/dashapp/README.md) runs dashapp.cloud (website, API, mail and the Standards Portal on app.dashapp.cloud). |
 | [.github/workflows/](.github/workflows/) | One CI and one release workflow for every app, plus [dashapp-deploy.yml](.github/workflows/dashapp-deploy.yml) for `core/dashapp/`. |
 
@@ -44,7 +44,7 @@ Or run the skills directly in Claude Code. Copy `tools/create-app/template/` to 
 /update-app my-app
 ```
 
-Integrations (including MongoDB and the SSH deploy server) always come from the portal. See [apps/README.md](apps/README.md).
+Integrations (including MongoDB and the SSH deploy server) always come from the portal. See [tools/create-app/README.md](tools/create-app/README.md).
 
 ## Rules of thumb
 
