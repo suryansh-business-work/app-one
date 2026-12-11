@@ -69,7 +69,8 @@ check "app.dashapp.cloud certificate is issued by deploy.sh" grep -q -- "--cert-
 # Full Nginx syntax check with dummy certificates (needs Docker).
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   tmp=$(mktemp -d)
-  for h in dashapp.cloud mail.dashapp.cloud; do
+  # One dummy certificate per name that dashapp.conf references.
+  for h in $(sed -n "s|.*/etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p" nginx/dashapp.conf | sort -u); do
     mkdir -p "$tmp/le/live/$h"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=$h" \
       -keyout "$tmp/le/live/$h/privkey.pem" -out "$tmp/le/live/$h/fullchain.pem" >/dev/null 2>&1
