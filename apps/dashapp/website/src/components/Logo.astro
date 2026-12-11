@@ -1,0 +1,25 @@
+---
+// dashapp.cloud brand lockup: cloud mark with speed lines, plus the wordmark.
+// The mark is inline so its colours follow the theme tokens (light and dark).
+interface Props {
+  size?: number;
+}
+const { size = 28 } = Astro.props;
+const width = Math.round((size * 62) / 38);
+---
+<span class="logo">
+  <svg class="mark" viewBox="1 6 62 38" width={width} height={size} aria-hidden="true" focusable="false" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+    <path class="ink" d="M26 40H50A9 9 0 0 0 50 22A12 12 0 0 0 26 22A9 9 0 0 0 26 40ZM17 31H36" />
+    <path class="accent" d="M8 23H13M3 31H11M7 39H12" />
+  </svg>
+  <span class="word">dashapp<span class="dot">.</span>cloud</span>
+</span>
+
+<style>
+  .logo { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-brand-ink); }
+  .mark { flex: none; }
+  .ink { stroke: var(--color-brand-ink); }
+  .accent { stroke: var(--color-brand-accent); }
+  .word { font-weight: 700; letter-spacing: -0.01em; line-height: 1; }
+  .dot { color: var(--color-brand-accent); }
+</style>

@@ -8,13 +8,16 @@
   --color-text-secondary: #4a5563;
   --color-text-inverse: #f4f6f8;
   --color-border: #d9dee5;
-  --color-primary: #1f5eff;
-  --color-primary-strong: #1446c7;
+  /* Brand colours from the dashapp.cloud logo. */
+  --color-brand-ink: #2a0a6b;
+  --color-brand-accent: #ff1f5b;
+  --color-primary: #4a1fb8;
+  --color-primary-strong: #2a0a6b;
   --color-on-primary: #ffffff;
-  --color-accent: #0a8f6a;
+  --color-accent: #c8124a;
   --color-error: #b42318;
   --color-success: #067647;
-  --color-focus: #1f5eff;
+  --color-focus: #4a1fb8;
 
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -52,13 +55,15 @@
     --color-text-secondary: #a7b1bd;
     --color-text-inverse: #0f1720;
     --color-border: #263241;
-    --color-primary: #6f97ff;
-    --color-primary-strong: #9db8ff;
-    --color-on-primary: #08111f;
-    --color-accent: #3fd0a4;
+    --color-brand-ink: #cbb8ff;
+    --color-brand-accent: #ff5c86;
+    --color-primary: #b49cff;
+    --color-primary-strong: #d6c9ff;
+    --color-on-primary: #14052f;
+    --color-accent: #ff6b93;
     --color-error: #ff8a80;
     --color-success: #6ce9a6;
-    --color-focus: #9db8ff;
+    --color-focus: #d6c9ff;
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
   }
 }
