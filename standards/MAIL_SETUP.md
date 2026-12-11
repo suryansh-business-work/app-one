@@ -22,7 +22,7 @@ Mailflare's `/setup` wizard is public until the primary admin exists, and the fi
 
 1. Deploy, then open `https://mail.<domain>/setup` **immediately**: an unfinished wizard can be claimed by anyone.
 2. **System:** accept the defaults.
-3. **Domain:** enter the bare domain, for example `dashapp.cloud`. Never enter `https://` or a path: the wizard fails with "Domain setup failed". If the DNS records below are not live yet, turn on **Skip DNS setup** and check DNS later from the domain page.
+3. **Domain:** enter the bare domain, for example `dashapp.cloud`. Never enter `https://` or a path: the server rejects it (400) and the wizard only shows "Domain setup failed". Leave **Skip DNS setup** off. Without Cloudflare credentials (`CF_TOKEN`), Mailflare already treats the domain as manually managed and changes no DNS; Skip DNS setup would instead save the domain with receiving turned off (`receivingProvider: none`), which disables features such as DMARC reports.
 4. **Account:** create the primary admin with a team-owned address and a password from the password manager. Turn on two-factor authentication if offered.
 5. Add every other user from **Admin → Accounts**. There is no public sign-up.
 6. Create an MCP key in Mailflare for agents, store it in the secret store as `MAILFLARE_MCP_KEY`, and register it per [MCP](MCP.md).
@@ -62,7 +62,7 @@ Before announcing a mailbox, confirm each item:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| "Domain setup failed" in the wizard | `https://` or a path in the domain field, or DNS not live yet | Enter the bare domain; turn on **Skip DNS setup** |
+| "Domain setup failed" in the wizard | `https://` or a path in the domain field (the API answers 400 with a field error the wizard does not show) | Enter the bare domain, for example `dashapp.cloud`, with **Skip DNS setup** off |
 | `/login` redirects to `/setup` | No primary admin yet | Finish the wizard now |
 | `/setup` returns 404 | Nginx blocks it (an old config) | Deploy the current Nginx config; `/setup` must stay reachable |
 | Register returns 403 | The primary admin exists | Expected; add users from **Admin → Accounts** |
