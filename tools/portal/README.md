@@ -22,7 +22,7 @@ Open http://localhost:4800, create an account on the sign-up page, and sign in. 
 
 ## Run on a server
 
-The portal also runs as a container behind a TLS proxy; https://app.dashapp.cloud is deployed this way by [dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml) (see [apps/dashapp](../../apps/dashapp/README.md)). The `Dockerfile` builds the UI and runs the server with git installed; `docker-entrypoint.sh` clones the repository into `/repo` on first start. With no public origin set, nothing below changes local use.
+The portal also runs as a container behind a TLS proxy; https://app.dashapp.cloud is deployed this way by [dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml) (see [core/dashapp](../../core/dashapp/README.md)). The `Dockerfile` builds the UI and runs the server with git installed; `docker-entrypoint.sh` clones the repository into `/repo` on first start. With no public origin set, nothing below changes local use.
 
 | Variable | Purpose |
 | --- | --- |

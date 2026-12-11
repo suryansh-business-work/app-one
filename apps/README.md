@@ -4,7 +4,7 @@ Every product lives in this folder, one folder per app (for example, `apps/pet-c
 
 ## Start a new app
 
-1. **Make the folder.** Copy [`_template/`](_template/) to `apps/<folder>/`. Use lowercase letters, numbers and hyphens, for example `apps/test-app/`. The folder name becomes the app's slug.
+1. **Make the folder.** Copy the template, [`tools/create-app/template/`](../tools/create-app/template/), to `apps/<folder>/`. Use lowercase letters, numbers and hyphens, for example `apps/test-app/`. The folder name becomes the app's slug.
 2. **Describe the app** in `app.md`. Add any other notes as more `.md` files and put design references in `resource/`.
 3. **Set up integrations in the portal.** Everything the app needs (MongoDB, the SSH server, Postal, MSG91, maps, analytics, social and so on) comes from the [Standards Portal](../tools/portal/README.md); nothing is typed into the app. For the app's own values, create it in the portal with the same folder name; otherwise it gets the shared (global) values.
 4. **Build it.** Run `/create-app <folder>`, for example `/create-app test-app`.
@@ -53,4 +53,4 @@ The server is deployed to your VPS over SSH, and each environment uses its own M
 
 Apps have no workflows of their own. The repository's [apps-ci.yml](../.github/workflows/apps-ci.yml) checks the apps that changed, and [apps-release.yml](../.github/workflows/apps-release.yml) builds one app (Android with Gradle, iOS with Xcode on macOS) and uploads it with fastlane to the store test or production tracks. See [Mobile builds, CI and releases](../standards/Build.md).
 
-Do not put shared standards or tools here, and do not create Git repositories inside an app. Folders that start with `_` (like `_template/`) are not apps: CI and the skills skip them.
+Do not put shared standards or tools here, and do not create Git repositories inside an app. Only apps built with `/create-app` live here; the company's own infrastructure (dashapp.cloud) lives in [core/](../core/). Nothing else goes here: the app template is in [tools/create-app/template/](../tools/create-app/template/).

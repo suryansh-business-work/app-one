@@ -84,4 +84,4 @@ Resetting Mailflare (removing `mailflare-data`) deletes every mailbox and accoun
 | DKIM | `mail._domainkey`, key from the `dkim-keys` volume |
 | DMARC | `v=DMARC1; p=quarantine; rua=mailto:postmaster@dashapp.cloud` |
 | PTR | `148.135.136.107 → mail.dashapp.cloud` (requested from Hostinger) |
-| Code | [apps/dashapp/deploy](../apps/dashapp/deploy) and [apps/dashapp/README.md](../apps/dashapp/README.md) |
+| Code | [core/dashapp/deploy](../core/dashapp/deploy) and [core/dashapp/README.md](../core/dashapp/README.md) |

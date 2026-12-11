@@ -4,7 +4,7 @@
 #   bash deploy/tests/run-all.sh server website  only some: server | website | regression | e2e | stress
 # Logs go to test-results/<suite>.log. Production is never touched; run sanity.sh separately for that.
 set -uo pipefail
-APP="$(cd "$(dirname "$0")/../.." && pwd)"          # apps/dashapp
+APP="$(cd "$(dirname "$0")/../.." && pwd)"          # core/dashapp
 OUT="${OUT:-$APP/test-results}"; mkdir -p "$OUT"
 if [ $# -gt 0 ]; then SUITES=("$@"); else SUITES=(server website regression e2e stress); fi
 TEST_MCP_TOKEN="test-stack-token-0123456789abcdef0123456789"
