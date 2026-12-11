@@ -30,6 +30,17 @@ check "mail host does not block /setup or register" bash -c "! grep -qE 'locatio
 # ("SSL_accept error ... lost connection after STARTTLS") and sent no mail.
 check "Mailflare accepts the relay's self-signed certificate" bash -c "awk '/^  mailflare:/,/^  portal-mongo:/' docker-compose.yml | grep -q 'SMTP_TLS_REJECT_UNAUTHORIZED: \"false\"'"
 
+# 2026-12-11: MXToolbox "Does not support TLS": Mailflare offers STARTTLS on port 25 only when both SMTP_TLS_CERT
+# and SMTP_TLS_KEY are set; it runs as uid 1000 and reads the files only at start.
+mf=$(awk '/^  mailflare:/,/^  portal-mongo:/' docker-compose.yml)
+check "Mailflare offers STARTTLS (cert and key set)" bash -c "grep -q 'SMTP_TLS_CERT: /tls/fullchain.pem' <<<\"\$1\" && grep -q 'SMTP_TLS_KEY: /tls/privkey.pem' <<<\"\$1\"" _ "$mf"
+check "Mailflare mounts its certificate copy read-only" grep -q -- '- ./mail-tls:/tls:ro' <<<"$mf"
+check "mail-tls.sh copies the key for uid 1000 with mode 600" grep -q 'install -m 0600 -o 1000 -g 1000' mail-tls.sh
+check "mail-tls.sh restarts Mailflare when the certificate changes" grep -q 'docker compose restart mailflare' mail-tls.sh
+check "deploy.sh installs mail-tls.sh as a certbot deploy hook" grep -q 'renewal-hooks/deploy/dashapp-mail-tls.sh' deploy.sh
+check "deploy.sh copies the certificate before starting containers" test "$(grep -n '^bash mail-tls.sh' deploy.sh | cut -d: -f1)" -lt "$(grep -n '^docker compose up' deploy.sh | cut -d: -f1)"
+check "the certificate copy is git-ignored" grep -qx 'mail-tls/' .gitignore
+
 # Only Nginx and SMTP face the internet.
 check "MongoDB publishes no port" bash -c "! awk '/^  mongo:/,/^  api:/' docker-compose.yml | grep -q 'ports:'"
 check "Postfix publishes no port" bash -c "! awk '/^  postfix:/,/^  mailflare:/' docker-compose.yml | grep -q 'ports:'"

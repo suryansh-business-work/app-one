@@ -7,7 +7,7 @@
 # is restored and the command fails.
 set -euo pipefail
 DIR=/opt/dashapp
-FILES=(docker-compose.yml deploy.sh ci-deploy.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js)
+FILES=(docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js)
 
 read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}" || true
 if [ "${verb:-}" != deploy ] || [[ ! "${sha:-}" =~ ^[0-9a-f]{40}$ ]] || [ -n "${extra:-}" ]; then
