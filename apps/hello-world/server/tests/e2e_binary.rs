@@ -25,8 +25,13 @@ impl Server {
         if let Ok(p) = std::env::var("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", p); // keep coverage from the child process
         }
+        // An empty value removes the variable, e.g. ("RUST_LOG", "") runs with the default log level.
         for (k, v) in env {
-            cmd.env(k, v);
+            if v.is_empty() {
+                cmd.env_remove(k);
+            } else {
+                cmd.env(k, v);
+            }
         }
         let mut child = cmd.spawn().expect("spawn server");
         let stdout = child.stdout.take().expect("stdout");
@@ -133,7 +138,7 @@ fn stops_on_sigint_while_waiting_for_mongodb() {
 
 #[test]
 fn exits_with_failure_on_bad_configuration() {
-    let server = Server::spawn(&[("APP_ENV", "staging")]);
+    let server = Server::spawn(&[("APP_ENV", "staging"), ("RUST_LOG", "")]);
     server.wait_for("MONGODB_URI is required");
     assert!(!server.wait().success());
     let server = Server::spawn(&base_env("mongodb://localhost:99999", "x"));
