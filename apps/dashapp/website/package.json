@@ -1,0 +1,28 @@
+{
+  "name": "dashapp-website",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro check && astro build",
+    "preview": "astro preview",
+    "test": "vitest run --coverage",
+    "coverage": "vitest run --coverage",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "3.7.7",
+    "astro": "7.5.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@playwright/test": "1.66.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.2.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -10,12 +10,12 @@ Every app has two deployed environments, **staging** and **production**, with se
 | Production | Real users | Production release from the portal, with approval | Real user data |
 
 - Never share secrets, databases, buckets, sender numbers, WhatsApp templates or social pages between staging and production unless the provider has no test mode, and then use separate keys with the narrowest permissions.
-- Expose the current environment as `APP_ENV` (server) and `EXPO_PUBLIC_APP_ENV` (apps), and show a visible "Staging" badge in staging builds.
+- Expose the current environment as `APP_ENV` (server) and `PUBLIC_APP_ENV` (clients; the BuildKonfig field `APP_ENV` in the mobile app), and show a visible "Staging" badge in staging builds.
 - Postal staging mail servers run in Development mode, and messaging providers use test numbers or sandbox templates in staging, so staging never reaches real customers.
 
 ## Global and app settings
 
-- **Global** (portal level): shared accounts used by every app (App Store Connect, Google Play, Expo, GitHub, Slack, Cloudflare) and default staging and production settings for services.
+- **Global** (portal level): shared accounts used by every app (App Store Connect, Google Play, GitHub, Slack, Cloudflare) and default staging and production settings for services.
 - **App** (inside each app): which services the app uses, and for each one either **inherit** the global settings or **customize** them. In a customized integration, blank fields inherit the global value per field.
 - Create apps through the portal's wizard, which records the app's services, domains and Slack channel and passes the required environment variables to the create-app skill.
 
@@ -23,7 +23,7 @@ Every app has two deployed environments, **staging** and **production**, with se
 
 | Category | Integrations |
 | --- | --- |
-| Stores and builds | App Store Connect, Google Play Console, Expo (EAS) |
+| Stores and builds | App Store Connect, Google Play Console (builds run in GitHub Actions with Gradle, Xcode and fastlane; see [Mobile builds, CI and releases](Build.md)) |
 | Developer tools | GitHub, Slack |
 | Email and messaging | Postal (HTTP API and SMTP, required by [Email](EMAIL.md)), MSG91 (SMS and OTP with DLT templates), AiSensy (WhatsApp) |
 | Maps and analytics | Google Maps Platform, Google Analytics 4 |
@@ -38,8 +38,8 @@ Add a new integration by adding a definition to the portal catalog (`tools/porta
 
 - Name variables in upper snake case with the provider prefix (`MSG91_AUTH_KEY`, `GA_MEASUREMENT_ID`). The catalog is the source of truth for names.
 - Store secrets encrypted in the portal and in each app's GitHub **environment** secrets (`<slug>-staging`, `<slug>-production`) in the shared repository. Store non-secret values as environment variables. Never commit `.env` files; commit `.env.example` only.
-- Mark a value public only if it is designed to be embedded in clients (restricted Maps client key, GA measurement ID, Meta app ID, LinkedIn client ID, domains). Public values are also exported as `EXPO_PUBLIC_*` and injected into EAS builds; everything else stays on the server.
-- Validate configuration with Zod at startup and fail fast on missing required values.
+- Mark a value public only if it is designed to be embedded in clients (restricted Maps client key, GA measurement ID, Meta app ID, LinkedIn client ID, domains). Public values are also exported with the `PUBLIC_` prefix (`PUBLIC_GA_MEASUREMENT_ID`): the Astro website and the React web app read them at build time, and the release workflow passes them to the mobile build, where BuildKonfig compiles each one the app declares into a generated `BuildKonfig` field. Everything else stays on the server. The portal still exports public values as `EXPO_PUBLIC_*`; the release workflow accepts both prefixes.
+- Validate configuration at startup and fail fast on missing required values: a typed config struct in the Rust server, Zod in `ui/web/` and `website/`, and a typed config object built from `BuildKonfig` in the mobile app (fail the Gradle build when a required public value is missing in a release build).
 - Rotate credentials at least yearly and immediately after suspected exposure, per [Security](SECURITY.md).
 
 ## Connection tests

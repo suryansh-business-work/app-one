@@ -1,0 +1,17 @@
+mutation SubmitContact($input: SubmitContactInput!) {
+  submitContact(input: $input) {
+    __typename
+    ... on SubmitContactSuccess {
+      id
+    }
+    ... on ValidationError {
+      fields {
+        field
+        message
+      }
+    }
+    ... on RateLimitedError {
+      retryAfterSeconds
+    }
+  }
+}

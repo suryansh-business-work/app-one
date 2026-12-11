@@ -4,6 +4,7 @@ import { MongoServerError, ObjectId } from 'mongodb';
 import { signInSchema, signUpSchema } from './authSchemas.ts';
 import { getDb } from './db.ts';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.ts';
+import { cookieSecurity, PUBLIC_MODE, requestIp, signupAllowed } from './publicMode.ts';
 import { describeDevice } from './userAgent.ts';
 import { HttpError, parseInput } from './validate.ts';
 
@@ -43,7 +44,7 @@ export function sha256(value: string): string {
 }
 
 export function clientIp(req: IncomingMessage): string {
-  return req.socket.remoteAddress ?? 'unknown';
+  return requestIp(PUBLIC_MODE, req.headers['x-real-ip'], req.socket.remoteAddress);
 }
 
 function recentFailures(key: string, now: number): number[] {
@@ -92,7 +93,7 @@ export function currentTokenHash(req: IncomingMessage): string | null {
 }
 
 function setCookie(res: ServerResponse, token: string, maxAgeSeconds: number): void {
-  res.setHeader('set-cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`);
+  res.setHeader('set-cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${cookieSecurity(PUBLIC_MODE)}`);
 }
 
 async function startSession(req: IncomingMessage, res: ServerResponse, userId: ObjectId): Promise<void> {
@@ -107,6 +108,7 @@ async function startSession(req: IncomingMessage, res: ServerResponse, userId: O
 
 export async function signUp(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
   const input = parseInput(signUpSchema, body);
+  if (!signupAllowed(PUBLIC_MODE, input.email)) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
   const now = new Date();
   const doc: UserDoc = { _id: new ObjectId(), name: input.name, email: input.email, passwordHash: await hashPassword(input.password), createdAt: now, updatedAt: now, dob: null, photoUpdatedAt: null };
   try {

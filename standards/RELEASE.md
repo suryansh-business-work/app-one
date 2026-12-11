@@ -14,9 +14,9 @@ Version apps and packages with Semantic Versioning. Generate the changelog from 
 
 ## Store pipeline
 
-- Use one Google Play developer account, one App Store Connect account (API key) and one Expo account for all apps, configured once in the Standards Portal's Integrations page. Each app has its own bundle ID, package, `apps/<slug>/` folder, GitHub environments, Slack channel and store listing, in the shared repository.
+- Use one Google Play developer account and one App Store Connect account (API key) for all apps, configured once in the Standards Portal's Integrations page, plus one shared Android upload key and one fastlane match repository for iOS signing. Each app has its own bundle ID, package, `apps/<slug>/` folder, GitHub environments, Slack channel and store listing, in the shared repository.
 - Push every release through two stages: **test** (Google Play internal testing and TestFlight) and then **production** (Google Play production with a staged rollout, and App Store Connect upload followed by review submission).
-- Let EAS increment build numbers remotely, and record each release with who started it, platforms, destination and rollout.
+- Build Android with Gradle and iOS with Xcode in `apps-release.yml`, and upload both with fastlane. Take each build number from the highest number already in the store plus one, never from a file in the repository, and record each release with who started it, platforms, destination and rollout.
 - Store credentials only as encrypted portal settings and GitHub secrets, and rotate them per [Security](SECURITY.md).
 
 ## Store analytics
@@ -29,7 +29,7 @@ Expose a minimum supported app version from the server. Show a soft update promp
 
 ## Hotfixes
 
-Branch hotfixes from the released tag, apply the smallest possible fix with a regression test, release through the same pipeline, and merge the fix back into `staging`. Use OTA updates for JavaScript-only fixes only within store policy.
+Branch hotfixes from the released tag, apply the smallest possible fix with a regression test, release through the same pipeline, and merge the fix back into `staging`. The Kotlin mobile app has no over-the-air code updates: ship app fixes as store builds, and use server-side changes and feature flag kill switches per [Feature Flags](FEATURE_FLAGS.md) to mitigate until the build is approved.
 
 ## Rollback
 

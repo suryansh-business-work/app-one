@@ -8,9 +8,9 @@ Applies to in-app dashboards, charts, data tables, reports and product event tra
 | --- | --- | --- | --- |
 | Web app (mWeb) | Chart.js with `react-chartjs-2` | `react-grid-layout` | Common UI module table (built on MUI) |
 | Website (Astro) | Chart.js in a client island | Not applicable | Static HTML tables |
-| Android and iOS | Native chart library rendered from the shared chart spec (see below) | Reanimated + Gesture Handler grid from the common UI module | Card lists or the common native table |
+| Android and iOS | Vico (Compose Multiplatform) rendered from the shared chart spec (see below) | Reorderable Compose grid from the common UI module (`LazyVerticalGrid` with drag and drop) | Card lists or the common Compose table |
 
-- Chart.js renders to an HTML canvas, so it does not run natively in React Native. Keep a framework-free **chart spec** module (type, series, axes, formatting, colors as tokens) in shared code. Map it to Chart.js on web and to the approved native chart library on mobile, so both platforms show the same chart from the same data.
+- Chart.js renders to an HTML canvas, so it does not run in the Compose mobile app. Keep a framework-free **chart spec** (type, series, axes, formatting, colors as tokens) as a versioned JSON schema shared by the server and clients, with a TypeScript type for web and a `@Serializable` Kotlin model for mobile. Map it to Chart.js on web and to Vico on mobile, so both platforms show the same chart from the same data.
 - Register only the Chart.js components a chart uses (tree-shaking) and lazy-load chart code per [Performance](PERFORMANCE.md).
 
 ## Data and APIs
@@ -26,7 +26,7 @@ Applies to in-app dashboards, charts, data tables, reports and product event tra
 - Pick the chart type for the question: line for trends, bar for comparing categories, stacked bar for composition, doughnut only for up to five parts of a whole, scatter for correlation, and a single big number (KPI card) for headline metrics.
 - Take all chart colors, fonts and grid colors from theme tokens and redraw charts when the theme changes, per [Themes](THEME.md). Use a color-blind-safe categorical palette and never encode meaning by color alone; add labels, patterns or markers.
 - Format numbers, currencies, percentages and dates with Intl in the viewer's locale per [Localization](LOCALIZATION_STANDARDS.md). Start bar chart value axes at zero.
-- Limit points per series (use Chart.js decimation or server-side downsampling above about 1,000 points) and disable animations for large datasets and when reduced motion is on.
+- Limit points per series (use Chart.js decimation on web, or server-side downsampling above about 1,000 points for every client) and disable animations for large datasets and when reduced motion is on.
 - Make every chart accessible: give it a text summary (title, what it shows and the key takeaway) and a "View as table" option with the same data. Make tooltips reachable by keyboard.
 
 ## Dashboards
@@ -42,7 +42,7 @@ Applies to in-app dashboards, charts, data tables, reports and product event tra
 - Let users add, remove, move and resize widgets on a grid, rename their dashboards and create several dashboards. Provide **Reset to default**.
 - Provide a non-drag alternative for every drag action, such as move up/down/left/right and resize buttons in a widget menu, and support keyboard operation, to meet WCAG 2.2 Dragging Movements per [Accessibility](ACCESSIBILITY.md).
 - Define layouts per breakpoint (for example, 12 columns on desktop, 6 on tablet, 1 on phone). On phones, show widgets in a single reorderable column instead of a free grid.
-- Store each layout as versioned JSON per user and dashboard: `schemaVersion`, dashboard name, widget instances (`id`, `type`, `settings`) and positions per breakpoint (`x`, `y`, `w`, `h`). Validate it with Zod on the server, drop widgets that no longer exist or that the user lost permission for, and migrate older schema versions.
+- Store each layout as versioned JSON per user and dashboard: `schemaVersion`, dashboard name, widget instances (`id`, `type`, `settings`) and positions per breakpoint (`x`, `y`, `w`, `h`). Validate it with serde and `validator` on the server, drop widgets that no longer exist or that the user lost permission for, and migrate older schema versions.
 - Save layout changes automatically with debouncing and optimistic updates, and sync them across devices. Keep the last saved layout locally for offline use per [Offline Support](OFFLINE_SUPPORT.md).
 - Allow sharing a dashboard with other users or teams as read-only or editable, and let admins publish dashboard templates.
 

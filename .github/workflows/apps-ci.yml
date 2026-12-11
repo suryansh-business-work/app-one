@@ -75,12 +75,18 @@ jobs:
           releases='[]'
           for app in "${apps[@]}"; do
             for part in ui server website; do
-              [ -f "apps/$app/$part/package.json" ] || continue
+              # ui is the Kotlin Multiplatform mobile app (a Gradle build); server is Rust; website is Node.js.
+              if [ "$part" = ui ]; then
+                [ -f "apps/$app/ui/settings.gradle.kts" ] || continue
+              else
+                [ -f "apps/$app/$part/package.json" ] || [ -f "apps/$app/$part/Cargo.toml" ] || continue
+              fi
               if $everything || $pipeline || grep -q "^apps/$app/$part/" <<<"$changed"; then
                 checks=$(jq -c --arg app "$app" --arg part "$part" '. + [{ app: $app, part: $part }]' <<<"$checks")
               fi
             done
-            if [ "$EVENT" = push ] && [ -f "apps/$app/ui/eas.json" ] && { $everything || grep -q "^apps/$app/ui/" <<<"$changed"; }; then
+            # Changes to the React web app in ui/web/ alone do not start mobile test builds.
+            if [ "$EVENT" = push ] && [ -f "apps/$app/ui/settings.gradle.kts" ] && { $everything || grep "^apps/$app/ui/" <<<"$changed" | grep -v "^apps/$app/ui/web/" > /dev/null; }; then
               releases=$(jq -c --arg app "$app" '. + [$app]' <<<"$releases")
             fi
           done
@@ -111,19 +117,82 @@ jobs:
         working-directory: apps/${{ matrix.app }}/${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
+      # ui: Kotlin Multiplatform with JDK 21 and Gradle, plus Node.js 24 for the optional React web app in ui/web/.
+      # website: Node.js 24. server: Rust (standards/TECHNOLOGY_STACK.md).
       - uses: actions/setup-node@v4
+        if: matrix.part == 'website'
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/${{ matrix.app }}/${{ matrix.part }}/package-lock.json
-      - run: npm ci
-      # ui and server must reach 100% lines, statements, functions and branches (standards/TESTING.md).
-      - name: Coverage
-        if: matrix.part != 'website'
-        run: npm run coverage
-      - name: Build
+      - if: matrix.part == 'website'
+        run: npm ci
+      - uses: actions/setup-java@v4
+        if: matrix.part == 'ui'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.part == 'ui'
+      - uses: actions/cache@v4
+        if: matrix.part == 'ui'
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles(format('apps/{0}/ui/gradle/libs.versions.toml', matrix.app)) }}
+      # ui and server must reach 100% coverage (standards/TESTING.md).
+      - name: Lint, test and coverage
+        if: matrix.part == 'ui'
+        run: |
+          chmod +x gradlew
+          ./gradlew ktlintCheck detekt allTests koverVerify
+      - uses: actions/setup-node@v4
+        if: matrix.part == 'ui' && hashFiles(format('apps/{0}/ui/web/package-lock.json', matrix.app)) != ''
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/${{ matrix.app }}/ui/web/package-lock.json
+      - name: Web app coverage and build
+        if: matrix.part == 'ui' && hashFiles(format('apps/{0}/ui/web/package-lock.json', matrix.app)) != ''
+        working-directory: apps/${{ matrix.app }}/ui/web
+        run: |
+          npm ci
+          npm run coverage
+          npm run build
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.part == 'server'
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.part == 'server'
+        with:
+          workspaces: apps/${{ matrix.app }}/server
+      - uses: taiki-e/install-action@cargo-llvm-cov
+        if: matrix.part == 'server'
+      - name: Format and lint
+        if: matrix.part == 'server'
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+      # Integration tests need MongoDB as a single-node replica set (transactions, change streams).
+      - name: Start MongoDB replica set
+        if: matrix.part == 'server'
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }" 2>/dev/null | grep -q 1 && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Rust coverage
+        if: matrix.part == 'server'
+        env:
+          TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+        run: cargo llvm-cov --locked --ignore-filename-regex '/src/derived/' --fail-under-lines 100 --fail-under-functions 100
+      - name: Build and test
         if: matrix.part == 'website'
-        run: npm run build
+        run: |
+          npm run build
+          npm run test --if-present
 
   result:
     name: CI result

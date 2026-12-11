@@ -6,7 +6,7 @@ Store server data in MongoDB. Index frequent queries and enforce uniqueness with
 
 ## Schema and records
 
-- Enforce document shape with MongoDB JSON Schema validation and matching Zod schemas in the server.
+- Enforce document shape with MongoDB JSON Schema validation and matching typed Rust structs (serde and `validator`) in the server.
 - Add `createdAt`, `updatedAt`, `createdBy` and `updatedBy` to every business collection. Add `tenantId` in multi-tenant products and include it in compound indexes.
 - Use soft delete (`deletedAt`) where business records need recovery or auditing, and hard-delete personal data per retention and deletion rules in [Privacy Compliance](PRIVACY_COMPLIANCE.md).
 - Use optimistic concurrency (a `version` field) for records that users edit concurrently.

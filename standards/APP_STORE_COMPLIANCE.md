@@ -1,7 +1,7 @@
 # Mobile App Store Compliance Standards
 
 **Version:** 1.0 | **Policy review:** 27 November 2026  
-**Scope:** All Android and iOS apps (Expo / React Native), their APIs, SDKs, store listings and release builds.  
+**Scope:** All Android and iOS apps (Kotlin Multiplatform / Compose Multiplatform), their APIs, SDKs, store listings and release builds.  
 **Objective:** Reduce first-submission rejection risk on Apple App Store and Google Play. Approval is not guaranteed.
 
 ## 0. Mandatory implementation and review rules
@@ -66,7 +66,7 @@
 - [ ] In-house entitlement service: validate signed store transactions/purchase tokens with the official store APIs when a backend is used. Process signed notifications, renewals, cancellations, refunds, revocations, grace periods and expiration; deduplicate events and prevent replay. Acknowledge/consume Google Play purchases as applicable and complete Apple transactions correctly.
 - [ ] For local-only apps, use official store transaction verification and cache legitimate entitlements safely. Define an offline access policy; reconcile when connected. Never grant premium based solely on an editable local flag. Do not force registration solely for purchases unless genuinely needed.
 - [ ] Test purchase, cancel, pending, decline, restore, reinstall, renewal, refund, revocation, expiration and offline behavior in appropriate store test environments. Products must be configured and review-ready.
-- [ ] RevenueCat is optional. Direct StoreKit / Play Billing integration is permitted; use a maintained Expo-compatible native integration and development builds for billing tests.
+- [ ] RevenueCat is optional (its Kotlin Multiplatform SDK is permitted). Direct StoreKit / Play Billing integration is permitted behind a common `expect`/`actual` billing interface, with Play Billing in `androidMain` and StoreKit in `iosMain`. Test billing with signed builds installed from the store test tracks.
 
 ## 5. Device permissions and native integrations
 
@@ -76,7 +76,7 @@
 - [ ] Audit camera, microphone, notifications, contacts, location, health, Bluetooth, accessibility, SMS/call logs, full-screen intents, background services and other restricted permissions. Obtain approvals where required.
 - [ ] Clearly indicate active recording; do not perform undisclosed audio/video/screen recording or tracking. Do not bypass platform privacy controls.
 - [ ] Do not require notifications or unrelated device access for basic app functionality.
-- [ ] Inspect merged AndroidManifest.xml, iOS Info.plist, entitlements and privacy manifests in the release artifact, not just Expo configuration.
+- [ ] Inspect the merged AndroidManifest.xml, iOS Info.plist, entitlements and privacy manifests in the release artifact, not just the source manifests in `composeApp/src/androidMain` and `iosApp/`. Library manifests can add permissions during the merge.
 
 ## 6. Health, fitness, nutrition and AI features
 
@@ -114,15 +114,15 @@
 - [ ] Complete required App Store Connect and Play Console forms: privacy/data safety, content rating, target audience, ads, app access, health, permissions, regional trader/legal status, export compliance and other feature-specific declarations.
 - [ ] Verify developer identity, applicable distribution agreements, tax/banking setup for paid apps, geographic availability and intellectual property rights.
 
-## 10. Expo / React Native release requirements
+## 10. Kotlin Multiplatform release requirements
 
-- [ ] Use supported Expo SDK, React Native version, native dependencies, iOS SDK/Xcode and Android target API meeting current store deadlines. Check live requirements before every submission rather than relying on pinned policy numbers.
-- [ ] Use production EAS builds (or equivalent native builds) with correct bundle identifier/package name, signing, version and monotonically increasing build number/versionCode. Keep development and production environments separate.
-- [ ] Include valid Apple privacy manifests and approved reasons for required-reason APIs; verify signatures/manifests for SDKs that require them.
-- [ ] Verify Android App Bundle, Play App Signing, supported billing library version, 64-bit and applicable 16 KB memory-page compatibility including all native libraries.
-- [ ] Do not rely on Expo Go for native billing, permissions or on-device AI validation. Test actual signed release candidates on physical iOS and Android devices.
-- [ ] Use OTA updates only within applicable store policy; do not use them to bypass review or introduce undisclosed core features.
-- [ ] Remove secrets, test endpoints, debug certificates and unsafe network exceptions from release builds. Run dependency and artifact scans.
+- [ ] Use supported Kotlin, Compose Multiplatform, Android Gradle Plugin, native dependencies, iOS SDK/Xcode and Android target API meeting current store deadlines. Check live requirements before every submission rather than relying on pinned policy numbers.
+- [ ] Use release builds from `apps-release.yml` (Gradle `bundleRelease` for Android, Xcode archive for iOS) with correct bundle identifier/package name, signing, version and monotonically increasing build number/versionCode. Keep development and production environments separate.
+- [ ] Include valid Apple privacy manifests (`PrivacyInfo.xcprivacy` in `iosApp/`) and approved reasons for required-reason APIs, including those used by the Kotlin/Native runtime and linked frameworks; verify signatures/manifests for SDKs that require them.
+- [ ] Verify Android App Bundle, Play App Signing, R8 minification rules, supported billing library version, 64-bit and applicable 16 KB memory-page compatibility including all native libraries.
+- [ ] Do not rely on debug builds, emulators or simulators for native billing, permissions or on-device AI validation. Test actual signed release candidates on physical iOS and Android devices.
+- [ ] Do not download or execute code after review. Change behavior after approval only through server data and disclosed feature flags; never introduce undisclosed core features.
+- [ ] Remove secrets, test endpoints, debug certificates and unsafe network exceptions from release builds. Check the generated BuildKonfig values in the release artifact. Run dependency and artifact scans.
 
 ## 11. Reviewer access and submission readiness
 

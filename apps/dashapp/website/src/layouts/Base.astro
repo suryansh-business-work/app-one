@@ -1,0 +1,91 @@
+---
+import '../styles/global.css';
+import Logo from '../components/Logo.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  noindex?: boolean;
+}
+
+const { title, description, noindex = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname.replace(/\/$/, '') || '/', Astro.site);
+const fullTitle = title === 'DashApp' ? 'DashApp: build complete apps from a brief' : `${title} | DashApp`;
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  name: 'DashApp',
+  url: 'https://dashapp.cloud',
+  logo: 'https://dashapp.cloud/logo.svg',
+  email: 'hello@dashapp.cloud',
+};
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical.href} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DashApp" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical.href} />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <nav class="container nav" aria-label="Main">
+        <a class="brand" href="/" aria-label="dashapp.cloud home">
+          <Logo />
+        </a>
+        <ul>
+          <li><a href="/#features">Features</a></li>
+          <li><a href="/#how">How it works</a></li>
+          <li><a href="/#mcp">MCP</a></li>
+          <li><a class="btn btn-primary" href="/#contact">Talk to us</a></li>
+        </ul>
+      </nav>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p class="footer-brand"><Logo size={20} /><span>© {new Date().getFullYear()}</span></p>
+        <ul>
+          <li><a href="/privacy">Privacy</a></li>
+          <li><a href="https://mail.dashapp.cloud">Mail</a></li>
+          <li><a href="mailto:hello@dashapp.cloud">hello@dashapp.cloud</a></li>
+        </ul>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<style>
+  .site-header {
+    position: sticky; top: 0; z-index: 5;
+    background: color-mix(in srgb, var(--color-surface-page) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; min-height: 4rem; gap: var(--space-4); }
+  .brand { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 700; font-size: var(--text-lg); text-decoration: none; }
+  .nav ul { display: flex; align-items: center; gap: var(--space-6); list-style: none; margin: 0; padding: 0; }
+  .nav ul a:not(.btn) { color: var(--color-text-secondary); text-decoration: none; font-weight: 500; }
+  .nav ul a:not(.btn):hover { color: var(--color-text-primary); }
+  @media (max-width: 40rem) { .nav ul li:not(:last-child) { display: none; } }
+  .site-footer { border-top: 1px solid var(--color-border); padding-block: var(--space-8); color: var(--color-text-secondary); font-size: var(--text-sm); }
+  .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4); }
+  .footer-inner p { margin: 0; }
+  .footer-brand { display: inline-flex; align-items: center; gap: var(--space-3); }
+  .footer-inner ul { display: flex; gap: var(--space-6); list-style: none; margin: 0; padding: 0; }
+</style>

@@ -20,6 +20,22 @@ npm start          # builds the UI and starts the server
 
 Open http://localhost:4800, create an account on the sign-up page, and sign in. Use `npm run serve` to start without rebuilding.
 
+## Run on a server
+
+The portal also runs as a container behind a TLS proxy; https://app.dashapp.cloud is deployed this way by [dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml) (see [apps/dashapp](../../apps/dashapp/README.md)). The `Dockerfile` builds the UI and runs the server with git installed; `docker-entrypoint.sh` clones the repository into `/repo` on first start. With no public origin set, nothing below changes local use.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORTAL_PUBLIC_ORIGIN` | The https origin, e.g. `https://app.dashapp.cloud`. Its host and origin pass the DNS-rebinding and cross-site checks, and the session cookie becomes `Secure`. |
+| `PORTAL_ALLOWED_EMAILS` | Comma-separated emails that may sign up. On a public portal nobody else can; everyone signs in with their own account. |
+| `PORTAL_TRUST_PROXY` | `1` to take the client IP from `X-Real-IP` for rate limits and login history. Only behind a proxy that sets it. |
+| `PORTAL_BIND_HOST`, `PORTAL_PORT` | Listen address (`0.0.0.0` in the container) and port (4800). Publish the port on 127.0.0.1 only. |
+| `PORTAL_REPO_ROOT`, `PORTAL_REPO_URL`, `PORTAL_REPO_BRANCH` | Where the repository clone lives, what to clone and which branch. |
+| `PORTAL_MONGODB_URI`, `PORTAL_DATA_DIR` | Database and data folder (the encryption key for saved secrets lives in the data folder). |
+| `GITHUB_TOKEN` | Optional fine-grained token with contents write on the repository, so publishing can push. Without it pushes fail. |
+
+Agent runs (Create app, Prompts) need the Claude Code or Codex CLI and its credentials inside the container; set the CLI path under Configuration.
+
 ## Database
 
 The portal stores users and sessions in MongoDB, run as a single-node replica set (`rs0`) per the [database standard](../../standards/DATABASE.md).
@@ -60,7 +76,7 @@ Integrations are tiles (logo, enable switch, **Configure**, **Test connection**,
 
 | Category | Integrations | Environments |
 | --- | --- | --- |
-| Stores and builds | App Store Connect, Google Play Console, Expo (EAS) | Shared (global only) |
+| Stores and builds | App Store Connect, Google Play Console, Expo (EAS, legacy: apps now build with Gradle, Xcode and fastlane in GitHub Actions, and the release workflow ignores the Expo token) | Shared (global only) |
 | Developer tools | GitHub, Slack | Shared (global only) |
 | Email and messaging | Postal (HTTP API and SMTP), MSG91 (SMS/OTP), AiSensy (WhatsApp) | Staging and production |
 | Maps and analytics | Google Maps Platform, Google Analytics 4 | Staging and production |
@@ -76,7 +92,7 @@ Integrations are tiles (logo, enable switch, **Configure**, **Test connection**,
 
 The app's Integrations tab also shows:
 
-- **Environments**: the variables and secret names each environment receives from the enabled integrations, any missing required values, **Write server/.env.staging** / **.env.production** for local development, and **Sync to GitHub environments** (creates the `staging` and `production` environments in the app repository and sets their secrets and variables). Public values are also exported as `EXPO_PUBLIC_*`, which the workflows inject into EAS builds.
+- **Environments**: the variables and secret names each environment receives from the enabled integrations, any missing required values, **Write server/.env.staging** / **.env.production** for local development, and **Sync to GitHub environments** (creates the `staging` and `production` environments in the app repository and sets their secrets and variables). Public values are also exported as `EXPO_PUBLIC_*` (a legacy prefix); the release workflow passes them to the Kotlin Multiplatform mobile build as `PUBLIC_*` values, which BuildKonfig compiles into the app.
 - **DNS** (when DNS is enabled): **Check records** compares the app and API hosts and additional records with Cloudflare; **Apply** creates or updates them (never deletes). Production changes require typing the app name.
 
 ### Creating an app
@@ -87,8 +103,8 @@ The app's Integrations tab also shows:
 
 A project's **Release** tab holds that app's iOS bundle ID, Android package, GitHub repository (the shared repository, from this checkout's `origin` remote), release branch and Slack channel (identifier defaults come from the GitHub prefix).
 
-- **Sync secrets to GitHub** sets the shared store, Expo and Slack credentials as repository secrets and variables, and the app's identifiers in its `<slug>-staging` and `<slug>-production` environments, using the GitHub CLI. Publishing does this automatically.
-- **Push to test** starts `apps-release.yml` for this app (Google Play internal testing and TestFlight). **Release to production** asks for the project name and an Android rollout percentage, and waits for the `<slug>-production` environment approval.
+- **Sync secrets to GitHub** sets the shared store, Expo (unused by the current release workflow) and Slack credentials as repository secrets and variables, and the app's identifiers in its `<slug>-staging` and `<slug>-production` environments, using the GitHub CLI. Publishing does this automatically. The portal does not sync the Android upload key or the fastlane match values yet; add them once as repository secrets and variables per [Mobile builds, CI and releases](../../standards/Build.md).
+- **Push to test** starts `apps-release.yml` for this app (Android built with Gradle and iOS with Xcode, uploaded with fastlane to Google Play internal testing and TestFlight). The Release tab still asks for the Expo integration before it enables its buttons, so keep an Expo token configured until the portal drops that check. **Release to production** asks for the project name and an Android rollout percentage, and waits for the `<slug>-production` environment approval.
 - **Workflow runs** lists this app's release runs and the CI runs of its commits. **Store builds** shows live App Store Connect builds and versions, and Google Play tracks.
 
 The Analytics portal's **Store downloads** section shows iOS downloads (App Store Connect daily sales reports, about two days behind) and Android installs, uninstalls and active devices (Play Console install reports), for 7, 30 or 90 days, as a chart or table. Each platform reports its own errors, so a missing setting on one platform does not hide the other.
