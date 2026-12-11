@@ -124,7 +124,8 @@ async fn serves_greetings_and_stops_on_sigterm() {
 #[test]
 fn stops_on_sigint_while_waiting_for_mongodb() {
     let server = Server::spawn(&base_env(BROKEN_URI, "broken"));
-    server.wait_for("MongoDB not ready, retrying");
+    // Wait for the second attempt, so the retry wait has run out once, then stop during the next wait.
+    server.wait_for("\"attempt\":2");
     server.signal("-INT");
     server.wait_for("shutdown requested before MongoDB was ready");
     assert!(server.wait().success());

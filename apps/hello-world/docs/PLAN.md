@@ -96,8 +96,8 @@ The collection has a JSON Schema validator. The audit entry records the tool and
 
 ## 7. Status
 
-- [ ] Build
-- [ ] Local preview
+- [x] Build: server, ui and website, each passing its CI checks
+- [ ] Local preview: Android app ran on the emulator (error state without a server); the server could not run on this machine (no Rust toolchain, Docker Desktop down)
 - [ ] Approval 1
 - [ ] Marketing
 - [ ] Approval 2
