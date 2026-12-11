@@ -87,12 +87,18 @@ async fn production_hides_the_schema() {
         .graphql("{ __schema { types { name } } }", json!({}))
         .await;
     // async-graphql answers introspection with a null schema when it is turned off.
-    assert!(v["data"]["__schema"].is_null(), "introspection must be off: {v}");
+    assert!(
+        v["data"]["__schema"].is_null(),
+        "introspection must be off: {v}"
+    );
     let staging = TestApp::start(AppEnv::Staging).await;
     let v = staging
         .graphql("{ __schema { types { name } } }", json!({}))
         .await;
-    assert!(v["data"]["__schema"]["types"].is_array(), "staging keeps it: {v}");
+    assert!(
+        v["data"]["__schema"]["types"].is_array(),
+        "staging keeps it: {v}"
+    );
     staging.cleanup().await;
     assert_eq!(app.greet(json!("Asha")).await["message"], "Hello, Asha!");
     app.cleanup().await;

@@ -135,7 +135,7 @@ fn exits_with_failure_on_bad_configuration() {
     let server = Server::spawn(&[("APP_ENV", "staging")]);
     server.wait_for("MONGODB_URI is required");
     assert!(!server.wait().success());
-    let server = Server::spawn(&base_env("mongodb://not a uri", "x"));
+    let server = Server::spawn(&base_env("mongodb://localhost:99999", "x"));
     server.wait_for("cannot use MONGODB_URI");
     assert!(!server.wait().success());
     let uri = mongo_uri();
