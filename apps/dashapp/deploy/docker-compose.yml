@@ -58,6 +58,11 @@ services:
     image: ghcr.io/hieunc229/mailflare:latest
     restart: unless-stopped
     env_file: mailflare.env
+    environment:
+      # Postfix offers STARTTLS with a self-signed certificate. With verification on, Mailflare drops the
+      # connection after STARTTLS and no mail leaves. The relay is only on the private `mail` network
+      # (it publishes no port), which is the case Mailflare's docs allow this for.
+      SMTP_TLS_REJECT_UNAUTHORIZED: "false"
     depends_on: [postfix]
     ports:
       - "127.0.0.1:3000:3000"

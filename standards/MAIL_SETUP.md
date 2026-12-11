@@ -13,6 +13,7 @@ Team mailboxes on a project domain (`hello@`, `support@`, `postmaster@`) run on 
 - Keep the stack in the project's `deploy/docker-compose.yml` and deploy it only through GitHub Actions per [CI/CD](CI_CD.md). Never edit the server by hand.
 - Generate `mailflare.env` on the server on first deploy (mode 600). It holds `APP_URL=https://mail.<domain>`, `TRUST_PROXY=1`, `SMTP_INBOUND_PORT=25`, `MAIL_HOSTNAME=mail.<domain>`, `SMTP_URL=smtp://postfix:587` and a random `MCP_ENCRYPTION_KEY`. Never commit it.
 - Set `ALLOWED_SENDER_DOMAINS=<domain>`, `POSTFIX_myhostname=mail.<domain>`, `DKIM_AUTOGENERATE=true` and `DKIM_SELECTOR=mail` on the relay.
+- Set `SMTP_TLS_REJECT_UNAUTHORIZED=false` on Mailflare in `docker-compose.yml` (not in `mailflare.env`, which is written only on first deploy). The relay's STARTTLS certificate is self-signed; without this, Mailflare drops the connection after STARTTLS and sends nothing (Postfix logs `SSL_accept error ... lost connection after STARTTLS`). It is safe only because the relay is on the private `mail` network and publishes no port.
 - Keep three named volumes: `mailflare-data` (mailboxes and accounts), `dkim-keys` (the DKIM private key) and the certificate directory. Back up `mailflare-data` daily. Never delete `dkim-keys`: a new key breaks DKIM until the DNS record is updated.
 - Open ports 22, 80, 443 and 25 in the firewall (`ufw`). Choose a VPS provider that allows outbound port 25 and lets you set reverse DNS.
 

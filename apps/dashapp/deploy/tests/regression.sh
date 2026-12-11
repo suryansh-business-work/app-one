@@ -26,6 +26,10 @@ check "DKIM keys persisted at the rspamd path" grep -q 'dkim-keys:/var/lib/rspam
 # 2026-12-11: the owner runs Mailflare's first-run /setup publicly; Nginx must not block it.
 check "mail host does not block /setup or register" bash -c "! grep -qE 'location .*(setup|api/auth/register)' nginx/dashapp.conf"
 
+# 2026-12-11: Postfix's STARTTLS certificate is self-signed; Mailflare verified it, dropped the connection
+# ("SSL_accept error ... lost connection after STARTTLS") and sent no mail.
+check "Mailflare accepts the relay's self-signed certificate" bash -c "awk '/^  mailflare:/,/^  portal-mongo:/' docker-compose.yml | grep -q 'SMTP_TLS_REJECT_UNAUTHORIZED: \"false\"'"
+
 # Only Nginx and SMTP face the internet.
 check "MongoDB publishes no port" bash -c "! awk '/^  mongo:/,/^  api:/' docker-compose.yml | grep -q 'ports:'"
 check "Postfix publishes no port" bash -c "! awk '/^  postfix:/,/^  mailflare:/' docker-compose.yml | grep -q 'ports:'"
