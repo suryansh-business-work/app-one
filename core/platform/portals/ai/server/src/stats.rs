@@ -804,7 +804,11 @@ pub fn summarise_library(
         by_category: count_by(&rows, |r| {
             text(&r.values, "category").unwrap_or_else(|| "general".into())
         }),
-        by_model: count_by(&rows, |r| text_or(&r.values, "model")),
+        // Prompts that name no model use the default one and are not counted per model.
+        by_model: count_by(&rows, |r| text_or(&r.values, "model"))
+            .into_iter()
+            .filter(|c| !c.key.is_empty())
+            .collect(),
         prompts: stats,
     }
 }
