@@ -153,6 +153,31 @@ function initMega(): void {
   });
 }
 
+// ---- Home build floor: three.js, loaded as its own chunk only when the section comes near the viewport. ----
+function initFloor(): void {
+  const root = document.querySelector<HTMLElement>('[data-floor]');
+  if (!root || !motion()) return;
+  const fail = () => root.classList.add('floor--static');
+  const probe = document.createElement('canvas');
+  if (!(probe.getContext('webgl2') ?? probe.getContext('webgl'))) {
+    fail();
+    return;
+  }
+  const start = () => {
+    import('./floor3d').then(({ startFloor }) => startFloor(root)).catch(fail);
+  };
+  if (!('IntersectionObserver' in window)) {
+    start();
+    return;
+  }
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    start();
+  }, { rootMargin: '800px 0px' });
+  io.observe(root);
+}
+
 // ---- Scroll reveal ----
 function initReveal(): void {
   const items = document.querySelectorAll<HTMLElement>('.reveal');
@@ -397,6 +422,7 @@ function initBuilder(): void {
 initTheme();
 initHeader();
 initMega();
+initFloor();
 initAttribution();
 initReveal();
 initTabs();

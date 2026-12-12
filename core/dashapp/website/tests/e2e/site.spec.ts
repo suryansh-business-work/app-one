@@ -95,6 +95,39 @@ test.describe('website', () => {
     await expect(page.getByRole('heading', { name: /Define your target audience/ })).toBeVisible();
   });
 
+  test('the build floor walks the days as the page scrolls', async ({ page }) => {
+    const problems = watch(page);
+    await page.goto('/');
+    const floor = page.locator('[data-floor]');
+    // The section is several screens tall; start at its top, where nothing has shipped yet.
+    await floor.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY));
+    await expect(floor).toHaveClass(/floor--(ready|static)/, { timeout: 15_000 });
+    await expect(floor.locator('.bay')).toHaveCount(16);
+    if (await floor.evaluate((el) => el.classList.contains('floor--ready'))) {
+      await expect(floor.locator('canvas')).toBeVisible();
+      await expect(page.locator('[data-floor-count]')).toHaveText('0');
+      await floor.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().bottom + window.scrollY - window.innerHeight));
+      await expect(page.locator('[data-floor-count]')).toHaveText('16', { timeout: 10_000 });
+      await expect(page.locator('[data-floor-day]')).toHaveText('Live everywhere');
+      await expect(floor.locator('[data-floor-step].is-active')).toContainText('Every lamp is green');
+    } else {
+      await expect(floor.locator('.bay').first()).toBeVisible();
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('reduced motion shows the build floor as a static list', async ({ browser }) => {
+    const ctx = await browser.newContext({ reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    const floor = page.locator('[data-floor]');
+    await floor.scrollIntoViewIfNeeded();
+    await expect(floor.locator('.bay').nth(15)).toBeVisible();
+    await expect(floor.locator('canvas')).toHaveCount(0);
+    await expect(floor.getByRole('heading', { name: 'Two lamps stay on' })).toBeVisible();
+    await ctx.close();
+  });
+
   test('reduced motion shows every section without animation', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await ctx.newPage();

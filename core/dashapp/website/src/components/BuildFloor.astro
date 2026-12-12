@@ -1,0 +1,259 @@
+---
+// Home "build floor": sixteen bays, one part of an MVP in each, walked by scrolling (three.js, src/ui/floor3d.ts).
+// The same bays are an HTML list: the visible picture while the 3D chunk loads, the whole section for visitors
+// who prefer reduced motion or have no WebGL, and what screen readers get.
+import { BUILD_HREF } from '../data/site';
+import { BAYS, STEPS } from '../scripts/floor';
+import Icon from './Icon.astro';
+---
+<section class="floor" data-floor aria-labelledby="floor-title">
+  <div class="floor__stage">
+    <div class="floor__canvas" data-floor-canvas aria-hidden="true"></div>
+    <div class="floor__hud" aria-hidden="true">
+      <span class="label">/build floor</span>
+      <p class="floor__day" data-floor-day>Day 00 of 7</p>
+      <p class="floor__count"><b data-floor-count>0</b> of {BAYS.length} shipped</p>
+      <span class="floor__bar"><i data-floor-bar></i></span>
+      <span class="floor__legend"><i class="wait"></i>Waiting <i class="ship"></i>Shipped</span>
+    </div>
+    <ol class="floor__bays" aria-label="Every part of an MVP and when it ships">
+      {BAYS.map((b) => (
+        <li class="bay">
+          <span class="bay__lamp" aria-hidden="true"></span>
+          <span class="bay__icon"><Icon name={b.icon} size={22} /></span>
+          <span class="bay__name">{b.name}</span>
+          <span class="bay__when">{b.when}</span>
+        </li>
+      ))}
+    </ol>
+    <div class="floor__tip" data-floor-tip hidden><strong></strong><span></span><em></em></div>
+  </div>
+
+  <div class="floor__steps">
+    {STEPS.map((s, i) => (
+      <div class="floor__step" data-floor-step={i}>
+        <div class="floor__card">
+          {i === 0 ? (
+            <>
+              <span class="label">/7 days, 16 parts</span>
+              <h2 class="h-section" id="floor-title">{s.title}</h2>
+            </>
+          ) : (
+            <h3 class="floor__title">{s.title}</h3>
+          )}
+          <p>{s.body}</p>
+          {i === STEPS.length - 1 && (
+            <a class="btn btn--primary" href={BUILD_HREF} data-cta="floor-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+          )}
+          {i === 0 && <p class="floor__hint" aria-hidden="true">Scroll to walk the floor ↓</p>}
+        </div>
+      </div>
+    ))}
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+
+  // ---- Static layout: the steps as cards, then the bays as a 4 x 4 grid. ----
+  .floor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-8, 2rem);
+    padding-block: clamp(3.5rem, 8vw, 6rem);
+    border-top: 1px solid var(--color-border);
+  }
+  .floor__stage { order: 2; position: relative; }
+  .floor__steps {
+    order: 1;
+    width: min(100% - 2 * var(--gutter), 76rem);
+    margin-inline: auto;
+    display: grid;
+    gap: var(--space-4, 1rem);
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  }
+  .floor__card {
+    padding: var(--space-6, 1.5rem);
+    background: var(--color-surface-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    p { margin: var(--space-3, 0.75rem) 0 0; color: var(--color-text-secondary); }
+    .btn { margin-top: var(--space-5, 1.25rem); }
+  }
+  .floor__title { margin: 0; font-size: var(--text-lg, 1.25rem); letter-spacing: -0.02em; }
+  .floor__hint { display: none; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+  .floor__canvas, .floor__hud, .floor__tip { display: none; }
+
+  .floor__bays {
+    list-style: none;
+    margin: 0 auto;
+    padding: 0;
+    width: min(100% - 2 * var(--gutter), 76rem);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    @include down($bp-md) { grid-template-columns: repeat(2, 1fr); }
+  }
+  .bay {
+    position: relative;
+    display: grid;
+    gap: 2px;
+    align-content: end;
+    min-height: 7.5rem;
+    padding: var(--space-4, 1rem);
+    background: var(--color-surface-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm, 2px);
+  }
+  .bay__lamp {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 2.25rem;
+    height: 3px;
+    translate: -50% 0;
+    background: var(--color-success);
+  }
+  .bay__icon { color: var(--color-accent-text); margin-bottom: auto; padding-bottom: var(--space-3, 0.75rem); }
+  .bay__name { font-weight: 600; }
+  .bay__when { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+
+  // ---- Live layout (motion allowed): the stage sticks while the step cards scroll over it. ----
+:global(html.motion) {
+    .floor:not(:global(.floor--static)) {
+      display: block;
+      padding-block: 0;
+
+      .floor__stage {
+        position: sticky;
+        top: var(--header-h);
+        height: calc(100svh - var(--header-h));
+        overflow: hidden;
+      }
+      .floor__canvas {
+        display: block;
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        transition: opacity 0.8s ease;
+        :global(canvas) { display: block; width: 100%; height: 100%; }
+      }
+      .floor__hud {
+        display: grid;
+        position: absolute;
+        bottom: var(--space-6, 1.5rem);
+        right: max(var(--gutter), calc((100% - 76rem) / 2));
+        z-index: 2;
+        gap: var(--space-2, 0.5rem);
+        width: 15rem;
+        padding: var(--space-4, 1rem);
+        background: color-mix(in srgb, var(--color-surface-card) 88%, transparent);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        p { margin: 0; }
+        @include down($bp-lg) {
+          top: var(--space-3, 0.75rem);
+          bottom: auto;
+          left: var(--gutter);
+          right: var(--gutter);
+          width: auto;
+          grid-template-columns: auto 1fr;
+          align-items: baseline;
+          column-gap: var(--space-4, 1rem);
+          padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+          .label, .floor__legend { display: none; }
+          .floor__count { text-align: right; }
+          .floor__bar { grid-column: 1 / -1; }
+        }
+      }
+      .floor__day { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-text-secondary); }
+      .floor__count { font-size: var(--text-lg, 1.25rem); letter-spacing: -0.02em; b { font-weight: 700; } }
+      .floor__bar {
+        display: block;
+        height: 4px;
+        background: var(--color-surface-sunken);
+        i {
+          display: block;
+          height: 100%;
+          background: var(--color-success);
+          transform: scaleX(0);
+          transform-origin: left;
+          transition: transform 0.4s ease;
+        }
+      }
+      .floor__legend {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--font-mono);
+        font-size: var(--text-xs);
+        color: var(--color-text-muted);
+        i { width: 14px; height: 3px; background: var(--color-warning); }
+        i.ship { margin-left: var(--space-3, 0.75rem); background: var(--color-success); }
+      }
+      .floor__tip {
+        display: grid;
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 3;
+        max-width: 15rem;
+        gap: 2px;
+        padding: var(--space-3, 0.75rem);
+        background: var(--color-surface-card);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-md);
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.25);
+        pointer-events: none;
+        &[hidden] { display: none; }
+        span { color: var(--color-text-secondary); font-size: var(--text-sm); }
+        em { font-style: normal; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-warning); }
+        em[data-state='ship'] { color: var(--color-success); }
+      }
+      // While the 3D chunk loads, the HTML bays stand in, centred and dim.
+      .floor__bays {
+        position: absolute;
+        inset: 50% auto auto 50%;
+        translate: -50% -50%;
+        width: min(100% - 2 * var(--gutter), 40rem);
+        opacity: 0.5;
+        transition: opacity 0.4s ease;
+        @include up($bp-lg) { translate: -18% -50%; }
+        .bay__lamp { background: var(--color-warning); }
+      }
+      .floor__steps {
+        display: block;
+        position: relative;
+        z-index: 1;
+        width: min(100% - 2 * var(--gutter), 76rem);
+        margin-top: calc(-1 * (100svh - var(--header-h)));
+        pointer-events: none;
+      }
+      .floor__step {
+        display: flex;
+        align-items: center;
+        min-height: calc(100svh - var(--header-h));
+        @include down($bp-lg) { align-items: flex-end; padding-bottom: var(--space-6, 1.5rem); }
+        &:first-child { min-height: calc(100svh - var(--header-h)); }
+        &:last-child { min-height: calc(120svh - var(--header-h)); }
+      }
+      .floor__card {
+        width: min(100%, 25rem);
+        pointer-events: auto;
+        background: color-mix(in srgb, var(--color-surface-card) 92%, transparent);
+        box-shadow: 0 16px 40px rgb(0 0 0 / 0.18);
+        transition: border-color 0.4s ease;
+      }
+      .floor__step:global(.is-active) .floor__card { border-color: var(--color-border-strong); }
+      .floor__hint { display: block; margin-top: var(--space-4, 1rem); }
+    }
+    .floor:global(.floor--ready) {
+      .floor__canvas { opacity: 1; }
+      // Loaded: the list stays for screen readers only.
+      .floor__bays {
+        opacity: 0;
+        pointer-events: none;
+      }
+    }
+  }
+</style>

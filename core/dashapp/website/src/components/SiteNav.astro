@@ -14,7 +14,7 @@ const groupActive = (g: (typeof MENU)[number]) =>
   g.href ? clean(g.href) === path : (g.items ?? []).some((i) => clean(i.href) === path) || (g.feature ? clean(g.feature.href) === path : false);
 ---
 <nav class="container nav" aria-label="Main">
-  <a class="brand" href="/" aria-label="DashApp home"><Logo size={20} /></a>
+  <a class="brand" href="/" aria-label="dashapp.cloud home"><Logo size={20} /></a>
 
   <ul class="nav__links">
     {MENU.map((g) => (

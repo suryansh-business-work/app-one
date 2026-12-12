@@ -101,7 +101,8 @@ describe('built site', () => {
     expect(css).toContain('--radius-md:4px');
   });
 
-  // The page script must stay small: no 3D or chart library, only the site's own interaction code.
+  // The page script must stay small: only the site's own interaction code. three.js (the home build floor) is a
+  // chunk main.ts imports on demand, so it never appears as an entry script.
   it.each(pages)('%s loads boot.js and keeps its module scripts small', (page) => {
     const html = read(page);
     expect(html).toContain('src="/boot.js"');
@@ -118,5 +119,16 @@ describe('built site', () => {
     expect(files.some((f) => /inter.*\.woff2$/i.test(f))).toBe(true);
     const css = files.filter((f) => f.endsWith('.css')).map((f) => read(join('_astro', f))).join('\n');
     expect(css).not.toMatch(/url\(\s*["']?https?:/);
+  });
+
+  // 2026-12-12: the home build floor. Its bays are HTML first (reduced motion, no WebGL, screen readers), and the
+  // three.js chunk must stay out of every page's entry scripts.
+  it('the home page lists all sixteen bays and loads three.js only on demand', () => {
+    const html = read('index.html');
+    expect(html.match(/class="bay"/g)?.length).toBe(16);
+    const entries = [...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g)].map((m) => read(m[1] ?? ''));
+    expect(entries.some((js) => js.includes('WebGLRenderer'))).toBe(false);
+    const chunks = readdirSync(join(dist, '_astro')).filter((f) => f.endsWith('.js'));
+    expect(chunks.some((f) => read(join('_astro', f)).includes('WebGLRenderer'))).toBe(true);
   });
 });
