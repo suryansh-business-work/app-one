@@ -121,7 +121,7 @@ function PortalRoutes({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTogg
 }
 
 export function App() {
-  const [mode, setMode] = useState<ThemeMode>(() => stored('portal-theme', ['light', 'dark'], 'dark'));
+  const [mode, setMode] = useState<ThemeMode>(() => stored('portal-theme', ['light', 'dark'], 'light'));
   const theme = useMemo(() => createPortalTheme(mode), [mode]);
 
   const toggleMode = () => {

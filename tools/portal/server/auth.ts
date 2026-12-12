@@ -18,7 +18,7 @@ export type LoginOutcome = 'signup' | 'success' | 'failed';
 export type LoginEventDoc = { userId: ObjectId; at: Date; outcome: LoginOutcome; ip: string; device: string; expiresAt: Date };
 
 const COOKIE = 'portal_session';
-const ABSOLUTE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const IDLE_TTL_MS = 24 * 60 * 60 * 1000;
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 const LOGIN_HISTORY_TTL_MS = 90 * 24 * 60 * 60 * 1000;

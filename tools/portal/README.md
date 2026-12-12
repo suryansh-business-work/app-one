@@ -52,7 +52,7 @@ Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the d
 ## Accounts
 
 - Sign up with name, email and password (8–128 characters). Passwords are hashed with Argon2id (19 MiB, 2 passes) using Node's built-in `crypto.argon2`.
-- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie. Only a SHA-256 hash of the token is stored. Sessions expire after 24 hours idle or 7 days in total, and MongoDB removes expired sessions with a TTL index.
+- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie. Only a SHA-256 hash of the token is stored. Sessions expire after 24 hours idle or 30 days in total, and MongoDB removes expired sessions with a TTL index.
 - Sign-in is rate-limited: 5 failures per account or 20 per IP address in 15 minutes. Wrong passwords and unknown emails get the same message.
 - Every API route except sign-up, sign-in and the session check requires a signed-in user.
 
