@@ -76,7 +76,7 @@ if [ -f portal-allowed-emails ]; then
 fi
 
 # ---- Organization portals (core/platform): SSO key pair, RabbitMQ, their MongoDB and one env file per portal ----
-PORTALS="admin analytics logs ai crm marketing website communications finance legal support tech developers hr employee"
+PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee"
 install -d -m 0755 sso platform
 if [ ! -f sso/private.pem ]; then
   # The super-admin signs the dashapp_sso cookie with the private key; the portals only verify it.
@@ -114,6 +114,10 @@ MCP_TOKEN=$(rand 48)
 RUST_LOG=info
 ENV
 done
+# Integrations seals provider keys with AES-256-GCM. Losing this key means reconnecting every provider.
+if ! grep -q '^INTEGRATIONS_KEY=' platform/integrations.env; then
+  printf 'INTEGRATIONS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/integrations.env
+fi
 if ! grep -q '^PORTAL_AMQP_PASSWORD=' portal.env; then
   ap=$(rand 40)
   cat >> portal.env <<ENV
@@ -145,12 +149,21 @@ if [ ! -f /etc/letsencrypt/live/app.dashapp.cloud/fullchain.pem ]; then
     --cert-name app.dashapp.cloud -d app.dashapp.cloud ${CERTBOT_EXTRA:-}
 fi
 
-# One certificate for every portal host (platform.dashapp.cloud). It is requested only once all of them resolve to this
-# server, so a missing DNS record never uses up Let's Encrypt's failed-validation limit; until then the portals run
-# but Nginx does not serve them. Add the DNS records, then run the deploy workflow again.
+# One certificate for every portal host (platform.dashapp.cloud). It is requested (or expanded, when a portal is added)
+# only once all of them resolve to this server, so a missing DNS record never uses up Let's Encrypt's
+# failed-validation limit; until then the portals run but Nginx does not serve them (or not the new host). Add the DNS
+# records, then run the deploy workflow again.
 PLATFORM_CERT=/etc/letsencrypt/live/platform.dashapp.cloud/fullchain.pem
 server_ip=$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || getent ahostsv4 dashapp.cloud | awk 'NR==1{print $1}')
-if [ ! -f "$PLATFORM_CERT" ]; then
+platform_cert_covers() {
+  [ -f "$PLATFORM_CERT" ] || return 1
+  local sans
+  sans=$(openssl x509 -in "$PLATFORM_CERT" -noout -ext subjectAltName 2>/dev/null) || return 1
+  for id in $PORTALS; do
+    printf '%s\n' "$sans" | grep -qE "DNS:$id\.dashapp\.cloud(,|\$)" || return 1
+  done
+}
+if ! platform_cert_covers; then
   domains=(); missing=()
   for id in $PORTALS; do
     domains+=(-d "$id.dashapp.cloud")
@@ -158,7 +171,7 @@ if [ ! -f "$PLATFORM_CERT" ]; then
   done
   if [ ${#missing[@]} -eq 0 ]; then
     certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
-      --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
+      --expand --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
   else
     echo "platform certificate: waiting for DNS (A record to $server_ip) for: ${missing[*]}" >&2
   fi

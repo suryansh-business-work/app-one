@@ -1,0 +1,76 @@
+import { Box } from '@mui/material';
+import {
+  siFacebook,
+  siGmail,
+  siGooglemaps,
+  siInstagram,
+  siLeaflet,
+  siMapbox,
+  siResend,
+  siThreads,
+  siVonage,
+  siWhatsapp,
+  siX,
+  siYoutube,
+  type SimpleIcon,
+} from 'simple-icons';
+import type { Provider } from './types.ts';
+
+// Imported one by one so the bundle carries only these paths (bundled, because the page allows no outside scripts).
+const ICONS: Record<string, SimpleIcon> = {
+  facebook: siFacebook,
+  gmail: siGmail,
+  googlemaps: siGooglemaps,
+  instagram: siInstagram,
+  leaflet: siLeaflet,
+  mapbox: siMapbox,
+  resend: siResend,
+  threads: siThreads,
+  vonage: siVonage,
+  whatsapp: siWhatsapp,
+  x: siX,
+  youtube: siYoutube,
+};
+
+function initials(name: string): string {
+  return name
+    .split(/[\s/]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+/** The provider's brand mark, or its monogram on its brand colour. */
+export function ProviderIcon({ provider, size = 28 }: Readonly<{ provider: Provider; size?: number }>) {
+  const icon = provider.icon ? ICONS[provider.icon] : undefined;
+  const text = provider.monogram ?? initials(provider.name);
+  return (
+    <Box
+      aria-hidden
+      sx={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        borderRadius: 1,
+        display: 'grid',
+        placeItems: 'center',
+        bgcolor: icon ? 'transparent' : provider.color,
+        border: icon ? '1px solid' : 'none',
+        borderColor: 'divider',
+        color: '#fff',
+        fontSize: size * (text.length > 2 ? 0.28 : 0.38),
+        fontWeight: 700,
+        letterSpacing: '-0.02em',
+      }}
+    >
+      {icon ? (
+        <svg viewBox="0 0 24 24" width={size * 0.62} height={size * 0.62} fill={`#${icon.hex}`} role="presentation">
+          <path d={icon.path} />
+        </svg>
+      ) : (
+        text
+      )}
+    </Box>
+  );
+}

@@ -38,7 +38,7 @@ impl Harness {
         if events_on {
             cfg.amqp_url = Some("amqp://unused".into());
         }
-        let (records, auth) = crate::connect(def, &cfg, std::future::pending::<()>())
+        let (records, auth) = crate::connect(def, &cfg, None, std::future::pending::<()>())
             .await
             .unwrap();
         let records = records.unwrap();
@@ -130,7 +130,10 @@ async fn records_flow_end_to_end() {
     let (s, session) = h.get("/api/session").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(session["orgs"][0]["slug"], "demo");
-    assert_eq!(session["apps"].as_array().unwrap().len(), 15);
+    assert_eq!(
+        session["apps"].as_array().unwrap().len(),
+        crate::catalog::catalog().apps.len()
+    );
 
     // Create, with checks.
     let (s, err) = h

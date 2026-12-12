@@ -64,6 +64,24 @@
         { "key": "tags", "label": "Tags", "type": "tags" },
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
+    },
+    {
+      "id": "calls",
+      "name": "Calls",
+      "singular": "Call",
+      "description": "Click-to-call: set a call to Queued and your phone rings first, then the contact. Placed through Integrations.",
+      "titleField": "contact",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "contact", "label": "Contact", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Contact phone", "type": "phone", "required": true, "list": true, "search": true },
+        { "key": "agentPhone", "label": "Your phone", "type": "phone", "required": true, "help": "Rings first; the contact is connected once you answer." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "initiated", "label": "Ringing" }, { "value": "completed", "label": "Completed" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "sentAt", "label": "Placed at", "type": "datetime", "list": true },
+        { "key": "error", "label": "Error", "type": "text", "help": "Why the provider could not place the call." },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
     }
   ],
   "kpis": [
@@ -84,7 +102,8 @@
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "leads", "label": "Leads", "kind": "module", "module": "leads" },
     { "id": "deals", "label": "Deals", "kind": "module", "module": "deals" },
-    { "id": "contacts", "label": "Contacts", "kind": "module", "module": "contacts" }
+    { "id": "contacts", "label": "Contacts", "kind": "module", "module": "contacts" },
+    { "id": "calls", "label": "Calls", "kind": "module", "module": "calls" }
   ],
   "reactions": [
     {
@@ -101,6 +120,20 @@
         "stage": "new",
         "notes": "$values.message"
       }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "action": "update",
+      "module": "calls",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "action": "update",
+      "module": "calls",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
     }
   ]
 }

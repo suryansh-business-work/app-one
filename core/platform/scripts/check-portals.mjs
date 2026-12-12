@@ -16,7 +16,7 @@ const SLUG = /^[a-z][a-z0-9-]{1,30}$/;
 const KEY = /^[a-z][a-zA-Z0-9]{0,30}$/;
 const OPTION = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const ACTIONS = ['created', 'updated', 'deleted'];
-const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity'];
+const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity', 'custom'];
 const NUMERIC = ['number', 'currency'];
 const CHOICE = ['select', 'multiselect'];
 
@@ -166,7 +166,10 @@ export function checkReactions(portals) {
           const from = m && src.fields.find((f) => f.key === m[1]);
           if (!from) { fail(where, `${value} is not a field of ${r.on}`); continue; }
           if (field.type === 'select') {
-            const missing = (from.options ?? []).filter((o) => !field.options.some((t) => t.value === o.value));
+            // A `when` on the same field (eq / in) limits which of its values can arrive.
+            const allowed = (r.when ?? []).filter((c) => c.field === from.key && (c.op === 'eq' || c.op === 'in')).map((c) => (c.op === 'in' ? c.value : [c.value]));
+            const reach = (from.options ?? []).filter((o) => allowed.every((vals) => vals.includes(o.value)));
+            const missing = reach.filter((o) => !field.options.some((t) => t.value === o.value));
             if (from.type !== 'select' || missing.length) fail(where, `${key} copies ${value}, but its options differ (${missing.map((o) => o.value).join(', ') || from.type})`);
           }
         } else checkValue(where, field, value);

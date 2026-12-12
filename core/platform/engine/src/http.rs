@@ -44,14 +44,14 @@ impl AppState {
         catalog().ids()
     }
 
-    fn user(&self, headers: &HeaderMap) -> ApiResult<User> {
+    pub fn user(&self, headers: &HeaderMap) -> ApiResult<User> {
         self.auth
             .user(headers)
             .ok_or_else(|| ApiError::unauthorized(format!("{}/sso", self.cfg.superadmin_url)))
     }
 
     /// The signed-in person and the organization, if they may open this portal there.
-    async fn org(&self, headers: &HeaderMap, slug: &str) -> ApiResult<(User, OrgAccess)> {
+    pub async fn org(&self, headers: &HeaderMap, slug: &str) -> ApiResult<(User, OrgAccess)> {
         let user = self.user(headers)?;
         let access = tenancy::access(
             &self.records.db,
@@ -90,7 +90,18 @@ pub fn router(state: AppState) -> Router {
             "/o/{org}/m/{module}/{id}",
             get(read).put(update).delete(remove),
         )
-        .route("/o/{org}/m/{module}/{id}/restore", post(restore))
+        .route("/o/{org}/m/{module}/{id}/restore", post(restore));
+    let csp = state
+        .records
+        .ext
+        .as_ref()
+        .and_then(|e| e.csp())
+        .unwrap_or(CSP);
+    let api = match state.records.ext.clone() {
+        Some(ext) => api.merge(ext.routes()),
+        None => api,
+    };
+    let api = api
         .fallback(|| async { ApiError::not_found("No such API route.") })
         .layer(middleware::from_fn_with_state(state.clone(), write_guard));
     let dir = state.cfg.static_dir.clone();
@@ -103,7 +114,7 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(CSP),
+            HeaderValue::from_static(csp),
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,

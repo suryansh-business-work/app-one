@@ -1,8 +1,10 @@
 // Generates the web app of every catalog portal: portals/<id>/web/ (package.json, index.html, favicon, Vite and
 // TypeScript config, src/main.tsx). Every file here is generated, so re-running overwrites them; change this script
 // (or @dashapp/platform-ui) instead of the generated files.
+// A portal with its own pages keeps them in portals/<id>/web/src/custom.tsx (exporting `custom`, never generated)
+// and lists the packages they need in portals/<id>/web.json: { "dependencies": {...}, "devDependencies": {...} }.
 //   node scripts/gen-web.mjs
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,19 +23,23 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function files(app) {
+  const dir = join(root, 'portals', app.id);
+  const extra = existsSync(join(dir, 'web.json')) ? JSON.parse(readFileSync(join(dir, 'web.json'), 'utf8')) : {};
+  const custom = existsSync(join(dir, 'web/src/custom.tsx'));
   return {
     'package.json': json({
       name: `@dashapp/web-${app.id}`,
       private: true,
       type: 'module',
       scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview', typecheck: 'tsc --noEmit' },
-      dependencies: { '@dashapp/platform-ui': '*', react: pin('react'), 'react-dom': pin('react-dom') },
+      dependencies: { '@dashapp/platform-ui': '*', react: pin('react'), 'react-dom': pin('react-dom'), ...extra.dependencies },
       devDependencies: {
         '@types/react': pin('@types/react'),
         '@types/react-dom': pin('@types/react-dom'),
         '@vitejs/plugin-react': pin('@vitejs/plugin-react'),
         typescript: pin('typescript'),
         vite: pin('vite'),
+        ...extra.devDependencies,
       },
     }),
     'index.html': `<!doctype html>
@@ -100,10 +106,10 @@ export default defineConfig({
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import portal from '../../portal.json';
-
+${custom ? "import { custom } from './custom.tsx';\n" : ''}
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PortalApp definition={portal as PortalDefinition} />
+    <PortalApp definition={portal as PortalDefinition}${custom ? ' custom={custom}' : ''} />
   </StrictMode>,
 );
 `,

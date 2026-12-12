@@ -19,6 +19,7 @@
     { "id": "analytics", "name": "Analytics", "group": "workspace", "icon": "analytics", "port": 9102, "summary": "Activity across every portal, goals with targets and saved reports." },
     { "id": "logs", "name": "Logs", "group": "workspace", "icon": "logs", "port": 9103, "summary": "Audit trail of every change in every portal, plus alert rules." },
     { "id": "ai", "name": "AI", "group": "workspace", "icon": "ai", "port": 9104, "summary": "AI agents, a shared prompt library and usage by model." },
+    { "id": "integrations", "name": "Integrations", "group": "workspace", "icon": "integrations", "port": 9116, "summary": "Connect WhatsApp, SMS, calling, email, social and maps providers once; every portal sends through them." },
     { "id": "crm", "name": "CRM", "group": "growth", "icon": "crm", "port": 9105, "summary": "Leads, deals and contacts through the sales pipeline." },
     { "id": "marketing", "name": "Marketing", "group": "growth", "icon": "marketing", "port": 9106, "summary": "Campaigns, the content calendar and marketing channels." },
     { "id": "website", "name": "Website", "group": "growth", "icon": "website", "port": 9107, "summary": "Website pages, blog posts and form submissions." },

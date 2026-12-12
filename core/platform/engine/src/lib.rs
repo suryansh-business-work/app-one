@@ -8,6 +8,7 @@ pub mod config;
 pub mod def;
 pub mod error;
 pub mod events;
+pub mod extension;
 pub mod http;
 #[cfg(test)]
 mod it;
@@ -40,6 +41,11 @@ use tokio::sync::Notify;
 
 /// Parses the definition, reads the environment and serves until SIGTERM or Ctrl+C.
 pub fn run(definition: &str) -> ExitCode {
+    run_with(definition, None)
+}
+
+/// [`run`] for a portal with an [`extension::Extension`].
+pub fn run_with(definition: &str, ext: Option<Arc<dyn extension::Extension>>) -> ExitCode {
     // `portal healthcheck`: the container's health check (distroless images have no curl).
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         return healthcheck(
@@ -71,7 +77,7 @@ pub fn run(definition: &str) -> ExitCode {
         Ok(r) => r,
         Err(e) => return fail(&e.to_string()),
     };
-    match runtime.block_on(serve(def, cfg, shutdown_signal())) {
+    match runtime.block_on(serve(def, cfg, ext, shutdown_signal())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(&e),
     }
@@ -106,10 +112,11 @@ fn fail(e: &str) -> ExitCode {
 pub async fn serve(
     def: PortalDef,
     cfg: Config,
+    ext: Option<Arc<dyn extension::Extension>>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     let shutdown = shutdown.boxed().shared();
-    let (records, auth) = connect(def, &cfg, shutdown.clone()).await?;
+    let (records, auth) = connect(def, &cfg, ext, shutdown.clone()).await?;
     let Some(records) = records else {
         return Ok(());
     };
@@ -133,6 +140,7 @@ pub async fn serve(
 pub async fn connect(
     def: PortalDef,
     cfg: &Config,
+    ext: Option<Arc<dyn extension::Extension>>,
     shutdown: impl Future<Output = ()> + Clone + Send,
 ) -> Result<(Option<Records>, Arc<Auth>), String> {
     let auth = Arc::new(match (&cfg.dev_user, &cfg.sso_public_key) {
@@ -157,6 +165,7 @@ pub async fn connect(
         transactions: false,
         events: cfg.amqp_url.is_some(),
         outbox_ready: Arc::new(Notify::new()),
+        ext,
     };
     let mut attempt = 0_u32;
     loop {
@@ -188,6 +197,9 @@ pub async fn connect(
     }
     if cfg.dev_user.is_some() {
         tenancy::ensure_demo(&db).await.map_err(|e| e.to_string())?;
+    }
+    if let Some(ext) = &records.ext {
+        ext.init(&records).await?;
     }
     Ok((Some(records), auth))
 }

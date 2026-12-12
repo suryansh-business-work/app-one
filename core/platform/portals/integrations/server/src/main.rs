@@ -1,0 +1,99 @@
+//! The Integrations portal (integrations.dashapp.cloud): each organization's WhatsApp, SMS, calling, email, social
+//! and maps providers. The engine runs records, sign-in and events; this crate adds connections and sending.
+
+mod adapters;
+mod dispatch;
+mod http;
+mod messaging;
+#[cfg(test)]
+mod mock_tests;
+mod oauth;
+mod providers;
+mod routes;
+mod store;
+mod vault;
+mod voice;
+
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::records::Records;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+pub struct Integrations {
+    pub vault: vault::Vault,
+    pub ctx: http::Ctx,
+}
+
+impl Extension for Integrations {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            store::ensure_indexes(&records.db)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        dispatch::bindings()
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(dispatch::handle(self, records, ev))
+    }
+
+    /// Map previews: OpenStreetMap-style tiles and Google or Mapbox static images come from the provider.
+    fn csp(&self) -> Option<&'static str> {
+        Some(CSP)
+    }
+
+    fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        routes::router(self)
+    }
+}
+
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+
+const DEFINITION: &str = include_str!("../../portal.json");
+
+fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return portal_engine::run_with(DEFINITION, None);
+    }
+    let dev = std::env::var("PORTAL_DEV").is_ok_and(|v| v == "1" || v == "true");
+    let key = match std::env::var("INTEGRATIONS_KEY") {
+        Ok(k) => k,
+        // Development only: a fixed key, so local data survives restarts. Refused with an https origin by the engine.
+        Err(_) if dev => "ZGV2LW9ubHktaW50ZWdyYXRpb25zLWtleS0wMDAwMDA=".to_owned(),
+        Err(_) => {
+            eprintln!("INTEGRATIONS_KEY is required (openssl rand -base64 32)");
+            return ExitCode::FAILURE;
+        }
+    };
+    let vault = match vault::Vault::from_base64(&key) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let origin = std::env::var("PUBLIC_ORIGIN").unwrap_or_else(|_| {
+        format!(
+            "http://localhost:{}",
+            std::env::var("PORT").unwrap_or_else(|_| "9116".into())
+        )
+    });
+    voice::init(&origin, key.as_bytes());
+    portal_engine::run_with(
+        DEFINITION,
+        Some(Arc::new(Integrations {
+            vault,
+            ctx: http::Ctx::new(),
+        })),
+    )
+}

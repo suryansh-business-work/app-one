@@ -48,7 +48,8 @@ mod tests {
     fn reads_the_catalog() {
         let c = super::catalog();
         assert_eq!(c.domain, "dashapp.cloud");
-        assert_eq!(c.apps.len(), 15);
+        assert_eq!(c.apps.len(), 16);
+        assert_eq!(c.app("integrations").unwrap().port, 9116);
         assert_eq!(c.app("crm").unwrap().port, 9105);
         assert!(c.app("nope").is_none());
         assert!(c.ids().contains(&"hr".to_owned()));

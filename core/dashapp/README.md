@@ -9,7 +9,7 @@
 | internal only | Postfix relay that DKIM-signs Mailflare's outgoing mail | `postfix` |
 | `app.dashapp.cloud` | [Standards Portal](../portal/README.md#run-on-a-server); sign-up only for `PORTAL_ALLOWED_EMAILS` | `portal` (`suryanshbusiness/dashapp-portal`) |
 | internal only | MongoDB 8 for the portal (it creates a database per app, so it is kept apart from the leads) | `portal-mongo` |
-| `<id>.dashapp.cloud` (15 hosts: admin, analytics, logs, ai, crm, marketing, website, communications, finance, legal, support, tech, developers, hr, employee) | [Organization portals](../platform/README.md), one Rust + React/MUI service each, signed in through app.dashapp.cloud | `portal-<id>` (`suryanshbusiness/dashapp-portal-<id>`) |
+| `<id>.dashapp.cloud` (16 hosts: admin, analytics, logs, ai, integrations, crm, marketing, website, communications, finance, legal, support, tech, developers, hr, employee) | [Organization portals](../platform/README.md), one Rust + React/MUI service each, signed in through app.dashapp.cloud | `portal-<id>` (`suryanshbusiness/dashapp-portal-<id>`) |
 | internal only | RabbitMQ 4: events between the portals and the super-admin | `rabbitmq` |
 | internal only | MongoDB 8 for the organization portals (one database and user per portal) | `platform-mongo` |
 
@@ -80,7 +80,7 @@ Deploys run only from GitHub Actions ([dashapp-deploy.yml](../../.github/workflo
 
 Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DASHAPP_MCP_TOKEN`, `PORTAL_ALLOWED_EMAILS` (who may sign up on the portal; each deploy writes it into `portal.env`).
 
-One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `deploy/` in `/opt/dashapp`, and the deploy key's public half in `/root/.ssh/authorized_keys` as `restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 ...`. `deploy.sh` creates the secrets on first run (`mongo.env`, `api.env`, `mailflare.env`, `mongo/keyfile`, the SSO key pair in `sso/`, `rabbitmq.env`, `platform-mongo.env`, `platform/<id>.env`; mode 600, server only), issues certificates, installs the Nginx config and starts the containers.
+One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `deploy/` in `/opt/dashapp`, and the deploy key's public half in `/root/.ssh/authorized_keys` as `restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 ...`. `deploy.sh` creates the secrets on first run (`mongo.env`, `api.env`, `mailflare.env`, `mongo/keyfile`, the SSO key pair in `sso/`, `rabbitmq.env`, `platform-mongo.env`, `platform/<id>.env` with `INTEGRATIONS_KEY` in `platform/integrations.env`; mode 600, server only; back up `INTEGRATIONS_KEY`: without it every provider must be connected again), issues certificates, installs the Nginx config and starts the containers.
 
 ## Mail DNS
 

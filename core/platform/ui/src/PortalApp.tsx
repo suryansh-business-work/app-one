@@ -6,7 +6,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ApiError, useApi } from './api.ts';
 import { PortalContext, sectionPath, type PortalContextValue } from './context.ts';
@@ -20,8 +20,10 @@ import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { theme } from './theme.ts';
 import type { PortalDefinition, Section, Session } from './types.ts';
 
-type DefinitionProps = Readonly<{ definition: PortalDefinition }>;
-type SessionProps = Readonly<{ definition: PortalDefinition; session: Session }>;
+/** Pages a portal supplies itself, by section id (sections of kind `custom`). */
+export type CustomSections = Record<string, ComponentType<{ title: string }>>;
+type DefinitionProps = Readonly<{ definition: PortalDefinition; custom?: CustomSections }>;
+type SessionProps = Readonly<{ definition: PortalDefinition; session: Session; custom?: CustomSections }>;
 
 function Panel({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
   return (
@@ -47,8 +49,12 @@ function Home({ definition, session }: SessionProps) {
   );
 }
 
-function SectionBody({ section, definition }: Readonly<{ section: Section; definition: PortalDefinition }>) {
+function SectionBody({ section, definition, custom }: Readonly<{ section: Section; definition: PortalDefinition; custom?: CustomSections }>) {
   switch (section.kind) {
+    case 'custom': {
+      const Page = custom?.[section.id];
+      return Page ? <Page title={section.label} /> : <Alert severity="error">This portal has no page for “{section.label}”.</Alert>;
+    }
     case 'overview': return <OverviewSection />;
     case 'members': return <MembersSection title={section.label} />;
     case 'events': return <EventsSection title={section.label} />;
@@ -62,7 +68,7 @@ function SectionBody({ section, definition }: Readonly<{ section: Section; defin
 }
 
 /** `/o/:org` and `/o/:org/:section`. */
-function OrgPage({ definition, session }: SessionProps) {
+function OrgPage({ definition, session, custom }: SessionProps) {
   const params = useParams();
   const slug = params.org ?? '';
   const org = session.orgs.find((o) => o.slug === slug) ?? null;
@@ -93,7 +99,7 @@ function OrgPage({ definition, session }: SessionProps) {
   return (
     <PortalContext.Provider value={context}>
       <Shell definition={definition} session={session} org={org} section={section.id}>
-        <SectionBody key={`${org.slug}/${section.id}`} section={section} definition={definition} />
+        <SectionBody key={`${org.slug}/${section.id}`} section={section} definition={definition} custom={custom} />
       </Shell>
     </PortalContext.Provider>
   );
@@ -104,7 +110,7 @@ function Centered({ children }: Readonly<{ children: ReactNode }>) {
 }
 
 /** Loads the session, then routes. */
-function SessionGate({ definition }: DefinitionProps) {
+function SessionGate({ definition, custom }: DefinitionProps) {
   const { data: session, error, reload } = useApi<Session>('/api/session');
   if (error instanceof ApiError && error.status === 401) {
     return <Centered><Typography color="text.secondary">Taking you to sign in…</Typography></Centered>;
@@ -120,20 +126,20 @@ function SessionGate({ definition }: DefinitionProps) {
   return (
     <Routes>
       <Route path="/" element={<Home definition={definition} session={session} />} />
-      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} />} />
-      <Route path="/o/:org/:section" element={<OrgPage definition={definition} session={session} />} />
+      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} />} />
+      <Route path="/o/:org/:section" element={<OrgPage definition={definition} session={session} custom={custom} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 /** A whole portal web app, built from its definition (portal.json). */
-export function PortalApp({ definition }: DefinitionProps) {
+export function PortalApp({ definition, custom }: DefinitionProps) {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <BrowserRouter>
-        <SessionGate definition={definition} />
+        <SessionGate definition={definition} custom={custom} />
       </BrowserRouter>
     </ThemeProvider>
   );

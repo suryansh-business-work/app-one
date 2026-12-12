@@ -61,6 +61,26 @@
         { "key": "monthlyBudget", "label": "Monthly budget", "type": "currency", "currency": "INR", "list": true },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
       ]
+    },
+    {
+      "id": "posts",
+      "name": "Social posts",
+      "singular": "Post",
+      "description": "Write a post and set it to Queued: Integrations publishes it to the network and saves the link.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true, "help": "For your list; YouTube uses it as the video title." },
+        { "key": "network", "label": "Network", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "facebook", "label": "Facebook" }, { "value": "instagram", "label": "Instagram" }, { "value": "threads", "label": "Threads" }, { "value": "linkedin", "label": "LinkedIn" }, { "value": "x", "label": "X" }, { "value": "youtube", "label": "YouTube" }] },
+        { "key": "text", "label": "Text", "type": "longtext", "search": true },
+        { "key": "mediaUrl", "label": "Image or video URL", "type": "url", "help": "A public URL. Instagram needs a JPEG; YouTube a video." },
+        { "key": "link", "label": "Link", "type": "url" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "publishedAt", "label": "Published at", "type": "datetime", "list": true },
+        { "key": "postUrl", "label": "Post link", "type": "url" },
+        { "key": "error", "label": "Error", "type": "text" }
+      ]
     }
   ],
   "kpis": [
@@ -79,6 +99,23 @@
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "campaigns", "label": "Campaigns", "kind": "module", "module": "campaigns" },
     { "id": "content", "label": "Content", "kind": "module", "module": "content" },
-    { "id": "channels", "label": "Channels", "kind": "module", "module": "channels" }
+    { "id": "channels", "label": "Channels", "kind": "module", "module": "channels" },
+    { "id": "posts", "label": "Social posts", "kind": "module", "module": "posts" }
+  ],
+  "reactions": [
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "in", "value": ["published", "failed"] }],
+      "action": "update",
+      "module": "posts",
+      "set": { "status": "$values.status", "error": "$values.error", "publishedAt": "$values.sentAt", "postUrl": "$values.link" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["published", "failed"] }],
+      "action": "update",
+      "module": "posts",
+      "set": { "status": "$values.status", "error": "$values.error", "publishedAt": "$values.sentAt", "postUrl": "$values.link" }
+    }
   ]
 }

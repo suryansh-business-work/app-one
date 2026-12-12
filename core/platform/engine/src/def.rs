@@ -210,6 +210,8 @@ pub enum SectionKind {
     Members,
     Events,
     Activity,
+    /// A page the portal's web app supplies itself (`PortalApp` `custom` prop).
+    Custom,
 }
 
 #[derive(Debug, Clone, Deserialize)]

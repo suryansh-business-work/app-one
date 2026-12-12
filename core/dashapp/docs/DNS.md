@@ -22,6 +22,7 @@ One A record per portal, all to the same server. Once all of them resolve, the n
 | A | `analytics` | `148.135.136.107` |
 | A | `logs` | `148.135.136.107` |
 | A | `ai` | `148.135.136.107` |
+| A | `integrations` | `148.135.136.107` |
 | A | `crm` | `148.135.136.107` |
 | A | `marketing` | `148.135.136.107` |
 | A | `website` | `148.135.136.107` |

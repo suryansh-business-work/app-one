@@ -107,6 +107,8 @@ pub struct Records {
     /// Events are on (`AMQP_URL` set): writes queue events in `_outbox`.
     pub events: bool,
     pub outbox_ready: Arc<Notify>,
+    /// The portal's extension, if it has one.
+    pub ext: Option<Arc<dyn crate::extension::Extension>>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.

@@ -70,7 +70,7 @@ export type Widget = {
   featured?: boolean;
 };
 
-export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity';
+export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
 export type Section = { id: string; label: string; kind: SectionKind; module?: string };
 
 export type PortalDefinition = {

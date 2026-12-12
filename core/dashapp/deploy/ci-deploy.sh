@@ -41,7 +41,7 @@ printf 'IMAGE_TAG=%s\n' "$sha" > "$DIR/.env.new" && mv -f "$DIR/.env.new" "$DIR/
 echo "deploying $sha (previous: ${previous:-latest})"
 
 # The organization portals (core/platform/catalog/apps.json) answer /health on these ports.
-PLATFORM_PORTS="9101 9102 9103 9104 9105 9106 9107 9108 9109 9110 9111 9112 9113 9114 9115"
+PLATFORM_PORTS="9101 9102 9103 9104 9116 9105 9106 9107 9108 9109 9110 9111 9112 9113 9114 9115"
 platform_healthy() {
   for p in $PLATFORM_PORTS; do curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$p/health" || return 1; done
 }

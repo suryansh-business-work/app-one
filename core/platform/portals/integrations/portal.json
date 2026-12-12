@@ -1,0 +1,46 @@
+{
+  "id": "integrations",
+  "name": "Integrations",
+  "description": "Connect the organization's WhatsApp, SMS, calling, email, social and maps providers once; every portal sends through them.",
+  "modules": [
+    {
+      "id": "deliveries",
+      "name": "Deliveries",
+      "singular": "Delivery",
+      "description": "Every message, call and post sent through a connection, with the provider's answer.",
+      "titleField": "summary",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "summary", "label": "Summary", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }, { "value": "email", "label": "Email" }, { "value": "call", "label": "Call" }, { "value": "post", "label": "Social post" }] },
+        { "key": "recipient", "label": "To", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "sent", "list": true, "filter": true, "options": [{ "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "initiated", "label": "Call started" }, { "value": "completed", "label": "Call completed" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "provider", "label": "Provider", "type": "text", "list": true, "filter": false, "search": true },
+        { "key": "connection", "label": "Connection", "type": "text", "search": true },
+        { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true },
+        { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message, call or post." },
+        { "key": "link", "label": "Link", "type": "url" },
+        { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
+        { "key": "error", "label": "Error", "type": "text", "help": "The provider's reason when it failed." }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "sent", "label": "Sent", "module": "deliveries", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "initiated", "completed", "published"] }], "format": "number", "hint": "Messages, calls and posts that went out", "featured": true },
+    { "id": "failed", "label": "Failed", "module": "deliveries", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Sends the provider refused or no connection could take", "featured": true },
+    { "id": "success-rate", "label": "Success rate", "module": "deliveries", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "initiated", "completed", "published"] }], "of": [], "format": "percent", "hint": "Sent ÷ all deliveries", "featured": true }
+  ],
+  "widgets": [
+    { "id": "per-day", "title": "Deliveries per day", "module": "deliveries", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Everything sent each day.", "featured": true },
+    { "id": "by-channel", "title": "By channel", "module": "deliveries", "kind": "group", "field": "channel", "chart": "doughnut", "description": "WhatsApp, SMS, email, calls and posts." },
+    { "id": "by-status", "title": "By status", "module": "deliveries", "kind": "group", "field": "status", "chart": "bar", "description": "How sends ended." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "connections", "label": "Connections", "kind": "custom" },
+    { "id": "deliveries", "label": "Deliveries", "kind": "module", "module": "deliveries" },
+    { "id": "guide", "label": "How it works", "kind": "custom" }
+  ],
+  "reactions": []
+}

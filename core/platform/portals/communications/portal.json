@@ -25,7 +25,7 @@
       "id": "messages",
       "name": "Messages",
       "singular": "Message",
-      "description": "The outbox: every email, SMS and WhatsApp message and how it was delivered.",
+      "description": "Email, SMS and WhatsApp messages. Set one to Queued and Integrations sends it through the organization's default connection.",
       "titleField": "recipient",
       "boardField": "status",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
@@ -35,7 +35,7 @@
         { "key": "subject", "label": "Subject", "type": "text", "list": true, "search": true },
         { "key": "template", "label": "Template", "type": "text", "search": true },
         { "key": "body", "label": "Message", "type": "longtext" },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "failed", "label": "Failed" }] },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
         { "key": "error", "label": "Error", "type": "text", "help": "Why delivery failed, as reported by the provider." }
       ]
@@ -83,6 +83,20 @@
       "action": "create",
       "module": "announcements",
       "set": { "title": "$title", "body": "$values.impact", "audience": "everyone", "status": "draft", "author": "$actor" }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
+      "action": "update",
+      "module": "messages",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
+      "action": "update",
+      "module": "messages",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
     }
   ]
 }

@@ -95,6 +95,9 @@ pub fn bindings(records: &Records) -> Vec<String> {
         keys.push(r.on.clone());
     }
     keys.extend(records.def.subscribe.iter().cloned());
+    if let Some(ext) = &records.ext {
+        keys.extend(ext.bindings());
+    }
     keys.sort();
     keys.dedup();
     keys
@@ -419,6 +422,9 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     }
     if ev.source != records.def.id {
         reactions::react(records, ev).await?;
+    }
+    if let Some(ext) = &records.ext {
+        ext.on_event(records, ev).await?;
     }
     match records.def.store {
         Some(Store::Audit) => store_audit(db, ev).await.map_err(|e| e.to_string())?,
