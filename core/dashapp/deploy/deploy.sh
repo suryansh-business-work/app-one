@@ -213,6 +213,10 @@ provision_platform() {
   rm -f "$js"
 
   rmq() { docker compose exec -T rabbitmq rabbitmqctl -q "$@"; }
+  # Topic permissions name the exchange, so it must exist before the first portal starts and declares it. Declared
+  # exactly as the portals do (durable topic, durable direct dead-letter), so their own declarations still match.
+  printf '%s' '{"exchanges":[{"name":"dashapp.events","vhost":"/","type":"topic","durable":true,"auto_delete":false,"internal":false,"arguments":{}},{"name":"dashapp.dlx","vhost":"/","type":"direct","durable":true,"auto_delete":false,"internal":false,"arguments":{}}]}' |
+    docker compose exec -T rabbitmq sh -c 'cat > /tmp/dashapp-exchanges.json && rabbitmqctl -q import_definitions /tmp/dashapp-exchanges.json && rm -f /tmp/dashapp-exchanges.json' >/dev/null
   users=$(rmq list_users | awk '{print $1}')
   amqp_user() {  # user password topic-write-pattern
     if grep -qx "$1" <<<"$users"; then printf '%s' "$2" | rmq change_password "$1" >/dev/null; else printf '%s' "$2" | rmq add_user "$1" >/dev/null; fi
