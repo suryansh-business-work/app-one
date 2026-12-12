@@ -10,7 +10,7 @@ export class HttpError extends Error {
 }
 
 const RESERVED_SLUGS = new Set([
-  'con', 'prn', 'aux', 'nul', 'node_modules', 'standards', 'tools',
+  'con', 'prn', 'aux', 'nul', 'node_modules', 'standards', 'skills', 'core', 'tools',
   ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`),
   ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`),
 ]);

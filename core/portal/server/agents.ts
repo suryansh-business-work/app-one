@@ -76,7 +76,7 @@ export const SKILLS = ['create-app', 'update-app'] as const;
 export type SkillName = (typeof SKILLS)[number];
 
 export function skillDir(skill: SkillName): string {
-  return path.join(REPO_ROOT, 'tools', skill);
+  return path.join(REPO_ROOT, 'skills', skill);
 }
 
 export function skillLinkPath(kind: AgentKind, skill: SkillName = 'create-app'): string {

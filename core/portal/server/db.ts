@@ -71,13 +71,13 @@ export function connectDb(): void {
 }
 
 export function getDb(): Db {
-  if (!database) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in tools/portal.');
+  if (!database) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in core/portal.');
   return database;
 }
 
 /** The portal's MongoDB connection. Per-app portal databases on the same server reuse it (server/portals/database.ts). */
 export function getClient(): MongoClient {
-  if (!mongoClient) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in tools/portal.');
+  if (!mongoClient) throw new HttpError(503, 'The database is not connected. Run "npm run db:start" in core/portal.');
   return mongoClient;
 }
 

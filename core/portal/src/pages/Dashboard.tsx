@@ -58,7 +58,7 @@ export function DashboardPage() {
         <Button variant="contained" size="large" startIcon={<AddCircleOutline />} component={Link} to="/create">Create app</Button>
       </Stack>
       {openError && <Alert severity="error">{openError}</Alert>}
-      {!data.db.connected && <Alert severity="warning">MongoDB is offline: {data.db.error ?? 'not connected'}. Run <code>npm run db:start</code> in <code>tools/portal</code>.</Alert>}
+      {!data.db.connected && <Alert severity="warning">MongoDB is offline: {data.db.error ?? 'not connected'}. Run <code>npm run db:start</code> in <code>core/portal</code>.</Alert>}
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '7fr 4fr' }, gap: 2 }}>
         <StandardsChart />

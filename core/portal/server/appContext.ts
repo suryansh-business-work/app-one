@@ -77,7 +77,7 @@ function waitForDb(timeoutMs: number): Promise<void> {
         resolve();
       } else if (Date.now() > deadline) {
         clearInterval(timer);
-        reject(new Error(`The portal database is not reachable (${dbStatus().error ?? 'timed out'}). Run "npm run db:start" in tools/portal.`));
+        reject(new Error(`The portal database is not reachable (${dbStatus().error ?? 'timed out'}). Run "npm run db:start" in core/portal.`));
       }
     }, 200);
   });

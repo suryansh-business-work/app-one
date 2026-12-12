@@ -12,7 +12,7 @@ A local web portal to manage this standards repository:
 ## Run
 
 ```sh
-cd tools/portal
+cd core/portal
 npm ci
 npm run db:start   # local MongoDB replica set
 npm start          # builds the UI and starts the server
@@ -97,7 +97,7 @@ The app's Integrations tab also shows:
 
 ### Creating an app
 
-**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [tools/create-app/README.md](../create-app/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
+**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [skills/create-app/README.md](../create-app/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
 
 ## Release and analytics (per app)
 
@@ -231,7 +231,7 @@ It reads the portal's data and changes nothing in the portal. A folder the porta
 - A save fails if the file changed after you opened it.
 - Agent processes run with argument arrays and no shell. Project names allow only letters, numbers, spaces, dots, hyphens and underscores.
 
-Runtime data (settings, project list, run logs) is stored in `tools/portal/data/`, which Git ignores.
+Runtime data (settings, project list, run logs) is stored in `core/portal/data/`, which Git ignores.
 
 ## Checks
 

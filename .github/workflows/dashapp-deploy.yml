@@ -10,13 +10,13 @@ on:
     branches: [main]
     paths:
       - core/dashapp/**
-      - tools/portal/**
+      - core/portal/**
       - .github/workflows/dashapp-deploy.yml
   # Pull requests run everything up to e2e and stress; only main deploys.
   pull_request:
     paths:
       - core/dashapp/**
-      - tools/portal/**
+      - core/portal/**
       - .github/workflows/dashapp-deploy.yml
   workflow_dispatch:
 permissions:
@@ -82,14 +82,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: tools/portal
+        working-directory: core/portal
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: tools/portal/package-lock.json
+          cache-dependency-path: core/portal/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -129,7 +129,7 @@ jobs:
           cache-to: type=gha,scope=dashapp-website,mode=max
       - uses: docker/build-push-action@v6
         with:
-          context: tools/portal
+          context: core/portal
           push: true
           tags: ${{ env.PORTAL_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-portal

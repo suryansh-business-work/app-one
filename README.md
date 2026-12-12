@@ -7,12 +7,13 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 | Folder | What it is |
 | --- | --- |
 | [standards/](standards/) | The rules every app follows: stack, architecture, security, testing, CI/CD, releases and more. Start with [agent.md](agent.md) for the full list. |
-| [tools/create-app/](tools/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`server/`, `ui/`, `website/`, `marketing/`) from an app folder (`app.md`, notes, design references) or a written request. |
-| [tools/update-app/](tools/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
-| [tools/portal/](tools/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
-| [tools/react-remotion/](tools/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
-| [apps/](apps/) | The apps built with `/create-app`, one independent folder each. Start a new one by copying [tools/create-app/template/](tools/create-app/template/). |
-| [core/](core/) | The company's own infrastructure, not built with `/create-app`: [core/dashapp/](core/dashapp/README.md) runs dashapp.cloud (website, API, mail and the Standards Portal on app.dashapp.cloud). |
+| [skills/create-app/](skills/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`server/`, `ui/`, `website/`, `marketing/`) from an app folder (`app.md`, notes, design references) or a written request. |
+| [skills/update-app/](skills/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
+| [core/portal/](core/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
+| [core/react-remotion/](core/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
+| [apps/](apps/) | The apps built with `/create-app`, one independent folder each. Start a new one by copying [skills/create-app/template/](skills/create-app/template/). |
+| [core/](core/) | Shared code and the company's own infrastructure, not built with `/create-app`: the portal and renderer above, and [core/dashapp/](core/dashapp/README.md), which runs dashapp.cloud (website, API, mail and the Standards Portal on app.dashapp.cloud). |
+| [skills/](skills/) | Agent skills, one folder each. Link a skill into `~/.claude/skills/` (or `~/.codex/skills/`) from the portal. |
 | [.github/workflows/](.github/workflows/) | One CI and one release workflow for every app, plus [dashapp-deploy.yml](.github/workflows/dashapp-deploy.yml) for `core/dashapp/`. |
 
 ## How an app is made
@@ -28,7 +29,7 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 Needs Node.js 24 or later for the portal. Building apps also needs JDK 21 and the Android SDK for `ui/` (plus Xcode on macOS for iOS) and stable Rust for `server/`.
 
 ```sh
-cd tools/portal
+cd core/portal
 npm ci
 npm run db:start   # starts local MongoDB
 npm start          # builds and runs the portal
@@ -36,7 +37,7 @@ npm start          # builds and runs the portal
 
 Open http://localhost:4800, sign up, link the skills from the Dashboard, and set up the shared accounts on **Integrations**. Keep this repository on the `staging` branch so the portal can publish apps.
 
-Or run the skills directly in Claude Code. Copy `tools/create-app/template/` to `apps/my-app/`, describe the app in `app.md`, add design references to `resource/`, then:
+Or run the skills directly in Claude Code. Copy `skills/create-app/template/` to `apps/my-app/`, describe the app in `app.md`, add design references to `resource/`, then:
 
 ```text
 /create-app my-app             # build, run locally, then ask for approval
@@ -44,10 +45,10 @@ Or run the skills directly in Claude Code. Copy `tools/create-app/template/` to 
 /update-app my-app
 ```
 
-Integrations (including MongoDB and the SSH deploy server) always come from the portal. See [tools/create-app/README.md](tools/create-app/README.md).
+Integrations (including MongoDB and the SSH deploy server) always come from the portal. See [skills/create-app/README.md](skills/create-app/README.md).
 
 ## Rules of thumb
 
 - Read the standards that apply before each change.
 - Never commit secrets. Use `.env` locally (ignored by Git) and GitHub environment secrets (`<slug>-staging`, `<slug>-production`).
-- Back up `tools/portal/data/secret.key`; saved API keys can't be decrypted without it.
+- Back up `core/portal/data/secret.key`; saved API keys can't be decrypted without it.

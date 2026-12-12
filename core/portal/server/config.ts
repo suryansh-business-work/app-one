@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 export const PORTAL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** The standards repository. PORTAL_REPO_ROOT points a container at its clone; locally the portal lives inside it. */
 export const REPO_ROOT = process.env.PORTAL_REPO_ROOT ? path.resolve(process.env.PORTAL_REPO_ROOT) : path.resolve(PORTAL_DIR, '..', '..');
-export const SKILL_DIR = path.join(REPO_ROOT, 'tools', 'create-app');
+export const SKILL_DIR = path.join(REPO_ROOT, 'skills', 'create-app');
 /** Every app created from the portal lives here, inside the standards repository. */
 export const APPS_DIR = path.join(REPO_ROOT, 'apps');
 export const DATA_DIR = process.env.PORTAL_DATA_DIR ?? path.join(PORTAL_DIR, 'data');

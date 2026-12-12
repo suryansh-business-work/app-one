@@ -8,7 +8,8 @@ import { HttpError, toStandardFileName } from './validate.ts';
 const EDITABLE_EXTENSIONS = new Set(['.md', '.yml', '.yaml', '.json']);
 const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'output', '.remotion']);
 const SKIPPED_FILES = new Set(['package-lock.json']);
-const EXCLUDED_PREFIXES = [path.join('tools', 'portal'), 'apps']; // The portal itself and generated apps are not standards files.
+// The portal itself, the dashapp.cloud service and generated apps are not standards files.
+const EXCLUDED_PREFIXES = [path.join('core', 'portal'), path.join('core', 'dashapp'), 'apps'];
 const BOM = '﻿';
 
 export type FileEntry = { path: string; group: string; title: string; mtimeMs: number };
@@ -61,10 +62,10 @@ async function assertRealPathInside(absolute: string): Promise<void> {
 
 function groupOf(relative: string): string {
   if (relative.startsWith('standards/')) return 'Standards';
-  if (relative.startsWith('tools/create-app/')) return 'Create-app skill';
-  if (relative.startsWith('tools/update-app/')) return 'Update-app skill';
+  if (relative.startsWith('skills/create-app/')) return 'Create-app skill';
+  if (relative.startsWith('skills/update-app/')) return 'Update-app skill';
   if (relative.startsWith('.github/')) return 'Workflows';
-  return relative.includes('/') ? 'Tools' : 'Root';
+  return relative.includes('/') ? 'Shared code' : 'Root';
 }
 
 function titleOf(content: string, relative: string): string {

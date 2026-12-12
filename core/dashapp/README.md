@@ -7,7 +7,7 @@
 | `mail.dashapp.cloud` | Mailflare webmail, admin and its own MCP (`/mcp`) | `mailflare` (`ghcr.io/hieunc229/mailflare`) |
 | internal only | MongoDB 8, single-node replica set with auth | `mongo` |
 | internal only | Postfix relay that DKIM-signs Mailflare's outgoing mail | `postfix` |
-| `app.dashapp.cloud` | [Standards Portal](../../tools/portal/README.md#run-on-a-server); sign-up only for `PORTAL_ALLOWED_EMAILS` | `portal` (`suryanshbusiness/dashapp-portal`) |
+| `app.dashapp.cloud` | [Standards Portal](../portal/README.md#run-on-a-server); sign-up only for `PORTAL_ALLOWED_EMAILS` | `portal` (`suryanshbusiness/dashapp-portal`) |
 | internal only | MongoDB 8 for the portal (it creates a database per app, so it is kept apart from the leads) | `portal-mongo` |
 
 Mailflare's first-run wizard is at `https://mail.dashapp.cloud/setup`: whoever completes it becomes the primary admin, and Mailflare then closes registration (register answers 403). Further mailboxes are created by an admin under **Admin → Accounts**.

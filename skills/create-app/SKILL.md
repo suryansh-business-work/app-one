@@ -19,17 +19,17 @@ The invocation takes one of these forms:
 
 Then:
 
-1. **Check the folder.** The slug uses lowercase letters, numbers and hyphens and must not start with `_`. If no folder or name was given, ask "Kaunsa app folder banana hai? (apps/<folder>/ me app.md hona chahiye)" and wait. If `apps/<folder>/` exists without `app.md` and without a brief, ask the user to add `app.md` (they can copy `tools/create-app/template/`) and stop. If it already contains `server/`, `ui/` or `website/`, it is built: ask whether to use `/update-app` instead, and wait.
+1. **Check the folder.** The slug uses lowercase letters, numbers and hyphens and must not start with `_`. If no folder or name was given, ask "Kaunsa app folder banana hai? (apps/<folder>/ me app.md hona chahiye)" and wait. If `apps/<folder>/` exists without `app.md` and without a brief, ask the user to add `app.md` (they can copy `skills/create-app/template/`) and stop. If it already contains `server/`, `ui/` or `website/`, it is built: ask whether to use `/update-app` instead, and wait.
 2. **Read every `.md` file** in the folder and its subfolders (skip `server/`, `ui/`, `website/`, `marketing/`, `docs/` and `node_modules/`): `app.md` first, then the others alphabetically. If files disagree, `app.md` wins. If there is no app description at all and the user cannot be asked (non-interactive run), stop and say what is missing.
 3. **Look at every image and PDF in `resource/`.** They are design references only: take layout, spacing, hierarchy, mood and flows, then design an original app that follows the UI/UX and theme standards. Never copy their images, illustrations, text, logos, icons, brand names, colours taken as a whole brand identity, or code. Files in `resource/brand/` are the user's own assets (logo, icon, licensed fonts) and may be used as they are. Record in `docs/PLAN.md` what you took from each reference.
 4. **Read the standards:** `agent.md` and every standard that applies (at least technology stack, architecture, coding, GraphQL, database, UI/UX, themes, forms, accessibility, security, auth, privacy, testing, integrations, email, mobile, Build and app store compliance).
 5. **Get the integrations from the portal.** Never invent credentials or ask for them in chat. Run, from the library root:
 
    ```sh
-   npm --prefix tools/portal run app:context -- <slug>
+   npm --prefix core/portal run app:context -- <slug>
    ```
 
-   It lists each integration the app uses, the environment variables the code must read (`NAME+EXPO_PUBLIC_NAME` means the value is client-safe: read it as `PUBLIC_NAME` in `ui/` and `website/`, see step 3; the portal still prints the old Expo prefix), whether SSH deployment is set up, and which values are missing. It never prints secret values. From the portal invocation, the integration list in the invocation is the source; run the command only for the missing-values report. If the portal database is not reachable, tell the user to run `npm run db:start` in `tools/portal` and build with the integrations named in the `.md` files plus Postal and MongoDB, without values. Integrations named in `app.md` that the portal does not have yet: build a mocked client and tell the user to add them in the portal.
+   It lists each integration the app uses, the environment variables the code must read (`NAME+EXPO_PUBLIC_NAME` means the value is client-safe: read it as `PUBLIC_NAME` in `ui/` and `website/`, see step 3; the portal still prints the old Expo prefix), whether SSH deployment is set up, and which values are missing. It never prints secret values. From the portal invocation, the integration list in the invocation is the source; run the command only for the missing-values report. If the portal database is not reachable, tell the user to run `npm run db:start` in `core/portal` and build with the integrations named in the `.md` files plus Postal and MongoDB, without values. Integrations named in `app.md` that the portal does not have yet: build a mocked client and tell the user to add them in the portal.
 
 ## 2. Plan before coding
 
@@ -80,7 +80,7 @@ Run `./gradlew ktlintCheck detekt allTests koverVerify` in `ui/` (and `./gradlew
 
 ## 6. Run it locally and get approval 1
 
-1. Write the local environment from the portal: `npm --prefix tools/portal run app:context -- <slug> --write` (writes `server/.env.staging`, Git-ignored, without deployment values). If the portal has no MongoDB value for staging, use the portal's local replica set for the preview only (`mongodb://127.0.0.1:27017/<slug_with_underscores>_local?replicaSet=rs0&directConnection=true`) and say so. Mock any integration whose values are missing, and list them.
+1. Write the local environment from the portal: `npm --prefix core/portal run app:context -- <slug> --write` (writes `server/.env.staging`, Git-ignored, without deployment values). If the portal has no MongoDB value for staging, use the portal's local replica set for the preview only (`mongodb://127.0.0.1:27017/<slug_with_underscores>_local?replicaSet=rs0&directConnection=true`) and say so. Mock any integration whose values are missing, and list them.
 2. Start the server, the website and the web app in `ui/web/` (if any), each in the background, on free ports. Install the mobile app on an Android emulator (`./gradlew :composeApp:installDebug`) and, on macOS, on an iOS simulator, pointed at the local server.
 3. Open the website and web app in a headless browser, and run the Maestro flows on the emulator and simulator, going through the main flows from the plan (sign up, the core feature, an empty and an error state) and taking screenshots in light and dark mode (`takeScreenshot`). Save them in `marketing/assets/` (iOS-sized and Android-sized) for step 7, and check for console errors and crashes (`adb logcat`). If no emulator or simulator is available, say which screenshots are missing.
 4. Show the user the local links, the screenshots and what works, what is mocked and what is missing. Ask "App local pe chal raha hai. Approve karo to marketing (store banners aur walkthrough video) banaun, ya kya change karna hai?" and wait. Make requested changes, verify again and ask again. Leave the servers running while you wait, and stop them when you finish.
@@ -91,8 +91,8 @@ Run `./gradlew ktlintCheck detekt allTests koverVerify` in `ui/` (and `./gradlew
 Only after the user has approved the app (or invoked `/create-app <slug> marketing`):
 
 1. Use the real screenshots from step 6 (retake them if the app changed). Never use mockups, other apps' screens or reference images.
-2. Create `marketing/project.json` from `tools/react-remotion/example/project.json`: display name, headline, brand colours from the app's theme, and ordered walkthrough steps that describe the real features, with iOS and Android screenshots.
-3. Render with the shared renderer: `cd tools/react-remotion && npm ci && npm run render -- "../../apps/<slug>/marketing"`. It writes the banner, App Store and Play Store artwork and the walkthrough video to `marketing/output/`. Check each file and follow the app store compliance standard for store artwork.
+2. Create `marketing/project.json` from `core/react-remotion/example/project.json`: display name, headline, brand colours from the app's theme, and ordered walkthrough steps that describe the real features, with iOS and Android screenshots.
+3. Render with the shared renderer: `cd core/react-remotion && npm ci && npm run render -- "../../apps/<slug>/marketing"`. It writes the banner, App Store and Play Store artwork and the walkthrough video to `marketing/output/`. Check each file and follow the app store compliance standard for store artwork.
 4. Show the user the files. **Approval 2:** ask "Marketing assets ready hain. Approve karo ya kya change karna hai?" and wait. Make requested changes and render again.
 5. Mention the project's marketing commands in its README.
 
