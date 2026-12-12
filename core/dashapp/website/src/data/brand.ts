@@ -1,6 +1,7 @@
 // The dashapp.cloud mark: a cloud of square cells (the dot-matrix chart's cells) with three speed bars.
-// Logo.astro draws it inline; public/logo.svg and public/favicon.svg are generated from the same data
-// (see the comment in Logo.astro), so change the shape here and regenerate them.
+// Logo.astro draws it inline; public/logo.svg is drawn from the same data, and the tab and home-screen
+// icons (public/favicon.svg, favicon.ico, apple-touch-icon.png) come from `npm run favicons`.
+// Change the shape here and regenerate them.
 
 /** Cloud cells per row: [first column, last column], on a 16 x 7 grid. */
 export const CLOUD_ROWS: readonly (readonly [number, number])[] = [
