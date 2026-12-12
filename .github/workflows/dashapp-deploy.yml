@@ -1,22 +1,23 @@
 name: dashapp deploy
-# Tests, builds and deploys apps/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it.
+# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it (pushes to staging are tested, not deployed).
 # Nothing is deployed by hand: the VPS accepts only this workflow's key, and that key can run nothing but
-# apps/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
+# core/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
 # images -> deploy (production environment) -> production sanity -> retag :latest.
 # Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DASHAPP_MCP_TOKEN,
 # PORTAL_ALLOWED_EMAILS (comma-separated emails that may sign up on the portal).
 on:
   push:
-    branches: [main]
+    # staging runs everything up to e2e and stress; only main deploys. Changes go to staging first, then main.
+    branches: [staging, main]
     paths:
-      - apps/dashapp/**
-      - tools/portal/**
+      - core/dashapp/**
+      - core/portal/**
       - .github/workflows/dashapp-deploy.yml
-  # Pull requests run everything up to e2e and stress; only main deploys.
+  # Pull requests run the same checks.
   pull_request:
     paths:
-      - apps/dashapp/**
-      - tools/portal/**
+      - core/dashapp/**
+      - core/portal/**
       - .github/workflows/dashapp-deploy.yml
   workflow_dispatch:
 permissions:
@@ -35,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/dashapp/server
+        working-directory: core/dashapp/server
     env:
       TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
     steps:
@@ -53,7 +54,7 @@ jobs:
           components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/dashapp/server
+          workspaces: core/dashapp/server
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -65,14 +66,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/dashapp/website
+        working-directory: core/dashapp/website
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/dashapp/website/package-lock.json
+          cache-dependency-path: core/dashapp/website/package-lock.json
       - run: npm ci
       - run: npm run build
       - run: npm test
@@ -82,14 +83,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: tools/portal
+        working-directory: core/portal
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: tools/portal/package-lock.json
+          cache-dependency-path: core/portal/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -100,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash apps/dashapp/deploy/tests/regression.sh
+      - run: bash core/dashapp/deploy/tests/regression.sh
 
   images:
     name: Build and push images
@@ -115,21 +116,21 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
-          context: apps/dashapp/server
+          context: core/dashapp/server
           push: true
           tags: ${{ env.API_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-api
           cache-to: type=gha,scope=dashapp-api,mode=max
       - uses: docker/build-push-action@v6
         with:
-          context: apps/dashapp/website
+          context: core/dashapp/website
           push: true
           tags: ${{ env.WEBSITE_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-website
           cache-to: type=gha,scope=dashapp-website,mode=max
       - uses: docker/build-push-action@v6
         with:
-          context: tools/portal
+          context: core/portal
           push: true
           tags: ${{ env.PORTAL_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-portal
@@ -145,12 +146,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Playwright e2e and k6 stress against an isolated test stack
-        run: bash apps/dashapp/deploy/tests/run-all.sh e2e stress
+        run: bash core/dashapp/deploy/tests/run-all.sh e2e stress
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dashapp-test-results
-          path: apps/dashapp/test-results/
+          path: core/dashapp/test-results/
           retention-days: 14
 
   deploy:
@@ -164,12 +165,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Bundle deployment files
-        working-directory: apps/dashapp/deploy
+        working-directory: core/dashapp/deploy
         env:
           PORTAL_ALLOWED_EMAILS: ${{ secrets.PORTAL_ALLOWED_EMAILS }}
         run: |
           printf '%s\n' "$PORTAL_ALLOWED_EMAILS" > portal-allowed-emails
-          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
+          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
       - name: Deploy over the restricted key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -194,7 +195,7 @@ jobs:
         env:
           DASHAPP_MCP_TOKEN: ${{ secrets.DASHAPP_MCP_TOKEN }}
           SKIP_SMTP: '1'
-        run: bash apps/dashapp/deploy/tests/sanity.sh
+        run: bash core/dashapp/deploy/tests/sanity.sh
       - uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}

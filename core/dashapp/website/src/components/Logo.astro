@@ -1,0 +1,33 @@
+---
+// dashapp.cloud brand lockup: a dot-matrix cloud (the site's square cells, as in the validation chart) with
+// three speed bars, plus the Inter wordmark with a square accent dot. Square corners only (standards/UI_UX.md).
+// Inline so its colours follow the theme: text colour for the cloud, accent for the bars and the dot.
+// The geometry lives in src/data/brand.ts; public/logo.svg and public/favicon.svg are drawn from the same data.
+import { VIEW_H, VIEW_W, barRects, cloudCells, rectsPath } from '../data/brand';
+
+interface Props {
+  /** Height of the mark in px. 20 puts every cell on whole pixels. */
+  size?: number;
+}
+const { size = 20 } = Astro.props;
+const width = Math.round((size * VIEW_W) / VIEW_H);
+---
+<span class="logo">
+  <svg class="mark" viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} width={width} height={size} aria-hidden="true" focusable="false" shape-rendering="crispEdges">
+    <path class="ink" d={rectsPath(cloudCells())} />
+    <path class="accent" d={rectsPath(barRects())} />
+  </svg>
+  <span class="word">dashapp<span class="dot" aria-hidden="true"></span><span class="visually-hidden">.</span><span class="tld">cloud</span></span>
+</span>
+
+<style lang="scss">
+  .logo {
+    display: inline-flex; align-items: center; gap: 0.6em; color: var(--color-text-primary);
+    .mark { flex: none; }
+    .ink { fill: currentColor; }
+    .accent { fill: var(--color-accent); }
+    .word { font-weight: 700; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; }
+    .dot { display: inline-block; width: 0.26em; height: 0.26em; margin: 0 0.08em 0 0.12em; background: var(--color-accent); }
+    .tld { font-weight: 500; color: var(--color-text-secondary); letter-spacing: -0.03em; }
+  }
+</style>

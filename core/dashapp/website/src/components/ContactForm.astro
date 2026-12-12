@@ -1,0 +1,35 @@
+---
+// Contact form. Posts to the Rust GraphQL API (`submitContact`) and shows field errors beside each field
+// (standards/FORMS.md). The page, CTA and UTM values are added to the message by src/ui/main.ts.
+---
+<form id="contact-form" class="form" novalidate>
+  <div class="form-row">
+    <div class="field">
+      <label for="cf-name">Name</label>
+      <input class="input" id="cf-name" name="name" autocomplete="name" required minlength="2" maxlength="100" aria-describedby="cf-name-error" />
+      <p class="error" id="cf-name-error" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="cf-email">Work email</label>
+      <input class="input" id="cf-email" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="cf-email-error" />
+      <p class="error" id="cf-email-error" role="alert"></p>
+    </div>
+  </div>
+  <div class="field">
+    <label for="cf-company">Company <span class="optional">(optional)</span></label>
+    <input class="input" id="cf-company" name="company" autocomplete="organization" maxlength="120" aria-describedby="cf-company-error" />
+    <p class="error" id="cf-company-error" role="alert"></p>
+  </div>
+  <div class="field">
+    <label for="cf-message">What do you want to build?</label>
+    <textarea class="input" id="cf-message" name="message" rows="5" required minlength="10" maxlength="3500" data-counter="3500" aria-describedby="cf-message-error cf-message-count"></textarea>
+    <div class="field__foot"><p class="error" id="cf-message-error" role="alert"></p><span class="counter" id="cf-message-count"></span></div>
+  </div>
+  <div class="hp" aria-hidden="true">
+    <label for="cf-website">Leave this empty</label>
+    <input id="cf-website" name="website" tabindex="-1" autocomplete="off" />
+  </div>
+  <p class="form-note">We use your details only to reply to you. See our <a href="/privacy">privacy notice</a>.</p>
+  <div class="btn-row"><button class="btn btn--primary btn--lg" type="submit">Send message</button></div>
+  <p class="status" id="cf-status" role="status" aria-live="polite"></p>
+</form>

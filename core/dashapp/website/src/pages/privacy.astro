@@ -1,0 +1,30 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Privacy" description="How DashApp handles the details you send through the dashapp.cloud contact, consultation and MVP builder forms." crumb="Privacy">
+  <section class="section">
+    <div class="container prose">
+      <span class="label">/privacy</span>
+      <h1 class="h-section">Privacy notice</h1>
+      <p>Last updated: 12 December 2026.</p>
+      <h2>What we collect</h2>
+      <p>When you use the contact form, the consultation form or the MVP builder, we store your name, email address, optional company name and what you write or choose in the form. With it we store the page you sent it from, the last button you clicked on this site, any campaign (UTM) parameters in the link you arrived by and the website that referred you. Our servers also log your IP address briefly to stop abuse (rate limiting).</p>
+      <h2>Why</h2>
+      <p>Only to reply to you, follow up on the project you describe and understand which pages and campaigns bring enquiries. We do not sell your details or use them for advertising.</p>
+      <h2>Where it is kept</h2>
+      <p>On our own server, in a database that is not reachable from the internet. Connections to this site are encrypted with HTTPS.</p>
+      <h2>How long</h2>
+      <p>We keep a message for as long as we are talking with you about it, and delete it within 24 months after the conversation ends, or sooner if you ask.</p>
+      <h2>Your choices</h2>
+      <p>Write to <a href="mailto:privacy@dashapp.cloud">privacy@dashapp.cloud</a> to see, correct or delete what we hold about you.</p>
+      <h2>Cookies and browser storage</h2>
+      <p>This website sets no cookies and uses no third-party trackers. It keeps your colour theme choice in your browser’s local storage, and the campaign details and last button clicked in session storage, which your browser clears when you close the tab.</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .prose { max-width: 46rem; }
+  .prose h2 { font-size: var(--text-lg); margin-top: var(--space-8); }
+  .prose p { color: var(--color-text-secondary); }
+</style>

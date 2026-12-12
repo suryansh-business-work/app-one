@@ -1,0 +1,75 @@
+@use '../abstracts/mixins' as *;
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--header-h) + var(--space-4));
+  @include motion { scroll-behavior: smooth; }
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: 1.6;
+  color: var(--color-text-primary);
+  background: var(--color-surface-page);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background-color var(--motion-base) var(--ease-out), color var(--motion-base) var(--ease-out);
+}
+
+a {
+  color: var(--color-accent-text);
+  text-underline-offset: 3px;
+  transition: color var(--motion-fast) var(--ease-out);
+  &:hover { color: var(--color-text-primary); }
+}
+
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; border-radius: var(--radius-sm); }
+::selection { background: var(--color-accent); color: var(--color-on-accent); }
+
+h1, h2, h3, h4 {
+  line-height: 1.08;
+  margin: 0 0 var(--space-4);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+h3 { font-size: var(--text-lg); letter-spacing: -0.015em; line-height: 1.3; }
+h4 { font-size: var(--text-md); letter-spacing: -0.01em; line-height: 1.35; }
+p { margin: 0 0 var(--space-4); text-wrap: pretty; }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+ul, ol { margin: 0; padding: 0; }
+img, svg { display: block; max-width: 100%; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+table { border-collapse: collapse; }
+
+// Components set display on their own classes; the hidden attribute must still win.
+[hidden] { display: none !important; }
+
+.skip-link {
+  position: absolute; left: var(--space-4); top: -10rem; z-index: 100;
+  background: var(--color-button); color: var(--color-on-button);
+  padding: var(--space-2) var(--space-4); border-radius: var(--radius-sm); text-decoration: none;
+  &:focus { top: var(--space-4); }
+}
+
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+// Scroll reveal: only with JS and motion allowed, so content is never hidden otherwise.
+.reveal {
+  @include motion {
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity 700ms var(--ease-out), transform 700ms var(--ease-out);
+    transition-delay: var(--delay, 0ms);
+    &.is-in { opacity: 1; transform: none; }
+  }
+}

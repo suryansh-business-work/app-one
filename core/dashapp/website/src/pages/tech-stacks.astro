@@ -1,0 +1,224 @@
+---
+// One page for the technology and the full tool stack (it replaces /technology).
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import Engineering from '../components/Engineering.astro';
+import FinalCta from '../components/FinalCta.astro';
+import ToolLogo from '../components/ToolLogo.astro';
+import { BUILD_HREF } from '../data/site';
+import { billingLabel, categories, toolCount, type Billing, type Category, type Group, type Tool } from '../data/tech-stack';
+import '../styles/tech-stacks.scss';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+// A grouped category (Communications, Authentication) renders one titled grid per group; the rest render one grid.
+const sections = (c: Category): { group?: Group; n?: string; tools: Tool[] }[] =>
+  c.groups
+    ? c.groups.map((g, i) => ({ group: g, n: pad(i + 1), tools: c.tools.filter((t) => t.group === g.id) }))
+    : [{ tools: c.tools }];
+const filters: { id: 'all' | Billing; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'vendor', label: 'Billed to you' },
+  { id: 'free', label: 'Free / open source' },
+  { id: 'self', label: 'Self-hosted' },
+];
+const allTools = categories.flatMap((c) => c.tools);
+// One tile per name for the moving strip (Redis, Expo and others back more than one tool).
+const strip = [...new Map(allTools.map((t): [string, Tool] => [t.name, t])).values()];
+const stats = [
+  { k: 'Categories', v: String(categories.length) },
+  { k: 'Tools & services', v: String(toolCount) },
+  { k: 'CI/CD workflows', v: '22' },
+  { k: 'Self-hosted', v: String(allTools.filter((t) => t.billing === 'self').length) },
+];
+const terms = [
+  ['Built to be changed', 'Every tool here is a default, not a lock-in. Prefer Stripe to Razorpay, another SMS gateway to MSG91, or AWS to a VPS? We swap it and keep the rest working.'],
+  ['Accounts in your name', 'Paid services are opened in your company’s name. Billing for each one runs between you and that provider, and you can see it in their dashboard any time.'],
+  ['Every invoice comes to you', 'Invoices go straight from the provider to you. We add no margin, no commission and no markup on any of them.'],
+  ['Buy them yourself if you like', 'Already have an account, or want to buy a plan yourself? Buy it, share access with us, and we wire it in.'],
+] as const;
+const levels = [
+  ['Level 01', 'Launch', 'The stack on this page: one VPS, containers, a managed CI pipeline and the services each feature needs.'],
+  ['Level 02', 'Growth', 'More traffic brings more pieces, for example database replicas, a CDN and object storage, more workers and paid monitoring.'],
+  ['Level 03', 'Scale', 'At full scale, more technology joins at every level, for example several servers or Kubernetes, more regions, dedicated search and a data warehouse. We plan each step and its cost with you before it goes in.'],
+] as const;
+const ai = [
+  ['Plans first', 'An AI agent writes the build plan against our written engineering standards. A person approves it before code is written.'],
+  ['Code to a standard', 'Agents implement the plan using the same architecture, components and conventions in every app.'],
+  ['Reviewed and tested', 'Every change passes the automated tests and a human review before it merges.'],
+  ['Shipped by CI', 'Builds, store uploads and server deploys run in GitHub Actions. Nobody deploys by hand.'],
+] as const;
+const gates = [
+  ['Unit tests', 'Business logic is tested in isolation. The server must reach 100% line coverage or the build fails.'],
+  ['End-to-end tests', 'Playwright drives the real site and API in a browser, on desktop and mobile.'],
+  ['Regression tests', 'Each defect we fix gets a test, so it cannot quietly return.'],
+  ['Load tests', 'k6 runs traffic against the built containers before anything reaches production.'],
+  ['Sanity checks', 'After every deploy, production is checked: pages, API health, HTTPS and security headers.'],
+  ['Code quality', 'Formatting, linting and type checks run on every pull request.'],
+] as const;
+const security = [
+  'HTTPS on every hostname with automatically renewed certificates',
+  'A strict Content Security Policy and security headers',
+  'Rate limits and spam protection on public endpoints',
+  'Secrets stored outside the code, per environment',
+  'Separate staging and production environments for every app',
+  'Databases reachable only from inside the server network',
+];
+---
+<Base
+  title="Tech Stack: Every Tool Behind a DashApp Build"
+  description="The full DashApp tech stack by category: hosting, CI/CD, communications, authentication, payments, UI and UX, AI and many more, plus AI-assisted engineering, quality gates and security. Every paid account is yours."
+  crumb="Tech stack"
+>
+  <PageHero
+    label="/tech-stacks"
+    title="The tech stack behind every build."
+    lede={`${toolCount} tools and services across ${categories.length} categories, and many more when your app needs them. Every tool is customizable, every paid account is yours, and every invoice comes to you.`}
+  >
+    <div class="btn-row">
+      <a class="btn btn--primary btn--lg" href="#explore" data-cta="stack-explore">Explore the stack <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="btn btn--lg" href={BUILD_HREF} data-cta="stack-build">Build Your MVP</a>
+    </div>
+    <dl class="ts-stats">
+      {stats.map((s) => <div class="kpi"><dt>{s.k}</dt><dd>{s.v}</dd></div>)}
+    </dl>
+  </PageHero>
+
+  <section class="ts-strip" aria-label="Some of the tools we use">
+    <span class="label ts-strip__label">/built with</span>
+    <div class="ts-strip__view">
+      {[0, 1].map((copy) => (
+        <ul class="ts-strip__track" aria-hidden={copy === 1 ? 'true' : undefined}>
+          {strip.map((t) => <li><ToolLogo tool={t} /><span>{t.name}</span></li>)}
+          <li class="ts-strip__more"><span aria-hidden="true">+</span> Many more</li>
+        </ul>
+      ))}
+    </div>
+  </section>
+
+  <section id="explore" class="section ts-section" aria-labelledby="explore-title">
+    <div class="container">
+      <SectionHead label="/stack" id="explore-title" title="Every tool, by category." align="split" lede="Pick a category, search for a tool, or filter by who pays for it. Each category ends with the other tools we use when an app needs them." />
+    </div>
+
+    <div class="container">
+    <div class="ts" data-stack>
+      <div class="ts-bar">
+        <label class="ts-search">
+          <span class="visually-hidden">Search tools</span>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+          <input type="search" placeholder="Search tools, e.g. WhatsApp or OTP" autocomplete="off" data-search />
+        </label>
+        <div class="ts-chips" role="group" aria-label="Filter by billing">
+          {filters.map((f) => (
+            <button type="button" class="ts-chip" data-billing-filter={f.id} aria-pressed={f.id === 'all' ? 'true' : 'false'}>{f.label}</button>
+          ))}
+        </div>
+        <p class="ts-count" data-count aria-live="polite">Showing {toolCount} tools</p>
+      </div>
+
+      <div class="ts-body">
+        <div class="ts-tabs" role="tablist" aria-label="Categories" aria-orientation="vertical">
+          <button type="button" role="tab" id="tab-all" data-cat="all" aria-selected="true" aria-controls="ts-view" tabindex="0">
+            <span class="ts-tab__i">/00</span><span class="ts-tab__name">All tools</span><span class="ts-tab__n" data-n>{toolCount}</span>
+          </button>
+          {categories.map((c, i) => (
+            <button type="button" role="tab" id={`tab-${c.id}`} data-cat={c.id} aria-selected="false" aria-controls="ts-view" tabindex="-1">
+              <span class="ts-tab__i">/{pad(i + 1)}</span><span class="ts-tab__name">{c.name}</span><span class="ts-tab__n" data-n>{c.tools.length}</span>
+            </button>
+          ))}
+        </div>
+
+        <div class="ts-view" id="ts-view" role="tabpanel" aria-label="Tools">
+          {categories.map((c, i) => (
+            <section class="ts-cat" id={c.id} data-panel={c.id} aria-labelledby={`h-${c.id}`}>
+              <header class="ts-cat__head">
+                <span class="label">/{pad(i + 1)} of {pad(categories.length)}</span>
+                <h3 id={`h-${c.id}`} class="ts-cat__title">{c.name}<span class="dots" aria-hidden="true"></span></h3>
+                <p class="small muted">{c.job}</p>
+              </header>
+              {sections(c).map((s) => (
+                <div class="ts-group" id={s.group?.id} data-group={s.group ? '' : undefined}>
+                  {s.group && (
+                    <p class="ts-group__head"><span class="num">/{s.n}</span> <strong>{s.group.name}</strong> <span class="small muted">{s.group.job}</span></p>
+                  )}
+                  <ul class="ts-grid">
+                    {s.tools.map((t) => (
+                      <li class="card ts-tool" data-tool data-billing={t.billing} data-text={`${t.name} ${t.does} ${c.name} ${s.group ? `${s.group.name} ${s.group.job}` : c.job}`}>
+                        <ToolLogo tool={t} />
+                        <div>
+                          <h4>{t.name}</h4>
+                          <p class="small muted">{t.does}</p>
+                        </div>
+                        <span class={`tag ts-bill ts-bill--${t.billing}`}>{billingLabel[t.billing]}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              <div class="ts-more">
+                <span class="ts-more__plus" aria-hidden="true">+</span>
+                <div>
+                  <h4>And many more</h4>
+                  <p class="small muted">{c.more.join(' · ')}, and whatever your app needs next.</p>
+                </div>
+              </div>
+            </section>
+          ))}
+          <p class="ts-empty muted" data-empty hidden>No tool matches that. Try another word, or <a href="/contact">ask us</a>: we have probably used it.</p>
+        </div>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <section class="section section--sunken" aria-labelledby="bills-title">
+    <div class="container">
+      <SectionHead label="/your accounts, your bills" id="bills-title" title="Fully customizable. Nothing billed through us." align="split" lede="Each service has its own billing, and you can see all of it. Every invoice comes to you directly from the provider. None of that money passes through us." />
+      <ol class="grid grid-4 ts-list">
+        {terms.map(([t, b], i) => <li class="card reveal" style={`--delay:${i * 60}ms`}><span class="num">{pad(i + 1)}</span><h3>{t}</h3><p class="small muted">{b}</p></li>)}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section--line" aria-labelledby="scale-title">
+    <div class="container">
+      <SectionHead label="/when you scale" id="scale-title" title="More technology joins at every level." align="split" lede="This is the stack an app launches on. When we scale your app for real, many more tools come in, level by level, each one chosen for the load you actually have." />
+      <ol class="ts-levels">
+        {levels.map(([k, t, b], i) => <li class="card reveal" style={`--lvl:${i + 1};--delay:${i * 80}ms`}><span class="label">{k}</span><h3>{t}</h3><p class="small muted">{b}</p></li>)}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section--line" aria-labelledby="ai-title">
+    <div class="container">
+      <SectionHead label="/ai-assisted engineering" id="ai-title" title="How AI fits into the build." align="split" lede="AI speeds up the work. It never ships anything on its own." />
+      <ol class="grid grid-4 ts-list">
+        {ai.map(([t, b], i) => <li class="card reveal" style={`--delay:${i * 60}ms`}><span class="num">{pad(i + 1)}</span><h3>{t}</h3><p class="small muted">{b}</p></li>)}
+      </ol>
+    </div>
+  </section>
+  <Engineering stack={false} />
+  <section class="section section--sunken" aria-labelledby="quality-title">
+    <div class="container">
+      <SectionHead label="/quality gates" id="quality-title" title="Nothing ships until the checks pass." align="split" lede="The same gates run for every app, on every pull request and every deploy." />
+      <div class="grid grid-3">
+        {gates.map(([t, b], i) => <article class="card reveal" style={`--delay:${(i % 3) * 60}ms`}><h3>{t}</h3><p class="small muted">{b}</p></article>)}
+      </div>
+    </div>
+  </section>
+  <section class="section section--line" aria-labelledby="sec-title">
+    <div class="container ts-sec">
+      <SectionHead label="/security first" id="sec-title" title="Secure defaults, not a checklist at the end." />
+      <ul class="ts-sec__list">{security.map((s) => <li class="reveal">{s}</li>)}</ul>
+    </div>
+  </section>
+  <FinalCta source="tech-stacks" />
+</Base>
+
+<script>
+  // Loaded as a file (never inline) to satisfy the CSP.
+  import { bindStack } from '../scripts/tech-stack';
+  const root = document.querySelector<HTMLElement>('[data-stack]');
+  if (root) bindStack(root);
+</script>

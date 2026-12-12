@@ -1,0 +1,50 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import Ecosystem from '../components/Ecosystem.astro';
+import MultiApp from '../components/MultiApp.astro';
+import Advantage from '../components/Advantage.astro';
+import FinalCta from '../components/FinalCta.astro';
+import Icon from '../components/Icon.astro';
+import { BUILD_HREF } from '../data/site';
+
+const ops = [
+  { icon: 'briefcase', t: 'Admin portal', b: 'Every app ships with a portal to manage users, content, bookings and settings, built on the same API as the app.' },
+  { icon: 'chart', t: 'Analytics dashboards', b: 'Events from the app feed dashboards for acquisition, engagement, retention and revenue.' },
+  { icon: 'users', t: 'CRM and marketing', b: 'Leads, contacts and campaigns, plus banners, store images and walkthrough videos generated from the app itself.' },
+  { icon: 'bolt', t: 'Messaging', b: 'Transactional and marketing email, SMS with OTP, and WhatsApp messages, configured once per app.' },
+  { icon: 'rocket', t: 'Publishing workflow', b: 'Test builds to TestFlight and Google Play internal testing from CI; production releases only after your approval.' },
+  { icon: 'spark', t: 'AI-ready by default', b: 'Each app exposes authorized MCP tools, so AI agents can read and act on your data with the permissions you set.' },
+] as const;
+---
+<Base
+  title="Platform: Build and Run Many Apps From One Place"
+  description="The DashApp platform: native apps, web, admin and analytics portals, integrations and cloud infrastructure in one place, with multi-application management for founders and teams."
+  crumb="Platform"
+>
+  <PageHero label="/platform" title="One platform for every app you launch." lede="Apps, portals, integrations and infrastructure come from the same platform, so each new idea starts from a finished foundation instead of an empty repository.">
+    <div class="btn-row">
+      <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="platform-hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="btn btn--lg" href="#ecosystem">See the modules</a>
+    </div>
+  </PageHero>
+  <Ecosystem />
+  <MultiApp />
+  <section class="section section--line" aria-labelledby="ops-title">
+    <div class="container">
+      <SectionHead label="/integrated business operations" id="ops-title" title="The tools around the app, already connected." align="split" lede="Running a product takes more than the product. These parts come configured for each app." />
+      <div class="grid grid-3">
+        {ops.map((o, i) => (
+          <article class="card card--hover reveal" style={`--delay:${(i % 3) * 60}ms`}>
+            <div class="icon"><Icon name={o.icon} /></div>
+            <h3>{o.t}</h3>
+            <p class="small muted">{o.b}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+  <Advantage />
+  <FinalCta source="platform" />
+</Base>

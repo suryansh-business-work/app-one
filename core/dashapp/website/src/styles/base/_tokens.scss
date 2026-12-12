@@ -1,0 +1,102 @@
+// Design tokens as CSS variables (standards/THEME.md). Components use semantic tokens only.
+// Theme: the visitor's system setting, unless they chose one with the header toggle (html[data-theme], set by /boot.js).
+@use '../abstracts/mixins' as *;
+
+@mixin dark-tokens {
+  color-scheme: dark;
+  --color-surface-page: #0d0c10;
+  --color-surface-card: #16141a;
+  --color-surface-raised: #1d1b22;
+  --color-surface-sunken: #09080b;
+  --color-text-primary: #f3f1f6;
+  --color-text-secondary: #aaa5b3;
+  --color-text-muted: #8a8594;
+  --color-border: #28252e;
+  --color-border-strong: #3a3642;
+  --color-grid: rgb(255 255 255 / 0.035);
+  --color-accent: #ff4d7d;
+  --color-accent-text: #ff7d9f;
+  --color-accent-soft: rgb(255 77 125 / 0.14);
+  --color-on-accent: #16040b;
+  --color-violet: #b49cff;
+  --color-violet-soft: rgb(180 156 255 / 0.14);
+  --color-button: #f3f1f6;
+  --color-on-button: #0d0c10;
+  --color-error: #ff8a80;
+  --color-success: #6ce9a6;
+  --color-warning: #ffcc66;
+  --color-focus: #d9ccff;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 24px 60px rgb(0 0 0 / 0.45);
+}
+
+:root {
+  color-scheme: light;
+  --color-surface-page: #f6f5f8;
+  --color-surface-card: #ffffff;
+  --color-surface-raised: #efedf2;
+  --color-surface-sunken: #e8e6ec;
+  --color-text-primary: #121016;
+  --color-text-secondary: #4f4a58;
+  --color-text-muted: #6a6573;
+  --color-border: #e1dee6;
+  --color-border-strong: #cbc7d2;
+  --color-grid: rgb(18 16 22 / 0.045);
+  // Brand colours from the dashapp.cloud logo.
+  --color-accent: #d10f49;
+  --color-accent-text: #b80c3f;
+  --color-accent-soft: rgb(209 15 73 / 0.08);
+  --color-on-accent: #ffffff;
+  --color-violet: #4a1fb8;
+  --color-violet-soft: rgb(74 31 184 / 0.08);
+  --color-button: #121016;
+  --color-on-button: #ffffff;
+  --color-error: #b42318;
+  --color-success: #067647;
+  --color-warning: #8a5a00;
+  --color-focus: #4a1fb8;
+  --shadow-card: 0 1px 2px rgb(18 16 22 / 0.05), 0 20px 50px rgb(18 16 22 / 0.08);
+
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: clamp(1.375rem, 2.2vw, 1.75rem);
+  --text-2xl: clamp(2rem, 4.4vw, 3.25rem);
+  --text-3xl: clamp(2.5rem, 6.6vw, 5.25rem);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-24: 6rem;
+  --space-32: 8rem;
+
+  --radius-none: 0;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --motion-fast: 140ms;
+  --motion-base: 420ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --content-width: 76rem;
+  --header-h: 4rem;
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+
+  @include reduced-motion {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) { @include dark-tokens; }
+}
+
+:root[data-theme='dark'] { @include dark-tokens; }

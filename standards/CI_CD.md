@@ -2,7 +2,7 @@
 
 ## CI/CD
 
-Block deployment if tests, linting, security scans, or build checks fail. After each staging push, monitor the PR, staging pipeline and GitHub Actions every 10 minutes until all required checks pass. Fix failures on the same authorized branch and rerun only failed jobs where supported.
+Block deployment if tests, linting, security scans, or build checks fail. After each staging push, monitor the PR, staging pipeline and GitHub Actions every 10 minutes until all required checks pass. Fix failures on `staging` and rerun only failed jobs where supported. Code reaches `main` only through a pull request from `staging` (see [Git](GIT.md)).
 
 ## Change-based pipelines
 
@@ -10,7 +10,7 @@ Block deployment if tests, linting, security scans, or build checks fail. After 
 - Run everything when workflow files change and on manual runs, so pipeline changes are always fully tested.
 - Keep required job names stable. Require one always-reported result job (`CI result`) rather than per-app job names, which change as apps are added.
 - Cache dependencies per lockfile or version catalog (npm, Cargo, Gradle and Kotlin/Native), cancel superseded PR runs with `concurrency`, and never cancel release runs.
-- Start store releases only through `apps-release.yml` (from `apps-ci.yml` for test builds after a staging push, the [Standards Portal](../tools/portal/README.md), or a manual run). Protect production with a GitHub environment that requires approval. See [Mobile builds, CI and releases](Build.md) and [Release Management](RELEASE.md).
+- Start store releases only through `apps-release.yml` (from `apps-ci.yml` for test builds after a staging push, the [Standards Portal](../core/portal/README.md), or a manual run). Protect production with a GitHub environment that requires approval. See [Mobile builds, CI and releases](Build.md) and [Release Management](RELEASE.md).
 
 ## Server deployments
 

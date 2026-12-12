@@ -1,0 +1,125 @@
+---
+// Analytics dashboard demo. Every number is illustrative and labelled as such.
+import { DECISIONS, FUNNEL, METRICS } from '../data/site';
+import SectionHead from './SectionHead.astro';
+
+interface Props { decisions?: boolean }
+const { decisions = true } = Astro.props;
+const feedback = [
+  ['“Booking took two taps. Love it.”', 'Positive'],
+  ['“Why do I pay the deposit before choosing a time?”', 'Friction'],
+  ['“Can I book for a friend?”', 'Request'],
+] as const;
+const adoption = [['Book a class', 92], ['Reminders', 64], ['Waitlist', 31], ['Reviews', 12]] as const;
+---
+<section class="section section--sunken" id="validation" aria-labelledby="val-title">
+  <div class="container">
+    <SectionHead label="/market validation" id="val-title" title="Validate Your Idea Before You Invest Heavily." align="split"
+      lede="Analytics are wired in from the first release, so you can see who arrives, who stays and who pays, and decide what to do next." />
+
+    <div class="browser reveal">
+      <div class="browser__bar"><i></i><i></i><i></i><span class="browser__url">studio-booking · analytics portal</span></div>
+      <div class="dash" data-tabs="metrics">
+        <div class="dash__head">
+          <div><p class="dash__app">Studio Booking</p><p class="dash__sub mono">Week 2 after launch</p></div>
+          <span class="illustrative">Illustrative data</span>
+        </div>
+        <div class="tablist" role="tablist" aria-label="Metric group">
+          {METRICS.map((m, i) => (
+            <button class="tab" type="button" role="tab" id={`m-tab-${m.id}`} aria-controls={`m-${m.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{m.label}</button>
+          ))}
+        </div>
+        <div class="dash__body">
+          <div class="dash__main">
+            {METRICS.map((m, i) => (
+              <div class="tabpanel" role="tabpanel" id={`m-${m.id}`} aria-labelledby={`m-tab-${m.id}`} hidden={i !== 0}>
+                <dl class="dash__kpis">
+                  {m.kpis.map(([k, v, d]) => (
+                    <div class="kpi"><dt>{k}</dt><dd>{v}<span class:list={['delta', d.startsWith('-') && !k.startsWith('Cost') && 'delta--down']}>{d}</span></dd></div>
+                  ))}
+                </dl>
+                <figure class="dash__chart">
+                  <div class="dotchart" role="img" aria-label={`${m.caption}. Illustrative data.`}>
+                    {m.series.map((v, c) => (
+                      <div class="col">{Array.from({ length: 10 }, (_, r) => <span data-on={9 - r < v ? '' : undefined} data-peak={9 - r === v - 1 ? '' : undefined} style={`transition-delay:${c * 25}ms`}></span>)}</div>
+                    ))}
+                  </div>
+                  <figcaption class="mono">{m.caption}</figcaption>
+                </figure>
+              </div>
+            ))}
+          </div>
+          <aside class="dash__side">
+            <div class="panel">
+              <h3 class="panel__t">Conversion funnel</h3>
+              <ol class="funnel">
+                {FUNNEL.map(([name, v]) => <li><span>{name}</span><b>{v}%</b><i style={`--w:${v}%`}></i></li>)}
+              </ol>
+            </div>
+            <div class="panel">
+              <h3 class="panel__t">Feature adoption</h3>
+              <ul class="adopt">{adoption.map(([n, v]) => <li><span>{n}</span><i style={`--w:${v}%`}></i><b>{v}%</b></li>)}</ul>
+            </div>
+            <div class="panel">
+              <h3 class="panel__t">Customer feedback</h3>
+              <ul class="fb">{feedback.map(([q, t]) => <li><p>{q}</p><span class:list={['tag', t === 'Friction' ? 'tag--config' : 'tag--standard']}>{t}</span></li>)}</ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    {decisions && (
+      <div class="decide">
+        <h3 class="decide__t reveal">What the numbers help you decide</h3>
+        <div class="grid grid-4">
+          {DECISIONS.map((d, i) => (
+            <article class="card reveal" style={`--delay:${i * 60}ms`}>
+              <span class="num">{String(i + 1).padStart(2, '0')}</span>
+              <h4 class="decide__name">{d.name}</h4>
+              <p class="small muted"><b>When:</b> {d.when}</p>
+              <p class="small"><b>Then:</b> {d.next}</p>
+            </article>
+          ))}
+        </div>
+        <p class="decide__fine reveal">Analytics show what users do; they cannot guarantee that a business will succeed. The data above is illustrative and does not describe a real customer.</p>
+      </div>
+    )}
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .dash { padding: clamp(1rem, 2.5vw, 1.75rem); }
+  .dash__head { display: flex; justify-content: space-between; align-items: start; gap: var(--space-4); margin-bottom: var(--space-4); p { margin: 0; } }
+  .dash__app { font-weight: 600; font-size: var(--text-lg); letter-spacing: -0.02em; }
+  .dash__sub { font-size: var(--text-xs); color: var(--color-text-muted); }
+  .dash__body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-6); margin-top: var(--space-6); @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .dash__kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin: 0 0 var(--space-6); @include down($bp-sm) { grid-template-columns: 1fr; } }
+  .dash__chart {
+    margin: 0; padding: var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-page);
+    figcaption { margin-top: var(--space-3); font-size: var(--text-xs); color: var(--color-text-muted); }
+  }
+  .dotchart :global(span[data-on]) { background: var(--color-accent); }
+  .dotchart :global(span[data-on]:not([data-peak])) { opacity: 0.85; }
+  .dotchart :global(span[data-peak]) { background: var(--color-violet); }
+  .dash__side { display: grid; gap: var(--space-3); align-content: start; }
+  .panel { padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-page); }
+  .panel__t { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 400; color: var(--color-text-muted); letter-spacing: 0; margin-bottom: var(--space-3); }
+  .funnel, .adopt, .fb { list-style: none; display: grid; gap: var(--space-2); }
+  .funnel li {
+    position: relative; display: flex; justify-content: space-between; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); z-index: 0;
+    i { position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--color-accent-soft); border-left: 2px solid var(--color-accent); border-radius: var(--radius-sm); z-index: -1; }
+    b { font-variant-numeric: tabular-nums; }
+  }
+  .adopt li {
+    display: grid; grid-template-columns: 7rem 1fr 2.5rem; align-items: center; gap: var(--space-2); font-size: var(--text-xs);
+    i { height: 6px; background: linear-gradient(90deg, var(--color-violet) var(--w), var(--color-surface-sunken) var(--w)); border-radius: 1px; }
+    b { text-align: right; font-variant-numeric: tabular-nums; }
+  }
+  .fb li { display: flex; justify-content: space-between; align-items: start; gap: var(--space-3); p { margin: 0; font-size: var(--text-sm); } }
+  .decide { margin-top: var(--space-16); }
+  .decide__t { font-size: var(--text-xl); letter-spacing: -0.03em; margin-bottom: var(--space-6); }
+  .decide__name { font-size: var(--text-lg); margin: var(--space-2) 0 var(--space-3); }
+  .decide__fine { margin: var(--space-6) 0 0; font-size: var(--text-xs); color: var(--color-text-muted); font-family: var(--font-mono); }
+</style>

@@ -1,0 +1,37 @@
+---
+import { STAGES } from '../data/site';
+import SectionHead from './SectionHead.astro';
+---
+<section class="section section--sunken" id="evolution" aria-labelledby="evo-title">
+  <div class="container">
+    <SectionHead label="/from mvp to enterprise" id="evo-title" title="Start Small. Scale Without Starting Over." align="center"
+      lede="A successful MVP grows on its own extensible codebase and architecture, subject to its technical requirements." />
+    <ol class="evo">
+      {STAGES.map((s, i) => (
+        <li class="reveal" style={`--delay:${i * 90}ms; --i:${i}`}>
+          <div class="evo__bar" aria-hidden="true"><span></span></div>
+          <span class="num">Stage {s.n}</span>
+          <h3>{s.name}</h3>
+          <p class="small muted">{s.body}</p>
+        </li>
+      ))}
+    </ol>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .evo {
+    list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4);
+    @include down($bp-lg) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @include down($bp-sm) { grid-template-columns: 1fr; }
+    li { padding: var(--space-6); background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+    h3 { font-size: var(--text-xl); letter-spacing: -0.03em; margin: var(--space-2) 0; }
+    p { margin: 0; }
+  }
+  // A bar that grows with each stage: same product, more of it.
+  .evo__bar {
+    height: 4.5rem; display: flex; align-items: flex-end; margin-bottom: var(--space-5);
+    span { display: block; width: 100%; height: calc(25% + var(--i) * 25%); background: linear-gradient(180deg, var(--color-accent), var(--color-violet)); border-radius: var(--radius-sm); opacity: calc(0.55 + var(--i) * 0.15); }
+  }
+</style>

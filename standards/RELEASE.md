@@ -29,7 +29,7 @@ Expose a minimum supported app version from the server. Show a soft update promp
 
 ## Hotfixes
 
-Branch hotfixes from the released tag, apply the smallest possible fix with a regression test, release through the same pipeline, and merge the fix back into `staging`. The Kotlin mobile app has no over-the-air code updates: ship app fixes as store builds, and use server-side changes and feature flag kill switches per [Feature Flags](FEATURE_FLAGS.md) to mitigate until the build is approved.
+Make hotfixes on `staging` like any other change (see [Git](GIT.md)): apply the smallest possible fix with a regression test and release it through the same pipeline. The Kotlin mobile app has no over-the-air code updates: ship app fixes as store builds, and use server-side changes and feature flag kill switches per [Feature Flags](FEATURE_FLAGS.md) to mitigate until the build is approved.
 
 ## Rollback
 

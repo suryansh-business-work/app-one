@@ -1,0 +1,96 @@
+---
+// Interactive architecture: toggle modules to see a build come together. Standard modules ship in every build.
+import { MODULE_GROUPS } from '../data/site';
+import SectionHead from './SectionHead.astro';
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+const [apps, portals, services] = MODULE_GROUPS;
+const group = [apps, portals, services];
+---
+<section class="section section--line" id="ecosystem" aria-labelledby="eco-title">
+  <div class="container">
+    <SectionHead label="/complete application ecosystem" id="eco-title" title="More Than an App. A Complete Business Infrastructure." align="split"
+      lede="Every build starts from the same core. Add the portals and services your business needs; leave out the rest." />
+
+    <div class="eco reveal" data-eco>
+      <div class="eco__legend">
+        <span class="tag tag--standard">Standard</span><span class="small muted">in every build</span>
+        <span class="tag tag--config">Configurable</span><span class="small muted">added when your scope needs it</span>
+        <output class="eco__count mono" data-eco-count aria-live="polite"></output>
+      </div>
+      <div class="eco__map">
+        {group.map((g) => g && (
+          <fieldset class={`eco__group eco__group--${slug(g.name)}`}>
+            <legend class="label">/{slug(g.name)}</legend>
+            <div class="eco__mods">
+              {g.modules.map((m) => (
+                <label class="mod">
+                  <input type="checkbox" name="module" value={m.name} checked={m.kind === 'standard'} />
+                  <span class="mod__body">
+                    <span class="mod__name">{m.name}</span>
+                    <span class="mod__note">{m.note}</span>
+                  </span>
+                  <span class={`tag tag--${m.kind}`}>{m.kind === 'standard' ? 'Standard' : 'Configurable'}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        <div class="eco__core" aria-hidden="true">
+          <span class="label">/core</span>
+          <b>Your product core</b>
+          <span class="small">GraphQL API · MongoDB · MCP</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .eco { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-card); padding: clamp(1rem, 3vw, 2rem); }
+  .eco__legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-6); }
+  .eco__count { margin-left: auto; font-size: var(--text-xs); color: var(--color-accent-text); }
+  .eco__map {
+    display: grid; gap: var(--space-6);
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.8fr) minmax(0, 1fr);
+    grid-template-areas: 'apps core portals' 'services services services';
+    @include down($bp-lg) { grid-template-columns: 1fr; grid-template-areas: 'core' 'apps' 'portals' 'services'; }
+  }
+  .eco__group { border: 0; margin: 0; padding: 0; min-width: 0; legend { margin-bottom: var(--space-3); } }
+  .eco__group--apps { grid-area: apps; }
+  .eco__group--portals { grid-area: portals; }
+  .eco__group--services { grid-area: services; .eco__mods { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); } }
+  .eco__mods { display: grid; gap: var(--space-2); }
+  .eco__core {
+    grid-area: core; align-self: center; position: relative;
+    display: grid; gap: var(--space-1); justify-items: center; text-align: center;
+    padding: var(--space-8) var(--space-4); border-radius: var(--radius-md);
+    background: var(--color-surface-raised); border: 1px solid var(--color-accent);
+    box-shadow: 0 0 0 6px var(--color-accent-soft);
+    .label { margin: 0; }
+    b { font-size: var(--text-lg); letter-spacing: -0.02em; }
+    .small { color: var(--color-text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); }
+    // Connectors to the groups left, right and below.
+    &::before, &::after { content: ''; position: absolute; top: 50%; width: var(--space-6); border-top: 1px dashed var(--color-border-strong); }
+    &::before { right: 100%; } &::after { left: 100%; }
+    @include down($bp-lg) { &::before, &::after { display: none; } }
+  }
+  .mod {
+    display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3);
+    border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-page);
+    cursor: pointer; transition: border-color var(--motion-fast), background-color var(--motion-fast), opacity var(--motion-fast);
+    &:hover { border-color: var(--color-border-strong); }
+    input {
+      appearance: none; flex: none; width: 1rem; height: 1rem; margin: 0; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+      display: grid; place-items: center; transition: background-color var(--motion-fast);
+      &::after { content: ''; width: 0.45rem; height: 0.45rem; background: var(--color-on-accent); border-radius: 1px; transform: scale(0); transition: transform var(--motion-fast); }
+      &:checked { background: var(--color-accent); border-color: var(--color-accent); &::after { transform: scale(1); } }
+    }
+    &:has(input:not(:checked)) { opacity: 0.6; .tag { filter: grayscale(1); } }
+    &:has(input:checked) { border-color: var(--color-border-strong); }
+  }
+  .mod__body { display: grid; min-width: 0; flex: 1; }
+  .mod__name { font-weight: 600; font-size: var(--text-sm); }
+  .mod__note { font-size: var(--text-xs); color: var(--color-text-muted); }
+</style>

@@ -18,7 +18,7 @@ Applies to in-app dashboards, charts, data tables, reports and product event tra
 - Compute aggregates on the server, never by downloading raw records to the client. Expose them through dedicated GraphQL queries per widget that return chart-ready series.
 - Run heavy aggregations on a hidden or analytics replica set member, or from pre-aggregated collections updated by background jobs, per [Database](DATABASE.md). Cache results with an explicit expiry and show the "last updated" time.
 - Authorize every widget query on the server: check permissions, scope by tenant and never return personal data the viewer may not see. Prefer aggregated or anonymized values; suppress groups small enough to identify a person.
-- Accept the viewer's time zone and date range in every query, and bucket dates in that time zone. Support common ranges (today, 7 days, 30 days, quarter, year, custom) and comparison with the previous period.
+- Accept the viewer's time zone and date range in every query, and bucket dates in that time zone. Support common ranges (today, 30 days, quarter, year, custom) and comparison with the previous period.
 - Use GraphQL subscriptions for live widgets only when real-time value justifies the cost; otherwise refresh on an interval or on demand.
 
 ## Charts

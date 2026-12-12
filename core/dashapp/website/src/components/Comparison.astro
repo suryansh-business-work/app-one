@@ -1,0 +1,21 @@
+---
+import { COMPARISON } from '../data/site';
+import SectionHead from './SectionHead.astro';
+---
+<section class="section section--line" id="compare" aria-labelledby="cmp-title">
+  <div class="container">
+    <SectionHead label="/traditional development vs dashapp" id="cmp-title" title="A different way to get version one out." align="split"
+      lede="A general comparison of approaches, not of any particular company." />
+    <div class="table-wrap reveal">
+      <table class="table">
+        <caption class="visually-hidden">Traditional development compared with DashApp</caption>
+        <thead><tr><th scope="col">Area</th><th scope="col">Traditional development</th><th scope="col">DashApp</th></tr></thead>
+        <tbody>
+          {COMPARISON.map(([area, trad, dash]) => (
+            <tr><th scope="row">{area}</th><td>{trad}</td><td class="hl">{dash}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

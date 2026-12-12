@@ -1,0 +1,31 @@
+---
+// A tool's logo. simple-icons marks are inlined as SVG at build time; brands it does not carry use
+// their official mark from public/logos (same-origin, which the CSP allows).
+import * as icons from 'simple-icons';
+import type { Tool } from '../data/tech-stack';
+
+interface Props {
+  tool: Tool;
+}
+
+const { tool } = Astro.props;
+const icon = tool.icon ? (icons as Record<string, { path: string; hex: string } | undefined>)[tool.icon] : undefined;
+if (tool.icon && !icon) throw new Error(`simple-icons has no ${tool.icon} (used by ${tool.name})`);
+if (!icon && !tool.logo) throw new Error(`${tool.name} has no logo: give it an icon or a logo file`);
+
+// Logos sit on a light tile in both themes; near-black and near-white marks are drawn in ink so they stay visible.
+const luminance = (hex: string) => {
+  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+};
+const hex = icon?.hex ?? '211D27';
+const neutral = luminance(hex) < 0.12 || luminance(hex) > 0.9;
+const brand = neutral ? '#211d27' : `#${hex}`;
+---
+<span class:list={['tool-logo', { 'is-file': !icon }]} style={icon ? `--brand:${brand}` : undefined} aria-hidden="true">
+  {icon ? (
+    <svg viewBox="0 0 24 24" width="28" height="28" focusable="false"><path d={icon.path} /></svg>
+  ) : (
+    <img src={`/logos/${tool.logo}`} alt="" width="24" height="24" loading="lazy" decoding="async" />
+  )}
+</span>

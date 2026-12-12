@@ -1,0 +1,17 @@
+---
+// Section heading: mono path label, the h2 and an optional lede. `split` puts the lede beside the heading.
+interface Props {
+  label: string;
+  title: string;
+  lede?: string;
+  align?: 'left' | 'center' | 'split';
+  id?: string;
+}
+const { label, title, lede, align = 'left', id } = Astro.props;
+---
+<header class:list={['section-head', 'reveal', align === 'center' && 'section-head--center', align === 'split' && 'section-head--split']}>
+  <span class="label">{label}</span>
+  <h2 class="h-section" id={id}>{title}</h2>
+  {lede && <p class="lede">{lede}</p>}
+  <slot />
+</header>

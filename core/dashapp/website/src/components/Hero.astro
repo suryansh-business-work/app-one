@@ -1,0 +1,232 @@
+---
+// Home hero: headline, CTAs and the interactive pipeline. The car of the reference design becomes the app itself:
+// one phone that shows what exists at each step, beside the status of every platform.
+import { BUILD_HREF, PIPELINE, PLATFORMS } from '../data/site';
+import Icon from './Icon.astro';
+
+type Status = [label: string, state: 'off' | 'wip' | 'on'];
+const STATUS: Record<string, Status[]> = {
+  idea: [['Scoping', 'wip'], ['Scoping', 'wip'], ['Scoping', 'wip'], ['Not started', 'off']],
+  build: [['In build', 'wip'], ['In build', 'wip'], ['In build', 'wip'], ['Staging', 'wip']],
+  launch: [['In review', 'wip'], ['In review', 'wip'], ['Live', 'on'], ['Live', 'on']],
+  validate: [['Live', 'on'], ['Live', 'on'], ['Live', 'on'], ['Live', 'on']],
+  scale: [['Live', 'on'], ['Live', 'on'], ['Live', 'on'], ['Scaling', 'on']],
+};
+const bars = [3, 4, 3, 5, 6, 5, 7, 8];
+---
+<section class="hero grid-bg" aria-labelledby="hero-title">
+  <div class="container hero__top">
+    <span class="label reveal">/ai-powered mvp development platform</span>
+    <h1 class="h-hero reveal" id="hero-title">AI Makes Building Apps Easy.<br /> We Make Building the Right App Smarter.<span class="dots" aria-hidden="true"></span></h1>
+    <p class="hero__tag reveal" style="--delay: 60ms">Build lean. Validate early. Scale with confidence.</p>
+    <p class="lede reveal" style="--delay: 80ms">
+      Launch a market-ready MVP without burning your budget. Gather real-world insights, validate market demand,
+      and scale your application on the same architecture — without rebuilding from scratch.
+    </p>
+    <p class="hero__close reveal" style="--delay: 110ms">Start Small. Validate First. Scale Without Limits.</p>
+    <div class="btn-row reveal" style="--delay: 140ms">
+      <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="btn btn--lg" href="/platform" data-cta="hero-platform">Explore the Platform</a>
+    </div>
+    <ul class="chips hero__platforms reveal" style="--delay: 200ms" aria-label="Platforms">
+      {PLATFORMS.map((p) => <li class="chip chip--accent">{p}</li>)}
+    </ul>
+  </div>
+
+  <div class="container">
+    <div class="stage reveal" data-tabs="pipeline" data-autoplay="4200" style="--delay: 120ms">
+      <div class="stage__steps" role="tablist" aria-label="From idea to scale" aria-orientation="vertical">
+        {PIPELINE.map((s, i) => (
+          <button class="step" type="button" role="tab" id={`pl-tab-${s.id}`} aria-controls={`pl-${s.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-value={s.id}>
+            <span class="step__day">{s.day}</span>
+            <span class="step__name">{s.label}</span>
+            <span class="step__bar" aria-hidden="true"></span>
+          </button>
+        ))}
+      </div>
+
+      {PIPELINE.map((s, i) => (
+        <div class="stage__panel tabpanel" role="tabpanel" id={`pl-${s.id}`} aria-labelledby={`pl-tab-${s.id}`} hidden={i !== 0}>
+          <div class="phone" aria-hidden="true">
+            <div class="phone__screen">
+              <div class="app-top"><span>9:41</span><span class="mono">studio-booking</span></div>
+              {s.id === 'idea' && (
+                <>
+                  <p class="app-kicker">PRD · v1</p>
+                  <p class="app-title">Studio Booking</p>
+                  <p class="app-text">Members book yoga classes, pay a deposit and get reminders.</p>
+                  <ul class="app-list">
+                    <li><i class="ok"></i>Book a class</li>
+                    <li><i class="ok"></i>Pay a deposit</li>
+                    <li><i class="ok"></i>SMS reminders</li>
+                    <li><i></i>Memberships <em>later</em></li>
+                  </ul>
+                  <p class="app-pill">Scope signed off</p>
+                </>
+              )}
+              {s.id === 'build' && (
+                <>
+                  <p class="app-kicker">Build log</p>
+                  <ul class="app-log">
+                    <li><span>Day 1</span>Scope and plan<i class="ok"></i></li>
+                    <li><span>Day 2</span>Design and data<i class="ok"></i></li>
+                    <li><span>Day 3–4</span>API, apps, portal<i class="ok"></i></li>
+                    <li><span>Day 5</span>Payments, SMS<i class="ok"></i></li>
+                    <li><span>Day 6</span>Tests and security<i class="run"></i></li>
+                  </ul>
+                  <div class="app-progress"><span style="--w: 86%"></span></div>
+                  <p class="app-text mono">tests 214 passed · coverage 100%</p>
+                </>
+              )}
+              {s.id === 'launch' && (
+                <>
+                  <p class="app-kicker">Good morning, Asha</p>
+                  <p class="app-title">Today’s classes</p>
+                  <div class="app-card"><div><b>Vinyasa Flow</b><span>07:00 · 6 spots</span></div><em>Book</em></div>
+                  <div class="app-card"><div><b>Pilates Core</b><span>09:30 · 2 spots</span></div><em>Book</em></div>
+                  <div class="app-card"><div><b>Yin Yoga</b><span>18:00 · Full</span></div><em class="muted-btn">Waitlist</em></div>
+                </>
+              )}
+              {s.id === 'validate' && (
+                <>
+                  <p class="app-kicker">Analytics · week 2</p>
+                  <div class="app-kpis"><div><span>Active</span><b>386</b></div><div><span>Day 7</span><b>21%</b></div></div>
+                  <div class="app-bars">{bars.map((b) => <span style={`--h:${b * 11}%`}></span>)}</div>
+                  <p class="app-text">Bookings per day are rising. Most drop-off is at the deposit step.</p>
+                  <p class="app-tag">Illustrative data</p>
+                </>
+              )}
+              {s.id === 'scale' && (
+                <>
+                  <p class="app-kicker">Release 2</p>
+                  <p class="app-title">Adding to the same app</p>
+                  <ul class="app-list">
+                    <li><i class="ok"></i>Memberships</li>
+                    <li><i class="ok"></i>CRM portal</li>
+                    <li><i class="ok"></i>Second studio</li>
+                    <li><i class="ok"></i>Dedicated server</li>
+                  </ul>
+                  <p class="app-pill">No rebuild</p>
+                </>
+              )}
+            </div>
+          </div>
+          <div class="stage__info">
+            <span class="label">/{s.day.toLowerCase().replace(/[^a-z0-9]+/g, '-')}</span>
+            <h2 class="stage__title">{s.title}</h2>
+            <p class="muted">{s.body}</p>
+            <dl class="status">
+              {PLATFORMS.map((p, n) => {
+                const [label, state] = STATUS[s.id]?.[n] ?? ['', 'off'];
+                return (<div><dt>{p}</dt><dd data-state={state}>{label}</dd></div>);
+              })}
+            </dl>
+          </div>
+        </div>
+      ))}
+    </div>
+    <p class="stage__foot reveal"><Icon name="clock" size={14} /> 30 days applies to an MVP scope agreed in a clear PRD. App Store and Google Play review time is extra and set by Apple and Google.</p>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+
+  .hero { padding-block: clamp(3.5rem, 8vw, 6.5rem) clamp(3rem, 7vw, 6rem); overflow: hidden; }
+  .hero__top {
+    text-align: center; display: grid; justify-items: center;
+    .lede { margin-inline: auto; }
+    .btn-row { justify-content: center; margin-top: var(--space-2); }
+  }
+  // The headline is long, so it runs smaller than the default hero size.
+  .h-hero { font-size: clamp(2.25rem, 4.4vw, 3.5rem); max-width: 72rem; text-wrap: balance; }
+  .hero__tag { margin: 0 0 var(--space-3); font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-accent-text); }
+  .hero__close { margin: 0; font-weight: 600; }
+  .hero__platforms { justify-content: center; margin-top: var(--space-8); }
+
+  .stage {
+    margin-top: clamp(3rem, 6vw, 4.5rem);
+    display: grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2.5rem);
+    padding: clamp(1rem, 3vw, 2rem);
+    border: 1px solid var(--color-border); border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-surface-card) 86%, transparent);
+    box-shadow: var(--shadow-card);
+    @include down($bp-md) { grid-template-columns: 1fr; }
+  }
+
+  .stage__steps {
+    display: grid; gap: var(--space-1); align-content: start;
+    @include down($bp-md) { grid-auto-flow: column; grid-auto-columns: minmax(8.5rem, 1fr); overflow-x: auto; scrollbar-width: none; }
+  }
+  .step {
+    position: relative; display: grid; gap: 2px; text-align: left;
+    padding: var(--space-3) var(--space-4); border: 1px solid transparent; border-radius: var(--radius-md);
+    background: transparent; overflow: hidden;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast);
+    &:hover { background: var(--color-surface-raised); }
+    &[aria-selected='true'] { background: var(--color-surface-raised); border-color: var(--color-border); }
+  }
+  .step__day { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+  .step__name { font-weight: 600; font-size: var(--text-sm); }
+  .step[aria-selected='true'] .step__day { color: var(--color-accent-text); }
+  .step__bar {
+    position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--color-accent);
+    transform-origin: left; transform: scaleX(0);
+  }
+  .step[aria-selected='true'] .step__bar { transform: scaleX(1); }
+  [data-playing] .step[aria-selected='true'] .step__bar { animation: fill 4200ms linear; }
+  @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+  .stage__panel {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: center;
+    @include down($bp-lg) { grid-template-columns: 1fr; justify-items: center; }
+  }
+  .phone { --phone-w: 16.5rem; @include down($bp-sm) { --phone-w: 14rem; } }
+  .stage__info { max-width: 30rem; @include down($bp-lg) { max-width: none; width: 100%; } }
+  .stage__title { font-size: var(--text-xl); letter-spacing: -0.03em; margin-bottom: var(--space-3); }
+
+  .status {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: var(--space-6) 0 0;
+    background: var(--color-border); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;
+    div { background: var(--color-surface-card); padding: var(--space-3) var(--space-4); }
+    dt { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+    dd { margin: 2px 0 0; font-weight: 600; font-size: var(--text-sm); display: flex; align-items: center; gap: var(--space-2); }
+    dd::before { content: ''; width: 7px; height: 7px; border-radius: 1px; background: var(--color-text-muted); }
+    dd[data-state='wip']::before { background: var(--color-warning); }
+    dd[data-state='on']::before { background: var(--color-success); }
+  }
+
+  .stage__foot {
+    display: flex; gap: var(--space-2); align-items: center; justify-content: center; text-align: center;
+    margin: var(--space-6) auto 0; max-width: 46rem; font-size: var(--text-xs); color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    :global(svg) { flex: none; }
+  }
+
+  // ---- Mini app UI inside the phone (always dark, like a device screen) ----
+  .app-top { display: flex; justify-content: space-between; color: #8a8594; font-size: 0.625rem; margin-top: -1.2rem; margin-bottom: 0.4rem; }
+  .app-kicker { margin: 0; font-family: var(--font-mono); font-size: 0.625rem; color: #ff7d9f; }
+  .app-title { margin: 0; font-weight: 600; font-size: 1rem; letter-spacing: -0.02em; }
+  .app-text { margin: 0; color: #aaa5b3; font-size: 0.6875rem; line-height: 1.45; }
+  .app-list, .app-log { list-style: none; display: grid; gap: 0.35rem; }
+  .app-list li, .app-log li {
+    display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.6rem; background: #1b1920; border-radius: 3px; font-size: 0.6875rem;
+    em { margin-left: auto; color: #8a8594; font-style: normal; font-size: 0.625rem; }
+  }
+  .app-log li { justify-content: space-between; span { color: #8a8594; font-family: var(--font-mono); font-size: 0.5625rem; min-width: 2.6rem; } }
+  .app-list i, .app-log i { width: 8px; height: 8px; border-radius: 1px; border: 1px solid #55505e; flex: none; }
+  .app-log i { margin-left: auto; }
+  i.ok { background: #6ce9a6; border-color: #6ce9a6; }
+  i.run { background: #ffcc66; border-color: #ffcc66; }
+  .app-pill { margin: auto 0 0; padding: 0.5rem; text-align: center; background: #ff4d7d; color: #16040b; font-weight: 700; border-radius: 3px; font-size: 0.6875rem; }
+  .app-progress { height: 4px; background: #26232c; border-radius: 1px; overflow: hidden; span { display: block; height: 100%; width: var(--w); background: #ff4d7d; } }
+  .app-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem; background: #1b1920; border-radius: 3px;
+    b { display: block; font-size: 0.75rem; } span { color: #8a8594; font-size: 0.625rem; }
+    em { font-style: normal; font-weight: 700; font-size: 0.625rem; padding: 0.3rem 0.55rem; border-radius: 2px; background: #ff4d7d; color: #16040b; }
+    em.muted-btn { background: #2a2730; color: #aaa5b3; }
+  }
+  .app-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; div { background: #1b1920; padding: 0.55rem; border-radius: 3px; } span { display: block; color: #8a8594; font-size: 0.5625rem; font-family: var(--font-mono); } b { font-size: 1.05rem; } }
+  .app-bars { display: flex; align-items: flex-end; gap: 4px; height: 5rem; padding: 0.4rem; background: #1b1920; border-radius: 3px; span { flex: 1; height: var(--h); background: #ff4d7d; border-radius: 1px; opacity: 0.9; } span:last-child { background: #b49cff; } }
+  .app-tag { margin: auto 0 0; font-family: var(--font-mono); font-size: 0.5625rem; color: #ffcc66; }
+</style>

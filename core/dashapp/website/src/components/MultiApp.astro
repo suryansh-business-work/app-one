@@ -1,0 +1,98 @@
+---
+import { MULTI_CAPABILITIES, SAMPLE_APPS } from '../data/site';
+import SectionHead from './SectionHead.astro';
+---
+<section class="section section--line" id="multi-app" aria-labelledby="multi-title">
+  <div class="container">
+    <SectionHead label="/multiple apps, one platform" id="multi-title" title="Build One App. Or Build a Hundred." align="split"
+      lede="Launch several ideas and run each one independently, from one DashApp portal. Pick an app to see what it gets on its own." />
+    <div class="multi">
+      <div class="console reveal" data-tabs="apps">
+        <div class="console__org">
+          <span class="label">/organization</span>
+          <p>Your company <span class="tag tag--standard">Owner</span></p>
+        </div>
+        <div class="console__apps" role="tablist" aria-label="Applications" aria-orientation="vertical">
+          {SAMPLE_APPS.map((a, i) => (
+            <button class="app" type="button" role="tab" id={`app-tab-${a.id}`} aria-controls={`app-${a.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>
+              <span class="app__mark" aria-hidden="true">{a.name.slice(0, 1)}</span>
+              <span class="app__name">{a.name}</span>
+              <span class="app__stage" data-stage={a.stage}>{a.stage}</span>
+            </button>
+          ))}
+          <p class="console__add mono">+ new app</p>
+        </div>
+        {SAMPLE_APPS.map((a, i) => (
+          <div class="console__panel tabpanel" role="tabpanel" id={`app-${a.id}`} aria-labelledby={`app-tab-${a.id}`} hidden={i !== 0}>
+            <dl class="cfg">
+              <div><dt>Platforms</dt><dd>{a.platforms}</dd></div>
+              <div><dt>Environment</dt><dd>{a.env}</dd></div>
+              <div><dt>Database</dt><dd class="mono">{a.db}</dd></div>
+              <div><dt>Infrastructure</dt><dd>{a.infra}</dd></div>
+              <div class="cfg__wide"><dt>Portals</dt><dd class="chips">{a.portals.map((p) => <span class="chip chip--on">{p}</span>)}</dd></div>
+            </dl>
+            <div class="flow" aria-hidden="true">
+              <span>Commit</span><i></i><span>Tests</span><i></i><span>Build</span><i></i><span>{a.env === 'Production' ? 'Release' : 'Staging'}</span>
+            </div>
+          </div>
+        ))}
+        <p class="console__shared mono">Shared: sign-in and roles · monitoring · build and release pipeline · integrations catalogue</p>
+      </div>
+      <ul class="caps reveal">
+        {MULTI_CAPABILITIES.map((c) => <li>{c}</li>)}
+      </ul>
+    </div>
+    <p class="multi__fine">Sample apps shown for illustration.</p>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .multi { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: var(--space-8); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .console {
+    display: grid; grid-template-columns: 14rem minmax(0, 1fr); grid-template-areas: 'org org' 'apps panel' 'shared shared';
+    border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-card); overflow: hidden;
+    @include down($bp-md) { grid-template-columns: 1fr; grid-template-areas: 'org' 'apps' 'panel' 'shared'; }
+  }
+  .console__org { grid-area: org; display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--color-border); .label, p { margin: 0; } p { font-weight: 600; display: flex; gap: var(--space-2); align-items: center; } }
+  .console__apps { grid-area: apps; display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3); border-right: 1px solid var(--color-border); background: var(--color-surface-page); @include down($bp-md) { border-right: 0; border-bottom: 1px solid var(--color-border); } }
+  .app {
+    display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: var(--space-3); align-items: center; text-align: left;
+    padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast);
+    &:hover { background: var(--color-surface-raised); }
+    &[aria-selected='true'] { background: var(--color-surface-card); border-color: var(--color-border-strong); }
+  }
+  .app__mark { grid-row: span 2; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: var(--radius-md); background: var(--color-accent-soft); color: var(--color-accent-text); font-weight: 700; }
+  .app__name { font-weight: 600; font-size: var(--text-sm); }
+  .app__stage {
+    font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-muted); display: flex; align-items: center; gap: 6px;
+    &::before { content: ''; width: 6px; height: 6px; border-radius: 1px; background: var(--color-warning); }
+    &[data-stage='Live']::before { background: var(--color-success); }
+    &[data-stage='In build']::before { background: var(--color-text-muted); }
+  }
+  .console__add { margin: var(--space-2) var(--space-3) 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+  .console__panel { grid-area: panel; padding: var(--space-5); }
+  .cfg {
+    margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--color-border);
+    border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;
+    > div { background: var(--color-surface-card); padding: var(--space-3) var(--space-4); }
+    dt { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+    dd { margin: 2px 0 0; font-weight: 600; font-size: var(--text-sm); }
+    .cfg__wide { grid-column: 1 / -1; }
+    .chips { margin-top: var(--space-2); }
+  }
+  .flow {
+    display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-5); flex-wrap: wrap;
+    span { font-family: var(--font-mono); font-size: var(--text-xs); padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+    span:last-child { border-color: var(--color-accent); color: var(--color-accent-text); }
+    i { flex: 1; min-width: 1rem; height: 1px; background: repeating-linear-gradient(90deg, var(--color-border-strong) 0 4px, transparent 4px 7px); }
+  }
+  .console__shared { grid-area: shared; margin: 0; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--color-border); font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-surface-page); }
+  .caps {
+    list-style: none; display: grid; gap: 0;
+    li { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); }
+    li::before { content: '✓'; color: var(--color-accent-text); font-weight: 700; }
+  }
+  .multi__fine { margin: var(--space-4) 0 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+</style>
