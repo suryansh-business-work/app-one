@@ -1,0 +1,533 @@
+//! RabbitMQ events (README "Events"): the envelope, the outbox publisher, and the consumer that applies
+//! super-admin changes, runs reactions and feeds the audit (logs) or stats (analytics) store.
+
+use crate::def::Store;
+use crate::records::Records;
+use crate::{reactions, tenancy};
+use futures::{StreamExt, TryStreamExt};
+use lapin::options::{
+    BasicAckOptions, BasicConsumeOptions, BasicNackOptions, BasicPublishOptions, BasicQosOptions,
+    ConfirmSelectOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
+};
+use lapin::types::{AMQPValue, FieldTable, LongString};
+use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, ExchangeKind};
+use mongodb::bson::{self, Bson, DateTime, Document, doc};
+use mongodb::{Database, IndexModel, options::IndexOptions};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+pub const EXCHANGE: &str = "dashapp.events";
+pub const DLX: &str = "dashapp.dlx";
+pub const OUTBOX: &str = "_outbox";
+pub const INBOX: &str = "_inbox";
+pub const AUDIT: &str = "_events";
+pub const STATS: &str = "_stats";
+pub const MAX_HOPS: u32 = 3;
+const PREFETCH: u16 = 20;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Envelope {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub source: String,
+    pub org_id: String,
+    pub occurred_at: String,
+    #[serde(default)]
+    pub actor: String,
+    #[serde(default)]
+    pub hops: u32,
+    #[serde(default)]
+    pub data: Value,
+}
+
+impl Envelope {
+    pub fn new(kind: &str, source: &str, org: &str, actor: &str, hops: u32, data: Value) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: kind.into(),
+            source: source.into(),
+            org_id: org.into(),
+            occurred_at: DateTime::now().try_to_rfc3339_string().unwrap_or_default(),
+            actor: actor.into(),
+            hops,
+            data,
+        }
+    }
+
+    pub fn outbox_doc(&self) -> Document {
+        doc! { "_id": &self.id, "body": serde_json::to_string(self).unwrap_or_default(), "routingKey": &self.kind, "createdAt": DateTime::now() }
+    }
+}
+
+/// Health of the event connection: off (no AMQP_URL), ok, or down (reconnecting).
+#[derive(Default)]
+pub struct EventStatus(AtomicU8);
+
+impl EventStatus {
+    pub fn set(&self, s: &str) {
+        self.0.store(
+            match s {
+                "ok" => 1,
+                "down" => 2,
+                _ => 0,
+            },
+            Ordering::Relaxed,
+        );
+    }
+    pub fn get(&self) -> &'static str {
+        match self.0.load(Ordering::Relaxed) {
+            1 => "ok",
+            2 => "down",
+            _ => "off",
+        }
+    }
+}
+
+/// Routing keys this portal binds: super-admin changes, its reactions' events and its extra subscriptions.
+pub fn bindings(records: &Records) -> Vec<String> {
+    let mut keys = vec!["superadmin.#".to_owned()];
+    for r in &records.def.reactions {
+        keys.push(r.on.clone());
+    }
+    keys.extend(records.def.subscribe.iter().cloned());
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> {
+    let ttl = |days: u64| {
+        IndexOptions::builder()
+            .expire_after(Duration::from_secs(days * 86_400))
+            .build()
+    };
+    db.collection::<Document>(INBOX)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "at": 1 })
+                .options(ttl(14))
+                .build(),
+        )
+        .await?;
+    db.collection::<Document>(OUTBOX)
+        .create_index(IndexModel::builder().keys(doc! { "createdAt": 1 }).build())
+        .await?;
+    db.collection::<Document>(AUDIT)
+        .create_indexes([
+            IndexModel::builder()
+                .keys(doc! { "orgId": 1, "occurredAt": -1 })
+                .build(),
+            IndexModel::builder()
+                .keys(doc! { "at": 1 })
+                .options(ttl(365))
+                .build(),
+        ])
+        .await?;
+    db.collection::<Document>(STATS)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "orgId": 1, "day": 1 })
+                .build(),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn declare(channel: &Channel, queue: &str, keys: &[String]) -> lapin::Result<()> {
+    let durable = ExchangeDeclareOptions {
+        durable: true,
+        ..Default::default()
+    };
+    channel
+        .exchange_declare(
+            EXCHANGE.into(),
+            ExchangeKind::Topic,
+            durable,
+            FieldTable::default(),
+        )
+        .await?;
+    channel
+        .exchange_declare(
+            DLX.into(),
+            ExchangeKind::Direct,
+            durable,
+            FieldTable::default(),
+        )
+        .await?;
+    let qopts = QueueDeclareOptions {
+        durable: true,
+        ..Default::default()
+    };
+    let dead = format!("{queue}.dead");
+    channel
+        .queue_declare(dead.as_str().into(), qopts, FieldTable::default())
+        .await?;
+    channel
+        .queue_bind(
+            dead.as_str().into(),
+            DLX.into(),
+            queue.into(),
+            QueueBindOptions::default(),
+            FieldTable::default(),
+        )
+        .await?;
+    let mut args = FieldTable::default();
+    args.insert(
+        "x-dead-letter-exchange".into(),
+        AMQPValue::LongString(LongString::from(DLX)),
+    );
+    args.insert(
+        "x-dead-letter-routing-key".into(),
+        AMQPValue::LongString(LongString::from(queue)),
+    );
+    channel.queue_declare(queue.into(), qopts, args).await?;
+    for key in keys {
+        channel
+            .queue_bind(
+                queue.into(),
+                EXCHANGE.into(),
+                key.as_str().into(),
+                QueueBindOptions::default(),
+                FieldTable::default(),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+fn properties(id: &str) -> BasicProperties {
+    BasicProperties::default()
+        .with_content_type("application/json".into())
+        .with_delivery_mode(2)
+        .with_message_id(id.into())
+}
+
+async fn publish(
+    channel: &Channel,
+    routing_key: &str,
+    id: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let confirm = channel
+        .basic_publish(
+            EXCHANGE.into(),
+            routing_key.into(),
+            BasicPublishOptions::default(),
+            body,
+            properties(id),
+        )
+        .await
+        .map_err(|e| e.to_string())?
+        .await
+        .map_err(|e| e.to_string())?;
+    if confirm.is_nack() {
+        Err("RabbitMQ refused the event".into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Sends queued events in order until the outbox is empty.
+async fn drain(records: &Records, channel: &Channel) -> Result<(), String> {
+    let outbox = records.db.collection::<Document>(OUTBOX);
+    loop {
+        let batch: Vec<Document> = outbox
+            .find(doc! {})
+            .sort(doc! { "createdAt": 1, "_id": 1 })
+            .limit(100)
+            .await
+            .map_err(|e| e.to_string())?
+            .try_collect()
+            .await
+            .map_err(|e| e.to_string())?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+        for d in batch {
+            let id = d.get_str("_id").unwrap_or_default();
+            publish(
+                channel,
+                d.get_str("routingKey").unwrap_or_default(),
+                id,
+                d.get_str("body").unwrap_or_default().as_bytes(),
+            )
+            .await?;
+            outbox
+                .delete_one(doc! { "_id": id })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+    }
+}
+
+/// Connects, declares the topology, asks the super-admin for a snapshot, then publishes and consumes until the
+/// connection drops; reconnects with backoff forever.
+pub async fn run(records: Records, url: String, status: Arc<EventStatus>) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        match session(&records, &url, &status).await {
+            Ok(()) => backoff = Duration::from_secs(1),
+            Err(e) => tracing::warn!(error = %e, "event connection lost; reconnecting"),
+        }
+        status.set("down");
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+async fn session(records: &Records, url: &str, status: &EventStatus) -> Result<(), String> {
+    let props = ConnectionProperties::default()
+        .with_connection_name(format!("portal-{}", records.def.id).into());
+    let conn = Connection::connect(url, props)
+        .await
+        .map_err(|e| e.to_string())?;
+    let publisher = conn.create_channel().await.map_err(|e| e.to_string())?;
+    publisher
+        .confirm_select(ConfirmSelectOptions::default())
+        .await
+        .map_err(|e| e.to_string())?;
+    let consumer_ch = conn.create_channel().await.map_err(|e| e.to_string())?;
+    let queue = records.def.id.clone();
+    declare(&consumer_ch, &queue, &bindings(records))
+        .await
+        .map_err(|e| e.to_string())?;
+    consumer_ch
+        .basic_qos(PREFETCH, BasicQosOptions::default())
+        .await
+        .map_err(|e| e.to_string())?;
+    let snapshot = Envelope::new(
+        "platform.snapshot.requested",
+        &records.def.id,
+        "",
+        "",
+        0,
+        json!({ "portal": records.def.id }),
+    );
+    publish(
+        &publisher,
+        &snapshot.kind,
+        &snapshot.id,
+        serde_json::to_string(&snapshot)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .await?;
+    let mut consumer = consumer_ch
+        .basic_consume(
+            queue.as_str().into(),
+            format!("portal-{queue}").into(),
+            BasicConsumeOptions::default(),
+            FieldTable::default(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    status.set("ok");
+    tracing::info!(queue = %queue, "events connected");
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        tokio::select! {
+            () = records.outbox_ready.notified() => drain(records, &publisher).await?,
+            _ = tick.tick() => drain(records, &publisher).await?,
+            delivery = consumer.next() => {
+                let Some(delivery) = delivery else { return Err("consumer closed".into()) };
+                let delivery = delivery.map_err(|e| e.to_string())?;
+                match handle_bytes(records, delivery.routing_key.as_str(), &delivery.data).await {
+                    Ok(()) => delivery.acker.ack(BasicAckOptions::default()).await.map_err(|e| e.to_string())?,
+                    Err(e) => {
+                        tracing::error!(error = %e, key = %delivery.routing_key, "event failed; sent to the dead-letter queue");
+                        delivery.acker.nack(BasicNackOptions { requeue: false, ..Default::default() }).await.map_err(|e| e.to_string())?
+                    }
+                };
+            }
+        }
+    }
+}
+
+/// Applies one delivered event once (ids already handled are skipped).
+pub async fn handle_bytes(records: &Records, routing_key: &str, body: &[u8]) -> Result<(), String> {
+    let ev: Envelope = serde_json::from_slice(body).map_err(|e| format!("bad event: {e}"))?;
+    check_sender(&ev, routing_key)?;
+    let inbox = records.db.collection::<Document>(INBOX);
+    if inbox
+        .find_one(doc! { "_id": &ev.id })
+        .await
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Ok(());
+    }
+    handle(records, &ev).await?;
+    inbox
+        .insert_one(doc! { "_id": &ev.id, "at": DateTime::now() })
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// An event must travel under its own name, and its name must start with its sender's id. RabbitMQ topic
+/// permissions stop a service from publishing under another's prefix, so `source` can be trusted.
+pub fn check_sender(ev: &Envelope, routing_key: &str) -> Result<(), String> {
+    if ev.kind != routing_key {
+        return Err(format!(
+            "routing key {routing_key} does not match event {}",
+            ev.kind
+        ));
+    }
+    let platform = ev.kind.starts_with("platform.");
+    if !platform && !ev.kind.starts_with(&format!("{}.", ev.source)) {
+        return Err(format!("{} may not send {}", ev.source, ev.kind));
+    }
+    Ok(())
+}
+
+pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
+    let db = &records.db;
+    match ev.kind.as_str() {
+        "superadmin.org.upserted" => tenancy::apply_org(db, &ev.data).await?,
+        "superadmin.org.deleted" => {
+            let slug = ev
+                .data
+                .get("slug")
+                .and_then(Value::as_str)
+                .ok_or("slug is missing")?;
+            tenancy::delete_org(db, slug)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "superadmin.member.upserted" => tenancy::apply_member(db, &ev.data).await?,
+        "superadmin.member.removed" => {
+            let org = ev
+                .data
+                .get("org")
+                .and_then(Value::as_str)
+                .ok_or("org is missing")?;
+            let email = ev
+                .data
+                .get("email")
+                .and_then(Value::as_str)
+                .ok_or("email is missing")?;
+            tenancy::remove_member(db, org, email)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        _ => {}
+    }
+    if ev.source != records.def.id {
+        reactions::react(records, ev).await?;
+    }
+    match records.def.store {
+        Some(Store::Audit) => store_audit(db, ev).await.map_err(|e| e.to_string())?,
+        Some(Store::Stats) => store_stats(db, ev).await.map_err(|e| e.to_string())?,
+        None => {}
+    }
+    Ok(())
+}
+
+/// A one-line description for the audit list.
+pub fn title(ev: &Envelope) -> String {
+    let d = &ev.data;
+    let name = ["title", "name", "slug", "email"]
+        .iter()
+        .find_map(|k| d.get(*k).and_then(Value::as_str))
+        .unwrap_or("");
+    let what = ev.kind.rsplit('.').next().unwrap_or("");
+    let thing = ev.kind.split('.').nth(1).unwrap_or("");
+    if name.is_empty() {
+        format!("{thing} {what}")
+    } else {
+        format!("{thing} {what}: {name}")
+    }
+}
+
+async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error::Error> {
+    if ev.org_id.is_empty() {
+        return Ok(());
+    }
+    let mut data = ev.data.clone();
+    if let Some(logo) = data.get_mut("logo").filter(|l| !l.is_null()) {
+        *logo = json!({ "mime": logo.get("mime"), "data": "(image)" });
+    }
+    let at = DateTime::parse_rfc3339_str(&ev.occurred_at).unwrap_or_else(|_| DateTime::now());
+    let row = doc! {
+        "_id": &ev.id, "orgId": &ev.org_id, "type": &ev.kind, "source": &ev.source, "actor": &ev.actor,
+        "occurredAt": at, "at": DateTime::now(), "title": title(ev), "data": bson::to_bson(&data).unwrap_or(Bson::Null),
+    };
+    match db.collection::<Document>(AUDIT).insert_one(row).await {
+        Err(e) if e.to_string().contains("E11000") => Ok(()),
+        other => other.map(|_| ()),
+    }
+}
+
+async fn store_stats(db: &Database, ev: &Envelope) -> Result<(), mongodb::error::Error> {
+    if ev.org_id.is_empty() {
+        return Ok(());
+    }
+    let day: String = ev.occurred_at.chars().take(10).collect();
+    db.collection::<Document>(STATS)
+        .update_one(
+            doc! { "_id": format!("{}|{day}|{}", ev.org_id, ev.source) },
+            doc! { "$inc": { "count": 1_i64 }, "$setOnInsert": { "orgId": &ev.org_id, "day": &day, "source": &ev.source } },
+        )
+        .upsert(true)
+        .await
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelopes_round_trip() {
+        let e = Envelope::new(
+            "crm.deals.created",
+            "crm",
+            "acme",
+            "a@b.co",
+            1,
+            json!({ "title": "Big deal" }),
+        );
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(back, e);
+        assert_eq!(title(&e), "deals created: Big deal");
+        let o = Envelope::new(
+            "superadmin.org.deleted",
+            "superadmin",
+            "acme",
+            "",
+            0,
+            json!({}),
+        );
+        assert_eq!(title(&o), "org deleted");
+        assert_eq!(
+            e.outbox_doc().get_str("routingKey").unwrap(),
+            "crm.deals.created"
+        );
+    }
+
+    #[test]
+    fn checks_the_sender() {
+        let e = Envelope::new("crm.deals.created", "crm", "acme", "", 0, json!({}));
+        assert!(check_sender(&e, "crm.deals.created").is_ok());
+        assert!(check_sender(&e, "hr.leave.created").is_err());
+        let forged = Envelope::new("superadmin.org.upserted", "crm", "acme", "", 0, json!({}));
+        assert!(check_sender(&forged, "superadmin.org.upserted").is_err());
+        let snap = Envelope::new("platform.snapshot.requested", "hr", "", "", 0, json!({}));
+        assert!(check_sender(&snap, "platform.snapshot.requested").is_ok());
+    }
+
+    #[test]
+    fn tracks_status() {
+        let s = EventStatus::default();
+        assert_eq!(s.get(), "off");
+        s.set("ok");
+        assert_eq!(s.get(), "ok");
+        s.set("down");
+        assert_eq!(s.get(), "down");
+    }
+}

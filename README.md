@@ -9,7 +9,8 @@ Shared engineering standards and tools for building our apps (website, mobile ap
 | [standards/](standards/) | The rules every app follows: stack, architecture, security, testing, CI/CD, releases and more. Start with [agent.md](agent.md) for the full list. |
 | [skills/create-app/](skills/create-app/SKILL.md) | Claude Code / Codex skill that plans and builds a new app (`server/`, `ui/`, `website/`, `marketing/`) from an app folder (`app.md`, notes, design references) or a written request. |
 | [skills/update-app/](skills/update-app/SKILL.md) | Skill that applies a change request to an existing app, following the standards. |
-| [core/portal/](core/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. |
+| [core/portal/](core/portal/README.md) | Local web portal to edit standards, create and change apps with prompts, manage integrations and run releases. On app.dashapp.cloud it is also the super-admin: client organizations, their logos, members and portal access. |
+| [core/platform/](core/platform/README.md) | 15 multi-tenant organization portals on `<id>.dashapp.cloud` (Admin, CRM, HR, Finance, …): React + MUI web apps, a Rust service each, RabbitMQ between them. |
 | [core/react-remotion/](core/react-remotion/README.md) | Renders store screenshots, a banner and a walkthrough video for any app. |
 | [apps/](apps/) | The apps built with `/create-app`, one independent folder each. Start a new one by copying [skills/create-app/template/](skills/create-app/template/). |
 | [core/](core/) | Shared code and the company's own infrastructure, not built with `/create-app`: the portal and renderer above, and [core/dashapp/](core/dashapp/README.md), which runs dashapp.cloud (website, API, mail and the Standards Portal on app.dashapp.cloud). |

@@ -1,0 +1,291 @@
+//! `portal-engine`: everything a dashapp.cloud organization portal runs on. A portal crate only supplies its
+//! definition: `fn main() -> ExitCode { portal_engine::run(include_str!("../../portal.json")) }`.
+
+pub mod aggregate;
+pub mod auth;
+pub mod catalog;
+pub mod config;
+pub mod def;
+pub mod error;
+pub mod events;
+pub mod http;
+#[cfg(test)]
+mod it;
+pub mod mcp;
+pub mod reactions;
+pub mod records;
+pub mod tenancy;
+#[cfg(test)]
+pub(crate) mod testdata;
+pub mod values;
+
+use auth::Auth;
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use config::Config;
+use def::PortalDef;
+use events::EventStatus;
+use futures::FutureExt;
+use mongodb::Client;
+use mongodb::bson::doc;
+use records::Records;
+use sha2::{Digest, Sha256};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+use subtle::ConstantTimeEq;
+use tokio::sync::Notify;
+
+/// Parses the definition, reads the environment and serves until SIGTERM or Ctrl+C.
+pub fn run(definition: &str) -> ExitCode {
+    // `portal healthcheck`: the container's health check (distroless images have no curl).
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck(
+            std::env::var("PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(8080),
+        );
+    }
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,tower_http=warn".into()),
+        )
+        .init();
+    let def = match PortalDef::parse(definition) {
+        Ok(d) => d,
+        Err(e) => return fail(&e),
+    };
+    let cfg = match Config::from_env(&def.id) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => return fail(&e.to_string()),
+    };
+    match runtime.block_on(serve(def, cfg, shutdown_signal())) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&e),
+    }
+}
+
+/// Asks this container's own `/health` and succeeds on HTTP 200.
+pub fn healthcheck(port: u16) -> ExitCode {
+    use std::io::{Read, Write};
+    let probe = || -> std::io::Result<bool> {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+        s.set_read_timeout(Some(Duration::from_secs(3)))?;
+        s.write_all(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+        let mut head = [0_u8; 12];
+        s.read_exact(&mut head)?;
+        Ok(head.starts_with(b"HTTP/1.1 200") || head.starts_with(b"HTTP/1.0 200"))
+    };
+    if probe().unwrap_or(false) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn fail(e: &str) -> ExitCode {
+    tracing::error!(error = %e, "portal failed to start");
+    eprintln!("{e}");
+    ExitCode::FAILURE
+}
+
+/// Connects to MongoDB (waiting until it is ready), starts the event loop and serves HTTP until `shutdown`.
+pub async fn serve(
+    def: PortalDef,
+    cfg: Config,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    let shutdown = shutdown.boxed().shared();
+    let (records, auth) = connect(def, &cfg, shutdown.clone()).await?;
+    let Some(records) = records else {
+        return Ok(());
+    };
+    let status = Arc::new(EventStatus::default());
+    if let Some(url) = cfg.amqp_url.clone() {
+        status.set("down");
+        tokio::spawn(events::run(records.clone(), url, status.clone()));
+    }
+    let app = router(records, Arc::new(cfg.clone()), auth, status);
+    let listener = tokio::net::TcpListener::bind(cfg.bind)
+        .await
+        .map_err(|e| e.to_string())?;
+    tracing::info!(addr = %cfg.bind, portal = %cfg.portal, "portal listening");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// MongoDB, indexes and sign-in. `None` when shutdown came first.
+pub async fn connect(
+    def: PortalDef,
+    cfg: &Config,
+    shutdown: impl Future<Output = ()> + Clone + Send,
+) -> Result<(Option<Records>, Arc<Auth>), String> {
+    let auth = Arc::new(match (&cfg.dev_user, &cfg.sso_public_key) {
+        (Some(email), _) => {
+            tracing::warn!(
+                email,
+                "PORTAL_DEV: every request is signed in as a platform admin"
+            );
+            Auth::dev(email)
+        }
+        (None, Some(pem)) => Auth::sso(pem)?,
+        (None, None) => return Err("no SSO public key".into()),
+    });
+    let client = Client::with_uri_str(&cfg.mongodb_uri)
+        .await
+        .map_err(|e| e.to_string())?;
+    let db = client.database(&cfg.mongodb_db);
+    let mut records = Records {
+        db: db.clone(),
+        client,
+        def: Arc::new(def),
+        transactions: false,
+        events: cfg.amqp_url.is_some(),
+        outbox_ready: Arc::new(Notify::new()),
+    };
+    let mut attempt = 0_u32;
+    loop {
+        let ready = async {
+            let hello = db.run_command(doc! { "hello": 1 }).await?;
+            records.ensure_indexes().await?;
+            events::ensure_indexes(&db).await?;
+            Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
+        };
+        match ready.await {
+            Ok(replica_set) => {
+                records.transactions = replica_set;
+                break;
+            }
+            Err(e) => {
+                attempt += 1;
+                tracing::warn!(error = %e, attempt, "MongoDB not ready, retrying");
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    () = shutdown.clone() => return Ok((None, auth)),
+                }
+            }
+        }
+    }
+    if !records.transactions {
+        tracing::warn!(
+            "MongoDB is not a replica set: records and their events are written without a transaction"
+        );
+    }
+    if cfg.dev_user.is_some() {
+        tenancy::ensure_demo(&db).await.map_err(|e| e.to_string())?;
+    }
+    Ok((Some(records), auth))
+}
+
+#[derive(Clone)]
+struct McpGate(Arc<str>);
+
+/// The full app: API, web, and `/mcp` when `MCP_TOKEN` is set.
+pub fn router(
+    records: Records,
+    cfg: Arc<Config>,
+    auth: Arc<Auth>,
+    status: Arc<EventStatus>,
+) -> axum::Router {
+    let mut app = http::router(http::AppState {
+        records: records.clone(),
+        cfg: cfg.clone(),
+        auth,
+        status,
+    });
+    if let Some(token) = &cfg.mcp_token {
+        let mcp = axum::Router::new()
+            .nest_service("/mcp", mcp::service(records, &cfg.public_host()))
+            .layer(middleware::from_fn_with_state(
+                McpGate(token.as_str().into()),
+                require_token,
+            ));
+        app = mcp.merge(app);
+    }
+    app
+}
+
+async fn require_token(State(gate): State<McpGate>, req: Request, next: Next) -> Response {
+    let auth = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    if token_matches(&gate.0, auth) {
+        return next.run(req).await;
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, "Bearer")],
+        "unauthorized",
+    )
+        .into_response()
+}
+
+/// Constant-time bearer-token check (over fixed-length hashes).
+pub fn token_matches(expected: &str, authorization: Option<&str>) -> bool {
+    let Some(presented) = authorization.and_then(|h| h.strip_prefix("Bearer ")) else {
+        return false;
+    };
+    Sha256::digest(expected.as_bytes())
+        .ct_eq(&Sha256::digest(presented.trim().as_bytes()))
+        .into()
+}
+
+/// Resolves on SIGTERM (Docker stop) or SIGINT (Ctrl+C).
+pub async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("installing the SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn checks_bearer_tokens() {
+        assert!(super::token_matches("secret", Some("Bearer secret")));
+        assert!(!super::token_matches("secret", Some("Bearer nope")));
+        assert!(!super::token_matches("secret", Some("secret")));
+        assert!(!super::token_matches("secret", None));
+    }
+
+    /// Every portal definition in the repo parses and passes the engine's checks.
+    #[test]
+    fn all_portal_definitions_parse() {
+        for app in &super::catalog::catalog().apps {
+            let path = format!(
+                "{}/../portals/{}/portal.json",
+                env!("CARGO_MANIFEST_DIR"),
+                app.id
+            );
+            let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let def = super::def::PortalDef::parse(&json).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(def.id, app.id);
+        }
+    }
+}

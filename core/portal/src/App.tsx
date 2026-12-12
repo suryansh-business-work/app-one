@@ -1,7 +1,7 @@
 import { Box, CssBaseline, Drawer, LinearProgress, ThemeProvider, Typography, useMediaQuery } from '@mui/material';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AuthProvider, useAuth } from './auth.tsx';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
+import { AuthProvider, safeNext, useAuth, useIsAdmin } from './auth.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Sidebar, SIDEBAR_WIDTH, type SidebarMode } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
@@ -19,8 +19,37 @@ const IntegrationsPage = lazy(() => import('./pages/Integrations.tsx').then((m) 
 const ProfilePage = lazy(() => import('./pages/Profile.tsx').then((m) => ({ default: m.ProfilePage })));
 const SignInPage = lazy(() => import('./pages/SignIn.tsx').then((m) => ({ default: m.SignInPage })));
 const SignUpPage = lazy(() => import('./pages/SignUp.tsx').then((m) => ({ default: m.SignUpPage })));
+const OrganizationsPage = lazy(() => import('./pages/Organizations.tsx').then((m) => ({ default: m.OrganizationsPage })));
+const OrganizationDetailPage = lazy(() => import('./pages/OrganizationDetail.tsx').then((m) => ({ default: m.OrganizationDetailPage })));
+const MyOrganizationsPage = lazy(() => import('./pages/MyOrganizations.tsx').then((m) => ({ default: m.MyOrganizationsPage })));
+const AppsPage = lazy(() => import('./pages/Apps.tsx').then((m) => ({ default: m.AppsPage })));
 
 const loading = <LinearProgress aria-label="Loading" />;
+/** Home of invited members (non-admins); admins keep the dashboard. */
+export const MEMBER_HOME = '/my-organizations';
+
+/** Platform-admin pages: members are sent to their organizations instead (the API answers them 403 anyway). */
+function AdminOnly({ children }: Readonly<{ children: ReactNode }>) {
+  return useIsAdmin() ? children : <Navigate to={MEMBER_HOME} replace />;
+}
+
+/** /signin or /signup after signing in: continue to `?next=` (a safe same-site path) or the home page. */
+function AfterSignIn() {
+  const [params] = useSearchParams();
+  const target = safeNext(params.get('next'));
+  useEffect(() => {
+    if (target?.kind === 'server') window.location.assign(target.to);
+  }, [target?.kind, target?.to]);
+  if (target?.kind === 'server') return loading;
+  return <Navigate to={target?.to ?? '/'} replace />;
+}
+
+/** Signed out: remember where the person was going. */
+function ToSignIn() {
+  const location = useLocation();
+  const path = `${location.pathname}${location.search}`;
+  return <Navigate to={path === '/' ? '/signin' : `/signin?next=${encodeURIComponent(path)}`} replace />;
+}
 const CYCLE: Record<SidebarMode, SidebarMode> = { full: 'icon', icon: 'closed', closed: 'full' };
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -84,17 +113,21 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={loading}>
               <Routes>
-                <Route path="/" element={<DashboardPage />} />
-                <Route path="/standards" element={<StandardsPage />} />
-                <Route path="/create" element={<CreateAppPage />} />
-                <Route path="/projects" element={<ProjectsPage />} />
-                <Route path="/projects/:id" element={<ProjectDetailPage />} />
-                <Route path="/projects/:id/portal/:portal" element={<PortalPage />} />
-                <Route path="/config" element={<ConfigurationPage />} />
-                <Route path="/integrations" element={<IntegrationsPage />} />
+                <Route path="/" element={<AdminOnly><DashboardPage /></AdminOnly>} />
+                <Route path="/organizations" element={<AdminOnly><OrganizationsPage /></AdminOnly>} />
+                <Route path="/organizations/:slug" element={<AdminOnly><OrganizationDetailPage /></AdminOnly>} />
+                <Route path="/standards" element={<AdminOnly><StandardsPage /></AdminOnly>} />
+                <Route path="/create" element={<AdminOnly><CreateAppPage /></AdminOnly>} />
+                <Route path="/projects" element={<AdminOnly><ProjectsPage /></AdminOnly>} />
+                <Route path="/projects/:id" element={<AdminOnly><ProjectDetailPage /></AdminOnly>} />
+                <Route path="/projects/:id/portal/:portal" element={<AdminOnly><PortalPage /></AdminOnly>} />
+                <Route path="/config" element={<AdminOnly><ConfigurationPage /></AdminOnly>} />
+                <Route path="/integrations" element={<AdminOnly><IntegrationsPage /></AdminOnly>} />
+                <Route path={MEMBER_HOME} element={<MyOrganizationsPage />} />
+                <Route path="/apps" element={<AppsPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/signin" element={<Navigate to="/" replace />} />
-                <Route path="/signup" element={<Navigate to="/" replace />} />
+                <Route path="/signin" element={<AfterSignIn />} />
+                <Route path="/signup" element={<AfterSignIn />} />
                 <Route path="*" element={<Typography>Page not found.</Typography>} />
               </Routes>
             </Suspense>
@@ -114,7 +147,7 @@ function PortalRoutes({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTogg
       <Routes>
         <Route path="/signin" element={<SignInPage />} />
         <Route path="/signup" element={<SignUpPage />} />
-        <Route path="*" element={<Navigate to="/signin" replace />} />
+        <Route path="*" element={<ToSignIn />} />
       </Routes>
     </Suspense>
   );

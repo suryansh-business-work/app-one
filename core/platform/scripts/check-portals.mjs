@@ -1,0 +1,196 @@
+// Checks every portal definition (portals/<id>/portal.json) against the catalog and against each other.
+// The Rust engine repeats the per-portal checks at startup; this script adds the cross-portal ones (reactions).
+//   node scripts/check-portals.mjs            exit 1 on any problem
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const catalog = JSON.parse(readFileSync(join(root, 'catalog/apps.json'), 'utf8'));
+const problems = [];
+const fail = (where, message) => problems.push(`${where}: ${message}`);
+
+export const FIELD_TYPES = ['text', 'longtext', 'email', 'phone', 'url', 'number', 'currency', 'date', 'datetime', 'select', 'multiselect', 'tags', 'boolean'];
+const RESERVED = new Set(['id', 'orgId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'version', 'deletedAt', 'values', 'source']);
+const SLUG = /^[a-z][a-z0-9-]{1,30}$/;
+const KEY = /^[a-z][a-zA-Z0-9]{0,30}$/;
+const OPTION = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const ACTIONS = ['created', 'updated', 'deleted'];
+const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity'];
+const NUMERIC = ['number', 'currency'];
+const CHOICE = ['select', 'multiselect'];
+
+function checkValue(where, field, value) {
+  if (value === null) return;
+  const t = field.type;
+  if (t === 'boolean') { if (typeof value !== 'boolean') fail(where, `${field.key} needs true or false`); return; }
+  if (NUMERIC.includes(t)) { if (typeof value !== 'number') fail(where, `${field.key} needs a number`); return; }
+  if (t === 'multiselect' || t === 'tags') {
+    if (!Array.isArray(value)) return fail(where, `${field.key} needs a list`);
+    if (t === 'multiselect') for (const v of value) if (!field.options.some((o) => o.value === v)) fail(where, `${field.key}: "${v}" is not an option`);
+    return;
+  }
+  if (typeof value !== 'string') return fail(where, `${field.key} needs text`);
+  if (t === 'select' && !field.options.some((o) => o.value === value)) fail(where, `${field.key}: "${value}" is not an option (${field.options.map((o) => o.value).join(', ')})`);
+}
+
+function checkFilters(where, module, filters = []) {
+  for (const f of filters) {
+    const field = module.fields.find((x) => x.key === f.field);
+    if (!field) { fail(where, `filter field "${f.field}" is not in ${module.id}`); continue; }
+    if (!['eq', 'ne', 'in', 'nin', 'lte', 'gte'].includes(f.op)) fail(where, `filter op "${f.op}"`);
+    if (f.value === '$today') { if (!['date'].includes(field.type)) fail(where, `$today needs a date field (${f.field})`); continue; }
+    const values = ['in', 'nin'].includes(f.op) ? f.value : [f.value];
+    if (!Array.isArray(values)) { fail(where, `${f.op} needs a list`); continue; }
+    for (const v of values) checkValue(`${where} filter`, { ...field, type: field.type === 'multiselect' ? 'select' : field.type }, v);
+  }
+}
+
+function checkModule(portal, module) {
+  const where = `${portal.id}/${module.id}`;
+  if (!SLUG.test(module.id)) fail(where, 'module id must be lowercase-kebab');
+  for (const k of ['name', 'singular', 'description', 'titleField']) if (typeof module[k] !== 'string' || !module[k]) fail(where, `${k} is required`);
+  if (!Array.isArray(module.fields) || module.fields.length < 2 || module.fields.length > 14) fail(where, 'use 2 to 14 fields');
+  const keys = new Set();
+  for (const field of module.fields ?? []) {
+    const fw = `${where}.${field.key}`;
+    if (!KEY.test(field.key ?? '') || RESERVED.has(field.key)) fail(fw, 'field key must be camelCase and not reserved');
+    if (keys.has(field.key)) fail(fw, 'duplicate field key');
+    keys.add(field.key);
+    if (!FIELD_TYPES.includes(field.type)) fail(fw, `unknown type "${field.type}"`);
+    if (!field.label) fail(fw, 'label is required');
+    if (CHOICE.includes(field.type)) {
+      if (!Array.isArray(field.options) || field.options.length < 2) fail(fw, 'choice fields need at least 2 options');
+      const seen = new Set();
+      for (const o of field.options ?? []) {
+        if (!OPTION.test(o.value ?? '') || !o.label) fail(fw, `bad option ${JSON.stringify(o)}`);
+        if (seen.has(o.value)) fail(fw, `duplicate option ${o.value}`);
+        seen.add(o.value);
+      }
+    } else if (field.options) fail(fw, 'only select and multiselect have options');
+    if (field.type === 'currency' && !/^[A-Z]{3}$/.test(field.currency ?? '')) fail(fw, 'currency fields need an ISO code');
+    if (field.filter && !['select', 'multiselect', 'boolean'].includes(field.type)) fail(fw, 'only select, multiselect and boolean fields can be filters');
+    if (field.search && !['text', 'longtext', 'email', 'phone', 'url'].includes(field.type)) fail(fw, 'only text-like fields can be searched');
+    if (field.pattern) { try { new RegExp(field.pattern); } catch { fail(fw, 'pattern is not a valid regular expression'); } }
+    if (field.defaultValue !== undefined) checkValue(fw, field, field.defaultValue);
+    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency'].includes(k)) fail(fw, `unknown property ${k}`);
+  }
+  const title = module.fields?.find((f) => f.key === module.titleField);
+  if (!title || !['text', 'email'].includes(title.type) || !title.required) fail(where, 'titleField must be a required text field');
+  if (module.boardField && module.fields?.find((f) => f.key === module.boardField)?.type !== 'select') fail(where, 'boardField must be a select field');
+  const sort = module.defaultSort ?? {};
+  if (!['asc', 'desc'].includes(sort.dir) || !(keys.has(sort.field) || ['createdAt', 'updatedAt'].includes(sort.field))) fail(where, 'defaultSort needs a known field and asc or desc');
+  for (const set of module.unique ?? []) for (const k of set) if (!keys.has(k)) fail(where, `unique field ${k} is unknown`);
+  if (!module.fields?.some((f) => f.list)) fail(where, 'mark at least one field as list (table column)');
+}
+
+export function checkPortal(portal, app) {
+  const where = portal.id ?? '?';
+  if (portal.id !== app.id) fail(where, `id must be "${app.id}"`);
+  if (portal.name !== app.name) fail(where, `name must be "${app.name}" (catalog)`);
+  if (!portal.description) fail(where, 'description is required');
+  if (!Array.isArray(portal.modules) || portal.modules.length < 1 || portal.modules.length > 4) fail(where, 'use 1 to 4 modules');
+  const ids = new Set();
+  for (const m of portal.modules ?? []) {
+    if (ids.has(m.id)) fail(where, `duplicate module ${m.id}`);
+    ids.add(m.id);
+    checkModule(portal, m);
+  }
+  const moduleOf = (id) => portal.modules.find((m) => m.id === id);
+  for (const k of portal.kpis ?? []) {
+    const kw = `${where} kpi ${k.id}`;
+    const m = moduleOf(k.module);
+    if (!m) { fail(kw, `module ${k.module} is unknown`); continue; }
+    if (!['count', 'sum', 'ratio'].includes(k.kind)) fail(kw, 'kind must be count, sum or ratio');
+    if (!['number', 'currency', 'percent'].includes(k.format)) fail(kw, 'format must be number, currency or percent');
+    if (k.kind === 'sum' && !NUMERIC.includes(m.fields.find((f) => f.key === k.field)?.type)) fail(kw, 'sum needs a number or currency field');
+    if (k.kind === 'ratio' && (!k.of || k.format !== 'percent')) fail(kw, 'ratio needs "of" and format percent');
+    if (!k.hint) fail(kw, 'hint is required');
+    checkFilters(kw, m, k.where);
+    checkFilters(kw, m, k.of);
+  }
+  if (!(portal.kpis ?? []).some((k) => k.featured)) fail(where, 'feature at least one KPI');
+  for (const w of portal.widgets ?? []) {
+    const ww = `${where} widget ${w.id}`;
+    const m = moduleOf(w.module);
+    if (!m) { fail(ww, `module ${w.module} is unknown`); continue; }
+    const field = m.fields.find((f) => f.key === w.field);
+    if (w.kind === 'group' && !['select', 'multiselect', 'tags', 'boolean'].includes(field?.type)) fail(ww, 'group needs a select, multiselect, tags or boolean field');
+    if (w.kind === 'trend' && !(w.field === 'createdAt' || ['date', 'datetime'].includes(field?.type))) fail(ww, 'trend needs createdAt or a date field');
+    if (w.sumField && !NUMERIC.includes(m.fields.find((f) => f.key === w.sumField)?.type)) fail(ww, 'sumField must be numeric');
+    if (!['bar', 'line', 'doughnut'].includes(w.chart)) fail(ww, 'chart must be bar, line or doughnut');
+    if (!w.description) fail(ww, 'description is required');
+  }
+  const sections = portal.sections ?? [];
+  if (sections[0]?.kind !== 'overview') fail(where, 'the first section must be the overview');
+  for (const s of sections) {
+    if (!SECTION_KINDS.includes(s.kind)) fail(where, `section kind ${s.kind}`);
+    if (s.kind === 'module' && !moduleOf(s.module)) fail(where, `section ${s.id} points at unknown module`);
+    if (!SLUG.test(s.id ?? '') || !s.label) fail(where, `section ${s.id} needs a kebab id and a label`);
+  }
+  for (const m of portal.modules ?? []) if (!sections.some((s) => s.kind === 'module' && s.module === m.id)) fail(where, `module ${m.id} has no section`);
+  if (sections.some((s) => s.kind === 'events') !== (portal.store === 'audit')) fail(where, 'an events section goes with store "audit"');
+  if (sections.some((s) => s.kind === 'activity') !== (portal.store === 'stats')) fail(where, 'an activity section goes with store "stats"');
+  if (sections.some((s) => s.kind === 'members') && portal.id !== 'admin') fail(where, 'only the admin portal has a members section');
+  for (const k of Object.keys(portal)) if (!['id', 'name', 'description', 'modules', 'kpis', 'widgets', 'sections', 'subscribe', 'store', 'reactions'].includes(k)) fail(where, `unknown property ${k}`);
+}
+
+function sourceModule(portals, on) {
+  const [pid, mid, action] = String(on).split('.');
+  const portal = portals.get(pid);
+  return { module: portal?.modules.find((m) => m.id === mid), action, pid, mid };
+}
+
+export function checkReactions(portals) {
+  for (const portal of portals.values()) {
+    for (const [i, r] of (portal.reactions ?? []).entries()) {
+      const where = `${portal.id} reaction ${i + 1} (${r.on})`;
+      const { module: src, action, pid } = sourceModule(portals, r.on);
+      if (!src || !ACTIONS.includes(action)) { fail(where, 'on must be <portal>.<module>.<created|updated|deleted> of an existing module'); continue; }
+      if (pid === portal.id) fail(where, 'a portal does not react to its own events');
+      const target = portal.modules.find((m) => m.id === r.module);
+      if (!target) { fail(where, `target module ${r.module} is unknown`); continue; }
+      if (!['create', 'update'].includes(r.action)) fail(where, 'action must be create or update');
+      for (const c of r.when ?? []) {
+        const f = src.fields.find((x) => x.key === c.field);
+        if (!f) { fail(where, `when field ${c.field} is not in ${r.on}`); continue; }
+        if (!['eq', 'ne', 'in', 'changed'].includes(c.op)) fail(where, `when op ${c.op}`);
+        if (c.op !== 'changed') for (const v of c.op === 'in' ? c.value : [c.value]) checkValue(`${where} when`, f, v);
+      }
+      for (const [key, value] of Object.entries(r.set ?? {})) {
+        const field = target.fields.find((f) => f.key === key);
+        if (!field) { fail(where, `set field ${key} is not in ${portal.id}/${r.module}`); continue; }
+        if (typeof value === 'string' && value.startsWith('$')) {
+          if (['$title', '$actor', '$id'].includes(value)) continue;
+          const m = /^\$values\.([a-zA-Z0-9]+)$/.exec(value);
+          const from = m && src.fields.find((f) => f.key === m[1]);
+          if (!from) { fail(where, `${value} is not a field of ${r.on}`); continue; }
+          if (field.type === 'select') {
+            const missing = (from.options ?? []).filter((o) => !field.options.some((t) => t.value === o.value));
+            if (from.type !== 'select' || missing.length) fail(where, `${key} copies ${value}, but its options differ (${missing.map((o) => o.value).join(', ') || from.type})`);
+          }
+        } else checkValue(where, field, value);
+      }
+      if (r.action === 'create') {
+        for (const f of target.fields.filter((x) => x.required && x.defaultValue === undefined)) if (!(f.key in (r.set ?? {}))) fail(where, `create must set required field ${f.key}`);
+      }
+    }
+  }
+}
+
+const portals = new Map();
+for (const app of catalog.apps) {
+  const file = join(root, 'portals', app.id, 'portal.json');
+  if (!existsSync(file)) { fail(app.id, 'portal.json is missing'); continue; }
+  let portal;
+  try { portal = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { fail(app.id, `invalid JSON: ${e.message}`); continue; }
+  portals.set(app.id, portal);
+  checkPortal(portal, app);
+}
+checkReactions(portals);
+if (problems.length) {
+  console.error(problems.map((p) => `- ${p}`).join('\n'));
+  console.error(`\n${problems.length} problem${problems.length === 1 ? '' : 's'} in ${portals.size} portal definitions.`);
+  process.exit(1);
+}
+console.log(`All ${portals.size} portal definitions are valid.`);

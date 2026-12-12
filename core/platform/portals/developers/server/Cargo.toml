@@ -1,0 +1,9 @@
+[package]
+name = "portal-developers"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Developers portal: API clients, webhooks and integrations for builders."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

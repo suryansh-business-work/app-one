@@ -3,6 +3,26 @@
 # Secrets live in the .env files next to this file (created by deploy.sh, mode 600, never committed).
 name: dashapp
 
+x-portal: &portal
+  restart: unless-stopped
+  depends_on:
+    platform-mongo:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+  volumes:
+    - ./sso/public.pem:/run/sso/public.pem:ro
+  networks: [platform]
+  mem_limit: 128m
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD", "/app/portal", "healthcheck"]
+    interval: 15s
+    timeout: 5s
+    retries: 4
+    start_period: 20s
+
 services:
   mongo:
     image: mongo:8
@@ -106,13 +126,157 @@ services:
     volumes:
       - portal-data:/data
       - portal-repo:/repo
-    networks: [portal]
+      - ./sso/private.pem:/run/sso/private.pem:ro
+    networks: [portal, platform]
+
+  # ---- Organization portals (core/platform): <id>.dashapp.cloud, one Rust service and database each ----
+  # They share the super-admin's sign-in (an SSO cookie it signs; they hold only the public key) and talk to each
+  # other only through RabbitMQ. Each has its own MongoDB user and database and its own RabbitMQ user, created by
+  # deploy.sh, which may publish only events named after its own id.
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    restart: unless-stopped
+    hostname: rabbitmq
+    env_file: rabbitmq.env
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks: [platform]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  platform-mongo:
+    image: mongo:8
+    restart: unless-stopped
+    command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    env_file: platform-mongo.env
+    volumes:
+      - platform-mongo-data:/data/db
+      - ./mongo/platform-keyfile:/etc/mongo/keyfile:ro
+    networks: [platform]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$MONGO_INITDB_ROOT_USERNAME\" -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'platform-mongo:27017' }] }).ok }\" | grep -q 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  portal-admin:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-admin:${IMAGE_TAG:-latest}
+    env_file: platform/admin.env
+    ports:
+      - "127.0.0.1:9101:8080"
+
+  portal-analytics:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-analytics:${IMAGE_TAG:-latest}
+    env_file: platform/analytics.env
+    ports:
+      - "127.0.0.1:9102:8080"
+
+  portal-logs:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-logs:${IMAGE_TAG:-latest}
+    env_file: platform/logs.env
+    ports:
+      - "127.0.0.1:9103:8080"
+
+  portal-ai:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-ai:${IMAGE_TAG:-latest}
+    env_file: platform/ai.env
+    ports:
+      - "127.0.0.1:9104:8080"
+
+  portal-crm:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-crm:${IMAGE_TAG:-latest}
+    env_file: platform/crm.env
+    ports:
+      - "127.0.0.1:9105:8080"
+
+  portal-marketing:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-marketing:${IMAGE_TAG:-latest}
+    env_file: platform/marketing.env
+    ports:
+      - "127.0.0.1:9106:8080"
+
+  portal-website:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-website:${IMAGE_TAG:-latest}
+    env_file: platform/website.env
+    ports:
+      - "127.0.0.1:9107:8080"
+
+  portal-communications:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-communications:${IMAGE_TAG:-latest}
+    env_file: platform/communications.env
+    ports:
+      - "127.0.0.1:9108:8080"
+
+  portal-finance:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-finance:${IMAGE_TAG:-latest}
+    env_file: platform/finance.env
+    ports:
+      - "127.0.0.1:9109:8080"
+
+  portal-legal:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-legal:${IMAGE_TAG:-latest}
+    env_file: platform/legal.env
+    ports:
+      - "127.0.0.1:9110:8080"
+
+  portal-support:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-support:${IMAGE_TAG:-latest}
+    env_file: platform/support.env
+    ports:
+      - "127.0.0.1:9111:8080"
+
+  portal-tech:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-tech:${IMAGE_TAG:-latest}
+    env_file: platform/tech.env
+    ports:
+      - "127.0.0.1:9112:8080"
+
+  portal-developers:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-developers:${IMAGE_TAG:-latest}
+    env_file: platform/developers.env
+    ports:
+      - "127.0.0.1:9113:8080"
+
+  portal-hr:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-hr:${IMAGE_TAG:-latest}
+    env_file: platform/hr.env
+    ports:
+      - "127.0.0.1:9114:8080"
+
+  portal-employee:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-employee:${IMAGE_TAG:-latest}
+    env_file: platform/employee.env
+    ports:
+      - "127.0.0.1:9115:8080"
 
 networks:
   backend:
   frontend:
   mail:
   portal:
+  platform:
 
 volumes:
   mongo-data:
@@ -121,3 +285,5 @@ volumes:
   portal-mongo-data:
   portal-data:
   portal-repo:
+  rabbitmq-data:
+  platform-mongo-data:

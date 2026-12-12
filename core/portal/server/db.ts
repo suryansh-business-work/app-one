@@ -58,6 +58,9 @@ export function connectDb(): void {
       await db.collection('integrationConfigs').createIndexes([{ key: { scope: 1, scopeId: 1 } }]);
       await migrateLegacyIntegrations(db);
       await db.collection('portalSettings').createIndexes([{ key: { appId: 1 } }]);
+      // Organization portals (server/platform/tenants.ts).
+      await db.collection('platformMembers').createIndexes([{ key: { email: 1 } }, { key: { org: 1, email: 1 }, unique: true }]);
+      await db.collection('platformOutbox').createIndexes([{ key: { createdAt: 1 } }]);
       mongoClient = client;
       database = db;
       lastError = null;

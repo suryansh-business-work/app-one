@@ -1,11 +1,10 @@
 import SpaceDashboard from '@mui/icons-material/SpaceDashboardOutlined';
-import { alpha, List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Typography } from '@mui/material';
+import { List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { ProjectConfig } from '../../../server/projectConfig.ts';
 import { PORTALS, portalPath } from '../../../server/portals/registry.ts';
 import { useApi } from '../../api.ts';
-import { accent } from '../../theme.ts';
 import { PortalIcon } from './icons.tsx';
 
 const PROJECT_PATH = /^\/projects\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/|$)/;
@@ -34,9 +33,8 @@ export function AppNav({ full, onNavigate }: Readonly<{ full: boolean; onNavigat
             <ListItemButton
               key={item.to} component={Link} to={item.to} onClick={onNavigate} aria-current={item.active ? 'page' : undefined} aria-label={full ? undefined : item.label}
               sx={{
-                borderRadius: 1, border: 1, justifyContent: full ? 'flex-start' : 'center', px: full ? 1.25 : 1, py: 0.6, minHeight: 36,
-                borderColor: item.active ? alpha(accent.main, 0.55) : 'transparent',
-                background: item.active ? `linear-gradient(90deg, ${alpha(accent.main, 0.38)} 0%, ${alpha(accent.dark, 0.12)} 100%)` : 'transparent',
+                borderRadius: 1, justifyContent: full ? 'flex-start' : 'center', px: 1, py: 0.4, minHeight: 32,
+                bgcolor: item.active ? 'action.selected' : 'transparent', boxShadow: item.active ? (t) => `inset 2px 0 0 ${t.palette.primary.main}` : 'none',
               }}
             >
               <ListItemIcon sx={{ minWidth: full ? 32 : 0, '& svg': { fontSize: 20 }, color: item.active ? 'text.primary' : 'text.secondary' }}>{item.icon}</ListItemIcon>

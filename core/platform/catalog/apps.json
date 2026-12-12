@@ -1,0 +1,34 @@
+{
+  "domain": "dashapp.cloud",
+  "superadmin": {
+    "id": "superadmin",
+    "name": "Super-admin",
+    "host": "app.dashapp.cloud",
+    "port": 4800,
+    "summary": "Add client organizations, upload their logos, invite people and choose which portals each person may open."
+  },
+  "groups": [
+    { "id": "workspace", "name": "Workspace", "summary": "Run the organization itself." },
+    { "id": "growth", "name": "Growth", "summary": "Win and keep customers." },
+    { "id": "operations", "name": "Operations", "summary": "Money, contracts and customer care." },
+    { "id": "product", "name": "Product", "summary": "Build and run the software." },
+    { "id": "people", "name": "People", "summary": "The team behind the organization." }
+  ],
+  "apps": [
+    { "id": "admin", "name": "Admin", "group": "workspace", "icon": "admin", "port": 9101, "summary": "Organization settings: members and their portal access, departments, locations and policies." },
+    { "id": "analytics", "name": "Analytics", "group": "workspace", "icon": "analytics", "port": 9102, "summary": "Activity across every portal, goals with targets and saved reports." },
+    { "id": "logs", "name": "Logs", "group": "workspace", "icon": "logs", "port": 9103, "summary": "Audit trail of every change in every portal, plus alert rules." },
+    { "id": "ai", "name": "AI", "group": "workspace", "icon": "ai", "port": 9104, "summary": "AI agents, a shared prompt library and usage by model." },
+    { "id": "crm", "name": "CRM", "group": "growth", "icon": "crm", "port": 9105, "summary": "Leads, deals and contacts through the sales pipeline." },
+    { "id": "marketing", "name": "Marketing", "group": "growth", "icon": "marketing", "port": 9106, "summary": "Campaigns, the content calendar and marketing channels." },
+    { "id": "website", "name": "Website", "group": "growth", "icon": "website", "port": 9107, "summary": "Website pages, blog posts and form submissions." },
+    { "id": "communications", "name": "Communications", "group": "growth", "icon": "communications", "port": 9108, "summary": "Announcements, email, SMS and WhatsApp messages, and their templates." },
+    { "id": "finance", "name": "Finance", "group": "operations", "icon": "finance", "port": 9109, "summary": "Invoices, expenses and budgets." },
+    { "id": "legal", "name": "Legal", "group": "operations", "icon": "legal", "port": 9110, "summary": "Contracts, policies and compliance tasks." },
+    { "id": "support", "name": "Support", "group": "operations", "icon": "support", "port": 9111, "summary": "Customer tickets, response times and the knowledge base." },
+    { "id": "tech", "name": "Tech", "group": "product", "icon": "tech", "port": 9112, "summary": "Engineering issues, releases and incidents." },
+    { "id": "developers", "name": "Developers", "group": "product", "icon": "developers", "port": 9113, "summary": "API clients, webhooks and integrations for builders." },
+    { "id": "hr", "name": "HR", "group": "people", "icon": "hr", "port": 9114, "summary": "Employees, hiring, leave approvals and reviews." },
+    { "id": "employee", "name": "Employee", "group": "people", "icon": "employee", "port": 9115, "summary": "Self-service for every employee: leave, expense claims and requests." }
+  ]
+}

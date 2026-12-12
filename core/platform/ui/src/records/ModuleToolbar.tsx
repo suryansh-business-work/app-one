@@ -1,0 +1,67 @@
+import Add from '@mui/icons-material/Add';
+import Search from '@mui/icons-material/Search';
+import TableRows from '@mui/icons-material/TableRowsOutlined';
+import ViewKanban from '@mui/icons-material/ViewKanbanOutlined';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import InputAdornment from '@mui/material/InputAdornment';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Tooltip from '@mui/material/Tooltip';
+import type { Field, Module } from '../types.ts';
+
+export type ModuleView = 'table' | 'board';
+
+type Props = Readonly<{
+  module: Module;
+  query: string; onQuery: (value: string) => void;
+  filters: Record<string, string>; onFilter: (key: string, value: string) => void;
+  deleted: boolean; onDeleted: (value: boolean) => void;
+  view: ModuleView; onView: (view: ModuleView) => void;
+  onCreate: () => void;
+}>;
+
+/** Fields offered as filters: select, multiselect and boolean fields marked `filter`. */
+export function filterFields(module: Module): Field[] {
+  return module.fields.filter((field) => field.filter && (field.type === 'select' || field.type === 'multiselect' || field.type === 'boolean'));
+}
+
+/** Search, one filter per filterable field, "Show deleted", table/board toggle and "New". */
+export function ModuleToolbar({ module, query, onQuery, filters, onFilter, deleted, onDeleted, view, onView, onCreate }: Props) {
+  const searchable = module.fields.some((field) => field.search);
+  return (
+    <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+      {searchable && (
+        <TextField
+          placeholder={`Search ${module.name.toLowerCase()}`} value={query} onChange={(event) => onQuery(event.target.value)}
+          sx={{ width: { xs: '100%', sm: 220 } }}
+          slotProps={{ htmlInput: { 'aria-label': `Search ${module.name}` }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
+        />
+      )}
+      {filterFields(module).map((field) => (
+        <TextField key={field.key} select label={field.label} value={filters[field.key] ?? ''} onChange={(event) => onFilter(field.key, event.target.value)} sx={{ minWidth: 120 }}>
+          <MenuItem value="">All</MenuItem>
+          {field.type === 'boolean'
+            ? [<MenuItem key="true" value="true">Yes</MenuItem>, <MenuItem key="false" value="false">No</MenuItem>]
+            : (field.options ?? []).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+        </TextField>
+      ))}
+      <Chip
+        label="Show deleted" variant={deleted ? 'filled' : 'outlined'} color={deleted ? 'warning' : 'default'}
+        onClick={() => onDeleted(!deleted)} aria-pressed={deleted}
+      />
+      <Box sx={{ flexGrow: 1 }} />
+      {module.boardField && !deleted && (
+        <ToggleButtonGroup exclusive value={view} onChange={(_, value: ModuleView | null) => value && onView(value)} aria-label="View">
+          <ToggleButton value="table" aria-label="Table view"><Tooltip title="Table"><TableRows fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="board" aria-label="Board view"><Tooltip title="Board"><ViewKanban fontSize="small" /></Tooltip></ToggleButton>
+        </ToggleButtonGroup>
+      )}
+      <Button variant="contained" color="inherit" startIcon={<Add />} onClick={onCreate} disabled={deleted}>New {module.singular.toLowerCase()}</Button>
+    </Stack>
+  );
+}

@@ -1,0 +1,112 @@
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import LinearProgress from '@mui/material/LinearProgress';
+import Skeleton from '@mui/material/Skeleton';
+import Snackbar from '@mui/material/Snackbar';
+import Stack from '@mui/material/Stack';
+import { useState } from 'react';
+import { ApiError, boardQuery, errorMessage, listQuery, moduleApi, recordApi, request, useApi, withQuery } from '../api.ts';
+import { usePortal } from '../context.ts';
+import { recordTitle } from '../fields.ts';
+import { ModuleToolbar, type ModuleView } from '../records/ModuleToolbar.tsx';
+import { RecordBoard } from '../records/RecordBoard.tsx';
+import { RecordDialog } from '../records/RecordDialog.tsx';
+import { RecordTable } from '../records/RecordTable.tsx';
+import type { Board, Module, PortalRecord, RecordPage, Sort } from '../types.ts';
+import { useDebounced } from '../hooks.ts';
+import { SectionHeader } from './SectionHeader.tsx';
+
+
+type Notice = { message: string; undo?: PortalRecord };
+
+/** A module's records: search, filters, sort, table or board, create, edit, delete with undo, and restore. */
+export function ModuleSection({ module, title }: Readonly<{ module: Module; title: string }>) {
+  const { org, session } = usePortal();
+  const base = moduleApi(org.slug, module.id);
+  const [view, setView] = useState<ModuleView>('table');
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [deleted, setDeleted] = useState(false);
+  const [paging, setPaging] = useState({ page: 1, pageSize: 25 });
+  const [sort, setSort] = useState<Sort>(module.defaultSort);
+  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [problem, setProblem] = useState<{ message: string; conflict: boolean } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const search = useDebounced(query, 300);
+
+  const board = view === 'board' && !!module.boardField && !deleted;
+  const table = useApi<RecordPage>(board ? null : withQuery(base, listQuery({ q: search, filters, sort, page: paging.page, pageSize: paging.pageSize, deleted })));
+  const columns = useApi<Board>(board ? withQuery(`${base}/board`, boardQuery(search, filters)) : null);
+  const active = board ? columns : table;
+  const reload = active.reload;
+  const firstPage = () => setPaging((current) => ({ ...current, page: 1 }));
+  const name = (record: PortalRecord) => recordTitle(module.titleField, record, module.singular);
+
+  const run = async (action: () => Promise<unknown>) => {
+    setProblem(null);
+    try {
+      await action();
+    } catch (error) {
+      setProblem({ message: errorMessage(error), conflict: error instanceof ApiError && error.status === 409 });
+    } finally {
+      reload();
+    }
+  };
+
+  const restore = (record: PortalRecord) => run(async () => {
+    await request(`${recordApi(org.slug, module.id, record.id)}/restore`, { method: 'POST' });
+    setNotice({ message: `Restored “${name(record)}”.` });
+  });
+  const remove = (record: PortalRecord) => run(async () => {
+    await request(withQuery(recordApi(org.slug, module.id, record.id), `version=${record.version}`), { method: 'DELETE' });
+    setNotice({ message: `Deleted “${name(record)}”.`, undo: record });
+  });
+  const move = (record: PortalRecord, value: string) => run(() => request(recordApi(org.slug, module.id, record.id), {
+    method: 'PUT',
+    body: { version: record.version, values: { ...record.values, [module.boardField ?? '']: value } },
+  }));
+
+  return (
+    <Stack spacing={1.5}>
+      <SectionHeader title={title} description={module.description} />
+      <ModuleToolbar
+        module={module}
+        query={query} onQuery={(value) => { setQuery(value); firstPage(); }}
+        filters={filters} onFilter={(key, value) => { setFilters((current) => ({ ...current, [key]: value })); firstPage(); }}
+        deleted={deleted} onDeleted={(value) => { setDeleted(value); firstPage(); }}
+        view={view} onView={setView} onCreate={() => setEditing('new')}
+      />
+      {problem && (
+        <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>Reload</Button> : undefined}>
+          {problem.conflict ? 'Someone else changed this record. Reload to see the latest version.' : problem.message}
+        </Alert>
+      )}
+      {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>{active.error.message}</Alert>}
+      {active.loading && active.data && <LinearProgress aria-label={`Loading ${module.name}`} sx={{ height: 2 }} />}
+      {!active.data && !active.error && <Skeleton variant="rounded" height={280} />}
+      {!board && table.data && (
+        <RecordTable
+          module={module} page={table.data} apps={session.apps} deleted={deleted}
+          sort={sort} onSort={(next) => { setSort(next); firstPage(); }}
+          onPage={(page, pageSize) => setPaging({ page, pageSize })}
+          onOpen={setEditing} onDelete={(record) => void remove(record)} onRestore={(record) => void restore(record)}
+        />
+      )}
+      {board && columns.data && <RecordBoard module={module} columns={columns.data.columns} apps={session.apps} onOpen={setEditing} onMove={(record, value) => void move(record, value)} />}
+      {editing && (
+        <RecordDialog
+          org={org.slug} module={module} record={editing === 'new' ? null : editing} apps={session.apps}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => { setEditing(null); setNotice({ message: `Saved “${name(saved)}”.` }); reload(); }}
+        />
+      )}
+      <Snackbar
+        open={!!notice} autoHideDuration={notice?.undo ? 8000 : 4000} onClose={(_, reason) => reason !== 'clickaway' && setNotice(null)}
+        message={notice?.message}
+        action={notice?.undo ? (
+          <Button size="small" sx={{ color: '#ff7d9f' }} onClick={() => { const record = notice.undo; setNotice(null); if (record) void restore(record); }}>Undo</Button>
+        ) : undefined}
+      />
+    </Stack>
+  );
+}

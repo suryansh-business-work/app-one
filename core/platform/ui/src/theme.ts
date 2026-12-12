@@ -1,0 +1,106 @@
+import { createTheme } from '@mui/material/styles';
+
+/** Light tokens from the dashapp.cloud website (core/dashapp/website/src/styles/base/_tokens.scss). */
+export const tokens = {
+  page: '#f6f5f8',
+  card: '#ffffff',
+  raised: '#efedf2',
+  sunken: '#e8e6ec',
+  text: '#121016',
+  textSecondary: '#4f4a58',
+  textMuted: '#6a6573',
+  border: '#e1dee6',
+  borderStrong: '#cbc7d2',
+  accent: '#d10f49',
+  accentText: '#b80c3f',
+  accentSoft: 'rgb(209 15 73 / 0.08)',
+  violet: '#4a1fb8',
+  violetSoft: 'rgb(74 31 184 / 0.08)',
+  button: '#121016',
+  error: '#b42318',
+  success: '#067647',
+  warning: '#8a5a00',
+  focus: '#4a1fb8',
+  radius: 4,
+  font: "'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  mono: "ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace",
+} as const;
+
+/** Compact light theme: small controls and dense tables by default, 4px corners, thin borders and no shadows. */
+export const theme = createTheme({
+  palette: {
+    mode: 'light',
+    primary: { main: tokens.accent, dark: tokens.accentText, contrastText: '#ffffff' },
+    secondary: { main: tokens.violet, contrastText: '#ffffff' },
+    error: { main: tokens.error },
+    success: { main: tokens.success },
+    warning: { main: tokens.warning },
+    text: { primary: tokens.text, secondary: tokens.textSecondary, disabled: tokens.textMuted },
+    background: { default: tokens.page, paper: tokens.card },
+    divider: tokens.border,
+    action: { hover: 'rgb(18 16 22 / 0.04)', selected: tokens.accentSoft },
+  },
+  shape: { borderRadius: tokens.radius },
+  spacing: 8,
+  typography: {
+    fontFamily: tokens.font,
+    fontSize: 13,
+    h1: { fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.01em' },
+    h2: { fontSize: '1.125rem', fontWeight: 700, letterSpacing: '-0.01em' },
+    h3: { fontSize: '0.9375rem', fontWeight: 600 },
+    h6: { fontSize: '0.9375rem', fontWeight: 600 },
+    subtitle2: { fontWeight: 600 },
+    button: { textTransform: 'none', fontWeight: 600 },
+    caption: { color: tokens.textMuted },
+  },
+  components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        html: { colorScheme: 'light' },
+        body: { backgroundColor: tokens.page },
+        '*': { scrollbarWidth: 'thin', scrollbarColor: `${tokens.borderStrong} transparent` },
+        ':focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: 1 },
+      },
+    },
+    MuiPaper: { defaultProps: { elevation: 0 }, styleOverrides: { root: { backgroundImage: 'none' } } },
+    MuiCard: { defaultProps: { variant: 'outlined' }, styleOverrides: { root: { borderColor: tokens.border } } },
+    MuiCardContent: { styleOverrides: { root: { padding: 12, '&:last-child': { paddingBottom: 12 } } } },
+    MuiPopover: { defaultProps: { slotProps: { paper: { variant: 'outlined' } } } },
+    MuiMenu: { defaultProps: { slotProps: { paper: { variant: 'outlined' } } } },
+    MuiButton: {
+      defaultProps: { size: 'small', disableElevation: true },
+      styleOverrides: {
+        root: {
+          variants: [
+            { props: { variant: 'contained', color: 'inherit' }, style: { backgroundColor: tokens.button, color: '#ffffff', '&:hover': { backgroundColor: '#2a2630' } } },
+            { props: { variant: 'outlined', color: 'inherit' }, style: { borderColor: tokens.borderStrong } },
+          ],
+        },
+      },
+    },
+    MuiIconButton: { defaultProps: { size: 'small' } },
+    MuiToggleButton: { defaultProps: { size: 'small' }, styleOverrides: { root: { textTransform: 'none', paddingTop: 3, paddingBottom: 3 } } },
+    MuiTextField: { defaultProps: { size: 'small' } },
+    MuiSelect: { defaultProps: { size: 'small' } },
+    MuiFormControl: { defaultProps: { size: 'small' } },
+    MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: tokens.card }, notchedOutline: { borderColor: tokens.borderStrong } } },
+    MuiTable: { defaultProps: { size: 'small' } },
+    MuiTableCell: {
+      styleOverrides: {
+        root: { borderColor: tokens.border, paddingTop: 6, paddingBottom: 6 },
+        head: { color: tokens.textSecondary, fontWeight: 600, fontSize: '0.75rem', backgroundColor: tokens.card, whiteSpace: 'nowrap' },
+      },
+    },
+    MuiTablePagination: { styleOverrides: { toolbar: { minHeight: 40, paddingLeft: 8, flexWrap: 'wrap' }, spacer: { flexBasis: 0 } } },
+    MuiList: { defaultProps: { dense: true } },
+    MuiMenuItem: { defaultProps: { dense: true } },
+    MuiListItemButton: { defaultProps: { dense: true } },
+    MuiChip: { defaultProps: { size: 'small' }, styleOverrides: { root: { borderRadius: tokens.radius, fontWeight: 500 } } },
+    MuiAvatar: { styleOverrides: { rounded: { borderRadius: tokens.radius } } },
+    MuiAlert: { styleOverrides: { root: { paddingTop: 0, paddingBottom: 0, alignItems: 'center' } } },
+    MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: tokens.text, fontSize: '0.75rem' } } },
+    MuiDialogTitle: { styleOverrides: { root: { fontSize: '1rem', fontWeight: 700, padding: '12px 16px' } } },
+    MuiDialogContent: { styleOverrides: { root: { padding: '12px 16px' } } },
+    MuiDialogActions: { styleOverrides: { root: { padding: '8px 16px' } } },
+  },
+});

@@ -1,0 +1,88 @@
+{
+  "id": "communications",
+  "name": "Communications",
+  "description": "Announcements, the email, SMS and WhatsApp outbox, and the templates behind them.",
+  "modules": [
+    {
+      "id": "announcements",
+      "name": "Announcements",
+      "singular": "Announcement",
+      "description": "News for the team or customers, drafted, scheduled and published.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "publishDate", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "body", "label": "Message", "type": "longtext", "search": true },
+        { "key": "audience", "label": "Audience", "type": "select", "required": true, "defaultValue": "everyone", "list": true, "filter": true, "options": [{ "value": "everyone", "label": "Everyone" }, { "value": "employees", "label": "Employees" }, { "value": "customers", "label": "Customers" }, { "value": "managers", "label": "Managers" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }, { "value": "archived", "label": "Archived" }] },
+        { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
+        { "key": "pinned", "label": "Pinned", "type": "boolean", "defaultValue": false, "filter": true }
+      ]
+    },
+    {
+      "id": "messages",
+      "name": "Messages",
+      "singular": "Message",
+      "description": "The outbox: every email, SMS and WhatsApp message and how it was delivered.",
+      "titleField": "recipient",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "recipient", "label": "To", "type": "text", "required": true, "list": true, "search": true, "help": "Email address or phone number." },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "subject", "label": "Subject", "type": "text", "list": true, "search": true },
+        { "key": "template", "label": "Template", "type": "text", "search": true },
+        { "key": "body", "label": "Message", "type": "longtext" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
+        { "key": "error", "label": "Error", "type": "text", "help": "Why delivery failed, as reported by the provider." }
+      ]
+    },
+    {
+      "id": "templates",
+      "name": "Templates",
+      "singular": "Template",
+      "description": "Reusable email, SMS and WhatsApp templates; WhatsApp ones need Meta approval.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [["name", "channel", "language"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9_]+$", "patternMessage": "Lowercase letters, digits and _ (WhatsApp rule)." },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "utility", "label": "Utility" }, { "value": "marketing", "label": "Marketing" }, { "value": "authentication", "label": "Authentication" }, { "value": "transactional", "label": "Transactional" }] },
+        { "key": "language", "label": "Language", "type": "select", "defaultValue": "en", "list": true, "filter": true, "options": [{ "value": "en", "label": "English" }, { "value": "hi", "label": "Hindi" }, { "value": "mr", "label": "Marathi" }, { "value": "ta", "label": "Tamil" }, { "value": "te", "label": "Telugu" }, { "value": "bn", "label": "Bengali" }, { "value": "other", "label": "Other" }] },
+        { "key": "subject", "label": "Subject", "type": "text", "help": "Email only." },
+        { "key": "body", "label": "Body", "type": "longtext", "required": true, "search": true, "help": "Use {{1}}, {{2}} … for the parts filled in when sending." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Pending approval" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "drafts", "label": "Draft announcements", "module": "announcements", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "draft" }], "format": "number", "hint": "Announcements waiting to be sent", "featured": true },
+    { "id": "delivery-rate", "label": "Delivery rate", "module": "messages", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["delivered", "read"] }], "of": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }], "format": "percent", "hint": "Delivered or read ÷ all messages sent", "featured": true },
+    { "id": "failed", "label": "Failed messages", "module": "messages", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Messages that could not be delivered", "featured": true },
+    { "id": "pending-templates", "label": "Templates awaiting approval", "module": "templates", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending-approval" }], "format": "number", "hint": "Templates waiting for Meta or a reviewer" }
+  ],
+  "widgets": [
+    { "id": "messages-per-day", "title": "Messages per day", "module": "messages", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Messages queued each day.", "featured": true },
+    { "id": "messages-by-channel", "title": "Messages by channel", "module": "messages", "kind": "group", "field": "channel", "chart": "doughnut", "description": "Email, SMS and WhatsApp volume." },
+    { "id": "messages-by-status", "title": "Messages by status", "module": "messages", "kind": "group", "field": "status", "chart": "bar", "description": "How messages were delivered." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "announcements", "label": "Announcements", "kind": "module", "module": "announcements" },
+    { "id": "messages", "label": "Messages", "kind": "module", "module": "messages" },
+    { "id": "templates", "label": "Templates", "kind": "module", "module": "templates" }
+  ],
+  "reactions": [
+    {
+      "on": "tech.incidents.created",
+      "action": "create",
+      "module": "announcements",
+      "set": { "title": "$title", "body": "$values.impact", "audience": "everyone", "status": "draft", "author": "$actor" }
+    }
+  ]
+}

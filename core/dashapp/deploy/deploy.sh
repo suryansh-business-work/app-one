@@ -74,6 +74,55 @@ if [ -f portal-allowed-emails ]; then
   allowed=$(tr -d '\r\n ' < portal-allowed-emails)
   sed -i "s|^PORTAL_ALLOWED_EMAILS=.*|PORTAL_ALLOWED_EMAILS=${allowed}|" portal.env
 fi
+
+# ---- Organization portals (core/platform): SSO key pair, RabbitMQ, their MongoDB and one env file per portal ----
+PORTALS="admin analytics logs ai crm marketing website communications finance legal support tech developers hr employee"
+install -d -m 0755 sso platform
+if [ ! -f sso/private.pem ]; then
+  # The super-admin signs the dashapp_sso cookie with the private key; the portals only verify it.
+  openssl genpkey -algorithm ed25519 -out sso/private.pem
+  openssl pkey -in sso/private.pem -pubout -out sso/public.pem
+fi
+chown 1000:1000 sso/private.pem   # the super-admin container runs as node (uid 1000)
+chmod 400 sso/private.pem
+chmod 644 sso/public.pem          # read by the portals (distroless nonroot)
+if [ ! -f mongo/platform-keyfile ]; then
+  openssl rand -base64 756 > mongo/platform-keyfile
+  chown 999:999 mongo/platform-keyfile
+  chmod 400 mongo/platform-keyfile
+fi
+if [ ! -f platform-mongo.env ]; then
+  printf 'MONGO_INITDB_ROOT_USERNAME=root\nMONGO_INITDB_ROOT_PASSWORD=%s\n' "$(rand 40)" > platform-mongo.env
+fi
+if [ ! -f rabbitmq.env ]; then
+  printf 'RABBITMQ_DEFAULT_USER=admin\nRABBITMQ_DEFAULT_PASS=%s\n' "$(rand 40)" > rabbitmq.env
+fi
+for id in $PORTALS; do
+  f="platform/$id.env"
+  [ -f "$f" ] && continue
+  mp=$(rand 40); ap=$(rand 40)
+  cat > "$f" <<ENV
+# Read by deploy.sh to (re)create this portal's MongoDB and RabbitMQ users.
+PORTAL_MONGO_PASSWORD=$mp
+PORTAL_AMQP_PASSWORD=$ap
+MONGODB_URI=mongodb://$id:$mp@platform-mongo:27017/portal_$id?replicaSet=rs0&authSource=portal_$id
+MONGODB_DB=portal_$id
+AMQP_URL=amqp://$id:$ap@rabbitmq:5672/%2f
+SSO_PUBLIC_KEY_FILE=/run/sso/public.pem
+PUBLIC_ORIGIN=https://$id.dashapp.cloud
+MCP_TOKEN=$(rand 48)
+RUST_LOG=info
+ENV
+done
+if ! grep -q '^PORTAL_AMQP_PASSWORD=' portal.env; then
+  ap=$(rand 40)
+  cat >> portal.env <<ENV
+PORTAL_SSO_PRIVATE_KEY_FILE=/run/sso/private.pem
+PORTAL_SSO_COOKIE_DOMAIN=.dashapp.cloud
+PORTAL_AMQP_PASSWORD=$ap
+PORTAL_AMQP_URL=amqp://superadmin:$ap@rabbitmq:5672/%2f
+ENV
+fi
 umask 022
 
 # ---- Certificates (HTTP-01 via webroot; Nginx keeps serving the challenge path) ----
@@ -95,10 +144,35 @@ if [ ! -f /etc/letsencrypt/live/app.dashapp.cloud/fullchain.pem ]; then
   certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
     --cert-name app.dashapp.cloud -d app.dashapp.cloud ${CERTBOT_EXTRA:-}
 fi
+
+# One certificate for every portal host (platform.dashapp.cloud). It is requested only once all of them resolve to this
+# server, so a missing DNS record never uses up Let's Encrypt's failed-validation limit; until then the portals run
+# but Nginx does not serve them. Add the DNS records, then run the deploy workflow again.
+PLATFORM_CERT=/etc/letsencrypt/live/platform.dashapp.cloud/fullchain.pem
+server_ip=$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || getent ahostsv4 dashapp.cloud | awk 'NR==1{print $1}')
+if [ ! -f "$PLATFORM_CERT" ]; then
+  domains=(); missing=()
+  for id in $PORTALS; do
+    domains+=(-d "$id.dashapp.cloud")
+    getent ahostsv4 "$id.dashapp.cloud" | awk '{print $1}' | grep -qx "$server_ip" || missing+=("$id.dashapp.cloud")
+  done
+  if [ ${#missing[@]} -eq 0 ]; then
+    certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
+      --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
+  else
+    echo "platform certificate: waiting for DNS (A record to $server_ip) for: ${missing[*]}" >&2
+  fi
+fi
 rm -f /etc/nginx/sites-enabled/default
 cp nginx/tls.conf /etc/nginx/snippets/dashapp-tls.conf
 cp nginx/dashapp.conf /etc/nginx/sites-available/dashapp.conf
 ln -sf /etc/nginx/sites-available/dashapp.conf /etc/nginx/sites-enabled/dashapp.conf
+cp nginx/platform.conf /etc/nginx/sites-available/dashapp-platform.conf
+if [ -f "$PLATFORM_CERT" ]; then
+  ln -sf /etc/nginx/sites-available/dashapp-platform.conf /etc/nginx/sites-enabled/dashapp-platform.conf
+else
+  rm -f /etc/nginx/sites-enabled/dashapp-platform.conf
+fi
 nginx -t
 systemctl reload nginx
 
@@ -110,5 +184,37 @@ bash mail-tls.sh
 # ---- Containers ----
 # SERVICES limits the run to some services, e.g. SERVICES="mongo website" bash deploy.sh
 docker compose pull ${SERVICES:-}
+
+# The portals' users, (re)set from their env files on every full deploy, so a lost or changed password heals itself.
+# Passwords go through stdin, never the command line. Each portal may publish only events named "<id>.*" (plus the
+# snapshot request) and the super-admin only "superadmin.*": a portal cannot pass itself off as another.
+provision_platform() {
+  local js
+  js=$(mktemp); chmod 600 "$js"
+  for id in $PORTALS; do
+    mp=$(sed -n 's/^PORTAL_MONGO_PASSWORD=//p' "platform/$id.env")
+    printf 'db.getSiblingDB("portal_%s").getUser("%s") ? db.getSiblingDB("portal_%s").updateUser("%s", { pwd: "%s" }) : db.getSiblingDB("portal_%s").createUser({ user: "%s", pwd: "%s", roles: [{ role: "readWrite", db: "portal_%s" }] });\n' \
+      "$id" "$id" "$id" "$id" "$mp" "$id" "$id" "$mp" "$id" >> "$js"
+  done
+  docker compose exec -T platform-mongo sh -c 'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$js" >/dev/null
+  rm -f "$js"
+
+  rmq() { docker compose exec -T rabbitmq rabbitmqctl -q "$@"; }
+  users=$(rmq list_users | awk '{print $1}')
+  amqp_user() {  # user password topic-write-pattern
+    if grep -qx "$1" <<<"$users"; then printf '%s' "$2" | rmq change_password "$1" >/dev/null; else printf '%s' "$2" | rmq add_user "$1" >/dev/null; fi
+    local own="^($1|$1\\.dead|dashapp\\.events|dashapp\\.dlx)$"
+    rmq set_permissions -p / "$1" "$own" "$own" "$own" >/dev/null
+    rmq set_topic_permissions -p / "$1" dashapp.events "$3" '.*' >/dev/null
+  }
+  for id in $PORTALS; do
+    amqp_user "$id" "$(sed -n 's/^PORTAL_AMQP_PASSWORD=//p' "platform/$id.env")" "^($id\\..*|platform\\.snapshot\\.requested)$"
+  done
+  amqp_user superadmin "$(sed -n 's/^PORTAL_AMQP_PASSWORD=//p' portal.env)" '^superadmin\..*$'
+}
+if [ -z "${SERVICES:-}" ]; then
+  docker compose up -d --wait platform-mongo rabbitmq
+  provision_platform
+fi
 docker compose up -d ${SERVICES:+--no-deps} ${SERVICES:-}
 docker compose ps

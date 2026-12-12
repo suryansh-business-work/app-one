@@ -1,0 +1,67 @@
+{
+  "id": "analytics",
+  "name": "Analytics",
+  "description": "Activity across every portal, goals with targets and the reports the team relies on.",
+  "modules": [
+    {
+      "id": "goals",
+      "name": "Goals",
+      "singular": "Goal",
+      "description": "Measurable targets with an owner and a due date.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Goal", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "metric", "label": "Metric", "type": "text", "list": true, "search": true, "help": "What is measured, e.g. \"Won deal value\" or \"Tickets resolved\"." },
+        { "key": "portal", "label": "Portal", "type": "select", "list": true, "filter": true, "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
+        { "key": "target", "label": "Target", "type": "number", "required": true, "list": true },
+        { "key": "current", "label": "Current", "type": "number", "list": true, "help": "Latest value; update it at each check-in." },
+        { "key": "period", "label": "Period", "type": "select", "filter": true, "options": [{ "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "half-yearly", "label": "Half-yearly" }, { "value": "yearly", "label": "Yearly" }] },
+        { "key": "dueDate", "label": "Due date", "type": "date", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "on-track", "list": true, "filter": true, "options": [{ "value": "on-track", "label": "On track" }, { "value": "at-risk", "label": "At risk" }, { "value": "off-track", "label": "Off track" }, { "value": "achieved", "label": "Achieved" }, { "value": "missed", "label": "Missed" }] },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "reports",
+      "name": "Reports",
+      "singular": "Report",
+      "description": "Saved report definitions and who receives them.",
+      "titleField": "name",
+      "boardField": "schedule",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "portal", "label": "Portal", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
+        { "key": "description", "label": "What it shows", "type": "longtext", "search": true },
+        { "key": "chart", "label": "Chart", "type": "select", "defaultValue": "table", "list": true, "options": [{ "value": "table", "label": "Table" }, { "value": "bar", "label": "Bar" }, { "value": "line", "label": "Line" }, { "value": "doughnut", "label": "Doughnut" }] },
+        { "key": "schedule", "label": "Schedule", "type": "select", "required": true, "defaultValue": "on-demand", "list": true, "filter": true, "options": [{ "value": "on-demand", "label": "On demand" }, { "value": "daily", "label": "Daily" }, { "value": "weekly", "label": "Weekly" }, { "value": "monthly", "label": "Monthly" }] },
+        { "key": "recipients", "label": "Recipients", "type": "tags", "help": "Email addresses that receive the scheduled report." },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "url", "label": "Link", "type": "url" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "goals", "label": "Open goals", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "nin", "value": ["achieved", "missed"] }], "format": "number", "hint": "Goals still in progress", "featured": true },
+    { "id": "at-risk", "label": "At risk or off track", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["at-risk", "off-track"] }], "format": "number", "hint": "Goals that need attention", "featured": true },
+    { "id": "overdue", "label": "Overdue goals", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "nin", "value": ["achieved", "missed"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open goals due today or earlier" },
+    { "id": "hit-rate", "label": "Goal hit rate", "module": "goals", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "achieved" }], "of": [{ "field": "status", "op": "in", "value": ["achieved", "missed"] }], "format": "percent", "hint": "Achieved ÷ (achieved + missed)", "featured": true },
+    { "id": "scheduled-reports", "label": "Scheduled reports", "module": "reports", "kind": "count", "where": [{ "field": "schedule", "op": "ne", "value": "on-demand" }], "format": "number", "hint": "Reports sent automatically" }
+  ],
+  "widgets": [
+    { "id": "goals-by-status", "title": "Goals by status", "module": "goals", "kind": "group", "field": "status", "chart": "doughnut", "description": "Where every goal stands.", "featured": true },
+    { "id": "goals-by-portal", "title": "Goals by portal", "module": "goals", "kind": "group", "field": "portal", "chart": "bar", "description": "Which parts of the business have targets." },
+    { "id": "goals-due", "title": "Goals due", "module": "goals", "kind": "trend", "field": "dueDate", "chart": "bar", "description": "Goals falling due each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "activity", "label": "Activity", "kind": "activity" },
+    { "id": "goals", "label": "Goals", "kind": "module", "module": "goals" },
+    { "id": "reports", "label": "Reports", "kind": "module", "module": "reports" }
+  ],
+  "subscribe": ["#"],
+  "store": "stats"
+}

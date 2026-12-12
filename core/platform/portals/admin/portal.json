@@ -1,0 +1,87 @@
+{
+  "id": "admin",
+  "name": "Admin",
+  "description": "Members and their portal access, departments, locations and the policies everyone works by.",
+  "modules": [
+    {
+      "id": "departments",
+      "name": "Departments",
+      "singular": "Department",
+      "description": "Teams of the organization, who leads them and their cost centre.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "head", "label": "Head", "type": "text", "list": true, "search": true, "help": "Person who leads the department." },
+        { "key": "email", "label": "Team email", "type": "email", "search": true },
+        { "key": "costCenter", "label": "Cost centre", "type": "text", "list": true, "help": "Code used in Finance budgets, e.g. CC-104." },
+        { "key": "parent", "label": "Parent department", "type": "text", "list": true },
+        { "key": "headcount", "label": "Headcount", "type": "number", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "active", "list": true, "filter": true, "options": [{ "value": "active", "label": "Active" }, { "value": "inactive", "label": "Inactive" }] },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "locations",
+      "name": "Locations",
+      "singular": "Location",
+      "description": "Offices, warehouses and stores where the organization works.",
+      "titleField": "name",
+      "boardField": "type",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "head-office", "label": "Head office" }, { "value": "branch-office", "label": "Branch office" }, { "value": "warehouse", "label": "Warehouse" }, { "value": "store", "label": "Store" }, { "value": "co-working", "label": "Co-working" }, { "value": "other", "label": "Other" }] },
+        { "key": "address", "label": "Address", "type": "longtext", "search": true },
+        { "key": "city", "label": "City", "type": "text", "list": true, "search": true },
+        { "key": "state", "label": "State", "type": "text", "list": true, "search": true },
+        { "key": "gstin", "label": "GSTIN", "type": "text", "pattern": "^[0-9]{2}[A-Z0-9]{13}$", "patternMessage": "A GSTIN has 15 characters, e.g. 27ABCDE1234F1Z5.", "help": "GST registration for this place of business, if any." },
+        { "key": "phone", "label": "Phone", "type": "phone" },
+        { "key": "headcount", "label": "Headcount", "type": "number", "list": true },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "policies",
+      "name": "Policies",
+      "singular": "Policy",
+      "description": "Internal policies every member should know, with owners and review dates.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "hr", "label": "HR" }, { "value": "it", "label": "IT" }, { "value": "security", "label": "Security" }, { "value": "finance", "label": "Finance" }, { "value": "conduct", "label": "Conduct" }, { "value": "travel", "label": "Travel" }, { "value": "other", "label": "Other" }] },
+        { "key": "revision", "label": "Version", "type": "text", "list": true, "help": "e.g. 1.2" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "retired", "label": "Retired" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "effectiveDate", "label": "Effective from", "type": "date", "list": true },
+        { "key": "reviewDate", "label": "Next review", "type": "date", "list": true, "help": "When the owner should check the policy is still right." },
+        { "key": "documentUrl", "label": "Document", "type": "url" },
+        { "key": "summary", "label": "Summary", "type": "longtext", "search": true }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "departments", "label": "Departments", "module": "departments", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "number", "hint": "Active departments", "featured": true },
+    { "id": "locations", "label": "Locations", "module": "locations", "kind": "count", "where": [{ "field": "active", "op": "eq", "value": true }], "format": "number", "hint": "Active places of business", "featured": true },
+    { "id": "published-policies", "label": "Published policies", "module": "policies", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Policies in force" },
+    { "id": "policies-due", "label": "Policies due for review", "module": "policies", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }, { "field": "reviewDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Published policies whose review date is today or earlier", "featured": true }
+  ],
+  "widgets": [
+    { "id": "policies-by-category", "title": "Policies by category", "module": "policies", "kind": "group", "field": "category", "chart": "bar", "description": "How many policies cover each area.", "featured": true },
+    { "id": "policies-by-status", "title": "Policies by status", "module": "policies", "kind": "group", "field": "status", "chart": "doughnut", "description": "Drafts, published and retired policies." },
+    { "id": "headcount-by-location", "title": "Headcount by location type", "module": "locations", "kind": "group", "field": "type", "sumField": "headcount", "chart": "bar", "description": "People working at each kind of location." },
+    { "id": "policy-updates", "title": "Policies added", "module": "policies", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Policies added each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "members", "label": "Members", "kind": "members" },
+    { "id": "departments", "label": "Departments", "kind": "module", "module": "departments" },
+    { "id": "locations", "label": "Locations", "kind": "module", "module": "locations" },
+    { "id": "policies", "label": "Policies", "kind": "module", "module": "policies" }
+  ]
+}

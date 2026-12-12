@@ -2,31 +2,42 @@ import AddCircleOutline from '@mui/icons-material/AddCircleOutlineOutlined';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
 import Dashboard from '@mui/icons-material/DashboardOutlined';
+import AccountTree from '@mui/icons-material/AccountTreeOutlined';
+import Apartment from '@mui/icons-material/ApartmentOutlined';
 import Folder from '@mui/icons-material/FolderOutlined';
+import Launch from '@mui/icons-material/RocketLaunchOutlined';
 import MenuBook from '@mui/icons-material/MenuBookOutlined';
 import Hub from '@mui/icons-material/HubOutlined';
 import Person from '@mui/icons-material/PersonOutlined';
 import Search from '@mui/icons-material/Search';
 import Settings from '@mui/icons-material/SettingsOutlined';
-import { alpha, Box, IconButton, InputAdornment, Link as MuiLink, List, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, IconButton, InputAdornment, Link as MuiLink, List, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { accent } from '../theme.ts';
+import { useIsAdmin } from '../auth.tsx';
 import { Brand, BrandMark } from './Brand.tsx';
 import { AppNav } from './portal/AppNav.tsx';
 
 export type SidebarMode = 'full' | 'icon' | 'closed';
 export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 220, icon: 60, closed: 0 };
 
-export const NAV: Array<{ to: string; label: string; icon: ReactNode }> = [
-  { to: '/', label: 'Dashboard', icon: <Dashboard /> },
-  { to: '/standards', label: 'Standards', icon: <MenuBook /> },
-  { to: '/create', label: 'Create app', icon: <AddCircleOutline /> },
-  { to: '/projects', label: 'Projects', icon: <Folder /> },
-  { to: '/integrations', label: 'Integrations', icon: <Hub /> },
-  { to: '/config', label: 'Configuration', icon: <Settings /> },
+/** `admin`: platform administrators only. Invited members see My organizations, Apps and Profile. */
+export const NAV: Array<{ to: string; label: string; icon: ReactNode; admin?: boolean }> = [
+  { to: '/', label: 'Dashboard', icon: <Dashboard />, admin: true },
+  { to: '/my-organizations', label: 'My organizations', icon: <Launch /> },
+  { to: '/organizations', label: 'Organizations', icon: <Apartment />, admin: true },
+  { to: '/apps', label: 'Apps', icon: <AccountTree /> },
+  { to: '/standards', label: 'Standards', icon: <MenuBook />, admin: true },
+  { to: '/create', label: 'Create app', icon: <AddCircleOutline />, admin: true },
+  { to: '/projects', label: 'Projects', icon: <Folder />, admin: true },
+  { to: '/integrations', label: 'Integrations', icon: <Hub />, admin: true },
+  { to: '/config', label: 'Configuration', icon: <Settings />, admin: true },
   { to: '/profile', label: 'Profile', icon: <Person /> },
 ];
+
+export function navFor(admin: boolean) {
+  return NAV.filter((item) => admin || !item.admin);
+}
 
 const HELP_LINKS = [
   { to: '/standards?file=agent.md', label: 'Project standards' },
@@ -35,7 +46,7 @@ const HELP_LINKS = [
 ];
 
 export function isActive(pathname: string, to: string): boolean {
-  return to === '/' ? pathname === '/' : pathname.startsWith(to);
+  return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
 }
 
 type Props = Readonly<{ mode: SidebarMode; onModeChange: (mode: SidebarMode) => void; onNavigate?: () => void }>;
@@ -45,6 +56,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
+  const admin = useIsAdmin();
   const full = mode === 'full';
 
   const search = (event: SyntheticEvent) => {
@@ -65,15 +77,16 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       aria-label="Sidebar"
       sx={{
         width: SIDEBAR_WIDTH[mode], height: '100%', display: 'flex', flexDirection: 'column', overflowX: 'hidden',
-        bgcolor: (t) => (t.palette.mode === 'dark' ? '#111113' : '#FBFAF9'), borderRight: 1, borderColor: 'divider',
+        bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider',
         p: full ? 1.5 : 1, transition: 'width 200ms ease, padding 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      <Box sx={{ mb: 2, display: 'flex', justifyContent: full ? 'flex-start' : 'center', minHeight: 32, px: full ? 0.5 : 0, alignItems: 'center' }}>
-        {full ? <Brand compact /> : <BrandMark size={28} />}
+      <Box sx={{ mb: 1.5, display: 'flex', flexDirection: 'column', alignItems: full ? 'flex-start' : 'center', justifyContent: 'center', minHeight: 32, px: full ? 0.5 : 0 }}>
+        {full ? <Brand compact /> : <BrandMark size={36} />}
+        {full && <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4 }}>Super-admin</Typography>}
       </Box>
 
-      {full ? (
+      {!admin ? null : full ? (
         <form onSubmit={search} role="search">
           <TextField
             size="small" fullWidth placeholder="Search standards…" value={query} onChange={(event) => setQuery(event.target.value)} inputRef={searchInput}
@@ -90,19 +103,18 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
 
       {full && <Typography variant="overline" color="text.secondary" sx={{ mt: 2, mb: 0, px: 1, lineHeight: 2 }}>Menu</Typography>}
       <List component="nav" aria-label="Main navigation" sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, mt: full ? 0 : 1.5 }}>
-        {NAV.map((item) => {
+        {navFor(admin).map((item) => {
           const active = isActive(location.pathname, item.to);
           const button = (
             <ListItemButton
               key={item.to} component={Link} to={item.to} onClick={onNavigate} aria-current={active ? 'page' : undefined} aria-label={full ? undefined : item.label}
               sx={{
-                borderRadius: 1, border: 1, justifyContent: full ? 'flex-start' : 'center', px: full ? 1.25 : 1, py: 0.6, minHeight: 36,
-                borderColor: active ? alpha(accent.main, 0.55) : 'transparent',
-                background: active ? `linear-gradient(90deg, ${alpha(accent.main, 0.38)} 0%, ${alpha(accent.dark, 0.12)} 100%)` : 'transparent',
+                borderRadius: 1, justifyContent: full ? 'flex-start' : 'center', px: full ? 1 : 1, py: 0.4, minHeight: 32,
+                bgcolor: active ? 'action.selected' : 'transparent', boxShadow: active ? (t) => `inset 2px 0 0 ${t.palette.primary.main}` : 'none',
               }}
             >
-              <ListItemIcon sx={{ minWidth: full ? 32 : 0, '& svg': { fontSize: 20 }, color: active ? 'text.primary' : 'text.secondary' }}>{item.icon}</ListItemIcon>
-              {full && <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: 13.5 } } }} />}
+              <ListItemIcon sx={{ minWidth: full ? 30 : 0, '& svg': { fontSize: 18 }, color: active ? 'text.primary' : 'text.secondary' }}>{item.icon}</ListItemIcon>
+              {full && <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: 13 } } }} />}
             </ListItemButton>
           );
           return full ? button : <Tooltip key={item.to} title={item.label} placement="right">{button}</Tooltip>;
@@ -111,7 +123,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       <AppNav full={full} onNavigate={onNavigate} />
 
       <Box sx={{ flexGrow: 1 }} />
-      {full && (
+      {full && admin && (
         <Stack spacing={0.75} sx={{ px: 1, mb: 1.5 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>Need help?</Typography>
           {HELP_LINKS.map((link) => (

@@ -1,0 +1,101 @@
+{
+  "id": "legal",
+  "name": "Legal",
+  "description": "Contracts, policies and the statutory compliance calendar, with nothing slipping past its date.",
+  "modules": [
+    {
+      "id": "contracts",
+      "name": "Contracts",
+      "singular": "Contract",
+      "description": "Agreements with customers, vendors, partners and staff.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "endDate", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "counterparty", "label": "Counterparty", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "vendor", "label": "Vendor" }, { "value": "nda", "label": "NDA" }, { "value": "employment", "label": "Employment" }, { "value": "partnership", "label": "Partnership" }, { "value": "lease", "label": "Lease" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "sent-for-signature", "label": "Sent for signature" }, { "value": "signed", "label": "Signed" }, { "value": "expired", "label": "Expired" }, { "value": "terminated", "label": "Terminated" }] },
+        { "key": "value", "label": "Value", "type": "currency", "currency": "INR", "list": true },
+        { "key": "startDate", "label": "Start", "type": "date", "list": true },
+        { "key": "endDate", "label": "End", "type": "date", "list": true, "help": "Renewal or expiry date." },
+        { "key": "autoRenews", "label": "Auto-renews", "type": "boolean", "defaultValue": false, "filter": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "documentUrl", "label": "Document", "type": "url" }
+      ]
+    },
+    {
+      "id": "policies",
+      "name": "Policies",
+      "singular": "Policy",
+      "description": "Public and legal policies: privacy, terms, refunds and more.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "refunds", "label": "Refunds" }, { "value": "cookies", "label": "Cookies" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "other", "label": "Other" }] },
+        { "key": "revision", "label": "Version", "type": "text", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "published", "label": "Published" }, { "value": "retired", "label": "Retired" }] },
+        { "key": "effectiveDate", "label": "Effective from", "type": "date", "list": true },
+        { "key": "nextReview", "label": "Next review", "type": "date", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "url", "label": "Published at", "type": "url" }
+      ]
+    },
+    {
+      "id": "compliance",
+      "name": "Compliance",
+      "singular": "Compliance task",
+      "description": "Statutory filings and checks with due dates (GST, TDS, PF, ROC …).",
+      "titleField": "task",
+      "boardField": "status",
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "task", "label": "Task", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "regulation", "label": "Regulation", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "gst", "label": "GST" }, { "value": "tds", "label": "TDS / income tax" }, { "value": "pf-esi", "label": "PF / ESI" }, { "value": "roc", "label": "ROC / MCA" }, { "value": "dpdp", "label": "DPDP Act" }, { "value": "labour", "label": "Labour laws" }, { "value": "other", "label": "Other" }] },
+        { "key": "frequency", "label": "Frequency", "type": "select", "defaultValue": "monthly", "list": true, "filter": true, "options": [{ "value": "one-time", "label": "One-time" }, { "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "half-yearly", "label": "Half-yearly" }, { "value": "yearly", "label": "Yearly" }] },
+        { "key": "dueDate", "label": "Due", "type": "date", "required": true, "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "not-applicable", "label": "Not applicable" }] },
+        { "key": "risk", "label": "Penalty risk", "type": "select", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "evidenceUrl", "label": "Proof of filing", "type": "url" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "compliance-overdue", "label": "Compliance overdue", "module": "compliance", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["pending", "in-progress"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open compliance tasks due today or earlier", "featured": true },
+    { "id": "awaiting-signature", "label": "Awaiting signature", "module": "contracts", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["in-review", "sent-for-signature"] }], "format": "number", "hint": "Contracts in review or out for signature", "featured": true },
+    { "id": "contract-value", "label": "Signed contract value", "module": "contracts", "kind": "sum", "field": "value", "where": [{ "field": "status", "op": "eq", "value": "signed" }], "format": "currency", "hint": "Value of signed contracts" },
+    { "id": "ending", "label": "Contracts at end date", "module": "contracts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "signed" }, { "field": "endDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Signed contracts whose end date is today or earlier" },
+    { "id": "policies-due", "label": "Policies due for review", "module": "policies", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }, { "field": "nextReview", "op": "lte", "value": "$today" }], "format": "number", "hint": "Published policies to review" }
+  ],
+  "widgets": [
+    { "id": "contracts-by-status", "title": "Contracts by status", "module": "contracts", "kind": "group", "field": "status", "chart": "bar", "description": "Where every contract stands.", "featured": true },
+    { "id": "compliance-by-regulation", "title": "Compliance by regulation", "module": "compliance", "kind": "group", "field": "regulation", "chart": "doughnut", "description": "Tasks under each law." },
+    { "id": "compliance-due", "title": "Compliance due dates", "module": "compliance", "kind": "trend", "field": "dueDate", "chart": "bar", "description": "Compliance tasks due each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "contracts", "label": "Contracts", "kind": "module", "module": "contracts" },
+    { "id": "policies", "label": "Policies", "kind": "module", "module": "policies" },
+    { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance" }
+  ],
+  "reactions": [
+    {
+      "on": "crm.deals.updated",
+      "when": [{ "field": "stage", "op": "changed" }, { "field": "stage", "op": "eq", "value": "won" }],
+      "action": "create",
+      "module": "contracts",
+      "set": {
+        "title": "$title",
+        "counterparty": "$values.company",
+        "type": "customer",
+        "status": "draft",
+        "value": "$values.value",
+        "owner": "$actor"
+      }
+    }
+  ]
+}

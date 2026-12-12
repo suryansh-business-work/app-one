@@ -1,0 +1,140 @@
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
+import CssBaseline from '@mui/material/CssBaseline';
+import Paper from '@mui/material/Paper';
+import Typography from '@mui/material/Typography';
+import { ThemeProvider } from '@mui/material/styles';
+import { useEffect, useMemo, type ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { ApiError, useApi } from './api.ts';
+import { PortalContext, sectionPath, type PortalContextValue } from './context.ts';
+import { ActivitySection } from './sections/ActivitySection.tsx';
+import { EventsSection } from './sections/EventsSection.tsx';
+import { MembersSection } from './sections/MembersSection.tsx';
+import { ModuleSection } from './sections/ModuleSection.tsx';
+import { OverviewSection } from './sections/OverviewSection.tsx';
+import { BareShell, Shell, visibleSections } from './shell/Shell.tsx';
+import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
+import { theme } from './theme.ts';
+import type { PortalDefinition, Section, Session } from './types.ts';
+
+type DefinitionProps = Readonly<{ definition: PortalDefinition }>;
+type SessionProps = Readonly<{ definition: PortalDefinition; session: Session }>;
+
+function Panel({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2.5, maxWidth: 440, width: '100%', textAlign: 'center' }}>
+      <Typography variant="h2" sx={{ mb: 0.5 }}>{title}</Typography>
+      {children}
+    </Paper>
+  );
+}
+
+/** `/`: the first organization, or a note that there is none yet. */
+function Home({ definition, session }: SessionProps) {
+  const first = session.orgs[0];
+  if (first) return <Navigate to={sectionPath(first.slug, undefined)} replace />;
+  return (
+    <BareShell session={session} portalName={definition.name}>
+      <Panel title="No organization yet">
+        <Typography variant="body2" color="text.secondary">
+          You are signed in as {session.user.email}, but no organization has given you access to {definition.name} yet. Ask your administrator to invite you.
+        </Typography>
+      </Panel>
+    </BareShell>
+  );
+}
+
+function SectionBody({ section, definition }: Readonly<{ section: Section; definition: PortalDefinition }>) {
+  switch (section.kind) {
+    case 'overview': return <OverviewSection />;
+    case 'members': return <MembersSection title={section.label} />;
+    case 'events': return <EventsSection title={section.label} />;
+    case 'activity': return <ActivitySection title={section.label} />;
+    case 'module': {
+      const module = definition.modules.find((m) => m.id === section.module);
+      return module ? <ModuleSection module={module} title={section.label} /> : <Alert severity="error">This section points at a module that does not exist.</Alert>;
+    }
+    default: return null;
+  }
+}
+
+/** `/o/:org` and `/o/:org/:section`. */
+function OrgPage({ definition, session }: SessionProps) {
+  const params = useParams();
+  const slug = params.org ?? '';
+  const org = session.orgs.find((o) => o.slug === slug) ?? null;
+  const sections = org ? visibleSections(definition, session, org) : [];
+  const section = params.section ? sections.find((s) => s.id === params.section) : sections[0];
+  const context = useMemo<PortalContextValue | null>(() => (org ? { definition, session, org } : null), [definition, session, org]);
+
+  useEffect(() => {
+    document.title = [section?.kind === 'overview' ? null : section?.label, org?.name, definition.name, 'DashApp'].filter(Boolean).join(' · ');
+  }, [section, org, definition.name]);
+
+  if (!org || !context) {
+    return (
+      <BareShell session={session} portalName={definition.name}>
+        <Panel title="Organization not found">
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            “{slug}” is not an organization you can open in {definition.name}. Choose one of yours.
+          </Typography>
+          {session.orgs.length > 0
+            ? <OrgSwitcher orgs={session.orgs} current={null} section={params.section} />
+            : <Typography variant="body2">You have no organizations yet. Ask your administrator to invite you.</Typography>}
+        </Panel>
+      </BareShell>
+    );
+  }
+  if (!section) return <Navigate to={sectionPath(org.slug, undefined)} replace />;
+
+  return (
+    <PortalContext.Provider value={context}>
+      <Shell definition={definition} session={session} org={org} section={section.id}>
+        <SectionBody key={`${org.slug}/${section.id}`} section={section} definition={definition} />
+      </Shell>
+    </PortalContext.Provider>
+  );
+}
+
+function Centered({ children }: Readonly<{ children: ReactNode }>) {
+  return <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2 }}>{children}</Box>;
+}
+
+/** Loads the session, then routes. */
+function SessionGate({ definition }: DefinitionProps) {
+  const { data: session, error, reload } = useApi<Session>('/api/session');
+  if (error instanceof ApiError && error.status === 401) {
+    return <Centered><Typography color="text.secondary">Taking you to sign in…</Typography></Centered>;
+  }
+  if (error && !session) {
+    return (
+      <Centered>
+        <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>Could not open {definition.name}: {error.message}</Alert>
+      </Centered>
+    );
+  }
+  if (!session) return <Centered><CircularProgress size={24} aria-label={`Loading ${definition.name}`} /></Centered>;
+  return (
+    <Routes>
+      <Route path="/" element={<Home definition={definition} session={session} />} />
+      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} />} />
+      <Route path="/o/:org/:section" element={<OrgPage definition={definition} session={session} />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+/** A whole portal web app, built from its definition (portal.json). */
+export function PortalApp({ definition }: DefinitionProps) {
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <BrowserRouter>
+        <SessionGate definition={definition} />
+      </BrowserRouter>
+    </ThemeProvider>
+  );
+}

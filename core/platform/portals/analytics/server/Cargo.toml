@@ -1,0 +1,9 @@
+[package]
+name = "portal-analytics"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Analytics portal: Activity across every portal, goals with targets and saved reports."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

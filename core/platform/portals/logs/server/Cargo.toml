@@ -1,0 +1,9 @@
+[package]
+name = "portal-logs"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Logs portal: Audit trail of every change in every portal, plus alert rules."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

@@ -6,6 +6,8 @@ import { getDb } from './db.ts';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.ts';
 import { cookieSecurity, PUBLIC_MODE, requestIp, signupAllowed } from './publicMode.ts';
 import { describeDevice } from './userAgent.ts';
+import { clearSso, issueSso } from './platform/sso.ts';
+import { invited, isPlatformAdmin } from './platform/tenants.ts';
 import { HttpError, parseInput } from './validate.ts';
 
 export type PublicUser = { id: string; name: string; email: string; dob: string | null; photoVersion: number | null; createdAt: number };
@@ -104,11 +106,18 @@ async function startSession(req: IncomingMessage, res: ServerResponse, userId: O
     expiresAt: new Date(now.getTime() + ABSOLUTE_TTL_MS), userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300),
   });
   setCookie(res, token, ABSOLUTE_TTL_MS / 1000);
+  const user = await users().findOne({ _id: userId });
+  if (user) refreshSso(res, user);
+}
+
+/** Sets the organization portals' sign-in cookie for this person (core/platform/README.md "Sign-in"). */
+export function refreshSso(res: ServerResponse, user: UserDoc): void {
+  issueSso(res, { id: user._id.toHexString(), email: user.email, name: user.name, admin: isPlatformAdmin(user.email) }, PUBLIC_MODE.origin !== null);
 }
 
 export async function signUp(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
   const input = parseInput(signUpSchema, body);
-  if (!signupAllowed(PUBLIC_MODE, input.email)) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
+  if (!signupAllowed(PUBLIC_MODE, input.email) && !(await invited(input.email))) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
   const now = new Date();
   const doc: UserDoc = { _id: new ObjectId(), name: input.name, email: input.email, passwordHash: await hashPassword(input.password), createdAt: now, updatedAt: now, dob: null, photoUpdatedAt: null };
   try {
@@ -143,6 +152,7 @@ export async function signOut(req: IncomingMessage, res: ServerResponse): Promis
   const tokenHash = currentTokenHash(req);
   if (tokenHash) await sessions().deleteOne({ tokenHash });
   setCookie(res, '', 0);
+  clearSso(res, PUBLIC_MODE.origin !== null);
   return { signedOut: true };
 }
 

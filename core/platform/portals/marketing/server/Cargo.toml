@@ -1,0 +1,9 @@
+[package]
+name = "portal-marketing"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Marketing portal: Campaigns, the content calendar and marketing channels."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

@@ -1,0 +1,700 @@
+//! Integration tests against a real MongoDB (`TEST_MONGODB_URI`, default the local replica set). Each test uses its
+//! own database and drops it at the end. Events are exercised through `events::handle`, without RabbitMQ.
+
+use crate::auth::{Auth, tests as keys};
+use crate::config::Config;
+use crate::def::PortalDef;
+use crate::events::{self, Envelope, EventStatus, OUTBOX};
+use crate::records::Records;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use mongodb::bson::{Document, doc};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+fn uri() -> String {
+    std::env::var("TEST_MONGODB_URI").unwrap_or_else(|_| {
+        "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true".into()
+    })
+}
+
+struct Harness {
+    app: Router,
+    records: Records,
+}
+
+impl Harness {
+    async fn new(def: &str, sso: bool, events_on: bool) -> Self {
+        let def = PortalDef::parse(def).unwrap();
+        let db = format!("it_{}_{}", def.id, uuid::Uuid::new_v4().simple());
+        let mut cfg = Config::for_tests(&def.id, &uri(), &db);
+        if sso {
+            cfg.dev_user = None;
+            cfg.sso_public_key = Some(keys::PUBLIC.as_bytes().to_vec());
+        }
+        if events_on {
+            cfg.amqp_url = Some("amqp://unused".into());
+        }
+        let (records, auth) = crate::connect(def, &cfg, std::future::pending::<()>())
+            .await
+            .unwrap();
+        let records = records.unwrap();
+        let app = crate::router(
+            records.clone(),
+            Arc::new(cfg),
+            auth,
+            Arc::new(EventStatus::default()),
+        );
+        Self { app, records }
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        cookie: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method.clone()).uri(path);
+        if method != Method::GET {
+            req = req
+                .header("x-portal-request", "1")
+                .header("content-type", "application/json");
+        }
+        if let Some(c) = cookie {
+            req = req.header("cookie", format!("dashapp_sso={c}"));
+        }
+        let req = req
+            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.call(Method::GET, path, None, None).await
+    }
+
+    async fn send(&self, ev: Envelope) {
+        events::handle(&self.records, &ev).await.unwrap();
+    }
+
+    async fn drop(self) {
+        self.records.db.drop().await.unwrap();
+    }
+}
+
+fn org_event(slug: &str, version: i64, name: &str) -> Envelope {
+    Envelope::new(
+        "superadmin.org.upserted",
+        "superadmin",
+        slug,
+        "root@dashapp.cloud",
+        0,
+        json!({
+            "slug": slug, "name": name, "status": "active", "version": version,
+            "logo": { "mime": "image/png", "data": "iVBORw0KGgo=" }
+        }),
+    )
+}
+
+fn member_event(org: &str, email: &str, role: &str, portals: &[&str], version: i64) -> Envelope {
+    Envelope::new(
+        "superadmin.member.upserted",
+        "superadmin",
+        org,
+        "root@dashapp.cloud",
+        0,
+        json!({ "org": org, "email": email, "role": role, "portals": portals, "version": version }),
+    )
+}
+
+fn sso(email: &str, admin: bool) -> String {
+    let now = jsonwebtoken::get_current_timestamp();
+    keys::token(
+        json!({ "sub": email, "email": email, "name": "Tester", "adm": admin, "iss": crate::auth::ISSUER, "aud": crate::auth::AUDIENCE, "iat": now, "exp": now + 600 }),
+    )
+}
+
+#[tokio::test]
+async fn records_flow_end_to_end() {
+    let h = Harness::new(crate::testdata::SAMPLE, false, true).await;
+    let (s, session) = h.get("/api/session").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(session["orgs"][0]["slug"], "demo");
+    assert_eq!(session["apps"].as_array().unwrap().len(), 15);
+
+    // Create, with checks.
+    let (s, err) = h
+        .call(
+            Method::POST,
+            "/api/o/demo/m/deals",
+            Some(json!({ "values": { "stage": "zzz" } })),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(err["fields"]["name"].is_string() && err["fields"]["stage"].is_string());
+    let (s, a) = h
+        .call(
+            Method::POST,
+            "/api/o/demo/m/deals",
+            Some(json!({ "values": { "name": "Alpha", "value": 1000 } })),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["values"]["stage"], "new");
+    assert_eq!(a["version"], 1);
+    let (_, b) = h
+        .call(
+            Method::POST,
+            "/api/o/demo/m/deals",
+            Some(json!({ "values": { "name": "Beta", "stage": "won", "value": 2500.5 } })),
+            None,
+        )
+        .await;
+    let (s, dup) = h
+        .call(
+            Method::POST,
+            "/api/o/demo/m/deals",
+            Some(json!({ "values": { "name": "Alpha" } })),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        dup["fields"]["name"]
+            .as_str()
+            .unwrap()
+            .contains("Another deal")
+    );
+
+    // List, search, filter, sort.
+    let (_, list) = h.get("/api/o/demo/m/deals?pageSize=10").await;
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["items"][0]["values"]["name"], "Beta");
+    let (_, found) = h.get("/api/o/demo/m/deals?q=alp").await;
+    assert_eq!(found["total"], 1);
+    let (_, won) = h.get("/api/o/demo/m/deals?f.stage=won").await;
+    assert_eq!(won["items"][0]["id"], b["id"]);
+    let (_, sorted) = h.get("/api/o/demo/m/deals?sort=value&dir=asc").await;
+    assert_eq!(sorted["items"][0]["id"], a["id"]);
+    assert_eq!(
+        h.get("/api/o/demo/m/deals?f.stage=zzz").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(h.get("/api/o/demo/m/nope").await.0, StatusCode::NOT_FOUND);
+
+    // Board.
+    let (_, board) = h.get("/api/o/demo/m/deals/board").await;
+    let cols = board["columns"].as_array().unwrap();
+    assert_eq!(cols.len(), 2);
+    assert_eq!(
+        (cols[0]["value"].as_str(), cols[0]["total"].as_i64()),
+        (Some("new"), Some(1))
+    );
+
+    // Update with optimistic concurrency.
+    let id = a["id"].as_str().unwrap();
+    let path = format!("/api/o/demo/m/deals/{id}");
+    let (s, up) = h.call(Method::PUT, &path, Some(json!({ "values": { "name": "Alpha", "stage": "won", "value": 1200, "code": null }, "version": 1 })), None).await;
+    assert_eq!(s, StatusCode::OK, "{up}");
+    assert_eq!(up["version"], 2);
+    let (s, stale) = h
+        .call(
+            Method::PUT,
+            &path,
+            Some(json!({ "values": { "name": "Alpha" }, "version": 1 })),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(stale["current"]["version"], 2);
+
+    // Summary: won value KPI and the group chart.
+    let (s, summary) = h
+        .get("/api/o/demo/summary?tz=Asia/Kolkata&today=2026-12-12")
+        .await;
+    assert_eq!(s, StatusCode::OK, "{summary}");
+    assert_eq!(summary["kpis"][0]["value"], 3700.5);
+    assert_eq!(summary["kpis"][0]["currency"], "INR");
+    assert_eq!(summary["charts"][0]["series"][0]["data"], json!([0.0, 2.0]));
+    assert_eq!(
+        h.get("/api/o/demo/summary?tz=bad;zone").await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Delete and restore.
+    let (s, _) = h
+        .call(Method::DELETE, &format!("{path}?version=1"), None, None)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = h
+        .call(Method::DELETE, &format!("{path}?version=2"), None, None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(h.get("/api/o/demo/m/deals").await.1["total"], 1);
+    assert_eq!(h.get("/api/o/demo/m/deals?deleted=1").await.1["total"], 1);
+    let (s, back) = h
+        .call(Method::POST, &format!("{path}/restore"), None, None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(back["deletedAt"], Value::Null);
+
+    // Every write queued one event.
+    let outbox = h.records.db.collection::<Document>(OUTBOX);
+    assert_eq!(outbox.count_documents(doc! {}).await.unwrap(), 5);
+    let kinds: Vec<String> = h
+        .records
+        .db
+        .collection::<Document>(OUTBOX)
+        .distinct("routingKey", doc! {})
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|b| b.as_str().map(str::to_owned))
+        .collect();
+    for k in [
+        "crm.deals.created",
+        "crm.deals.updated",
+        "crm.deals.deleted",
+        "crm.deals.restored",
+    ] {
+        assert!(kinds.contains(&k.to_owned()), "{k} missing");
+    }
+    h.drop().await;
+}
+
+#[tokio::test]
+async fn guards_writes_and_org_access() {
+    let h = Harness::new(crate::testdata::SAMPLE, true, false).await;
+    assert_eq!(
+        h.get("/api/session").await.1["login"],
+        "http://localhost:4800/sso"
+    );
+    assert_eq!(h.get("/api/session").await.0, StatusCode::UNAUTHORIZED);
+    h.send(org_event("acme", 2, "Acme")).await;
+    h.send(org_event("acme", 1, "Old name")).await; // older versions never win
+    h.send(org_event("globex", 1, "Globex")).await;
+    h.send(member_event("acme", "Asha@Acme.com", "member", &["crm"], 1))
+        .await;
+    h.send(member_event(
+        "globex",
+        "asha@acme.com",
+        "member",
+        &["hr"],
+        1,
+    ))
+    .await;
+
+    let asha = sso("asha@acme.com", false);
+    let (s, session) = h.call(Method::GET, "/api/session", None, Some(&asha)).await;
+    assert_eq!(s, StatusCode::OK);
+    let orgs = session["orgs"].as_array().unwrap();
+    assert_eq!(orgs.len(), 1, "globex gave asha HR only: {session}");
+    assert_eq!(orgs[0]["name"], "Acme");
+    assert_eq!(orgs[0]["portals"], json!(["crm"]));
+    assert_eq!(orgs[0]["logo"], "/api/orgs/acme/logo?v=2");
+    assert_eq!(
+        h.call(Method::GET, "/api/o/globex/m/deals", None, Some(&asha))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.call(Method::GET, "/api/o/acme/m/deals", None, Some(&asha))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.call(Method::GET, "/api/orgs/acme/logo", None, Some(&asha))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let admin = sso("root@dashapp.cloud", true);
+    assert_eq!(
+        h.call(Method::GET, "/api/session", None, Some(&admin))
+            .await
+            .1["orgs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Writes need the header and the portal's own origin.
+    let req = |headers: &[(&str, &str)]| {
+        let mut r = Request::builder()
+            .method(Method::POST)
+            .uri("/api/o/acme/m/deals")
+            .header("cookie", format!("dashapp_sso={asha}"))
+            .header("content-type", "application/json");
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        r.body(Body::from(json!({ "values": { "name": "X" } }).to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        h.app.clone().oneshot(req(&[])).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.app
+            .clone()
+            .oneshot(req(&[
+                ("x-portal-request", "1"),
+                ("origin", "https://evil.example")
+            ]))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.app
+            .clone()
+            .oneshot(req(&[
+                ("x-portal-request", "1"),
+                ("origin", "http://localhost:9105")
+            ]))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CREATED
+    );
+
+    // Removing the member and then the org takes access away.
+    h.send(Envelope::new(
+        "superadmin.member.removed",
+        "superadmin",
+        "acme",
+        "",
+        0,
+        json!({ "org": "acme", "email": "asha@acme.com" }),
+    ))
+    .await;
+    assert_eq!(
+        h.call(Method::GET, "/api/o/acme/m/deals", None, Some(&asha))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    h.send(Envelope::new(
+        "superadmin.org.deleted",
+        "superadmin",
+        "acme",
+        "",
+        0,
+        json!({ "slug": "acme" }),
+    ))
+    .await;
+    assert_eq!(
+        h.call(Method::GET, "/api/session", None, Some(&admin))
+            .await
+            .1["orgs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(h.get("/health").await.1["events"], "off");
+    // A portal cannot pass itself off as the super-admin.
+    let forged = Envelope::new(
+        "superadmin.member.upserted",
+        "crm",
+        "acme",
+        "",
+        0,
+        json!({}),
+    );
+    assert!(
+        events::handle_bytes(
+            &h.records,
+            "superadmin.member.upserted",
+            serde_json::to_string(&forged).unwrap().as_bytes()
+        )
+        .await
+        .is_err()
+    );
+    let ok = member_event("globex", "bo@globex.com", "admin", &[], 1);
+    events::handle_bytes(
+        &h.records,
+        &ok.kind,
+        serde_json::to_string(&ok).unwrap().as_bytes(),
+    )
+    .await
+    .unwrap();
+    events::handle_bytes(
+        &h.records,
+        &ok.kind,
+        serde_json::to_string(&ok).unwrap().as_bytes(),
+    )
+    .await
+    .unwrap(); // handled once
+    h.drop().await;
+}
+
+fn portal(id: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/../portals/{id}/portal.json",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn reactions_create_and_update_records() {
+    let hr = Harness::new(&portal("hr"), false, false).await;
+    let employee = Harness::new(&portal("employee"), false, false).await;
+    // Employee asks for leave (made in the employee portal, delivered to HR as an event).
+    let emp_def = employee.records.def.clone();
+    let leave = emp_def.module("leave-requests").unwrap();
+    let mut values = serde_json::Map::new();
+    for f in leave.fields.iter().filter(|f| f.required) {
+        let v = match f.kind {
+            crate::def::FieldType::Date => json!("2026-12-20"),
+            crate::def::FieldType::Number => json!(2),
+            crate::def::FieldType::Select => json!(
+                f.default_value
+                    .clone()
+                    .unwrap_or_else(|| json!(f.options[0].value))
+            ),
+            _ => json!("Family wedding"),
+        };
+        values.insert(f.key.clone(), v);
+    }
+    let request = employee
+        .records
+        .create(
+            "demo",
+            "leave-requests",
+            &values,
+            None,
+            &crate::records::Actor::person("asha@acme.com"),
+        )
+        .await
+        .unwrap();
+    let created = Envelope::new(
+        "employee.leave-requests.created",
+        "employee",
+        "demo",
+        "asha@acme.com",
+        0,
+        json!({ "id": request.id, "title": "Family wedding", "values": request.values, "changed": [], "source": null }),
+    );
+    hr.send(created.clone()).await;
+    hr.send(created).await; // a repeat updates the same record instead of adding one
+    let (_, list) = hr.get("/api/o/demo/m/leave").await;
+    assert_eq!(list["total"], 1, "{list}");
+    let approval = &list["items"][0];
+    assert_eq!(approval["values"]["status"], "pending");
+    assert_eq!(
+        approval["source"],
+        format!("employee.leave-requests:{}", request.id)
+    );
+
+    // HR approves; Employee's request follows.
+    let mut v = approval["values"].as_object().unwrap().clone();
+    v.insert("status".into(), json!("approved"));
+    let (s, approved) = hr
+        .call(
+            Method::PUT,
+            &format!("/api/o/demo/m/leave/{}", approval["id"].as_str().unwrap()),
+            Some(json!({ "values": v, "version": approval["version"] })),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{approved}");
+    employee.send(Envelope::new("hr.leave.updated", "hr", "demo", "hr@acme.com", 0, json!({
+        "id": approved["id"], "title": "x", "values": approved["values"], "changed": ["status"], "source": approved["source"]
+    }))).await;
+    let after = employee
+        .records
+        .get("demo", "leave-requests", &request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.values["status"], "approved");
+    assert_eq!(after.updated_by, "hr@acme.com");
+
+    // Too many hops: ignored.
+    let mut looped = Envelope::new(
+        "employee.leave-requests.created",
+        "employee",
+        "demo",
+        "a@b.co",
+        3,
+        json!({ "id": "zzz", "title": "Loop", "values": request.values, "changed": [] }),
+    );
+    looped.hops = 3;
+    hr.send(looped).await;
+    assert_eq!(hr.get("/api/o/demo/m/leave").await.1["total"], 1);
+    hr.drop().await;
+    employee.drop().await;
+}
+
+#[tokio::test]
+async fn logs_and_analytics_keep_events() {
+    let logs = Harness::new(&portal("logs"), false, false).await;
+    let analytics = Harness::new(&portal("analytics"), false, false).await;
+    for h in [&logs, &analytics] {
+        h.send(org_event("demo", 5, "Demo")).await;
+        h.send(Envelope::new(
+            "crm.deals.created",
+            "crm",
+            "demo",
+            "asha@acme.com",
+            0,
+            json!({ "id": "1", "title": "Big deal", "values": {}, "changed": [] }),
+        ))
+        .await;
+        h.send(Envelope::new(
+            "crm.deals.updated",
+            "crm",
+            "demo",
+            "asha@acme.com",
+            0,
+            json!({ "id": "1", "title": "Big deal", "values": {}, "changed": [] }),
+        ))
+        .await;
+    }
+    let (s, ev) = logs
+        .get("/api/o/demo/events?type=crm.deals&pageSize=10")
+        .await;
+    assert_eq!(s, StatusCode::OK, "{ev}");
+    assert_eq!(ev["total"], 2);
+    assert_eq!(ev["items"][0]["type"], "crm.deals.updated");
+    assert_eq!(logs.get("/api/o/demo/events?q=org").await.1["total"], 1);
+    let all = logs.get("/api/o/demo/events?source=superadmin").await.1;
+    assert_eq!(all["items"][0]["data"]["logo"]["data"], "(image)");
+    assert_eq!(
+        logs.get("/api/o/demo/activity").await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (s, act) = analytics.get("/api/o/demo/activity?days=7").await;
+    assert_eq!(s, StatusCode::OK, "{act}");
+    let totals = act["totals"].as_array().unwrap();
+    assert_eq!(
+        totals[0],
+        json!({ "source": "crm", "name": "CRM", "count": 2 })
+    );
+    assert_eq!(act["charts"][0]["labels"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        analytics.get("/api/o/demo/members").await.0,
+        StatusCode::NOT_FOUND
+    );
+    logs.drop().await;
+    analytics.drop().await;
+}
+
+#[tokio::test]
+async fn every_portal_serves_its_overview() {
+    for app in &crate::catalog::catalog().apps {
+        let h = Harness::new(&portal(&app.id), false, false).await;
+        let (s, summary) = h.get("/api/o/demo/summary?tz=UTC&today=2026-12-12").await;
+        assert_eq!(s, StatusCode::OK, "{}: {summary}", app.id);
+        assert_eq!(
+            summary["kpis"].as_array().unwrap().len(),
+            h.records.def.kpis.len()
+        );
+        for m in &h.records.def.modules {
+            assert_eq!(
+                h.get(&format!("/api/o/demo/m/{}", m.id)).await.0,
+                StatusCode::OK
+            );
+        }
+        h.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn health_check_mode_probes_the_server() {
+    let h = Harness::new(crate::testdata::SAMPLE, false, false).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(axum::serve(listener, h.app.clone()).into_future());
+    let ok = tokio::task::spawn_blocking(move || crate::healthcheck(port))
+        .await
+        .unwrap();
+    assert_eq!(ok, std::process::ExitCode::SUCCESS);
+    let closed = tokio::task::spawn_blocking(|| crate::healthcheck(1))
+        .await
+        .unwrap();
+    assert_eq!(closed, std::process::ExitCode::FAILURE);
+    h.drop().await;
+}
+
+#[test]
+fn auth_rejects_without_key() {
+    assert!(Auth::sso(b"").is_err());
+}
+
+/// A real RabbitMQ round trip (`TEST_AMQP_URL`, set in CI): CRM wins a deal, Finance gets a draft invoice.
+#[tokio::test]
+async fn events_travel_through_rabbitmq() {
+    let Ok(url) = std::env::var("TEST_AMQP_URL") else {
+        eprintln!("TEST_AMQP_URL not set: skipping the RabbitMQ round trip");
+        return;
+    };
+    let crm = Harness::new(&portal("crm"), false, true).await;
+    let finance = Harness::new(&portal("finance"), false, true).await;
+    for h in [&crm, &finance] {
+        tokio::spawn(events::run(
+            h.records.clone(),
+            url.clone(),
+            Arc::new(EventStatus::default()),
+        ));
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await; // queues declared and bound
+    let values = json!({ "name": "Website rebuild", "company": "Acme", "value": 150000, "stage": "proposal" });
+    let actor = crate::records::Actor::person("asha@acme.com");
+    let deal = crm
+        .records
+        .create("demo", "deals", values.as_object().unwrap(), None, &actor)
+        .await
+        .unwrap();
+    let mut won = deal.values.clone();
+    won.insert("stage".into(), json!("won"));
+    crm.records
+        .update("demo", "deals", &deal.id, &won, deal.version, &actor)
+        .await
+        .unwrap();
+    let mut invoices = Value::Null;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        invoices = finance.get("/api/o/demo/m/invoices").await.1;
+        if invoices["total"] == 1 {
+            break;
+        }
+    }
+    assert_eq!(invoices["total"], 1, "{invoices}");
+    assert_eq!(invoices["items"][0]["values"]["status"], "draft");
+    assert_eq!(
+        invoices["items"][0]["source"],
+        format!("crm.deals:{}", deal.id)
+    );
+    assert_eq!(
+        crm.records
+            .db
+            .collection::<Document>(OUTBOX)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+    crm.drop().await;
+    finance.drop().await;
+}

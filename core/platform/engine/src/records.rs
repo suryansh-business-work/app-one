@@ -1,0 +1,684 @@
+//! Records of one portal's modules, kept per organization in the portal's own database. Every write checks the
+//! values, keeps a version for optimistic concurrency, soft-deletes, and queues an event in `_outbox` (in the same
+//! transaction when MongoDB runs as a replica set).
+
+use crate::def::{Dir, FieldType, Module, PortalDef};
+use crate::error::{ApiError, ApiResult};
+use crate::events::{Envelope, OUTBOX};
+use crate::values::{FieldErrors, normalize};
+use futures::TryStreamExt;
+use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
+use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use tokio::sync::Notify;
+
+pub const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
+const BOARD_LIMIT: i64 = 50;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordView {
+    pub id: String,
+    pub values: Map<String, Value>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub created_by: String,
+    pub updated_by: String,
+    pub version: i64,
+    pub deleted_at: Option<String>,
+    pub source: Option<String>,
+}
+
+fn iso(d: Option<&Bson>) -> Option<String> {
+    match d {
+        Some(Bson::DateTime(d)) => d.try_to_rfc3339_string().ok(),
+        _ => None,
+    }
+}
+
+impl RecordView {
+    pub fn from_doc(d: &Document) -> Self {
+        let values = match d.get("values") {
+            Some(Bson::Document(v)) => match Bson::Document(v.clone()).into_relaxed_extjson() {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            },
+            _ => Map::new(),
+        };
+        Self {
+            id: d.get_str("_id").unwrap_or_default().to_owned(),
+            values,
+            created_at: iso(d.get("createdAt")).unwrap_or_default(),
+            updated_at: iso(d.get("updatedAt")).unwrap_or_default(),
+            created_by: d.get_str("createdBy").unwrap_or_default().to_owned(),
+            updated_by: d.get_str("updatedBy").unwrap_or_default().to_owned(),
+            version: d.get_i64("version").unwrap_or(0),
+            deleted_at: iso(d.get("deletedAt")),
+            source: d.get_str("source").ok().map(str::to_owned),
+        }
+    }
+    pub fn json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
+/// Who writes, and how many reactions led here (events from a reaction carry `hops + 1`).
+#[derive(Debug, Clone)]
+pub struct Actor {
+    pub email: String,
+    pub hops: u32,
+}
+
+impl Actor {
+    pub fn person(email: &str) -> Self {
+        Self {
+            email: email.to_owned(),
+            hops: 0,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ListQuery {
+    pub q: Option<String>,
+    pub page: u64,
+    pub page_size: i64,
+    pub sort: Option<String>,
+    pub dir: Option<Dir>,
+    pub filters: Vec<(String, String)>,
+    pub deleted: bool,
+}
+
+pub enum Outcome {
+    Done(RecordView),
+    NotFound,
+    Conflict(RecordView),
+}
+
+#[derive(Clone)]
+pub struct Records {
+    pub db: Database,
+    pub client: Client,
+    pub def: Arc<PortalDef>,
+    /// MongoDB runs as a replica set, so a write and its event commit together.
+    pub transactions: bool,
+    /// Events are on (`AMQP_URL` set): writes queue events in `_outbox`.
+    pub events: bool,
+    pub outbox_ready: Arc<Notify>,
+}
+
+/// Runs a MongoDB action inside the session when there is one.
+macro_rules! in_tx {
+    ($tx:expr, $action:expr) => {
+        match $tx.as_mut() {
+            Some(s) => $action.session(s).await,
+            None => $action.await,
+        }
+    };
+}
+
+fn escape(s: &str) -> String {
+    regex::escape(s)
+}
+
+impl Records {
+    pub fn coll(&self, module: &str) -> Collection<Document> {
+        self.db.collection(module)
+    }
+
+    pub fn module(&self, id: &str) -> ApiResult<&Module> {
+        self.def
+            .module(id)
+            .ok_or_else(|| ApiError::not_found("No such module."))
+    }
+
+    /// Indexes every module needs: by organization and time, by filter field, by source record.
+    pub async fn ensure_indexes(&self) -> Result<(), mongodb::error::Error> {
+        for m in &self.def.modules {
+            let mut indexes = vec![
+                IndexModel::builder()
+                    .keys(doc! { "orgId": 1, "deletedAt": 1, "createdAt": -1 })
+                    .build(),
+                IndexModel::builder()
+                    .keys(doc! { "orgId": 1, "deletedAt": 1, "updatedAt": -1 })
+                    .build(),
+                IndexModel::builder()
+                    .keys(doc! { "orgId": 1, "source": 1 })
+                    .build(),
+            ];
+            for f in m
+                .fields
+                .iter()
+                .filter(|f| f.filter || m.board_field.as_deref() == Some(&f.key))
+            {
+                indexes.push(
+                    IndexModel::builder()
+                        .keys(doc! { "orgId": 1, format!("values.{}", f.key): 1 })
+                        .build(),
+                );
+            }
+            self.coll(&m.id).create_indexes(indexes).await?;
+        }
+        Ok(())
+    }
+
+    async fn begin(&self) -> ApiResult<Option<ClientSession>> {
+        if !self.transactions {
+            return Ok(None);
+        }
+        let mut s = self.client.start_session().await?;
+        s.start_transaction().await?;
+        Ok(Some(s))
+    }
+
+    async fn commit(&self, tx: Option<ClientSession>) -> ApiResult<()> {
+        if let Some(mut s) = tx {
+            s.commit_transaction().await?;
+        }
+        if self.events {
+            self.outbox_ready.notify_one();
+        }
+        Ok(())
+    }
+
+    fn event_doc(
+        &self,
+        org: &str,
+        module: &Module,
+        action: &str,
+        view: &RecordView,
+        changed: Vec<String>,
+        actor: &Actor,
+    ) -> Option<Document> {
+        if !self.events {
+            return None;
+        }
+        let title = view
+            .values
+            .get(&module.title_field)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let env = Envelope::new(
+            &format!("{}.{}.{action}", self.def.id, module.id),
+            &self.def.id,
+            org,
+            &actor.email,
+            actor.hops,
+            json!({ "id": view.id, "title": title, "values": view.values, "changed": changed, "source": view.source }),
+        );
+        Some(env.outbox_doc())
+    }
+
+    fn base(org: &str, deleted: bool) -> Document {
+        if deleted {
+            doc! { "orgId": org, "deletedAt": { "$ne": Bson::Null } }
+        } else {
+            doc! { "orgId": org, "deletedAt": Bson::Null }
+        }
+    }
+
+    /// The list filter for a query: search, field filters, deleted or not.
+    pub fn list_filter(module: &Module, org: &str, q: &ListQuery) -> ApiResult<Document> {
+        let mut and: Vec<Document> = vec![Self::base(org, q.deleted)];
+        if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            let text: String = text.chars().take(100).collect();
+            let pattern = Regex {
+                pattern: escape(&text),
+                options: "i".into(),
+            };
+            let ors: Vec<Document> = module
+                .fields
+                .iter()
+                .filter(|f| f.search)
+                .map(|f| doc! { format!("values.{}", f.key): pattern.clone() })
+                .collect();
+            if !ors.is_empty() {
+                and.push(doc! { "$or": ors });
+            }
+        }
+        for (key, value) in &q.filters {
+            let field = module
+                .field(key)
+                .filter(|f| f.filter || module.board_field.as_deref() == Some(key.as_str()))
+                .ok_or_else(|| ApiError::bad_request(format!("Cannot filter by {key}.")))?;
+            let v = match field.kind {
+                FieldType::Boolean => match value.as_str() {
+                    "true" => Bson::Boolean(true),
+                    "false" => Bson::Boolean(false),
+                    _ => {
+                        return Err(ApiError::bad_request(format!(
+                            "{key} must be true or false."
+                        )));
+                    }
+                },
+                _ if field.has_option(value) => Bson::String(value.clone()),
+                _ => {
+                    return Err(ApiError::bad_request(format!(
+                        "{value} is not an option of {key}."
+                    )));
+                }
+            };
+            and.push(doc! { format!("values.{key}"): v });
+        }
+        Ok(if and.len() == 1 {
+            and.remove(0)
+        } else {
+            doc! { "$and": and }
+        })
+    }
+
+    fn sort_doc(module: &Module, q: &ListQuery) -> ApiResult<Document> {
+        let field = q
+            .sort
+            .clone()
+            .unwrap_or_else(|| module.default_sort.field.clone());
+        let dir = q.dir.unwrap_or(if q.sort.is_some() {
+            Dir::Asc
+        } else {
+            module.default_sort.dir
+        });
+        let path = match field.as_str() {
+            "createdAt" | "updatedAt" => field.clone(),
+            k if module.field(k).is_some() => format!("values.{k}"),
+            _ => return Err(ApiError::bad_request(format!("Cannot sort by {field}."))),
+        };
+        let n = if dir == Dir::Asc { 1 } else { -1 };
+        Ok(doc! { path: n, "_id": n })
+    }
+
+    pub async fn list(
+        &self,
+        org: &str,
+        module_id: &str,
+        q: &ListQuery,
+    ) -> ApiResult<(Vec<RecordView>, u64)> {
+        let module = self.module(module_id)?;
+        if !PAGE_SIZES.contains(&q.page_size) {
+            return Err(ApiError::bad_request("pageSize must be 10, 25, 50 or 100."));
+        }
+        let page = q.page.clamp(1, 10_000);
+        let filter = Self::list_filter(module, org, q)?;
+        let coll = self.coll(module_id);
+        let total = coll.count_documents(filter.clone()).await?;
+        #[allow(clippy::cast_sign_loss)]
+        let docs: Vec<Document> = coll
+            .find(filter)
+            .sort(Self::sort_doc(module, q)?)
+            .skip((page - 1) * q.page_size as u64)
+            .limit(q.page_size)
+            .await?
+            .try_collect()
+            .await?;
+        Ok((docs.iter().map(RecordView::from_doc).collect(), total))
+    }
+
+    /// Columns for the board field's options (≤ 50 cards each), and "Other" for records without a known option.
+    pub async fn board(&self, org: &str, module_id: &str, q: &ListQuery) -> ApiResult<Vec<Value>> {
+        let module = self.module(module_id)?;
+        let board = module
+            .board_field
+            .as_deref()
+            .ok_or_else(|| ApiError::bad_request("This module has no board."))?;
+        let field = module
+            .field(board)
+            .ok_or_else(|| ApiError::bad_request("This module has no board."))?;
+        let mut q = q.clone();
+        q.filters.retain(|(k, _)| k != board);
+        let base = Self::list_filter(module, org, &q)?;
+        let path = format!("values.{board}");
+        let coll = self.coll(module_id);
+        let mut columns = Vec::new();
+        let known: Vec<&str> = field.options.iter().map(|o| o.value.as_str()).collect();
+        let mut specs: Vec<(String, String, Bson)> = field
+            .options
+            .iter()
+            .map(|o| {
+                (
+                    o.value.clone(),
+                    o.label.clone(),
+                    Bson::String(o.value.clone()),
+                )
+            })
+            .collect();
+        specs.push((
+            String::new(),
+            "Other".into(),
+            bson::bson!({ "$nin": known }),
+        ));
+        for (value, label, cond) in specs {
+            let filter = doc! { "$and": [base.clone(), { &path: cond }] };
+            let total = coll.count_documents(filter.clone()).await?;
+            if value.is_empty() && total == 0 {
+                continue;
+            }
+            let docs: Vec<Document> = coll
+                .find(filter)
+                .sort(doc! { "updatedAt": -1, "_id": -1 })
+                .limit(BOARD_LIMIT)
+                .await?
+                .try_collect()
+                .await?;
+            let items: Vec<RecordView> = docs.iter().map(RecordView::from_doc).collect();
+            columns.push(json!({ "value": value, "label": label, "total": total, "items": items }));
+        }
+        Ok(columns)
+    }
+
+    pub async fn get(&self, org: &str, module_id: &str, id: &str) -> ApiResult<Option<RecordView>> {
+        self.module(module_id)?;
+        let d = self
+            .coll(module_id)
+            .find_one(doc! { "_id": id, "orgId": org })
+            .await?;
+        Ok(d.as_ref().map(RecordView::from_doc))
+    }
+
+    pub async fn find_by_source(
+        &self,
+        org: &str,
+        module_id: &str,
+        source: &str,
+    ) -> ApiResult<Option<RecordView>> {
+        let d = self
+            .coll(module_id)
+            .find_one(doc! { "orgId": org, "source": source, "deletedAt": Bson::Null })
+            .await?;
+        Ok(d.as_ref().map(RecordView::from_doc))
+    }
+
+    async fn check_unique(
+        &self,
+        org: &str,
+        module: &Module,
+        values: &Map<String, Value>,
+        except: Option<&str>,
+    ) -> ApiResult<()> {
+        for set in &module.unique {
+            let mut filter = Self::base(org, false);
+            let mut complete = true;
+            for k in set {
+                match values.get(k) {
+                    Some(v) if !v.is_null() => {
+                        filter.insert(
+                            format!("values.{k}"),
+                            bson::to_bson(v).map_err(|e| ApiError::internal(&e))?,
+                        );
+                    }
+                    _ => complete = false,
+                }
+            }
+            if let Some(id) = except {
+                filter.insert("_id", doc! { "$ne": id });
+            }
+            if complete && self.coll(&module.id).count_documents(filter).await? > 0 {
+                let mut errors = FieldErrors::new();
+                for k in set {
+                    let label = module.field(k).map_or(k.as_str(), |f| f.label.as_str());
+                    errors.insert(
+                        k.clone(),
+                        format!(
+                            "Another {} already uses this {}.",
+                            module.singular.to_lowercase(),
+                            label.to_lowercase()
+                        ),
+                    );
+                }
+                return Err(ApiError::invalid(errors));
+            }
+        }
+        Ok(())
+    }
+
+    fn values_bson(values: &Map<String, Value>) -> ApiResult<Bson> {
+        bson::to_bson(values).map_err(|e| ApiError::internal(&e))
+    }
+
+    pub async fn create(
+        &self,
+        org: &str,
+        module_id: &str,
+        input: &Map<String, Value>,
+        source: Option<String>,
+        actor: &Actor,
+    ) -> ApiResult<RecordView> {
+        let module = self.module(module_id)?;
+        let values = normalize(module, input).map_err(ApiError::invalid)?;
+        self.check_unique(org, module, &values, None).await?;
+        let now = DateTime::now();
+        let record = doc! {
+            "_id": uuid::Uuid::new_v4().simple().to_string(),
+            "orgId": org,
+            "values": Self::values_bson(&values)?,
+            "createdAt": now, "updatedAt": now,
+            "createdBy": &actor.email, "updatedBy": &actor.email,
+            "version": 1_i64,
+            "deletedAt": Bson::Null,
+            "source": source.map_or(Bson::Null, Bson::String),
+        };
+        let view = RecordView::from_doc(&record);
+        let changed = values
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, _)| k.clone())
+            .collect();
+        let event = self.event_doc(org, module, "created", &view, changed, actor);
+        let mut tx = self.begin().await?;
+        in_tx!(tx, self.coll(module_id).insert_one(&record))?;
+        if let Some(e) = event {
+            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
+        }
+        self.commit(tx).await?;
+        Ok(view)
+    }
+
+    pub async fn update(
+        &self,
+        org: &str,
+        module_id: &str,
+        id: &str,
+        input: &Map<String, Value>,
+        version: i64,
+        actor: &Actor,
+    ) -> ApiResult<Outcome> {
+        let module = self.module(module_id)?;
+        let Some(current) = self
+            .get(org, module_id, id)
+            .await?
+            .filter(|r| r.deleted_at.is_none())
+        else {
+            return Ok(Outcome::NotFound);
+        };
+        if current.version != version {
+            return Ok(Outcome::Conflict(current));
+        }
+        let values = normalize(module, input).map_err(ApiError::invalid)?;
+        self.check_unique(org, module, &values, Some(id)).await?;
+        let changed: Vec<String> = module
+            .fields
+            .iter()
+            .filter(|f| {
+                current.values.get(&f.key).unwrap_or(&Value::Null)
+                    != values.get(&f.key).unwrap_or(&Value::Null)
+            })
+            .map(|f| f.key.clone())
+            .collect();
+        let now = DateTime::now();
+        let set = doc! { "values": Self::values_bson(&values)?, "updatedAt": now, "updatedBy": &actor.email, "version": version + 1 };
+        let mut view = current.clone();
+        view.values = values;
+        view.version = version + 1;
+        view.updated_by.clone_from(&actor.email);
+        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        let event = self.event_doc(org, module, "updated", &view, changed, actor);
+        let mut tx = self.begin().await?;
+        let res = in_tx!(
+            tx,
+            self.coll(module_id).update_one(
+                doc! { "_id": id, "orgId": org, "version": version, "deletedAt": Bson::Null },
+                doc! { "$set": set }
+            )
+        )?;
+        if res.matched_count == 0 {
+            drop(tx); // aborts the transaction
+            return Ok(match self.get(org, module_id, id).await? {
+                Some(r) if r.deleted_at.is_none() => Outcome::Conflict(r),
+                _ => Outcome::NotFound,
+            });
+        }
+        if let Some(e) = event {
+            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
+        }
+        self.commit(tx).await?;
+        Ok(Outcome::Done(view))
+    }
+
+    /// Soft delete (`deleted = true`) or restore. `version` is checked when given.
+    pub async fn set_deleted(
+        &self,
+        org: &str,
+        module_id: &str,
+        id: &str,
+        deleted: bool,
+        version: Option<i64>,
+        actor: &Actor,
+    ) -> ApiResult<Outcome> {
+        let module = self.module(module_id)?;
+        let Some(current) = self
+            .get(org, module_id, id)
+            .await?
+            .filter(|r| r.deleted_at.is_some() != deleted)
+        else {
+            return Ok(Outcome::NotFound);
+        };
+        let version = version.unwrap_or(current.version);
+        if current.version != version {
+            return Ok(Outcome::Conflict(current));
+        }
+        if !deleted {
+            self.check_unique(org, module, &current.values, Some(id))
+                .await?;
+        }
+        let now = DateTime::now();
+        let mut view = current.clone();
+        view.version = version + 1;
+        view.updated_by.clone_from(&actor.email);
+        view.updated_at = now.try_to_rfc3339_string().unwrap_or_default();
+        view.deleted_at = deleted.then(|| view.updated_at.clone());
+        let event = self.event_doc(
+            org,
+            module,
+            if deleted { "deleted" } else { "restored" },
+            &view,
+            vec![],
+            actor,
+        );
+        let mut tx = self.begin().await?;
+        let set = doc! { "deletedAt": if deleted { Bson::DateTime(now) } else { Bson::Null }, "updatedAt": now, "updatedBy": &actor.email, "version": version + 1 };
+        let res = in_tx!(
+            tx,
+            self.coll(module_id).update_one(
+                doc! { "_id": id, "orgId": org, "version": version },
+                doc! { "$set": set }
+            )
+        )?;
+        if res.matched_count == 0 {
+            drop(tx);
+            return Ok(match self.get(org, module_id, id).await? {
+                Some(r) => Outcome::Conflict(r),
+                None => Outcome::NotFound,
+            });
+        }
+        if let Some(e) = event {
+            in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
+        }
+        self.commit(tx).await?;
+        Ok(Outcome::Done(view))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module() -> Module {
+        PortalDef::parse(crate::testdata::SAMPLE)
+            .unwrap()
+            .modules
+            .remove(0)
+    }
+
+    #[test]
+    fn builds_list_filters() {
+        let m = module();
+        let q = ListQuery {
+            q: Some(" a.c ".into()),
+            filters: vec![("stage".into(), "won".into())],
+            ..Default::default()
+        };
+        let f = Records::list_filter(&m, "acme", &q).unwrap();
+        let and = f.get_array("$and").unwrap();
+        assert_eq!(and.len(), 3);
+        assert!(format!("{f}").contains(r"a\.c"), "{f}");
+        assert!(
+            Records::list_filter(
+                &m,
+                "acme",
+                &ListQuery {
+                    filters: vec![("stage".into(), "zzz".into())],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            Records::list_filter(
+                &m,
+                "acme",
+                &ListQuery {
+                    filters: vec![("name".into(), "x".into())],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        let deleted = Records::list_filter(
+            &m,
+            "acme",
+            &ListQuery {
+                deleted: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(deleted.get_document("deletedAt").is_ok());
+    }
+
+    #[test]
+    fn builds_sorts() {
+        let m = module();
+        assert_eq!(
+            Records::sort_doc(&m, &ListQuery::default()).unwrap(),
+            doc! { "createdAt": -1, "_id": -1 }
+        );
+        let q = ListQuery {
+            sort: Some("value".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            Records::sort_doc(&m, &q).unwrap(),
+            doc! { "values.value": 1, "_id": 1 }
+        );
+        assert!(
+            Records::sort_doc(
+                &m,
+                &ListQuery {
+                    sort: Some("nope".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+}

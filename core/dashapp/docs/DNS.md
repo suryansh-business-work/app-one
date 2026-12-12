@@ -9,6 +9,30 @@ DNS is hosted at Hostinger (nameservers `*.dns-parking.com`). Server: `148.135.1
 | A | `@` | `148.135.136.107` |
 | A / CNAME | `www` | `148.135.136.107` |
 | A | `mail` | `148.135.136.107` |
+| A | `app` | `148.135.136.107` |
+
+## Organization portals
+
+One A record per portal, all to the same server. Once all of them resolve, the next deploy (run the deploy workflow on
+`main`) issues the `platform.dashapp.cloud` certificate with Certbot and enables the portals in Nginx.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| A | `admin` | `148.135.136.107` |
+| A | `analytics` | `148.135.136.107` |
+| A | `logs` | `148.135.136.107` |
+| A | `ai` | `148.135.136.107` |
+| A | `crm` | `148.135.136.107` |
+| A | `marketing` | `148.135.136.107` |
+| A | `website` | `148.135.136.107` |
+| A | `communications` | `148.135.136.107` |
+| A | `finance` | `148.135.136.107` |
+| A | `legal` | `148.135.136.107` |
+| A | `support` | `148.135.136.107` |
+| A | `tech` | `148.135.136.107` |
+| A | `developers` | `148.135.136.107` |
+| A | `hr` | `148.135.136.107` |
+| A | `employee` | `148.135.136.107` |
 
 ## Mail for Mailflare (mail.dashapp.cloud)
 

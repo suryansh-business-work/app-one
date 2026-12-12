@@ -1,0 +1,314 @@
+//! Organizations and memberships. The super-admin owns them; each portal keeps its own copy (`_orgs`, `_members`)
+//! from `superadmin.*` events, so it can check access without calling anyone. Older versions never overwrite newer.
+
+use crate::auth::User;
+use base64::Engine;
+use futures::TryStreamExt;
+use mongodb::Database;
+use mongodb::bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
+use mongodb::error::{Error, ErrorKind, WriteFailure};
+use serde::Serialize;
+use serde_json::Value;
+
+pub const ORGS: &str = "_orgs";
+pub const MEMBERS: &str = "_members";
+const LOGO_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp"];
+const LOGO_MAX: usize = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrgAccess {
+    pub slug: String,
+    pub name: String,
+    /// `/api/orgs/<slug>/logo?v=<version>` or null.
+    pub logo: Option<String>,
+    pub role: String,
+    pub portals: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Member {
+    pub email: String,
+    pub role: String,
+    pub portals: Vec<String>,
+}
+
+fn is_duplicate(e: &Error) -> bool {
+    matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
+        || matches!(&*e.kind, ErrorKind::Command(c) if c.code == 11000)
+}
+
+/// Upsert guarded by version: only replaces a stored document with a lower version.
+async fn upsert_versioned(
+    db: &Database,
+    coll: &str,
+    id: &str,
+    version: i64,
+    set: Document,
+) -> Result<(), Error> {
+    let result = db
+        .collection::<Document>(coll)
+        .update_one(
+            doc! { "_id": id, "version": { "$lt": version } },
+            doc! { "$set": set },
+        )
+        .upsert(true)
+        .await;
+    match result {
+        Err(e) if is_duplicate(&e) => Ok(()), // a newer (or the same) version is already stored
+        other => other.map(|_| ()),
+    }
+}
+
+fn str_field<'a>(data: &'a Value, key: &str) -> Result<&'a str, String> {
+    data.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{key} is missing"))
+}
+
+fn slug_ok(s: &str) -> bool {
+    (2..=40).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// `superadmin.org.upserted`
+pub async fn apply_org(db: &Database, data: &Value) -> Result<(), String> {
+    let slug = str_field(data, "slug")?;
+    if !slug_ok(slug) {
+        return Err("bad slug".into());
+    }
+    let version = data
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or("version is missing")?;
+    let mut set = doc! {
+        "name": str_field(data, "name")?,
+        "status": data.get("status").and_then(Value::as_str).unwrap_or("active"),
+        "version": version,
+        "logo": Bson::Null,
+    };
+    if let Some(logo) = data.get("logo").filter(|l| !l.is_null()) {
+        let mime = str_field(logo, "mime")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(str_field(logo, "data")?)
+            .map_err(|_| "logo is not base64")?;
+        if LOGO_TYPES.contains(&mime) && bytes.len() <= LOGO_MAX {
+            set.insert(
+                "logo",
+                doc! { "mime": mime, "data": Binary { subtype: BinarySubtype::Generic, bytes } },
+            );
+        }
+    }
+    upsert_versioned(db, ORGS, slug, version, set)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// `superadmin.org.deleted`: the organization and its memberships disappear here; its records stay until purged.
+pub async fn delete_org(db: &Database, slug: &str) -> Result<(), Error> {
+    db.collection::<Document>(ORGS)
+        .delete_one(doc! { "_id": slug })
+        .await?;
+    db.collection::<Document>(MEMBERS)
+        .delete_many(doc! { "org": slug })
+        .await?;
+    Ok(())
+}
+
+/// `superadmin.member.upserted`
+pub async fn apply_member(db: &Database, data: &Value) -> Result<(), String> {
+    let org = str_field(data, "org")?;
+    let email = str_field(data, "email")?.to_lowercase();
+    let role = str_field(data, "role")?;
+    if !["owner", "admin", "member"].contains(&role) {
+        return Err("bad role".into());
+    }
+    let version = data
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or("version is missing")?;
+    let portals: Vec<String> = data
+        .get("portals")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let set =
+        doc! { "org": org, "email": &email, "role": role, "portals": portals, "version": version };
+    upsert_versioned(db, MEMBERS, &format!("{org}|{email}"), version, set)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// `superadmin.member.removed`
+pub async fn remove_member(db: &Database, org: &str, email: &str) -> Result<(), Error> {
+    db.collection::<Document>(MEMBERS)
+        .delete_one(doc! { "_id": format!("{org}|{}", email.to_lowercase()) })
+        .await
+        .map(|_| ())
+}
+
+fn org_view(org: &Document, role: &str, portals: Vec<String>) -> OrgAccess {
+    let slug = org.get_str("_id").unwrap_or_default().to_owned();
+    let logo = org.get_document("logo").ok().map(|_| {
+        format!(
+            "/api/orgs/{slug}/logo?v={}",
+            org.get_i64("version").unwrap_or(0)
+        )
+    });
+    OrgAccess {
+        name: org.get_str("name").unwrap_or(&slug).to_owned(),
+        slug,
+        logo,
+        role: role.to_owned(),
+        portals,
+    }
+}
+
+/// Portals a member may open: owners and admins every portal, members those they were given.
+fn portals_for(role: &str, given: &[String], all: &[String]) -> Vec<String> {
+    if role == "owner" || role == "admin" {
+        all.to_vec()
+    } else {
+        all.iter().filter(|p| given.contains(p)).cloned().collect()
+    }
+}
+
+/// Organizations where `user` may open `portal`, sorted by name.
+pub async fn orgs_for(
+    db: &Database,
+    user: &User,
+    portal: &str,
+    all: &[String],
+) -> Result<Vec<OrgAccess>, Error> {
+    let orgs: Vec<Document> = db
+        .collection::<Document>(ORGS)
+        .find(doc! {})
+        .projection(doc! { "name": 1, "status": 1, "version": 1, "logo.mime": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    let mut out = Vec::new();
+    if user.admin {
+        for org in &orgs {
+            out.push(org_view(org, "owner", all.to_vec()));
+        }
+    } else {
+        let members: Vec<Document> = db
+            .collection::<Document>(MEMBERS)
+            .find(doc! { "email": &user.email })
+            .await?
+            .try_collect()
+            .await?;
+        for m in &members {
+            let Some(org) = orgs
+                .iter()
+                .find(|o| o.get_str("_id").ok() == m.get_str("org").ok())
+            else {
+                continue;
+            };
+            if org.get_str("status").unwrap_or("active") != "active" {
+                continue;
+            }
+            let role = m.get_str("role").unwrap_or("member");
+            let given: Vec<String> = m
+                .get_array("portals")
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|b| b.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let portals = portals_for(role, &given, all);
+            if portals.iter().any(|p| p == portal) {
+                out.push(org_view(org, role, portals));
+            }
+        }
+    }
+    out.sort_by_key(|o| o.name.to_lowercase());
+    Ok(out)
+}
+
+/// The organization, if `user` may open `portal` in it.
+pub async fn access(
+    db: &Database,
+    user: &User,
+    portal: &str,
+    slug: &str,
+    all: &[String],
+) -> Result<Option<OrgAccess>, Error> {
+    Ok(orgs_for(db, user, portal, all)
+        .await?
+        .into_iter()
+        .find(|o| o.slug == slug))
+}
+
+pub async fn logo(db: &Database, slug: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+    let org = db
+        .collection::<Document>(ORGS)
+        .find_one(doc! { "_id": slug })
+        .await?;
+    Ok(org.and_then(|o| {
+        let logo = o.get_document("logo").ok()?;
+        Some((
+            logo.get_str("mime").ok()?.to_owned(),
+            logo.get_binary_generic("data").ok()?.clone(),
+        ))
+    }))
+}
+
+pub async fn members(db: &Database, slug: &str) -> Result<Vec<Member>, Error> {
+    let rows: Vec<Document> = db
+        .collection::<Document>(MEMBERS)
+        .find(doc! { "org": slug })
+        .sort(doc! { "email": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|m| Member {
+            email: m.get_str("email").unwrap_or_default().to_owned(),
+            role: m.get_str("role").unwrap_or("member").to_owned(),
+            portals: m
+                .get_array("portals")
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|b| b.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Development: an organization to work in when none came from the super-admin.
+pub async fn ensure_demo(db: &Database) -> Result<(), Error> {
+    let orgs = db.collection::<Document>(ORGS);
+    if orgs.count_documents(doc! {}).await? == 0 {
+        orgs.insert_one(doc! { "_id": "demo", "name": "Demo organization", "status": "active", "version": 0_i64, "logo": Bson::Null })
+            .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn members_get_only_their_portals() {
+        let all: Vec<String> = ["crm", "hr", "tech"].map(String::from).to_vec();
+        assert_eq!(portals_for("admin", &[], &all), all);
+        assert_eq!(
+            portals_for("member", &["hr".into(), "ghost".into()], &all),
+            vec!["hr".to_owned()]
+        );
+        assert!(slug_ok("acme-2") && !slug_ok("A") && !slug_ok("a b"));
+    }
+}

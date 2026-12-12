@@ -7,7 +7,7 @@
 # is restored and the command fails.
 set -euo pipefail
 DIR=/opt/dashapp
-FILES=(docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js)
+FILES=(docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf nginx/platform.conf mongo/init.js)
 
 read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}" || true
 if [ "${verb:-}" != deploy ] || [[ ! "${sha:-}" =~ ^[0-9a-f]{40}$ ]] || [ -n "${extra:-}" ]; then
@@ -40,18 +40,25 @@ previous=$(sed -n 's/^IMAGE_TAG=//p' "$DIR/.env" 2>/dev/null || true)
 printf 'IMAGE_TAG=%s\n' "$sha" > "$DIR/.env.new" && mv -f "$DIR/.env.new" "$DIR/.env"
 echo "deploying $sha (previous: ${previous:-latest})"
 
+# The organization portals (core/platform/catalog/apps.json) answer /health on these ports.
+PLATFORM_PORTS="9101 9102 9103 9104 9105 9106 9107 9108 9109 9110 9111 9112 9113 9114 9115"
+platform_healthy() {
+  for p in $PLATFORM_PORTS; do curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$p/health" || return 1; done
+}
 healthy() {
-  for _ in $(seq 1 60); do  # first start also initialises the portal database and clones the repository
+  for _ in $(seq 1 90); do  # first start also initialises the databases, RabbitMQ and clones the repository
     curl -fsS -m 5 http://127.0.0.1:8080/health | grep -q '"status":"ok"' && curl -fsS -m 5 -o /dev/null http://127.0.0.1:8081/ &&
-      curl -fsS -m 5 -o /dev/null http://127.0.0.1:4800/ && return 0
+      curl -fsS -m 5 -o /dev/null http://127.0.0.1:4800/ && platform_healthy && return 0
     sleep 2
   done
+  docker compose ps >&2 || true
   return 1
 }
 
 cd "$DIR"
 if bash deploy.sh && healthy; then
   docker image prune -f >/dev/null
+  free -m
   echo "deployed $sha"
   exit 0
 fi
@@ -59,4 +66,6 @@ fi
 echo "deploy of $sha failed: restoring ${previous:-latest}" >&2
 printf 'IMAGE_TAG=%s\n' "${previous:-latest}" > "$DIR/.env"
 docker compose up -d api website portal >&2 || true
+# Portals that existed in the previous release go back to it; on the first platform release there is none.
+docker compose up -d $(docker compose config --services | grep '^portal-') >&2 || true
 exit 1

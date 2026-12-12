@@ -1,0 +1,9 @@
+[package]
+name = "portal-tech"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Tech portal: Engineering issues, releases and incidents."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

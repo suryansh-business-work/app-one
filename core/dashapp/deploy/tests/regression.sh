@@ -69,6 +69,7 @@ check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ]
 check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
 check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
 check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
+check "compose pins every organization portal image to IMAGE_TAG" test "$(grep -c 'dashapp-portal-[a-z]*:\${IMAGE_TAG:-latest}' docker-compose.yml)" = "$(grep -c '"port": 91' ../../platform/catalog/apps.json)"
 check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
 
 # Standards Portal on app.dashapp.cloud.
@@ -81,17 +82,41 @@ check "portal proxy streams job logs (buffering off)" bash -c "awk '/server_name
 check "portal password endpoints are rate limited" bash -c "awk '/server_name app.dashapp.cloud;/,/^}/' nginx/dashapp.conf | grep -q 'limit_req zone=portal_auth'"
 check "app.dashapp.cloud certificate is issued by deploy.sh" grep -q -- "--cert-name app.dashapp.cloud" deploy.sh
 
+# Organization portals (core/platform).
+catalog=../../platform/catalog/apps.json
+check "every catalog portal has a compose service on its port (127.0.0.1 only)" bash -c '
+  node -e "for (const a of require(process.argv[1]).apps) console.log(a.id + \" \" + a.port)" "$1" | while read -r id port; do
+    awk "/^  portal-$id:/,/^$/" docker-compose.yml | grep -q "\"127.0.0.1:$port:8080\"" || exit 1
+  done' _ "$catalog"
+check "every catalog portal is routed by nginx/platform.conf" bash -c '
+  node -e "for (const a of require(process.argv[1]).apps) console.log(a.id + \".dashapp.cloud \" + a.port + \";\")" "$1" | while read -r line; do
+    grep -qF "  $line" nginx/platform.conf || exit 1
+  done' _ "$catalog"
+check "ci-deploy checks the health of every portal port" bash -c '
+  want=$(node -e "console.log(require(process.argv[1]).apps.map(a => a.port).join(\" \"))" "$1")
+  grep -qx "PLATFORM_PORTS=\"$want\"" ci-deploy.sh' _ "$catalog"
+check "deploy.sh portal list equals the catalog" bash -c '
+  want=$(node -e "console.log(require(process.argv[1]).apps.map(a => a.id).join(\" \"))" "$1")
+  grep -qx "PORTALS=\"$want\"" deploy.sh' _ "$catalog"
+check "RabbitMQ publishes no port" bash -c "! awk '/^  rabbitmq:/,/^  platform-mongo:/' docker-compose.yml | grep -q 'ports:'"
+check "platform MongoDB publishes no port and runs with a keyfile" bash -c "awk '/^  platform-mongo:/,/^$/' docker-compose.yml | grep -q -- '--keyFile' && ! awk '/^  platform-mongo:/,/^$/' docker-compose.yml | grep -q 'ports:'"
+check "portals mount only the SSO public key" bash -c "grep -q './sso/public.pem:/run/sso/public.pem:ro' docker-compose.yml && [ \"\$(grep -c 'sso/private.pem' docker-compose.yml)\" = 1 ]"
+check "platform.conf is enabled only when its certificate exists" bash -c "grep -B1 'ln -sf /etc/nginx/sites-available/dashapp-platform.conf' deploy.sh | grep -q 'PLATFORM_CERT'"
+check "portals may publish only their own events" grep -q 'set_topic_permissions -p / "\$1" dashapp.events' deploy.sh
+check "server secrets are git-ignored" bash -c "grep -qx 'sso/' .gitignore && grep -qx 'platform/' .gitignore && grep -qx '*.env' .gitignore"
+
 # Full Nginx syntax check with dummy certificates (needs Docker).
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   tmp=$(mktemp -d)
   # One dummy certificate per name that dashapp.conf references.
-  for h in $(sed -n "s|.*/etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p" nginx/dashapp.conf | sort -u); do
+  for h in $(sed -n "s|.*/etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p" nginx/dashapp.conf nginx/platform.conf | sort -u); do
     mkdir -p "$tmp/le/live/$h"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=$h" \
       -keyout "$tmp/le/live/$h/privkey.pem" -out "$tmp/le/live/$h/fullchain.pem" >/dev/null 2>&1
   done
   check "nginx -t accepts the production config" docker run --rm \
     -v "$PWD/nginx/dashapp.conf:/etc/nginx/conf.d/default.conf:ro" \
+    -v "$PWD/nginx/platform.conf:/etc/nginx/conf.d/platform.conf:ro" \
     -v "$PWD/nginx/tls.conf:/etc/nginx/snippets/dashapp-tls.conf:ro" \
     -v "$tmp/le:/etc/letsencrypt:ro" nginx:alpine nginx -t
   rm -rf "$tmp"

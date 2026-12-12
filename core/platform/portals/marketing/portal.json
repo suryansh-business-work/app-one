@@ -1,0 +1,84 @@
+{
+  "id": "marketing",
+  "name": "Marketing",
+  "description": "Plan campaigns, run the content calendar and see what each channel costs and brings in.",
+  "modules": [
+    {
+      "id": "campaigns",
+      "name": "Campaigns",
+      "singular": "Campaign",
+      "description": "Marketing campaigns with their budget, spend and results.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "startDate", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "social", "label": "Social" }, { "value": "search-ads", "label": "Search ads" }, { "value": "display-ads", "label": "Display ads" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }, { "value": "events", "label": "Events" }, { "value": "content", "label": "Content" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "planned", "list": true, "filter": true, "options": [{ "value": "planned", "label": "Planned" }, { "value": "active", "label": "Active" }, { "value": "paused", "label": "Paused" }, { "value": "completed", "label": "Completed" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "goal", "label": "Goal", "type": "text", "search": true, "help": "e.g. \"200 demo requests from Pune SMEs\"." },
+        { "key": "budget", "label": "Budget", "type": "currency", "currency": "INR", "list": true },
+        { "key": "spend", "label": "Spend", "type": "currency", "currency": "INR", "list": true },
+        { "key": "leads", "label": "Leads generated", "type": "number", "list": true },
+        { "key": "startDate", "label": "Start", "type": "date", "list": true },
+        { "key": "endDate", "label": "End", "type": "date" },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true }
+      ]
+    },
+    {
+      "id": "content",
+      "name": "Content",
+      "singular": "Content item",
+      "description": "The content calendar: what goes out, where and when.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "publishDate", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "format", "label": "Format", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "blog-post", "label": "Blog post" }, { "value": "social-post", "label": "Social post" }, { "value": "video", "label": "Video" }, { "value": "reel", "label": "Reel" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-study", "label": "Case study" }, { "value": "ebook", "label": "Ebook" }, { "value": "other", "label": "Other" }] },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "website", "label": "Website" }, { "value": "linkedin", "label": "LinkedIn" }, { "value": "instagram", "label": "Instagram" }, { "value": "facebook", "label": "Facebook" }, { "value": "x", "label": "X" }, { "value": "youtube", "label": "YouTube" }, { "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "idea", "list": true, "filter": true, "options": [{ "value": "idea", "label": "Idea" }, { "value": "drafting", "label": "Drafting" }, { "value": "in-review", "label": "In review" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
+        { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
+        { "key": "campaign", "label": "Campaign", "type": "text", "search": true },
+        { "key": "url", "label": "Link", "type": "url" },
+        { "key": "brief", "label": "Brief", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "channels",
+      "name": "Channels",
+      "singular": "Channel",
+      "description": "Accounts and channels the organization markets through.",
+      "titleField": "name",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "social", "label": "Social" }, { "value": "email", "label": "Email" }, { "value": "ads", "label": "Ads" }, { "value": "seo", "label": "SEO" }, { "value": "messaging", "label": "Messaging" }, { "value": "events", "label": "Events" }, { "value": "partner", "label": "Partner" }, { "value": "other", "label": "Other" }] },
+        { "key": "handle", "label": "Handle or URL", "type": "text", "list": true, "search": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "audience", "label": "Audience size", "type": "number", "list": true, "help": "Followers, subscribers or list size." },
+        { "key": "monthlyBudget", "label": "Monthly budget", "type": "currency", "currency": "INR", "list": true },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "active-campaigns", "label": "Active campaigns", "module": "campaigns", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "number", "hint": "Campaigns running now", "featured": true },
+    { "id": "spend", "label": "Campaign spend", "module": "campaigns", "kind": "sum", "field": "spend", "format": "currency", "hint": "Spend across all campaigns", "featured": true },
+    { "id": "leads", "label": "Leads from campaigns", "module": "campaigns", "kind": "sum", "field": "leads", "format": "number", "hint": "Leads generated by all campaigns" },
+    { "id": "content-due", "label": "Content due", "module": "content", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "published" }, { "field": "publishDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unpublished content due today or earlier", "featured": true },
+    { "id": "published", "label": "Published content", "module": "content", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Content items that are live" }
+  ],
+  "widgets": [
+    { "id": "spend-by-channel", "title": "Spend by channel", "module": "campaigns", "kind": "group", "field": "channel", "sumField": "spend", "chart": "bar", "description": "Where the marketing money goes.", "featured": true },
+    { "id": "content-by-status", "title": "Content by status", "module": "content", "kind": "group", "field": "status", "chart": "doughnut", "description": "How the content calendar is moving." },
+    { "id": "publishing", "title": "Publishing calendar", "module": "content", "kind": "trend", "field": "publishDate", "chart": "bar", "description": "Content going out each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "campaigns", "label": "Campaigns", "kind": "module", "module": "campaigns" },
+    { "id": "content", "label": "Content", "kind": "module", "module": "content" },
+    { "id": "channels", "label": "Channels", "kind": "module", "module": "channels" }
+  ]
+}

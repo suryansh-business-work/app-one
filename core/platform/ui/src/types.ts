@@ -1,0 +1,145 @@
+/**
+ * The portal definition (`portals/<id>/portal.json`) and the HTTP API shapes, as described in core/platform/README.md.
+ * Plain data only: the browser builds navigation, tables, boards, forms and charts from these.
+ */
+
+export type FieldType =
+  | 'text' | 'longtext' | 'email' | 'phone' | 'url'
+  | 'number' | 'currency' | 'date' | 'datetime'
+  | 'select' | 'multiselect' | 'tags' | 'boolean';
+
+export type FieldOption = { value: string; label: string };
+
+export type Field = {
+  key: string;
+  label: string;
+  type: FieldType;
+  help?: string;
+  required?: boolean;
+  options?: FieldOption[];
+  pattern?: string;
+  patternMessage?: string;
+  defaultValue?: string | number | boolean | string[];
+  list?: boolean;
+  search?: boolean;
+  filter?: boolean;
+  currency?: string;
+};
+
+export type SortDir = 'asc' | 'desc';
+export type Sort = { field: string; dir: SortDir };
+
+export type Module = {
+  id: string;
+  name: string;
+  singular: string;
+  description: string;
+  titleField: string;
+  boardField?: string;
+  unique?: string[][];
+  defaultSort: Sort;
+  fields: Field[];
+};
+
+export type ValueFormat = 'number' | 'currency' | 'percent';
+
+export type Filter = { field: string; op: 'eq' | 'ne' | 'in' | 'nin' | 'lte' | 'gte'; value: unknown };
+
+export type Kpi = {
+  id: string;
+  label: string;
+  module: string;
+  kind: 'count' | 'sum' | 'ratio';
+  field?: string;
+  where?: Filter[];
+  of?: Filter[];
+  format: ValueFormat;
+  hint: string;
+  featured?: boolean;
+};
+
+export type Widget = {
+  id: string;
+  title: string;
+  module: string;
+  kind: 'group' | 'trend';
+  field: string;
+  sumField?: string;
+  chart: 'bar' | 'line' | 'doughnut';
+  description: string;
+  featured?: boolean;
+};
+
+export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity';
+export type Section = { id: string; label: string; kind: SectionKind; module?: string };
+
+export type PortalDefinition = {
+  id: string;
+  name: string;
+  description: string;
+  modules: Module[];
+  kpis: Kpi[];
+  widgets: Widget[];
+  sections: Section[];
+  subscribe?: string[];
+  store?: 'audit' | 'stats';
+  reactions?: unknown[];
+};
+
+// ---- HTTP API ----
+
+export type OrgRole = 'owner' | 'admin' | 'member';
+export type SessionOrg = { slug: string; name: string; logo: string | null; role: OrgRole; portals: string[] };
+export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
+
+export type Session = {
+  user: { email: string; name: string; admin: boolean };
+  portal: { id: string; name: string };
+  orgs: SessionOrg[];
+  apps: SessionApp[];
+  superadmin: { name: string; url: string };
+  website: string;
+  logout: string;
+};
+
+export type RecordValues = { [key: string]: unknown };
+
+export type PortalRecord = {
+  id: string;
+  values: RecordValues;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy: string;
+  version: number;
+  deletedAt: string | null;
+  source: string | null;
+};
+
+export type RecordPage = { items: PortalRecord[]; total: number; page: number; pageSize: number };
+export type BoardColumn = { value: string; label: string; total: number; items: PortalRecord[] };
+export type Board = { columns: BoardColumn[] };
+
+/** `value` is a fraction (0..1) when `format` is percent. */
+export type KpiValue = { id: string; label: string; value: number | null; format: ValueFormat; currency?: string; hint: string };
+
+/** Series values are fractions (0..1) when `format` is percent. */
+export type ChartSpec = {
+  id: string;
+  title: string;
+  description: string;
+  type: 'bar' | 'line' | 'doughnut';
+  axis: 'category' | 'date';
+  labels: string[];
+  series: Array<{ key: string; label: string; data: number[] }>;
+  format: ValueFormat;
+  currency?: string;
+};
+
+export type Summary = { kpis: KpiValue[]; charts: ChartSpec[] };
+export type Member = { email: string; role: OrgRole; portals: string[] };
+export type EventRow = { id: string; type: string; source: string; actor: string; occurredAt: string; title: string; data: unknown };
+export type EventPage = { items: EventRow[]; total: number; page: number; pageSize: number };
+export type Activity = { charts: ChartSpec[]; totals: Array<{ source: string; name: string; count: number }> };
+
+export const PAGE_SIZES = [10, 25, 50, 100] as const;

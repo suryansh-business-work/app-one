@@ -1,0 +1,598 @@
+//! HTTP routes (README "HTTP API"), the write guard, security headers and the web app.
+
+use crate::aggregate::{self, ChartSpec, Series, utc_today};
+use crate::auth::{Auth, User};
+use crate::catalog::catalog;
+use crate::config::Config;
+use crate::def::{ChartType, Dir, Format, SectionKind};
+use crate::error::{ApiError, ApiResult};
+use crate::events::{AUDIT, EventStatus, STATS};
+use crate::records::{Actor, ListQuery, Outcome, Records};
+use crate::tenancy::{self, OrgAccess};
+use crate::values::{civil_from_days, days_from_civil, parse_date};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures::TryStreamExt;
+use mongodb::bson::{Bson, Document, Regex, doc};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::trace::TraceLayer;
+
+const BODY_LIMIT: usize = 256 * 1024;
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+
+#[derive(Clone)]
+pub struct AppState {
+    pub records: Records,
+    pub cfg: Arc<Config>,
+    pub auth: Arc<Auth>,
+    pub status: Arc<EventStatus>,
+}
+
+impl AppState {
+    fn portals(&self) -> Vec<String> {
+        catalog().ids()
+    }
+
+    fn user(&self, headers: &HeaderMap) -> ApiResult<User> {
+        self.auth
+            .user(headers)
+            .ok_or_else(|| ApiError::unauthorized(format!("{}/sso", self.cfg.superadmin_url)))
+    }
+
+    /// The signed-in person and the organization, if they may open this portal there.
+    async fn org(&self, headers: &HeaderMap, slug: &str) -> ApiResult<(User, OrgAccess)> {
+        let user = self.user(headers)?;
+        let access = tenancy::access(
+            &self.records.db,
+            &user,
+            &self.records.def.id,
+            slug,
+            &self.portals(),
+        )
+        .await?
+        .ok_or_else(|| {
+            ApiError::forbidden("You do not have access to this organization in this portal.")
+        })?;
+        Ok((user, access))
+    }
+
+    fn has_section(&self, kind: SectionKind) -> ApiResult<()> {
+        if self.records.def.sections.iter().any(|s| s.kind == kind) {
+            Ok(())
+        } else {
+            Err(ApiError::not_found("Not available in this portal."))
+        }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/session", get(session))
+        .route("/orgs/{org}/logo", get(logo))
+        .route("/o/{org}/summary", get(summary))
+        .route("/o/{org}/members", get(members))
+        .route("/o/{org}/events", get(events))
+        .route("/o/{org}/activity", get(activity))
+        .route("/o/{org}/m/{module}", get(list).post(create))
+        .route("/o/{org}/m/{module}/board", get(board))
+        .route(
+            "/o/{org}/m/{module}/{id}",
+            get(read).put(update).delete(remove),
+        )
+        .route("/o/{org}/m/{module}/{id}/restore", post(restore))
+        .fallback(|| async { ApiError::not_found("No such API route.") })
+        .layer(middleware::from_fn_with_state(state.clone(), write_guard));
+    let dir = state.cfg.static_dir.clone();
+    let web = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")));
+    Router::new()
+        .route("/health", get(health))
+        .nest("/api", api)
+        .with_state(state)
+        .fallback_service(web)
+        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("same-origin"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(TraceLayer::new_for_http())
+}
+
+/// Writes need `x-portal-request: 1` (a header other sites cannot send without CORS) and, when the browser sends an
+/// `Origin`, this portal's own origin.
+async fn write_guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        let h = req.headers();
+        if h.get("x-portal-request").and_then(|v| v.to_str().ok()) != Some("1") {
+            return ApiError::forbidden("Missing the x-portal-request header.").into_response();
+        }
+        if let Some(origin) = h.get(header::ORIGIN).and_then(|v| v.to_str().ok())
+            && origin != state.cfg.public_origin
+        {
+            return ApiError::forbidden("Requests from other sites are not allowed.")
+                .into_response();
+        }
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+async fn health(State(s): State<AppState>) -> impl IntoResponse {
+    let db = s.records.db.run_command(doc! { "ping": 1 }).await.is_ok();
+    let code = if db {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(
+            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "portal": s.records.def.id }),
+        ),
+    )
+}
+
+async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let user = s.user(&headers)?;
+    let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
+    let apps: Vec<Value> = catalog()
+        .apps
+        .iter()
+        .map(|a| json!({ "id": a.id, "name": a.name, "group": a.group, "summary": a.summary, "url": s.cfg.app_url(&a.id) }))
+        .collect();
+    Ok(Json(json!({
+        "user": { "email": user.email, "name": user.name, "admin": user.admin },
+        "portal": { "id": s.records.def.id, "name": s.records.def.name },
+        "orgs": orgs,
+        "apps": apps,
+        "superadmin": { "name": catalog().superadmin.name, "url": s.cfg.superadmin_url },
+        "website": s.cfg.website_url,
+        "logout": format!("{}/signout", s.cfg.superadmin_url),
+    })))
+}
+
+async fn logo(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Response> {
+    s.org(&headers, &org).await?;
+    let (mime, bytes) = tenancy::logo(&s.records.db, &org)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No logo."))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "private, max-age=86400".to_owned()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_owned(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct SummaryQuery {
+    tz: Option<String>,
+    today: Option<String>,
+}
+
+async fn summary(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<SummaryQuery>,
+) -> ApiResult<Json<Value>> {
+    s.org(&headers, &org).await?;
+    let tz = q.tz.unwrap_or_else(|| "UTC".into());
+    let today = q.today.unwrap_or_else(utc_today);
+    Ok(Json(
+        aggregate::summary(&s.records, &org, &tz, &today).await?,
+    ))
+}
+
+fn page_of(q: &HashMap<String, String>) -> ApiResult<(u64, i64)> {
+    let page = q
+        .get("page")
+        .map_or(Ok(1), |p| p.parse::<u64>())
+        .map_err(|_| ApiError::bad_request("page must be a number."))?;
+    let size = q
+        .get("pageSize")
+        .map_or(Ok(25), |p| p.parse::<i64>())
+        .map_err(|_| ApiError::bad_request("pageSize must be a number."))?;
+    if !crate::records::PAGE_SIZES.contains(&size) {
+        return Err(ApiError::bad_request("pageSize must be 10, 25, 50 or 100."));
+    }
+    Ok((page.clamp(1, 10_000), size))
+}
+
+pub fn list_query(q: &HashMap<String, String>) -> ApiResult<ListQuery> {
+    let (page, page_size) = page_of(q)?;
+    let dir = match q.get("dir").map(String::as_str) {
+        None | Some("") => None,
+        Some("asc") => Some(Dir::Asc),
+        Some("desc") => Some(Dir::Desc),
+        Some(_) => return Err(ApiError::bad_request("dir must be asc or desc.")),
+    };
+    let mut filters: Vec<(String, String)> = q
+        .iter()
+        .filter_map(|(k, v)| {
+            k.strip_prefix("f.")
+                .filter(|_| !v.is_empty())
+                .map(|k| (k.to_owned(), v.clone()))
+        })
+        .collect();
+    filters.sort();
+    Ok(ListQuery {
+        q: q.get("q").cloned(),
+        page,
+        page_size,
+        sort: q.get("sort").filter(|s| !s.is_empty()).cloned(),
+        dir,
+        filters,
+        deleted: q.get("deleted").is_some_and(|d| d == "1" || d == "true"),
+    })
+}
+
+async fn list(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    s.org(&headers, &org).await?;
+    let lq = list_query(&q)?;
+    let (items, total) = s.records.list(&org, &module, &lq).await?;
+    Ok(Json(
+        json!({ "items": items, "total": total, "page": lq.page, "pageSize": lq.page_size }),
+    ))
+}
+
+async fn board(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module)): Path<(String, String)>,
+    Query(mut q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    s.org(&headers, &org).await?;
+    q.remove("pageSize");
+    let lq = list_query(&q)?;
+    Ok(Json(
+        json!({ "columns": s.records.board(&org, &module, &lq).await? }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct WriteBody {
+    values: Map<String, Value>,
+    #[serde(default)]
+    version: Option<i64>,
+}
+
+async fn create(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module)): Path<(String, String)>,
+    Json(body): Json<WriteBody>,
+) -> ApiResult<Response> {
+    let (user, _) = s.org(&headers, &org).await?;
+    let view = s
+        .records
+        .create(
+            &org,
+            &module,
+            &body.values,
+            None,
+            &Actor::person(&user.email),
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+async fn read(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module, id)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    s.org(&headers, &org).await?;
+    let view = s
+        .records
+        .get(&org, &module, &id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
+    Ok(Json(view.json()))
+}
+
+fn outcome(o: Outcome) -> ApiResult<Json<Value>> {
+    match o {
+        Outcome::Done(v) => Ok(Json(v.json())),
+        Outcome::NotFound => Err(ApiError::not_found("This record does not exist.")),
+        Outcome::Conflict(current) => Err(ApiError::conflict(current.json())),
+    }
+}
+
+async fn update(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module, id)): Path<(String, String, String)>,
+    Json(body): Json<WriteBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = s.org(&headers, &org).await?;
+    let version = body
+        .version
+        .ok_or_else(|| ApiError::bad_request("version is required."))?;
+    outcome(
+        s.records
+            .update(
+                &org,
+                &module,
+                &id,
+                &body.values,
+                version,
+                &Actor::person(&user.email),
+            )
+            .await?,
+    )
+}
+
+#[derive(Deserialize)]
+struct VersionQuery {
+    version: Option<i64>,
+}
+
+async fn remove(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module, id)): Path<(String, String, String)>,
+    Query(q): Query<VersionQuery>,
+) -> ApiResult<Response> {
+    let (user, _) = s.org(&headers, &org).await?;
+    let _ = outcome(
+        s.records
+            .set_deleted(
+                &org,
+                &module,
+                &id,
+                true,
+                q.version,
+                &Actor::person(&user.email),
+            )
+            .await?,
+    )?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn restore(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, module, id)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = s.org(&headers, &org).await?;
+    outcome(
+        s.records
+            .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))
+            .await?,
+    )
+}
+
+async fn members(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    s.has_section(SectionKind::Members)?;
+    s.org(&headers, &org).await?;
+    Ok(Json(
+        json!({ "items": tenancy::members(&s.records.db, &org).await? }),
+    ))
+}
+
+async fn events(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    s.has_section(SectionKind::Events)?;
+    s.org(&headers, &org).await?;
+    let (page, size) = page_of(&q)?;
+    let mut and = vec![doc! { "orgId": &org }];
+    if let Some(v) = q.get("source").filter(|v| !v.is_empty()) {
+        and.push(doc! { "source": v });
+    }
+    if let Some(v) = q.get("type").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        // A prefix: "crm.deals" finds crm.deals.created, .updated, …
+        and.push(doc! { "type": Regex { pattern: format!("^{}", regex::escape(v)), options: String::new() } });
+    }
+    if let Some(text) = q.get("q").map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        let re = Regex {
+            pattern: regex::escape(&text.chars().take(100).collect::<String>()),
+            options: "i".into(),
+        };
+        and.push(
+            doc! { "$or": [{ "title": re.clone() }, { "actor": re.clone() }, { "type": re }] },
+        );
+    }
+    let filter = doc! { "$and": and };
+    let coll = s.records.db.collection::<Document>(AUDIT);
+    let total = coll.count_documents(filter.clone()).await?;
+    #[allow(clippy::cast_sign_loss)]
+    let rows: Vec<Document> = coll
+        .find(filter)
+        .sort(doc! { "occurredAt": -1, "_id": -1 })
+        .skip((page - 1) * size as u64)
+        .limit(size)
+        .await?
+        .try_collect()
+        .await?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get_str("_id").unwrap_or_default(), "type": r.get_str("type").unwrap_or_default(),
+                "source": r.get_str("source").unwrap_or_default(), "actor": r.get_str("actor").unwrap_or_default(),
+                "occurredAt": r.get_datetime("occurredAt").ok().and_then(|d| d.try_to_rfc3339_string().ok()),
+                "title": r.get_str("title").unwrap_or_default(),
+                "data": r.get("data").cloned().unwrap_or(Bson::Null).into_relaxed_extjson(),
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "items": items, "total": total, "page": page, "pageSize": size }),
+    ))
+}
+
+fn source_name(source: &str) -> String {
+    if source == "superadmin" {
+        catalog().superadmin.name.clone()
+    } else {
+        catalog()
+            .app(source)
+            .map_or_else(|| source.to_owned(), |a| a.name.clone())
+    }
+}
+
+async fn activity(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    s.has_section(SectionKind::Activity)?;
+    s.org(&headers, &org).await?;
+    let days: i64 = q
+        .get("days")
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(30)
+        .clamp(7, 90);
+    let today = utc_today();
+    let (y, m, d) = parse_date(&today).unwrap_or((1970, 1, 1));
+    let end = days_from_civil(y, m, d);
+    let labels: Vec<String> = (0..days).rev().map(|i| civil_from_days(end - i)).collect();
+    let rows: Vec<Document> = s
+        .records
+        .db
+        .collection::<Document>(STATS)
+        .find(doc! { "orgId": &org, "day": { "$gte": &labels[0] } })
+        .await?
+        .try_collect()
+        .await?;
+    let count = |r: &Document| r.get_i64("count").unwrap_or(0);
+    let mut per_source: HashMap<String, i64> = HashMap::new();
+    let mut per_day: HashMap<String, i64> = HashMap::new();
+    for r in &rows {
+        *per_source
+            .entry(r.get_str("source").unwrap_or_default().to_owned())
+            .or_default() += count(r);
+        *per_day
+            .entry(r.get_str("day").unwrap_or_default().to_owned())
+            .or_default() += count(r);
+    }
+    let mut totals: Vec<(String, i64)> = per_source.into_iter().collect();
+    totals.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    #[allow(clippy::cast_precision_loss)]
+    let charts = vec![
+        ChartSpec {
+            id: "per-day".into(),
+            title: "Changes per day".into(),
+            description: "Events from every portal, per day (UTC).".into(),
+            kind: ChartType::Line,
+            axis: "date",
+            labels: labels.clone(),
+            series: vec![Series {
+                key: "events".into(),
+                label: "Events".into(),
+                data: labels
+                    .iter()
+                    .map(|d| *per_day.get(d).unwrap_or(&0) as f64)
+                    .collect(),
+            }],
+            format: Format::Number,
+            currency: None,
+        },
+        ChartSpec {
+            id: "per-portal".into(),
+            title: "Changes per portal".into(),
+            description: format!("Events per portal in the last {days} days."),
+            kind: ChartType::Bar,
+            axis: "category",
+            labels: totals.iter().map(|(s, _)| source_name(s)).collect(),
+            series: vec![Series {
+                key: "events".into(),
+                label: "Events".into(),
+                data: totals.iter().map(|(_, c)| *c as f64).collect(),
+            }],
+            format: Format::Number,
+            currency: None,
+        },
+    ];
+    let totals: Vec<Value> = totals
+        .iter()
+        .map(|(s, c)| json!({ "source": s, "name": source_name(s), "count": c }))
+        .collect();
+    Ok(Json(json!({ "charts": charts, "totals": totals })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn parses_list_queries() {
+        let lq = list_query(&q(&[
+            ("q", "acme"),
+            ("page", "2"),
+            ("pageSize", "50"),
+            ("sort", "value"),
+            ("dir", "desc"),
+            ("f.stage", "won"),
+            ("f.empty", ""),
+            ("deleted", "1"),
+        ]))
+        .unwrap();
+        assert_eq!((lq.page, lq.page_size, lq.deleted), (2, 50, true));
+        assert_eq!(lq.filters, vec![("stage".to_owned(), "won".to_owned())]);
+        assert_eq!(lq.dir, Some(Dir::Desc));
+        assert!(list_query(&q(&[("pageSize", "7")])).is_err());
+        assert!(list_query(&q(&[("page", "x")])).is_err());
+        assert!(list_query(&q(&[("dir", "up")])).is_err());
+        assert_eq!(list_query(&q(&[])).unwrap().page_size, 25);
+        assert_eq!(source_name("superadmin"), "Super-admin");
+        assert_eq!(source_name("crm"), "CRM");
+        assert_eq!(source_name("x"), "x");
+    }
+}

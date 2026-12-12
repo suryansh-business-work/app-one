@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, UNAUTHORIZED_EVENT, type DbStatus, type PublicUser } from './api.ts';
 
+/** `admin` is a platform administrator; everyone else is an invited member who only sees their organizations. */
 type AuthState =
   | { status: 'loading' }
   | { status: 'signedOut'; db: DbStatus | null }
-  | { status: 'signedIn'; user: PublicUser };
+  | { status: 'signedIn'; user: PublicUser; admin: boolean };
 
 type AuthContextValue = {
   state: AuthState;
@@ -20,8 +21,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const me = await api<{ user: PublicUser | null; db: DbStatus }>('/auth/me');
-      setState(me.user ? { status: 'signedIn', user: me.user } : { status: 'signedOut', db: me.db });
+      const me = await api<{ user: PublicUser | null; admin?: boolean; db: DbStatus }>('/auth/me');
+      setState(me.user ? { status: 'signedIn', user: me.user, admin: me.admin === true } : { status: 'signedOut', db: me.db });
     } catch {
       setState({ status: 'signedOut', db: null });
     }
@@ -37,7 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(() => ({
     state,
     refresh,
-    setUser: (user) => setState({ status: 'signedIn', user }),
+    // Profile edits: keep the known role. (Sign-in and sign-up call refresh() to learn the role.)
+    setUser: (user) => setState((current) => ({ status: 'signedIn', user, admin: current.status === 'signedIn' && current.admin })),
     signOut: async () => {
       await api('/auth/signout', { method: 'POST' }).catch(() => undefined);
       setState({ status: 'signedOut', db: null });
@@ -51,4 +53,19 @@ export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error('useAuth must be used inside AuthProvider');
   return context;
+}
+
+/** True for platform administrators (false while loading or signed out). */
+export function useIsAdmin(): boolean {
+  const { state } = useAuth();
+  return state.status === 'signedIn' && state.admin;
+}
+
+/**
+ * Where to go after signing in, from `?next=`: '/sso…' is a server page (full navigation), other same-site paths are
+ * SPA routes; anything else (other sites, '//host') is ignored.
+ */
+export function safeNext(next: string | null): { kind: 'server' | 'spa'; to: string } | null {
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return null;
+  return { kind: next === '/sso' || next.startsWith('/sso?') ? 'server' : 'spa', to: next };
 }

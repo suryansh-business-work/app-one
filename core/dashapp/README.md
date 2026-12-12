@@ -9,6 +9,9 @@
 | internal only | Postfix relay that DKIM-signs Mailflare's outgoing mail | `postfix` |
 | `app.dashapp.cloud` | [Standards Portal](../portal/README.md#run-on-a-server); sign-up only for `PORTAL_ALLOWED_EMAILS` | `portal` (`suryanshbusiness/dashapp-portal`) |
 | internal only | MongoDB 8 for the portal (it creates a database per app, so it is kept apart from the leads) | `portal-mongo` |
+| `<id>.dashapp.cloud` (15 hosts: admin, analytics, logs, ai, crm, marketing, website, communications, finance, legal, support, tech, developers, hr, employee) | [Organization portals](../platform/README.md), one Rust + React/MUI service each, signed in through app.dashapp.cloud | `portal-<id>` (`suryanshbusiness/dashapp-portal-<id>`) |
+| internal only | RabbitMQ 4: events between the portals and the super-admin | `rabbitmq` |
+| internal only | MongoDB 8 for the organization portals (one database and user per portal) | `platform-mongo` |
 
 Mailflare's first-run wizard is at `https://mail.dashapp.cloud/setup`: whoever completes it becomes the primary admin, and Mailflare then closes registration (register answers 403). Further mailboxes are created by an admin under **Admin → Accounts**.
 
@@ -69,15 +72,15 @@ The repository's [.mcp.json](../../.mcp.json) connects Claude Code to both MCP s
 
 Deploys run only from GitHub Actions ([dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml)); nothing is deployed by hand. On a pull request it runs every test, builds the images and runs e2e and stress on them. On a push to `main` it then deploys:
 
-1. Server, website and deployment regression tests.
-2. Images `suryanshbusiness/dashapp-api` and `suryanshbusiness/dashapp-website`, tagged with the commit SHA.
+1. Server, website, super-admin, organization portal (Rust with MongoDB and RabbitMQ, React/MUI builds) and deployment regression tests.
+2. Images `suryanshbusiness/dashapp-api`, `dashapp-website`, `dashapp-portal` and one `dashapp-portal-<id>` per organization portal, tagged with the commit SHA.
 3. Playwright e2e and k6 stress on those exact images in the isolated test stack.
-4. Deploy through the `production` environment: `ssh root@<host> deploy <sha> < bundle.tgz`. The key can run only [deploy/ci-deploy.sh](deploy/ci-deploy.sh), which installs the listed deployment files, pins `IMAGE_TAG` in `/opt/dashapp/.env`, runs `deploy.sh`, and restores the previous tag if the API or website is unhealthy.
+4. Deploy through the `production` environment: `ssh root@<host> deploy <sha> < bundle.tgz`. The key can run only [deploy/ci-deploy.sh](deploy/ci-deploy.sh), which installs the listed deployment files, pins `IMAGE_TAG` in `/opt/dashapp/.env`, runs `deploy.sh`, and restores the previous tag if the API, website, super-admin or any organization portal is unhealthy.
 5. Production sanity checks, then the images are tagged `latest`.
 
 Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DASHAPP_MCP_TOKEN`, `PORTAL_ALLOWED_EMAILS` (who may sign up on the portal; each deploy writes it into `portal.env`).
 
-One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `deploy/` in `/opt/dashapp`, and the deploy key's public half in `/root/.ssh/authorized_keys` as `restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 ...`. `deploy.sh` creates the secrets on first run (`mongo.env`, `api.env`, `mailflare.env`, `mongo/keyfile`, mode 600, server only), issues certificates, installs the Nginx config and starts the containers.
+One-time server setup: `provision.sh` (Docker, Nginx, Certbot, ufw), a copy of `deploy/` in `/opt/dashapp`, and the deploy key's public half in `/root/.ssh/authorized_keys` as `restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 ...`. `deploy.sh` creates the secrets on first run (`mongo.env`, `api.env`, `mailflare.env`, `mongo/keyfile`, the SSO key pair in `sso/`, `rabbitmq.env`, `platform-mongo.env`, `platform/<id>.env`; mode 600, server only), issues certificates, installs the Nginx config and starts the containers.
 
 ## Mail DNS
 

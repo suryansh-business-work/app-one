@@ -1,0 +1,19 @@
+{
+  "name": "@dashapp/platform",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "ui",
+    "portals/*/web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm test -w @dashapp/platform-ui",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "node scripts/check-portals.mjs",
+    "gen:web": "node scripts/gen-web.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

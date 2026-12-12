@@ -1,0 +1,63 @@
+{
+  "id": "support",
+  "name": "Support",
+  "description": "Customer tickets, response times and the knowledge base that answers questions first.",
+  "modules": [
+    {
+      "id": "tickets",
+      "name": "Tickets",
+      "singular": "Ticket",
+      "description": "Customer questions and problems, from open to resolved.",
+      "titleField": "subject",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "subject", "label": "Subject", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "customer", "label": "Customer", "type": "text", "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "question", "list": true, "filter": true, "help": "Bugs are sent to Tech as issues.", "options": [{ "value": "question", "label": "Question" }, { "value": "bug", "label": "Bug" }, { "value": "billing", "label": "Billing" }, { "value": "account", "label": "Account" }, { "value": "feature-request", "label": "Feature request" }, { "value": "other", "label": "Other" }] },
+        { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "urgent", "label": "Urgent" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "waiting-on-customer", "label": "Waiting on customer" }, { "value": "resolved", "label": "Resolved" }, { "value": "closed", "label": "Closed" }] },
+        { "key": "channel", "label": "Channel", "type": "select", "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "phone", "label": "Phone" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "chat", "label": "Chat" }, { "value": "web-form", "label": "Web form" }] },
+        { "key": "assignee", "label": "Assignee", "type": "text", "list": true, "search": true },
+        { "key": "dueBy", "label": "Respond by", "type": "date", "list": true },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "articles",
+      "name": "Articles",
+      "singular": "Article",
+      "description": "The knowledge base customers and agents search first.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "getting-started", "label": "Getting started" }, { "value": "account", "label": "Account" }, { "value": "billing", "label": "Billing" }, { "value": "troubleshooting", "label": "Troubleshooting" }, { "value": "integrations", "label": "Integrations" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "archived", "label": "Archived" }] },
+        { "key": "body", "label": "Article", "type": "longtext", "search": true },
+        { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
+        { "key": "tags", "label": "Tags", "type": "tags" },
+        { "key": "helpfulVotes", "label": "Helpful votes", "type": "number", "list": true }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "open", "label": "Open tickets", "module": "tickets", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "waiting-on-customer"] }], "format": "number", "hint": "Tickets not yet resolved", "featured": true },
+    { "id": "urgent", "label": "Urgent open", "module": "tickets", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "open" }, { "field": "priority", "op": "in", "value": ["high", "urgent"] }], "format": "number", "hint": "High and urgent tickets still open", "featured": true },
+    { "id": "overdue", "label": "Past response time", "module": "tickets", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "open" }, { "field": "dueBy", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open tickets due a reply today or earlier" },
+    { "id": "resolution-rate", "label": "Resolution rate", "module": "tickets", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["resolved", "closed"] }], "of": [], "format": "percent", "hint": "Resolved or closed ÷ all tickets" },
+    { "id": "articles", "label": "Published articles", "module": "articles", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Knowledge-base articles that are live" }
+  ],
+  "widgets": [
+    { "id": "tickets-per-day", "title": "New tickets per day", "module": "tickets", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Tickets opened each day.", "featured": true },
+    { "id": "by-category", "title": "Tickets by category", "module": "tickets", "kind": "group", "field": "category", "chart": "doughnut", "description": "What customers ask about." },
+    { "id": "by-priority", "title": "Tickets by priority", "module": "tickets", "kind": "group", "field": "priority", "chart": "bar", "description": "How urgent the queue is." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "tickets", "label": "Tickets", "kind": "module", "module": "tickets" },
+    { "id": "articles", "label": "Articles", "kind": "module", "module": "articles" }
+  ]
+}

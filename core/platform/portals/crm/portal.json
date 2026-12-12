@@ -1,0 +1,106 @@
+{
+  "id": "crm",
+  "name": "CRM",
+  "description": "Capture leads, move deals through the pipeline and keep every customer contact in one place.",
+  "modules": [
+    {
+      "id": "leads",
+      "name": "Leads",
+      "singular": "Lead",
+      "description": "People and companies interested in buying, before there is a deal.",
+      "titleField": "name",
+      "boardField": "stage",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "contacted", "label": "Contacted" }, { "value": "qualified", "label": "Qualified" }, { "value": "converted", "label": "Converted" }, { "value": "lost", "label": "Lost" }] },
+        { "key": "leadSource", "label": "Source", "type": "select", "list": true, "filter": true, "options": [{ "value": "website", "label": "Website" }, { "value": "referral", "label": "Referral" }, { "value": "social", "label": "Social" }, { "value": "ads", "label": "Ads" }, { "value": "event", "label": "Event" }, { "value": "outbound", "label": "Outbound" }, { "value": "partner", "label": "Partner" }, { "value": "other", "label": "Other" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true, "help": "Who follows up with this lead." },
+        { "key": "nextFollowUp", "label": "Next follow-up", "type": "date", "list": true },
+        { "key": "notes", "label": "Notes", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "deals",
+      "name": "Deals",
+      "singular": "Deal",
+      "description": "Sales opportunities moving through the pipeline to won or lost.",
+      "titleField": "name",
+      "boardField": "stage",
+      "defaultSort": { "field": "expectedClose", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Deal", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "company", "label": "Company", "type": "text", "required": true, "list": true, "search": true, "help": "Billing name; Finance and Legal use it when the deal is won." },
+        { "key": "contact", "label": "Contact", "type": "text", "search": true },
+        { "key": "value", "label": "Value", "type": "currency", "currency": "INR", "required": true, "list": true },
+        { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "discovery", "list": true, "filter": true, "options": [{ "value": "discovery", "label": "Discovery" }, { "value": "proposal", "label": "Proposal" }, { "value": "negotiation", "label": "Negotiation" }, { "value": "won", "label": "Won" }, { "value": "lost", "label": "Lost" }] },
+        { "key": "probability", "label": "Probability %", "type": "number", "help": "Chance of winning, 0–100." },
+        { "key": "expectedClose", "label": "Expected close", "type": "date", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "lostReason", "label": "Lost reason", "type": "select", "filter": true, "options": [{ "value": "price", "label": "Price" }, { "value": "competitor", "label": "Competitor" }, { "value": "no-budget", "label": "No budget" }, { "value": "no-decision", "label": "No decision" }, { "value": "timing", "label": "Timing" }, { "value": "other", "label": "Other" }] },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "contacts",
+      "name": "Contacts",
+      "singular": "Contact",
+      "description": "Everyone you sell to or work with at customer companies.",
+      "titleField": "name",
+      "unique": [["email"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
+        { "key": "jobTitle", "label": "Job title", "type": "text", "list": true },
+        { "key": "email", "label": "Email", "type": "email", "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "city", "label": "City", "type": "text", "list": true },
+        { "key": "type", "label": "Type", "type": "select", "defaultValue": "prospect", "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "prospect", "label": "Prospect" }, { "value": "partner", "label": "Partner" }, { "value": "vendor", "label": "Vendor" }, { "value": "other", "label": "Other" }] },
+        { "key": "lastContacted", "label": "Last contacted", "type": "date", "list": true },
+        { "key": "tags", "label": "Tags", "type": "tags" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "open-leads", "label": "Open leads", "module": "leads", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["converted", "lost"] }], "format": "number", "hint": "Leads not yet converted or lost", "featured": true },
+    { "id": "follow-ups-due", "label": "Follow-ups due", "module": "leads", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["converted", "lost"] }, { "field": "nextFollowUp", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open leads with a follow-up today or earlier" },
+    { "id": "pipeline", "label": "Open pipeline", "module": "deals", "kind": "sum", "field": "value", "where": [{ "field": "stage", "op": "nin", "value": ["won", "lost"] }], "format": "currency", "hint": "Value of deals not yet won or lost", "featured": true },
+    { "id": "won", "label": "Won value", "module": "deals", "kind": "sum", "field": "value", "where": [{ "field": "stage", "op": "eq", "value": "won" }], "format": "currency", "hint": "Value of won deals" },
+    { "id": "win-rate", "label": "Win rate", "module": "deals", "kind": "ratio", "where": [{ "field": "stage", "op": "eq", "value": "won" }], "of": [{ "field": "stage", "op": "in", "value": ["won", "lost"] }], "format": "percent", "hint": "Won ÷ (won + lost)", "featured": true },
+    { "id": "closing-overdue", "label": "Deals past close date", "module": "deals", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["won", "lost"] }, { "field": "expectedClose", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open deals expected to close today or earlier" }
+  ],
+  "widgets": [
+    { "id": "value-by-stage", "title": "Pipeline by stage", "module": "deals", "kind": "group", "field": "stage", "sumField": "value", "chart": "bar", "description": "Deal value in each stage.", "featured": true },
+    { "id": "leads-by-source", "title": "Leads by source", "module": "leads", "kind": "group", "field": "leadSource", "chart": "doughnut", "description": "Where leads come from." },
+    { "id": "new-leads", "title": "New leads per day", "module": "leads", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Leads added each day." },
+    { "id": "closing", "title": "Expected closings", "module": "deals", "kind": "trend", "field": "expectedClose", "chart": "bar", "description": "Deals expected to close each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "leads", "label": "Leads", "kind": "module", "module": "leads" },
+    { "id": "deals", "label": "Deals", "kind": "module", "module": "deals" },
+    { "id": "contacts", "label": "Contacts", "kind": "module", "module": "contacts" }
+  ],
+  "reactions": [
+    {
+      "on": "website.submissions.created",
+      "when": [{ "field": "formType", "op": "in", "value": ["contact", "demo", "quote"] }],
+      "action": "create",
+      "module": "leads",
+      "set": {
+        "name": "$title",
+        "email": "$values.email",
+        "phone": "$values.phone",
+        "company": "$values.company",
+        "leadSource": "website",
+        "stage": "new",
+        "notes": "$values.message"
+      }
+    }
+  ]
+}

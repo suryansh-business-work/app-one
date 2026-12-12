@@ -15,9 +15,9 @@ import { Badge, Box, Button, ButtonBase, Divider, IconButton, ListItemIcon, List
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, type JobDetail, type PublicUser } from '../api.ts';
-import { useAuth } from '../auth.tsx';
+import { useAuth, useIsAdmin } from '../auth.tsx';
 import type { ThemeMode } from '../theme.ts';
-import { isActive, NAV, type SidebarMode } from './Sidebar.tsx';
+import { isActive, navFor, type SidebarMode } from './Sidebar.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 const NEXT_MODE: Record<SidebarMode, { next: SidebarMode; label: string; icon: ReactNode }> = {
@@ -34,14 +34,15 @@ const CREATE_ITEMS = [
 
 const iconButtonSx = { border: 1, borderColor: 'divider', borderRadius: 1 };
 
-function useRunningJobs(): number {
+function useRunningJobs(enabled: boolean): number {
   const [running, setRunning] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const load = () => void api<JobDetail[]>('/jobs').then((jobs) => setRunning(jobs.filter((job) => job.status === 'running').length)).catch(() => undefined);
     load();
     const timer = setInterval(load, 10_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [enabled]);
   return running;
 }
 
@@ -51,10 +52,11 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
   const location = useLocation();
   const navigate = useNavigate();
   const { signOut } = useAuth();
-  const running = useRunningJobs();
+  const admin = useIsAdmin();
+  const running = useRunningJobs(admin);
   const [createAnchor, setCreateAnchor] = useState<HTMLElement | null>(null);
   const [userAnchor, setUserAnchor] = useState<HTMLElement | null>(null);
-  const page = NAV.find((item) => isActive(location.pathname, item.to))?.label ?? 'Portal';
+  const page = navFor(admin).find((item) => isActive(location.pathname, item.to))?.label ?? 'Super-admin';
   const sidebarToggle = NEXT_MODE[sidebarMode];
 
   const go = (to: string) => {
@@ -64,19 +66,25 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
   };
 
   return (
-    <Box component="header" sx={{ display: 'flex', alignItems: 'center', gap: 1, position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.default', px: { xs: 1.5, md: 2.5 }, height: 56, borderBottom: 1, borderColor: 'divider' }}>
+    <Box component="header" sx={{ display: 'flex', alignItems: 'center', gap: 1, position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.default', px: { xs: 1.5, md: 2.5 }, height: 48, borderBottom: 1, borderColor: 'divider' }}>
       <Tooltip title={sidebarToggle.label}>
         <IconButton onClick={onCycleSidebar} aria-label={sidebarToggle.label} sx={iconButtonSx}>{sidebarToggle.icon}</IconButton>
       </Tooltip>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexGrow: 1, minWidth: 0 }} aria-label="Breadcrumb">
         <HomeOutlined fontSize="small" color="action" />
-        <Typography color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>Portal /</Typography>
-        <Typography sx={{ fontWeight: 600 }} noWrap>{page}</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>Super-admin /</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{page}</Typography>
       </Stack>
 
-      <Button variant="contained" endIcon={<ArrowDropDown />} startIcon={<AddCircleOutline />} onClick={(event) => setCreateAnchor(event.currentTarget)} aria-haspopup="menu" aria-expanded={createAnchor !== null}>
-        Create
-      </Button>
+      {admin && (
+        <Button
+          variant="contained" endIcon={<ArrowDropDown />} onClick={(event) => setCreateAnchor(event.currentTarget)} aria-haspopup="menu" aria-expanded={createAnchor !== null} aria-label="Create"
+          sx={{ minWidth: 0, flexShrink: 0, '& .MuiButton-endIcon': { ml: { xs: 0, sm: 0.5 } } }}
+        >
+          <AddCircleOutline fontSize="small" sx={{ mr: { xs: 0, sm: 0.75 } }} />
+          <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Create</Box>
+        </Button>
+      )}
       <MuiMenu anchorEl={createAnchor} open={createAnchor !== null} onClose={() => setCreateAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         {CREATE_ITEMS.map((item) => (
           <MenuItem key={item.to} onClick={() => go(item.to)}>
@@ -89,16 +97,16 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
       <Tooltip title={mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
         <IconButton onClick={onToggleMode} aria-label="Toggle theme" sx={iconButtonSx}>{mode === 'dark' ? <LightMode fontSize="small" /> : <DarkMode fontSize="small" />}</IconButton>
       </Tooltip>
-      <Tooltip title={running ? `${running} create-app run(s) in progress` : 'No runs in progress'}>
-        <IconButton onClick={() => go('/projects')} aria-label="Runs in progress" sx={iconButtonSx}>
+      {admin && <Tooltip title={running ? `${running} create-app run(s) in progress` : 'No runs in progress'}>
+        <IconButton onClick={() => go('/projects')} aria-label="Runs in progress" sx={{ ...iconButtonSx, display: { xs: 'none', sm: 'inline-flex' } }}>
           <Badge color="primary" variant="dot" invisible={running === 0}><NotificationsNone fontSize="small" /></Badge>
         </IconButton>
-      </Tooltip>
+      </Tooltip>}
       <ButtonBase
         onClick={(event) => setUserAnchor(event.currentTarget)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={userAnchor !== null}
-        sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 0.75, py: 0.4, gap: 1, textAlign: 'left' }}
+        sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 0.5, py: 0.25, gap: 1, textAlign: 'left', flexShrink: 0 }}
       >
-        <UserAvatar user={user} size={28} />
+        <UserAvatar user={user} size={26} />
         <Box sx={{ pr: 0.5, display: { xs: 'none', md: 'block' } }}>
           <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.15, fontSize: 13 }}>{user.name}</Typography>
           <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.1, display: 'block', fontSize: 11 }}>{user.email}</Typography>
@@ -106,7 +114,7 @@ export function TopBar({ user, mode, onToggleMode, sidebarMode, onCycleSidebar }
       </ButtonBase>
       <MuiMenu anchorEl={userAnchor} open={userAnchor !== null} onClose={() => setUserAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         <MenuItem onClick={() => go('/profile')}><ListItemIcon><Person fontSize="small" /></ListItemIcon>Profile</MenuItem>
-        <MenuItem onClick={() => go('/config?tab=settings')}><ListItemIcon><Settings fontSize="small" /></ListItemIcon>Portal settings</MenuItem>
+        {admin && <MenuItem onClick={() => go('/config?tab=settings')}><ListItemIcon><Settings fontSize="small" /></ListItemIcon>Portal settings</MenuItem>}
         <Divider />
         <MenuItem onClick={() => { setUserAnchor(null); void signOut(); }}><ListItemIcon><Logout fontSize="small" /></ListItemIcon>Sign out</MenuItem>
       </MuiMenu>
