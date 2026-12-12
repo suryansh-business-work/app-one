@@ -1,19 +1,21 @@
 ---
-// dashapp.cloud brand lockup. The mark is a cloud drawn on the site's square grid (the cells of the dot-matrix
-// chart) with three speed bars: "dash" + "cloud". Square corners only (standards/UI_UX.md).
-// It is inline so its colours follow the theme: text colour for the cloud, accent for the bars and the dot.
-// public/logo.svg and public/favicon.svg carry the same geometry; change all three together.
+// dashapp.cloud brand lockup: a dot-matrix cloud (the site's square cells, as in the validation chart) with
+// three speed bars, plus the Inter wordmark with a square accent dot. Square corners only (standards/UI_UX.md).
+// Inline so its colours follow the theme: text colour for the cloud, accent for the bars and the dot.
+// The geometry lives in src/data/brand.ts; public/logo.svg and public/favicon.svg are drawn from the same data.
+import { VIEW_H, VIEW_W, barRects, cloudCells, rectsPath } from '../data/brand';
+
 interface Props {
-  /** Height of the mark in px. */
+  /** Height of the mark in px. 20 puts every cell on whole pixels. */
   size?: number;
 }
-const { size = 18 } = Astro.props;
-const width = Math.round((size * 16) / 7);
+const { size = 20 } = Astro.props;
+const width = Math.round((size * VIEW_W) / VIEW_H);
 ---
 <span class="logo">
-  <svg class="mark" viewBox="0 0 16 7" width={width} height={size} aria-hidden="true" focusable="false" shape-rendering="crispEdges">
-    <path class="ink" d="M9 0H12V1H13V2H15V4H16V6H15V7H5V6H4V4H5V3H6V2H8V1H9Z" />
-    <path class="accent" d="M0 2H2V3H0ZM0 4H3V5H0ZM0 6H2V7H0Z" />
+  <svg class="mark" viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} width={width} height={size} aria-hidden="true" focusable="false" shape-rendering="crispEdges">
+    <path class="ink" d={rectsPath(cloudCells())} />
+    <path class="accent" d={rectsPath(barRects())} />
   </svg>
   <span class="word">dashapp<span class="dot" aria-hidden="true"></span><span class="visually-hidden">.</span><span class="tld">cloud</span></span>
 </span>

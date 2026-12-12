@@ -22,8 +22,8 @@
   </div>
   <div class="field">
     <label for="cf-message">What do you want to build?</label>
-    <textarea class="input" id="cf-message" name="message" rows="5" required minlength="10" maxlength="3500" aria-describedby="cf-message-error"></textarea>
-    <p class="error" id="cf-message-error" role="alert"></p>
+    <textarea class="input" id="cf-message" name="message" rows="5" required minlength="10" maxlength="3500" data-counter="3500" aria-describedby="cf-message-error cf-message-count"></textarea>
+    <div class="field__foot"><p class="error" id="cf-message-error" role="alert"></p><span class="counter" id="cf-message-count"></span></div>
   </div>
   <div class="hp" aria-hidden="true">
     <label for="cf-website">Leave this empty</label>

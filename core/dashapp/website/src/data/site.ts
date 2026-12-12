@@ -1,18 +1,73 @@
 // Site copy and structured content. Only claims the platform supports today; anything else is marked planned.
 
-export const NAV = [
-  { href: '/platform', label: 'Platform' },
-  { href: '/mvp-development', label: 'MVP Development' },
-  { href: '/market-validation', label: 'Market Validation' },
-  { href: '/technology', label: 'Technology' },
-  { href: '/solutions', label: 'Solutions' },
-  { href: '/pricing', label: 'Pricing' },
-  { href: '/about', label: 'About' },
-  { href: '/contact', label: 'Contact' },
-] as const;
-
 export const BUILD_HREF = '/build-your-mvp';
 export const BOOK_HREF = '/pricing#book';
+
+// ---- Main menu: groups open as mega menus (icon, title, description); plain links have no items. ----
+export type IconName =
+  | 'grid' | 'rocket' | 'chart' | 'code' | 'bolt' | 'layers' | 'cart' | 'repeat' | 'calendar' | 'spark'
+  | 'users' | 'mail' | 'clock' | 'shield' | 'target' | 'tag';
+
+export interface MenuItem { href: string; icon: IconName; title: string; desc: string }
+export interface MenuGroup {
+  id: string;
+  label: string;
+  /** Plain link when there are no items. */
+  href?: string;
+  items?: MenuItem[];
+  /** Highlighted card beside the items. */
+  feature?: { label: string; title: string; desc: string; href: string; cta: string; points: string[] };
+  /** Link under the items. */
+  more?: { href: string; text: string };
+}
+
+/** Anchor id for a use case on /solutions. */
+export const useCaseId = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+export const MENU: MenuGroup[] = [
+  {
+    id: 'platform',
+    label: 'Platform',
+    items: [
+      { href: '/platform', icon: 'grid', title: 'Platform overview', desc: 'Apps, portals and services on one shared core.' },
+      { href: '/mvp-development', icon: 'rocket', title: 'MVP Development', desc: 'Seven days from a signed PRD to a working product.' },
+      { href: '/market-validation', icon: 'chart', title: 'Market Validation', desc: 'Analytics from the first user, and what to do next.' },
+      { href: '/technology', icon: 'code', title: 'Technology', desc: 'Rust, Kotlin Multiplatform, Astro and AI-assisted engineering.' },
+    ],
+    feature: {
+      label: '/start here',
+      title: 'Build your MVP',
+      desc: 'Scope your idea in seven steps and see the launch time for every platform.',
+      href: BUILD_HREF,
+      cta: 'Start scoping',
+      points: ['mWeb: 7 days + 1 day', 'iOS: 7 days + App Store review', 'Android: 7 days + Play review'],
+    },
+  },
+  {
+    id: 'solutions',
+    label: 'Solutions',
+    items: [
+      { href: `/solutions#${useCaseId('Startup Founders')}`, icon: 'bolt', title: 'Startup founders', desc: 'Test the core idea with real users before raising.' },
+      { href: `/solutions#${useCaseId('SaaS Businesses')}`, icon: 'layers', title: 'SaaS businesses', desc: 'A mobile companion or a new product line, fast.' },
+      { href: `/solutions#${useCaseId('E-commerce Businesses')}`, icon: 'cart', title: 'E-commerce', desc: 'A native shopping app for customers you already have.' },
+      { href: `/solutions#${useCaseId('Service Marketplaces')}`, icon: 'repeat', title: 'Marketplaces', desc: 'Match customers with providers and take a fee.' },
+      { href: `/solutions#${useCaseId('Booking Platforms')}`, icon: 'calendar', title: 'Booking platforms', desc: 'Slots, reminders and deposits for studios and clinics.' },
+      { href: `/solutions#${useCaseId('AI-powered Applications')}`, icon: 'spark', title: 'AI-powered apps', desc: 'A model behind a real product with accounts and data.' },
+    ],
+    more: { href: '/solutions', text: 'See all 10 use cases' },
+  },
+  { id: 'pricing', label: 'Pricing', href: '/pricing' },
+  {
+    id: 'company',
+    label: 'Company',
+    items: [
+      { href: '/about', icon: 'users', title: 'About DashApp', desc: 'Why we build MVPs this way, and what we will not promise.' },
+      { href: '/contact', icon: 'mail', title: 'Contact', desc: 'Send a message; we reply by email.' },
+      { href: BOOK_HREF, icon: 'clock', title: 'Book a consultation', desc: 'A 30-minute call to scope and price your idea.' },
+      { href: '/privacy', icon: 'shield', title: 'Privacy', desc: 'What the forms collect and how it is used.' },
+    ],
+  },
+];
 
 export const TAGLINE = 'Build Fast. Validate Early. Scale Confidently.';
 

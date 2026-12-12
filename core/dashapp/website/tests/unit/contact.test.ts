@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ENDPOINT,
   bindContactForm,
+  bindCounters,
+  bindInlineValidation,
   readInput,
   requestBody,
   statusMessage,
@@ -10,6 +12,7 @@ import {
   toOutcome,
   type ContactInput,
 } from '../../src/scripts/contact';
+import { CONTACT_RULES } from '../../src/scripts/validate';
 
 const input: ContactInput = { name: 'Asha', email: 'a@example.com', company: null, message: 'Build an app', website: null };
 const ok = (body: unknown) => vi.fn(async () => ({ json: async () => body }));
@@ -208,5 +211,132 @@ describe('bindContactForm', () => {
     await submit(form);
     expect(form.querySelector('#mb-message-error')?.textContent).toBe('Too short.');
     expect(document.activeElement?.id).toBe('mb-message');
+  });
+});
+
+/** The contact form as the site renders it: each field inside a `.field` wrapper. */
+function renderWrapped(values: Record<string, string> = {}): HTMLFormElement {
+  document.body.innerHTML = `
+    <form>
+      ${['name', 'email', 'company', 'message']
+        .map((f) => `<div class="field"><input id="cf-${f}" name="${f}" /><p id="cf-${f}-error"></p></div>`)
+        .join('')}
+      <button type="submit">Send</button>
+      <p id="cf-status"></p>
+    </form>`;
+  const form = document.querySelector('form') as HTMLFormElement;
+  for (const [f, v] of Object.entries(values)) (form.querySelector(`#cf-${f}`) as HTMLInputElement).value = v;
+  return form;
+}
+
+const field = (form: HTMLFormElement, f: string) => form.querySelector<HTMLInputElement>(`#cf-${f}`) as HTMLInputElement;
+const state = (form: HTMLFormElement, f: string) => field(form, f).closest<HTMLElement>('.field')?.dataset['state'];
+const type = (el: HTMLInputElement, value: string) => {
+  el.value = value;
+  el.dispatchEvent(new Event('input'));
+};
+
+describe('bindInlineValidation', () => {
+  it('stays quiet until a field is edited, then checks it on blur', () => {
+    const form = renderWrapped();
+    bindInlineValidation(form, 'cf', CONTACT_RULES);
+    const email = field(form, 'email');
+    email.dispatchEvent(new Event('blur'));
+    expect(form.querySelector('#cf-email-error')?.textContent).toBe('');
+    type(email, 'asha@');
+    expect(form.querySelector('#cf-email-error')?.textContent).toBe('');
+    email.dispatchEvent(new Event('blur'));
+    expect(form.querySelector('#cf-email-error')?.textContent).toBe('Enter a valid email address.');
+    expect(email.getAttribute('aria-invalid')).toBe('true');
+    expect(state(form, 'email')).toBe('invalid');
+  });
+
+  it('re-checks on every key once invalid, and marks a fixed field valid', () => {
+    const form = renderWrapped();
+    bindInlineValidation(form, 'cf', CONTACT_RULES);
+    const email = field(form, 'email');
+    type(email, 'asha');
+    email.dispatchEvent(new Event('blur'));
+    type(email, 'asha@acme.com');
+    expect(form.querySelector('#cf-email-error')?.textContent).toBe('');
+    expect(email.getAttribute('aria-invalid')).toBe('false');
+    expect(state(form, 'email')).toBe('valid');
+  });
+
+  it('checks on change, and an empty optional field is neither valid nor invalid', () => {
+    const form = renderWrapped();
+    bindInlineValidation(form, 'cf', CONTACT_RULES);
+    const company = field(form, 'company');
+    company.dispatchEvent(new Event('change'));
+    expect(state(form, 'company')).toBe('');
+  });
+
+  it('skips rules without a matching field and fields without a wrapper', () => {
+    document.body.innerHTML = '<form><input id="cf-name" name="name" /></form>';
+    const form = document.querySelector('form') as HTMLFormElement;
+    bindInlineValidation(form, 'cf', CONTACT_RULES);
+    const name = form.querySelector('#cf-name') as HTMLInputElement;
+    name.dispatchEvent(new Event('change'));
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+  });
+});
+
+describe('bindCounters', () => {
+  it('shows the count, flags going over and updates after reset', async () => {
+    document.body.innerHTML = `
+      <form>
+        <textarea id="cf-message" data-counter="5"></textarea><span id="cf-message-count"></span>
+        <input id="cf-other" data-counter="3" />
+      </form>`;
+    const form = document.querySelector('form') as HTMLFormElement;
+    const area = form.querySelector('#cf-message') as HTMLTextAreaElement;
+    const out = form.querySelector('#cf-message-count') as HTMLElement;
+    bindCounters(form);
+    expect(out.textContent).toBe('0 / 5');
+    area.value = 'abcdef';
+    area.dispatchEvent(new Event('input'));
+    expect(out.textContent).toBe('6 / 5');
+    expect(out.hasAttribute('data-over')).toBe(true);
+    // The field without an output element is ignored.
+    (form.querySelector('#cf-other') as HTMLInputElement).dispatchEvent(new Event('input'));
+    form.reset();
+    await vi.waitFor(() => expect(out.textContent).toBe('0 / 5'));
+    expect(out.hasAttribute('data-over')).toBe(false);
+  });
+});
+
+describe('bindContactForm with rules', () => {
+  it('stops the send, shows each error and focuses the first invalid field', async () => {
+    const form = renderWrapped({ email: 'asha@acme.com', company: 'Acme' });
+    const f = ok(success);
+    bindContactForm(form, f, { rules: CONTACT_RULES });
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(f).not.toHaveBeenCalled();
+    expect(form.querySelector('#cf-name-error')?.textContent).toBe('Enter your name.');
+    expect(form.querySelector('#cf-message-error')?.textContent).toBe('Tell us what you want to build.');
+    expect(state(form, 'email')).toBe('valid');
+    expect(state(form, 'company')).toBe('valid');
+    expect(form.querySelector('#cf-status')?.textContent).toMatch(/fix the highlighted/);
+    expect(form.querySelector<HTMLElement>('#cf-status')?.dataset['state']).toBe('error');
+    expect(document.activeElement?.id).toBe('cf-name');
+  });
+
+  it('sends a valid form and clears the field states after success', async () => {
+    const form = renderWrapped({ name: 'Asha', email: 'asha@acme.com', message: 'A booking app for my studio.' });
+    const f = ok(success);
+    bindContactForm(form, f, { rules: CONTACT_RULES });
+    await submit(form);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(form.querySelector('#cf-status')?.textContent).toMatch(/Thanks/);
+    expect(state(form, 'name')).toBe('');
+  });
+
+  it('tolerates a rule whose field is missing from the form', async () => {
+    document.body.innerHTML = '<form><button type="submit">S</button><p id="cf-status"></p></form>';
+    const form = document.querySelector('form') as HTMLFormElement;
+    const f = ok(success);
+    bindContactForm(form, f, { rules: { company: { max: 5, message: 'm' } } });
+    await submit(form);
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });

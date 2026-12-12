@@ -1,5 +1,5 @@
 ---
-import { BUILD_HREF, USE_CASES } from '../data/site';
+import { BUILD_HREF, USE_CASES, useCaseId } from '../data/site';
 import SectionHead from './SectionHead.astro';
 
 interface Props { detailed?: boolean }
@@ -11,7 +11,7 @@ const { detailed = false } = Astro.props;
       lede="The same platform fits very different businesses. These are the ones it suits best." />
     <ul class="uc">
       {USE_CASES.map((u, i) => (
-        <li class="uc__card reveal" style={`--delay:${(i % 5) * 50}ms`}>
+        <li class="uc__card reveal" id={detailed ? useCaseId(u.name) : undefined} style={`--delay:${(i % 5) * 50}ms`}>
           <span class="num">{String(i + 1).padStart(2, '0')}</span>
           <h3>{u.name}</h3>
           <p class="small muted">{u.body}</p>

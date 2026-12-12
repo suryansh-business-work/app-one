@@ -43,23 +43,81 @@
 }
 
 .brand {
-  display: inline-flex; align-items: center; text-decoration: none; margin-right: auto;
+  display: inline-flex; align-items: center; text-decoration: none; flex: none;
   font-size: var(--text-md);
 }
 
+// ---- Desktop links and mega menus ----
+.nav { position: relative; }
 .nav__links {
-  display: flex; align-items: center; gap: var(--space-1); list-style: none;
-  a {
-    display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
-    color: var(--color-text-secondary); text-decoration: none; font-size: var(--text-sm); font-weight: 500;
-    transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
-    &:hover { color: var(--color-text-primary); background: var(--color-surface-raised); }
-    &[aria-current='page'] { color: var(--color-text-primary); }
-  }
-  @include down(72rem) { display: none; }
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--space-1); list-style: none;
+  @include down(60rem) { display: none; }
+}
+.nav__link {
+  display: inline-flex; align-items: center; gap: 0.3rem; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+  color: var(--color-text-secondary); text-decoration: none; font-size: var(--text-sm); font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  &:hover, .mega[open] > & { color: var(--color-text-primary); background: var(--color-surface-raised); }
+  &[aria-current='page'], &.is-active { color: var(--color-text-primary); }
+  &.is-active { box-shadow: inset 0 -2px 0 var(--color-accent); }
+}
+summary.nav__link { list-style: none; &::-webkit-details-marker { display: none; } }
+.nav__chev { display: inline-grid; color: var(--color-text-muted); transition: transform var(--motion-fast) var(--ease-out); .mega[open] & { transform: rotate(180deg); } }
+
+// Panels hang from the header, centred on the page, whatever group opened them.
+.mega__panel {
+  position: absolute; top: calc(100% - 6px); left: 50%; transform: translateX(-50%);
+  width: min(calc(100vw - 2 * var(--gutter)), var(--mega-w, 40rem));
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4);
+  padding: var(--space-4); background: var(--color-surface-page);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
+  box-shadow: 0 24px 48px -16px rgb(0 0 0 / 0.35);
+  @include motion { animation: mega-in var(--motion-fast) var(--ease-out); }
+}
+@keyframes mega-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.mega__panel--platform { --mega-w: 52rem; grid-template-columns: minmax(0, 1fr) 17rem; }
+.mega__panel--solutions { --mega-w: 50rem; .mega__items { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.mega__panel--company { --mega-w: 38rem; }
+.mega__body { display: grid; gap: var(--space-2); align-content: start; }
+.mega__items { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+
+.mega__item {
+  display: grid; grid-template-columns: auto 1fr; gap: var(--space-3); align-items: start;
+  padding: var(--space-3); border-radius: var(--radius-sm); text-decoration: none; color: var(--color-text-primary);
+  transition: background-color var(--motion-fast) var(--ease-out);
+  &:hover, &:focus-visible { background: var(--color-surface-raised); }
+  &:hover .mega__icon { color: var(--color-on-accent); background: var(--color-accent); border-color: var(--color-accent); }
+  &[aria-current='page'] .mega__title { color: var(--color-accent-text); }
+}
+.mega__icon {
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border); background: var(--color-surface-card); color: var(--color-accent-text);
+  transition: color var(--motion-fast), background-color var(--motion-fast), border-color var(--motion-fast);
+}
+.mega__text { display: grid; gap: 2px; min-width: 0; }
+.mega__title { font-size: var(--text-sm); font-weight: 600; }
+.mega__desc { font-size: var(--text-xs); line-height: 1.45; color: var(--color-text-muted); }
+.mega__more {
+  justify-self: start; margin: var(--space-1) var(--space-3) 0; font-family: var(--font-mono); font-size: var(--text-xs);
+  color: var(--color-accent-text); text-decoration: none; &:hover { text-decoration: underline; }
+}
+.mega__feature {
+  display: grid; gap: var(--space-2); align-content: start; padding: var(--space-5); text-decoration: none; color: var(--color-text-primary);
+  background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background-image: linear-gradient(var(--color-border) 1px, transparent 1px), linear-gradient(90deg, var(--color-border) 1px, transparent 1px);
+  background-size: 24px 24px; background-position: -1px -1px;
+  .label { margin: 0; }
+  .btn { justify-self: start; margin-top: var(--space-2); }
+  &:hover { border-color: var(--color-accent); }
+}
+.mega__ftitle { font-size: var(--text-lg); font-weight: 700; letter-spacing: -0.03em; }
+.mega__points {
+  display: grid; gap: 4px; margin-top: var(--space-1);
+  span { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
+  span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--space-2); background: var(--color-accent); vertical-align: 1px; }
 }
 
-.nav__actions { display: flex; align-items: center; gap: var(--space-2); }
+.nav__actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; flex: none; }
 
 .theme-toggle {
   display: none;
@@ -79,7 +137,7 @@
 // The menu is a <details> element: it opens without JavaScript.
 .menu {
   display: none;
-  @include down(72rem) { display: block; }
+  @include down(60rem) { display: block; }
   summary {
     list-style: none; cursor: pointer;
     display: inline-flex; align-items: center; gap: var(--space-2);
@@ -96,14 +154,16 @@
   max-height: calc(100dvh - var(--header-h)); overflow-y: auto;
   background: var(--color-surface-page); border-bottom: 1px solid var(--color-border);
   padding: var(--space-4) var(--gutter) var(--space-8);
-  ul { list-style: none; display: grid; }
-  a {
-    display: flex; justify-content: space-between; padding: var(--space-4) 0;
-    border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-primary); text-decoration: none; font-size: var(--text-lg); font-weight: 500;
-  }
-  .btn { margin-top: var(--space-6); width: 100%; }
+  display: grid; gap: var(--space-5);
+  ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-1); }
+  .label { margin: 0 0 var(--space-2) var(--space-3); }
+  .mega__item { padding: var(--space-3); }
 }
+.menu__single {
+  display: flex; justify-content: space-between; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  color: var(--color-text-primary); text-decoration: none; font-weight: 600;
+}
+.menu__cta { width: 100%; }
 
 // Doubled class: .btn (loaded later) would otherwise win and keep it visible.
 .nav__actions .nav__cta { @include down(32rem) { display: none; } }

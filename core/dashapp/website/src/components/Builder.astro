@@ -21,7 +21,8 @@ const platforms = [
       <h2 id="bs-idea" tabindex="-1"><span class="num">01</span> Describe your business idea</h2>
       <p class="muted small">Who is it for, what problem does it solve, and what is the one thing the first release must do?</p>
       <label class="visually-hidden" for="mb-idea">Your business idea</label>
-      <textarea class="input" id="mb-idea" name="idea" rows="7" maxlength={IDEA_MAX} placeholder="For example: a booking app for yoga studios. Members book a class, pay a deposit and get an SMS reminder. Studio owners see bookings in an admin portal."></textarea>
+      <textarea class="input" id="mb-idea" name="idea" rows="7" maxlength={IDEA_MAX} data-counter={IDEA_MAX} aria-describedby="mb-idea-count" placeholder="For example: a booking app for yoga studios. Members book a class, pay a deposit and get an SMS reminder. Studio owners see bookings in an admin portal."></textarea>
+      <div class="field__foot"><span></span><span class="counter" id="mb-idea-count"></span></div>
     </section>
 
     <section class="bstep" data-step="industry" aria-labelledby="bs-industry">

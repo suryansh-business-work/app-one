@@ -24,7 +24,8 @@ const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (
   <div class="form-row">
     <div class="field">
       <label for="bk-date">Preferred date</label>
-      <input class="input" id="bk-date" name="date" type="date" />
+      <input class="input" id="bk-date" name="date" type="date" aria-describedby="bk-date-error" />
+      <p class="error" id="bk-date-error" role="alert"></p>
     </div>
     <div class="field">
       <label for="bk-slot">Preferred time</label>
@@ -33,7 +34,8 @@ const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (
   </div>
   <div class="field">
     <label for="bk-timezone">Your time zone</label>
-    <input class="input" id="bk-timezone" name="timezone" maxlength="60" placeholder="For example Asia/Kolkata" />
+    <input class="input" id="bk-timezone" name="timezone" maxlength="60" placeholder="For example Asia/Kolkata" aria-describedby="bk-timezone-error" />
+    <p class="error" id="bk-timezone-error" role="alert"></p>
   </div>
   <fieldset class="fieldset">
     <legend>Platforms you have in mind <span class="optional">(optional)</span></legend>
@@ -43,8 +45,8 @@ const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (
   </fieldset>
   <div class="field">
     <label for="bk-message">What would you like to discuss?</label>
-    <textarea class="input" id="bk-message" name="message" rows="4" required minlength="10" maxlength="3000" aria-describedby="bk-message-error" placeholder="Your idea in a few lines, and anything you want priced."></textarea>
-    <p class="error" id="bk-message-error" role="alert"></p>
+    <textarea class="input" id="bk-message" name="message" rows="4" required minlength="10" maxlength="3000" data-counter="3000" aria-describedby="bk-message-error bk-message-count" placeholder="Your idea in a few lines, and anything you want priced."></textarea>
+    <div class="field__foot"><p class="error" id="bk-message-error" role="alert"></p><span class="counter" id="bk-message-count"></span></div>
   </div>
   <div class="hp" aria-hidden="true">
     <label for="bk-website">Leave this empty</label>

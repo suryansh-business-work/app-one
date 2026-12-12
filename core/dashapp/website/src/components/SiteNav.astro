@@ -1,0 +1,91 @@
+---
+// Main navigation. Desktop: each group is a <details> mega menu (icon, title, description), so it opens without
+// JavaScript; src/ui/main.ts adds hover, one-open-at-a-time, outside click and Escape. Mobile: one <details>
+// panel listing the same groups.
+import { BUILD_HREF, MENU } from '../data/site';
+import Icon from './Icon.astro';
+import Logo from './Logo.astro';
+
+interface Props { path: string }
+const { path } = Astro.props;
+const clean = (href: string) => href.split('#')[0] ?? href;
+const isCurrent = (href: string) => (clean(href) === path ? 'page' : undefined);
+const groupActive = (g: (typeof MENU)[number]) =>
+  g.href ? clean(g.href) === path : (g.items ?? []).some((i) => clean(i.href) === path) || (g.feature ? clean(g.feature.href) === path : false);
+---
+<nav class="container nav" aria-label="Main">
+  <a class="brand" href="/" aria-label="DashApp home"><Logo size={20} /></a>
+
+  <ul class="nav__links">
+    {MENU.map((g) => (
+      <li>
+        {g.href ? (
+          <a class="nav__link" href={g.href} aria-current={isCurrent(g.href)}>{g.label}</a>
+        ) : (
+          <details class="mega" data-mega={g.id}>
+            <summary class:list={['nav__link', { 'is-active': groupActive(g) }]}>
+              {g.label}<span class="nav__chev"><Icon name="chevron" size={14} /></span>
+            </summary>
+            <div class:list={['mega__panel', `mega__panel--${g.id}`]}>
+              <div class="mega__body">
+                <ul class="mega__items">
+                  {g.items?.map((i) => (
+                    <li>
+                      <a class="mega__item" href={i.href} aria-current={isCurrent(i.href)} data-cta={`menu-${g.id}`}>
+                        <span class="mega__icon"><Icon name={i.icon} size={18} /></span>
+                        <span class="mega__text"><span class="mega__title">{i.title}</span><span class="mega__desc">{i.desc}</span></span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+                {g.more && <a class="mega__more" href={g.more.href}>{g.more.text} <span aria-hidden="true">→</span></a>}
+              </div>
+              {g.feature && (
+                <a class="mega__feature" href={g.feature.href} data-cta="menu-feature-build">
+                  <span class="label">{g.feature.label}</span>
+                  <span class="mega__ftitle">{g.feature.title}</span>
+                  <span class="mega__desc">{g.feature.desc}</span>
+                  <span class="mega__points">{g.feature.points.map((p) => <span>{p}</span>)}</span>
+                  <span class="btn btn--primary btn--sm">{g.feature.cta} <span aria-hidden="true">→</span></span>
+                </a>
+              )}
+            </div>
+          </details>
+        )}
+      </li>
+    ))}
+  </ul>
+
+  <div class="nav__actions">
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme">
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" /></svg>
+    </button>
+    <a class="btn btn--primary btn--sm nav__cta" href={BUILD_HREF} data-cta="nav-build">Build Your MVP</a>
+    <details class="menu">
+      <summary>Menu</summary>
+      <div class="menu__panel">
+        {MENU.map((g) => g.href ? (
+          <a class="menu__single" href={g.href} aria-current={isCurrent(g.href)}>{g.label} <span aria-hidden="true">→</span></a>
+        ) : (
+          <section class="menu__group" aria-label={g.label}>
+            <h2 class="label">/{g.label.toLowerCase()}</h2>
+            <ul>
+              {[...(g.feature ? [{ href: g.feature.href, icon: 'target' as const, title: g.feature.title, desc: g.feature.desc }] : []), ...(g.items ?? [])]
+                .filter((i, n, all) => all.findIndex((x) => x.href === i.href) === n)
+                .map((i) => (
+                  <li>
+                    <a class="mega__item" href={i.href} aria-current={isCurrent(i.href)}>
+                      <span class="mega__icon"><Icon name={i.icon} size={18} /></span>
+                      <span class="mega__text"><span class="mega__title">{i.title}</span><span class="mega__desc">{i.desc}</span></span>
+                    </a>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ))}
+        <a class="btn btn--primary btn--lg menu__cta" href={BUILD_HREF} data-cta="menu-build">Build Your MVP</a>
+      </div>
+    </details>
+  </div>
+</nav>

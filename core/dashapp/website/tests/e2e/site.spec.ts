@@ -121,16 +121,52 @@ test.describe('website', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Page not found');
   });
 
-  test('form shows server validation errors beside the fields and keeps the input', async ({ page }) => {
+  test('form validates inline and sends nothing while a field is invalid', async ({ page }) => {
+    const posts: string[] = [];
+    page.on('request', (r) => r.method() === 'POST' && posts.push(r.url()));
     await page.goto('/contact');
-    await page.getByLabel('Name').fill('A');
-    await page.getByLabel('Work email').fill('not-an-email');
+    const email = page.getByLabel('Work email');
+    await email.fill('not-an-email');
+    await email.blur();
+    await expect(page.locator('#cf-email-error')).toHaveText('Enter a valid email address.');
+    await expect(email).toHaveAttribute('aria-invalid', 'true');
+    await email.fill('asha@acme.com');
+    await expect(page.locator('#cf-email-error')).toHaveText('');
+    await expect(email).toHaveAttribute('aria-invalid', 'false');
     await page.getByLabel('What do you want to build?').fill('short');
+    await expect(page.locator('#cf-message-count')).toHaveText('5 / 3500');
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(page.locator('#cf-status')).toHaveText('Please fix the highlighted fields.');
-    await expect(page.locator('#cf-email-error')).toHaveText('Enter a valid email address.');
-    await expect(page.getByLabel('Work email')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByLabel('Work email')).toHaveValue('not-an-email');
+    await expect(page.locator('#cf-name-error')).toHaveText('Enter your name.');
+    await expect(page.locator('#cf-message-error')).toHaveText('Write a message of 10 to 3500 characters.');
+    await expect(page.getByLabel('Name')).toBeFocused();
+    await expect(page.getByLabel('What do you want to build?')).toHaveValue('short');
+    expect(posts).toEqual([]);
+  });
+
+  test('mega menu groups pages with icons and descriptions', async ({ page, isMobile }) => {
+    await page.goto('/');
+    if (isMobile) {
+      await page.locator('.menu summary').click();
+      const panel = page.locator('.menu__panel');
+      await expect(panel.getByRole('region', { name: 'Solutions' })).toBeVisible();
+      await panel.getByRole('link', { name: /E-commerce/ }).click();
+    } else {
+      const solutions = page.locator('header details[data-mega="solutions"]');
+      await solutions.locator('summary').click();
+      await expect(solutions).toHaveAttribute('open', '');
+      const item = solutions.getByRole('link', { name: /E-commerce/ });
+      await expect(item.locator('svg')).toBeAttached();
+      await expect(item).toContainText('A native shopping app');
+      // Only one panel is open at a time, and Escape closes it.
+      await page.locator('header details[data-mega="platform"] summary').click();
+      await expect(solutions).not.toHaveAttribute('open', '');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('header details[data-mega][open]')).toHaveCount(0);
+      await solutions.locator('summary').click();
+      await item.click();
+    }
+    await expect(page).toHaveURL(/\/solutions#e-commerce-businesses$/);
   });
 
   test('API health is up', async ({ request }) => {

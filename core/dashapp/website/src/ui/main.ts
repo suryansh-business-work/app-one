@@ -1,6 +1,7 @@
 // Page behaviour for every page: theme, header, scroll reveal, tabs, attribution and forms.
 // Each part starts only when its markup is on the page. Logic worth unit-testing lives in src/scripts.
-import { bindContactForm, readInput } from '../scripts/contact';
+import { bindContactForm, bindCounters, readInput } from '../scripts/contact';
+import { BUILDER_CONTACT_RULES, CONTACT_RULES, bookingRules } from '../scripts/validate';
 import {
   BUILDER_STEPS,
   builderSections,
@@ -95,6 +96,61 @@ function initHeader(): void {
   document.querySelectorAll<HTMLAnchorElement>('.menu__panel a').forEach((a) =>
     a.addEventListener('click', () => a.closest('details')?.removeAttribute('open')),
   );
+}
+
+// ---- Mega menus: one open at a time, hover on mouse devices, close on outside click, Escape or a link. ----
+function initMega(): void {
+  const menus = [...document.querySelectorAll<HTMLDetailsElement>('details.mega')];
+  if (!menus.length) return;
+  const closeAll = (except?: HTMLDetailsElement) => menus.forEach((m) => { if (m !== except) m.open = false; });
+  const hover = matchMedia('(hover: hover) and (pointer: fine)');
+  menus.forEach((menu) => {
+    const summary = menu.querySelector('summary');
+    let timer = 0;
+    // Hover opens a panel; a click then pins it (instead of toggling it shut under the pointer), and a pinned
+    // panel stays open when the pointer leaves until the visitor clicks elsewhere, presses Escape or clicks again.
+    let byHover = false;
+    let pinned = false;
+    menu.addEventListener('toggle', () => {
+      if (menu.open) {
+        closeAll(menu);
+        track('menu_open', { menu: menu.dataset['mega'] ?? '' });
+      } else {
+        byHover = false;
+        pinned = false;
+      }
+    });
+    summary?.addEventListener('click', (e) => {
+      if (!byHover) return;
+      e.preventDefault();
+      byHover = false;
+      pinned = true;
+    });
+    menu.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse' || !hover.matches) return;
+      window.clearTimeout(timer);
+      if (!menu.open) {
+        menu.open = true;
+        byHover = true;
+      }
+    });
+    menu.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse' || !hover.matches || pinned) return;
+      timer = window.setTimeout(() => { menu.open = false; }, 160);
+    });
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      summary?.focus();
+    });
+    menu.addEventListener('focusout', (e) => {
+      if (!menu.contains(e.relatedTarget as Node | null)) menu.open = false;
+    });
+    menu.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => { menu.open = false; }));
+  });
+  document.addEventListener('click', (e) => {
+    if (!(e.target as Element | null)?.closest('details.mega')) closeAll();
+  });
 }
 
 // ---- Scroll reveal ----
@@ -196,7 +252,9 @@ const send = (url: string, init: RequestInit) => fetch(url, init);
 function initContactForm(): void {
   const form = document.querySelector<HTMLFormElement>('#contact-form');
   if (!form) return;
+  bindCounters(form);
   bindContactForm(form, send, {
+    rules: CONTACT_RULES,
     toInput: (data) => {
       const input = readInput(data);
       return { ...input, message: withContext('Contact message', 'Message', input.message, leadContext()) };
@@ -211,9 +269,12 @@ function initBookingForm(): void {
   const tz = form.querySelector<HTMLInputElement>('#bk-timezone');
   if (tz && !tz.value) tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const date = form.querySelector<HTMLInputElement>('#bk-date');
-  if (date) date.min = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  if (date) date.min = today;
+  bindCounters(form);
   bindContactForm(form, send, {
     prefix: 'bk',
+    rules: bookingRules(today),
     toInput: (data) => {
       const input = readInput(data);
       const text = (k: string) => String(data.get(k) ?? '');
@@ -313,8 +374,10 @@ function initBuilder(): void {
   });
 
   const done = form.parentElement?.querySelector<HTMLElement>('[data-builder-done]');
+  bindCounters(form);
   bindContactForm(form, send, {
     prefix: 'mb',
+    rules: BUILDER_CONTACT_RULES,
     toInput: (data) => {
       const input = readInput(data);
       return { ...input, message: composeMessage('MVP enquiry', builderSections(readBuilder(data)), leadContext()) };
@@ -333,6 +396,7 @@ function initBuilder(): void {
 
 initTheme();
 initHeader();
+initMega();
 initAttribution();
 initReveal();
 initTabs();
