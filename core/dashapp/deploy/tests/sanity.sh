@@ -79,8 +79,20 @@ check "portal refuses unknown sign-up" test "$(code -X POST -H 'content-type: ap
 check "portal blocks cross-site writes" test "$(code -X POST -H 'content-type: application/json' -H 'x-portal-request: 1' -H 'origin: https://evil.example' \
   -d '{}' "$PORTAL/api/auth/signin")" = 403
 
+echo "== Organization portals (<id>.dashapp.cloud, every app in core/platform/catalog/apps.json)"
+CATALOG="${CATALOG:-$(dirname "$0")/../../../platform/catalog/apps.json}"
+PORTAL_HOSTS=""
+PORTAL_IDS=$(jq -r '.apps[].id' "$CATALOG" 2>/dev/null || node -e 'for (const a of require(process.argv[1]).apps) console.log(a.id)' "$(cd "$(dirname "$CATALOG")" && pwd)/apps.json")
+for id in $PORTAL_IDS; do
+  host="$id.dashapp.cloud"
+  PORTAL_HOSTS="$PORTAL_HOSTS $host"
+  check "$host page 200"                     test "$(code "https://$host/")" = 200
+  check "$host health ok, database and events ok" bash -c "curl -s -m 15 'https://$host/health' | grep -q '\"status\":\"ok\",\"database\":\"ok\",\"events\":\"ok\"'"
+  check "$host API needs a session"          test "$(code "https://$host/api/session")" = 401
+done
+
 echo "== TLS"
-for h in dashapp.cloud mail.dashapp.cloud app.dashapp.cloud; do
+for h in dashapp.cloud mail.dashapp.cloud app.dashapp.cloud $PORTAL_HOSTS; do
   days=$(cert_days "$h")
   check "$h certificate valid > 14 days ($days)" test "$days" -gt 14
   check "$h refuses TLS 1.1"          bash -c "! echo | openssl s_client -connect $h:443 -servername $h -tls1_1 2>/dev/null | grep -q 'BEGIN CERTIFICATE'"
