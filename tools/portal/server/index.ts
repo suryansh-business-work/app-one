@@ -4,7 +4,7 @@ import path from 'node:path';
 import { requireUser } from './auth.ts';
 import { DEV_PORT, DIST_DIR, HOST, PORT } from './config.ts';
 import { connectDb } from './db.ts';
-import { loadJobs } from './jobs.ts';
+import { importExistingApps, loadJobs } from './jobs.ts';
 import { PUBLIC_MODE, trustedHostsAndOrigins } from './publicMode.ts';
 import { HANDLED, routes } from './routes.ts';
 import { HttpError } from './validate.ts';
@@ -108,6 +108,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 }
 
 loadJobs();
+const imported = importExistingApps();
+if (imported.length > 0) console.log(`Imported ${imported.length} app(s) from apps/: ${imported.map((job) => job.slug).join(', ')}`);
 connectDb();
 http.createServer((req, res) => void handle(req, res)).listen(PORT, HOST, () => {
   console.log(`Standards portal running at ${PUBLIC_MODE.origin ?? `http://localhost:${PORT}`} (listening on ${HOST}:${PORT})`);

@@ -1,0 +1,7 @@
+// Defaults for local builds. apps-release.yml overrides PRODUCT_BUNDLE_IDENTIFIER, DEVELOPMENT_TEAM,
+// MARKETING_VERSION and CURRENT_PROJECT_VERSION when it builds for TestFlight.
+TEAM_ID=
+PRODUCT_NAME=HelloWorld
+PRODUCT_BUNDLE_IDENTIFIER=com.example.helloworld
+MARKETING_VERSION=1.0.0
+CURRENT_PROJECT_VERSION=1

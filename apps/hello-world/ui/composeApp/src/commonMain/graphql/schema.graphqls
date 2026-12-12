@@ -1,0 +1,32 @@
+"The Hello World API. Matches the server's schema (apps/hello-world/server)."
+type Query {
+  "Greets `name`, or the world when it is empty or missing."
+  greet(name: String): GreetResult!
+  "Reports whether the API and its database are up."
+  getHealth: Health!
+}
+
+"Result of `greet`."
+union GreetResult = Greeting | ValidationError
+
+"The greeting."
+type Greeting {
+  message: String!
+}
+
+"The input had invalid fields."
+type ValidationError {
+  fields: [FieldError!]!
+}
+
+"One invalid field."
+type FieldError {
+  field: String!
+  message: String!
+}
+
+"Service health."
+type Health {
+  status: String!
+  database: Boolean!
+}
