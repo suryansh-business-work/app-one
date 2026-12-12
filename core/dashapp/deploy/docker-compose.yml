@@ -160,7 +160,7 @@ services:
     networks: [platform]
     mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet -u \"$MONGO_INITDB_ROOT_USERNAME\" -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'platform-mongo:27017' }] }).ok }\" | grep -q 1"]
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'platform-mongo:27017' }] }).ok }\" | grep -q 1"]
       interval: 10s
       timeout: 10s
       retries: 30

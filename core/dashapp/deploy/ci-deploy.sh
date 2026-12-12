@@ -66,6 +66,8 @@ fi
 echo "deploy of $sha failed: restoring ${previous:-latest}" >&2
 printf 'IMAGE_TAG=%s\n' "${previous:-latest}" > "$DIR/.env"
 docker compose up -d api website portal >&2 || true
-# Portals that existed in the previous release go back to it; on the first platform release there is none.
-docker compose up -d $(docker compose config --services | grep '^portal-') >&2 || true
+# Portals that existed in the previous release go back to it; one that release did not have is removed.
+for s in $(docker compose config --services | grep '^portal-'); do
+  docker compose up -d --no-deps "$s" >/dev/null 2>&1 || docker compose rm -sf "$s" >/dev/null 2>&1 || true
+done
 exit 1
