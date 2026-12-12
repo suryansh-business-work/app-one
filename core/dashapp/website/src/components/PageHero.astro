@@ -1,0 +1,24 @@
+---
+// Hero for the inner pages: path label, the page's h1, a lede and optional actions in the slot.
+interface Props {
+  label: string;
+  title: string;
+  lede: string;
+}
+const { label, title, lede } = Astro.props;
+---
+<section class="page-hero grid-bg">
+  <div class="container">
+    <span class="label reveal">{label}</span>
+    <h1 class="h-hero reveal">{title}<span class="dots" aria-hidden="true"></span></h1>
+    <p class="lede reveal" style="--delay: 80ms">{lede}</p>
+    <div class="reveal page-hero__actions" style="--delay: 140ms"><slot /></div>
+  </div>
+</section>
+
+<style>
+  .page-hero { padding-block: clamp(4rem, 9vw, 7rem) clamp(3rem, 6vw, 5rem); border-bottom: 1px solid var(--color-border); }
+  .h-hero { font-size: clamp(2.25rem, 5.6vw, 4.25rem); max-width: 56rem; }
+  .page-hero__actions:empty { display: none; }
+  .page-hero__actions { margin-top: var(--space-6); }
+</style>

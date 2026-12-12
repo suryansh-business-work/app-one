@@ -93,31 +93,44 @@ export function statusMessage(outcome: Outcome): string {
   }
 }
 
-function setError(form: HTMLFormElement, field: string, message: string): void {
-  const error = form.querySelector(`#cf-${field}-error`);
-  const input = form.querySelector(`#cf-${field}`);
+function setError(form: HTMLFormElement, prefix: string, field: string, message: string): void {
+  const error = form.querySelector(`#${prefix}-${field}-error`);
+  const input = form.querySelector(`#${prefix}-${field}`);
   if (error) error.textContent = message;
   if (input) input.setAttribute('aria-invalid', message ? 'true' : 'false');
 }
 
+export interface BindOptions {
+  /** Id prefix of the form's fields: `#<prefix>-email`, `#<prefix>-email-error` and `#<prefix>-status`. */
+  prefix?: string;
+  /** Builds the API input. Forms other than the contact form compose their message here. */
+  toInput?: (data: FormData) => ContactInput;
+  /** Runs after a successful send, before the form is reset. */
+  onSuccess?: () => void;
+}
+
 /** Wires the form: validation messages beside fields, one submission at a time, input kept on failure. */
-export function bindContactForm(form: HTMLFormElement, fetchImpl: FetchLike): void {
-  const status = form.querySelector<HTMLElement>('#cf-status');
+export function bindContactForm(form: HTMLFormElement, fetchImpl: FetchLike, options: BindOptions = {}): void {
+  const { prefix = 'cf', toInput = readInput, onSuccess } = options;
+  const status = form.querySelector<HTMLElement>(`#${prefix}-status`);
   const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!status || !button || button.disabled) return;
-    FIELDS.forEach((f) => setError(form, f, ''));
+    FIELDS.forEach((f) => setError(form, prefix, f, ''));
     button.disabled = true;
     status.textContent = 'Sending…';
     status.dataset['state'] = '';
-    const outcome = await submitContact(readInput(new FormData(form)), fetchImpl);
+    const outcome = await submitContact(toInput(new FormData(form)), fetchImpl);
     status.textContent = statusMessage(outcome);
     status.dataset['state'] = outcome.kind === 'success' ? 'ok' : 'error';
-    if (outcome.kind === 'success') form.reset();
+    if (outcome.kind === 'success') {
+      onSuccess?.();
+      form.reset();
+    }
     if (outcome.kind === 'invalid') {
-      outcome.fields.forEach((f) => setError(form, f.field, f.message));
-      form.querySelector<HTMLElement>(`#cf-${outcome.fields[0]?.field ?? 'name'}`)?.focus();
+      outcome.fields.forEach((f) => setError(form, prefix, f.field, f.message));
+      form.querySelector<HTMLElement>(`#${prefix}-${outcome.fields[0]?.field ?? 'name'}`)?.focus();
     }
     button.disabled = false;
   });

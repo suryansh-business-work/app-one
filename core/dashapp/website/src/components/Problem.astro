@@ -1,0 +1,53 @@
+---
+import { BUILD_HREF, PROBLEMS } from '../data/site';
+import SectionHead from './SectionHead.astro';
+---
+<section class="section section--line" aria-labelledby="problem-title">
+  <div class="container">
+    <SectionHead label="/the problem" id="problem-title" title="Stop Spending Months Building Ideas That May Never Work." align="split"
+      lede="Most new products fail for a simple reason: they take too long and cost too much to reach real users, so the lessons arrive after the money is gone." />
+    <div class="problem">
+      <ol class="problem__list">
+        {PROBLEMS.map((p, i) => (
+          <li class="reveal" style={`--delay:${i * 50}ms`}>
+            <span class="num">{String(i + 1).padStart(2, '0')}</span>
+            <div><h3>{p.title}</h3><p class="muted small">{p.body}</p></div>
+          </li>
+        ))}
+      </ol>
+      <aside class="problem__fix reveal" aria-label="How DashApp solves it">
+        <span class="label">/the dashapp way</span>
+        <p class="problem__big">Ship a real product in a week. Learn from real users. Keep what works.</p>
+        <ul>
+          <li>A fixed MVP scope, delivered in 7 days</li>
+          <li>Native apps, web and portals from one platform</li>
+          <li>Analytics from the first user</li>
+          <li>The MVP is the codebase you scale</li>
+        </ul>
+        <a class="btn btn--primary" href={BUILD_HREF} data-cta="problem-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .problem { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-8); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .problem__list {
+    list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px;
+    background: var(--color-border); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;
+    @include down($bp-sm) { grid-template-columns: 1fr; }
+    li { display: flex; gap: var(--space-4); padding: var(--space-6); background: var(--color-surface-page); }
+    h3 { margin-bottom: var(--space-1); }
+    p { margin: 0; }
+  }
+  .problem__fix {
+    position: sticky; top: calc(var(--header-h) + var(--space-6));
+    padding: var(--space-8); border-radius: var(--radius-md);
+    background: var(--color-surface-card); border: 1px solid var(--color-border); border-top: 2px solid var(--color-accent);
+    ul { list-style: none; display: grid; gap: var(--space-3); margin: var(--space-6) 0 var(--space-8); }
+    li { display: flex; gap: var(--space-3); font-size: var(--text-sm); }
+    li::before { content: ''; flex: none; margin-top: 0.5em; width: 7px; height: 7px; background: var(--color-accent); border-radius: 1px; }
+  }
+  .problem__big { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.03em; line-height: 1.2; margin: 0; }
+</style>

@@ -1,0 +1,77 @@
+---
+// Build and launch time per platform, and the PRD rule that starts the clock.
+import { BOOK_HREF, LAUNCH_TIMES } from '../data/site';
+import SectionHead from './SectionHead.astro';
+---
+<section class="section section--line" id="launch-times" aria-labelledby="launch-title">
+  <div class="container">
+    <SectionHead label="/build + launch time" id="launch-title" title="Build time is ours. Launch time depends on the platform."
+      lede="The build takes 7 days on every platform. How fast it reaches users afterwards depends on where it ships." />
+    <div class="launch">
+      {LAUNCH_TIMES.map((l, i) => (
+        <article class="launch__card reveal" style={`--delay:${i * 70}ms`}>
+          <h3>{l.platform}</h3>
+          <div class="launch__eq">
+            <div><span>Build</span><b>{l.build}</b></div>
+            <i aria-hidden="true">+</i>
+            <div><span>Launch</span><b>{l.launch}</b></div>
+          </div>
+          <div class="launch__bar" aria-hidden="true">
+            <span class="b"></span><span class={i === 0 ? 'l l--fixed' : 'l'}></span>
+          </div>
+          <p class="muted small">{l.detail}</p>
+        </article>
+      ))}
+    </div>
+
+    <div class="terms reveal" id="prd-terms">
+      <div>
+        <span class="label">/terms</span>
+        <h3>The clock starts with a clear Product Requirements Document (PRD).</h3>
+      </div>
+      <ul>
+        <li>The 7 days begin when the PRD is clear and signed off by both sides.</li>
+        <li>If the idea is not yet clear enough to write the PRD, we hold one or more scoping meetings first. Those meetings are not part of the 7 days.</li>
+        <li>Changes to the agreed scope during the build move into the next release, or reset the timeline if you prefer to include them.</li>
+        <li>Store review, payment provider onboarding and other third-party approvals follow their own timelines.</li>
+      </ul>
+      <a class="btn" href={BOOK_HREF} data-cta="terms-book">Book a scoping meeting <span class="arrow" aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .launch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .launch__card {
+    padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-card);
+    h3 { font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 400; color: var(--color-text-secondary); letter-spacing: 0; }
+    p { margin: 0; }
+  }
+  .launch__eq {
+    display: flex; align-items: center; gap: var(--space-3); margin: var(--space-4) 0;
+    div { display: grid; }
+    div:first-child b { white-space: nowrap; }
+    span { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+    b { font-size: var(--text-xl); letter-spacing: -0.03em; font-weight: 600; line-height: 1.2; }
+    i { font-style: normal; color: var(--color-accent-text); font-size: var(--text-xl); }
+  }
+  .launch__bar {
+    display: flex; gap: 3px; height: 8px; margin-bottom: var(--space-4);
+    span { border-radius: 1px; }
+    .b { flex: 7; background: var(--color-accent); }
+    .l { flex: 3; background: repeating-linear-gradient(90deg, var(--color-violet) 0 6px, transparent 6px 9px); opacity: 0.8; }
+    .l--fixed { flex: 1; background: var(--color-violet); }
+  }
+  .terms {
+    margin-top: var(--space-8); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--space-8); align-items: start;
+    padding: clamp(1.5rem, 4vw, 2.5rem); border: 1px solid var(--color-border); border-left: 2px solid var(--color-accent); border-radius: var(--radius-md);
+    background: var(--color-surface-card);
+    @include down($bp-md) { grid-template-columns: 1fr; }
+    h3 { font-size: var(--text-xl); letter-spacing: -0.03em; line-height: 1.2; margin: 0; }
+    ul { list-style: none; display: grid; gap: var(--space-3); }
+    li { display: flex; gap: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); }
+    li::before { content: ''; flex: none; margin-top: 0.55em; width: 6px; height: 6px; background: var(--color-accent); border-radius: 1px; }
+    .btn { grid-column: 2; justify-self: start; @include down($bp-md) { grid-column: auto; } }
+  }
+</style>

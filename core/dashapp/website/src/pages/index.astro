@@ -1,24 +1,45 @@
 ---
 import Base from '../layouts/Base.astro';
-import Intro from '../components/Intro.astro';
-import Features from '../components/Features.astro';
-import Steps from '../components/Steps.astro';
-import Mcp from '../components/Mcp.astro';
-import Contact from '../components/Contact.astro';
-import '../styles/home.scss';
+import Hero from '../components/Hero.astro';
+import Problem from '../components/Problem.astro';
+import Advantage from '../components/Advantage.astro';
+import Journey from '../components/Journey.astro';
+import LaunchTimes from '../components/LaunchTimes.astro';
+import Ecosystem from '../components/Ecosystem.astro';
+import Validation from '../components/Validation.astro';
+import MultiApp from '../components/MultiApp.astro';
+import Engineering from '../components/Engineering.astro';
+import Evolution from '../components/Evolution.astro';
+import UseCases from '../components/UseCases.astro';
+import Comparison from '../components/Comparison.astro';
+import FinalCta from '../components/FinalCta.astro';
+
+const schema = [
+  {
+    '@type': 'WebSite',
+    '@id': 'https://dashapp.cloud/#website',
+    url: 'https://dashapp.cloud/',
+    name: 'DashApp',
+    publisher: { '@id': 'https://dashapp.cloud/#org' },
+  },
+];
 ---
 <Base
-  title="DashApp"
-  description="DashApp turns a written brief into a complete app: Rust API, iOS, Android and web app, website, per-app portals and store releases, built to your engineering standards."
+  title="DashApp: AI MVP Development in 7 Days | Build, Validate, Scale"
+  description="DashApp is an AI-powered MVP development and market validation platform. Turn your idea into a native iOS, Android and web app in 7 days, validate it with real users and scale the same codebase."
+  schema={schema}
 >
-  <Intro />
-  <Features />
-  <Steps />
-  <Mcp />
-  <Contact />
+  <Hero />
+  <Problem />
+  <Advantage />
+  <Journey />
+  <LaunchTimes />
+  <Ecosystem />
+  <Validation />
+  <MultiApp />
+  <Engineering />
+  <Evolution />
+  <UseCases />
+  <Comparison />
+  <FinalCta />
 </Base>
-
-<script>
-  // Scroll choreography and the WebGL scenes. Loaded as a file (never inline) to satisfy the CSP.
-  import '../motion/home';
-</script>

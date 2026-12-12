@@ -1,0 +1,61 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import FinalCta from '../components/FinalCta.astro';
+import { TAGLINE } from '../data/site';
+
+const beliefs = [
+  ['Speed is a feature', 'The fastest way to learn whether an idea works is to put it in front of real users. Everything we build is designed to get there in days, not quarters.'],
+  ['Build once', 'An MVP should not be a throwaway. We build on production architecture so the version that proves the idea is the version that grows.'],
+  ['Standards over heroics', 'Written engineering standards, shared components and automated checks make every app predictable, and make AI-assisted work safe to ship.'],
+  ['Honest numbers', 'We show illustrative data as illustrative, and we never promise that analytics guarantee success. Decisions belong to founders, with good data in front of them.'],
+] as const;
+const wont = [
+  'Publish testimonials, customer counts or results we cannot show',
+  'Promise store approval times that Apple and Google control',
+  'Start a 7-day build before the scope is clear',
+  'Lock you into tools you cannot see or change',
+];
+---
+<Base
+  title="About DashApp: Build Fast, Validate Early, Scale Confidently"
+  description="DashApp helps entrepreneurs turn ideas into real products in 7 days, test them with real users and scale the ones that work, on one platform."
+  crumb="About"
+>
+  <PageHero label="/about" title="We help ideas meet the market sooner." lede={`DashApp exists so that founders can test more ideas, faster, without betting everything on the first one. ${TAGLINE}`} />
+  <section class="section" aria-labelledby="believe-title">
+    <div class="container">
+      <SectionHead label="/what we believe" id="believe-title" title="Four ideas behind every build." />
+      <div class="grid grid-2">
+        {beliefs.map(([t, b], i) => <article class="card reveal" style={`--delay:${(i % 2) * 60}ms`}><span class="num">{String(i + 1).padStart(2, '0')}</span><h3 class="mt">{t}</h3><p class="muted">{b}</p></article>)}
+      </div>
+    </div>
+  </section>
+  <section class="section section--sunken" aria-labelledby="wont-title">
+    <div class="container wont">
+      <SectionHead label="/what we will not do" id="wont-title" title="Some promises we will never make." />
+      <ul class="wont__list">{wont.map((w) => <li class="reveal">{w}</li>)}</ul>
+    </div>
+  </section>
+  <section class="section section--line" aria-labelledby="vision-title">
+    <div class="container vision reveal">
+      <span class="label">/vision</span>
+      <h2 class="h-section" id="vision-title">A platform where you can build many business ideas, validate each one with real market data and turn the winners into scalable businesses.</h2>
+      <p class="lede">Build in 7 days. Validate in the real market. Scale without starting over.</p>
+    </div>
+  </section>
+  <FinalCta source="about" />
+</Base>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .mt { margin-top: var(--space-3); }
+  .wont { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--space-8); @include down($bp-md) { grid-template-columns: 1fr; } }
+  .wont__list {
+    list-style: none; display: grid;
+    li { display: flex; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid var(--color-border); }
+    li::before { content: '×'; color: var(--color-accent-text); font-weight: 700; }
+  }
+  .vision { max-width: 60rem; h2 { font-size: clamp(1.75rem, 3.6vw, 2.75rem); } }
+</style>

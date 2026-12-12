@@ -1,14 +1,15 @@
 // Breakpoints and state mixins shared by every stylesheet.
-$bp-sm: 34rem;
-$bp-md: 44rem;
-$bp-lg: 56rem;
+$bp-sm: 36rem;
+$bp-md: 48rem;
+$bp-lg: 64rem;
+$bp-xl: 76rem;
 
 @mixin down($bp) {
   @media (max-width: $bp) { @content; }
 }
 
-@mixin dark {
-  @media (prefers-color-scheme: dark) { @content; }
+@mixin up($bp) {
+  @media (min-width: $bp) { @content; }
 }
 
 @mixin reduced-motion {
@@ -17,6 +18,12 @@ $bp-lg: 56rem;
 
 // html.js is set by /boot.js before first paint; html.motion only when the visitor has not asked for reduced motion.
 @mixin js { html.js & { @content; } }
-@mixin no-js { html:not(.js) & { @content; } }
 @mixin motion { html.motion & { @content; } }
-@mixin static { html:not(.motion) & { @content; } }
+
+// Mono label in the style of a path: /about, /day-3.
+@mixin label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
+}

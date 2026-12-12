@@ -1,0 +1,64 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import BookingForm from '../components/BookingForm.astro';
+import LaunchTimes from '../components/LaunchTimes.astro';
+
+const factors = [
+  ['Platforms', 'Mobile web, iOS, Android or all three.'],
+  ['Features', 'How many features the first release needs and how complex they are.'],
+  ['Integrations', 'Payments, messaging, maps and other services in scope.'],
+  ['Business modules', 'Which portals your team needs beyond the admin portal.'],
+  ['Infrastructure', 'Shared or dedicated servers, and expected traffic.'],
+  ['Support after launch', 'Hosting, monitoring and the next releases.'],
+] as const;
+const agenda = [
+  ['10 min', 'Your idea, your users and the one question the MVP must answer.'],
+  ['10 min', 'The first-release scope: what is in, what waits.'],
+  ['10 min', 'Platforms, launch timing and a price for the agreed scope.'],
+] as const;
+---
+<Base
+  title="Pricing: Book a Meeting for an MVP Quote"
+  description="DashApp prices every MVP to its scope. Book a 30-minute consultation to agree the first release, platforms and launch timing, and get a quote."
+  crumb="Pricing"
+>
+  <PageHero label="/pricing" title="Pricing is scoped, not guessed." lede="Every MVP is priced to its agreed scope, so we do not publish a price list that would be wrong for most ideas. Book a 30-minute meeting and leave with a clear scope and a quote.">
+    <a class="btn btn--primary btn--lg" href="#book" data-cta="pricing-hero-book">Book a meeting <span class="arrow" aria-hidden="true">↓</span></a>
+  </PageHero>
+
+  <section class="section" aria-labelledby="factors-title">
+    <div class="container">
+      <SectionHead label="/what shapes the price" id="factors-title" title="Six things decide the cost of an MVP." align="split" lede="We agree all six in the meeting, and they go into the PRD." />
+      <dl class="grid grid-3 factors">
+        {factors.map(([t, b], i) => <div class="card reveal" style={`--delay:${(i % 3) * 60}ms`}><dt>{t}</dt><dd class="small muted">{b}</dd></div>)}
+      </dl>
+    </div>
+  </section>
+
+  <section class="section section--sunken" id="book" aria-labelledby="book-title">
+    <div class="container book">
+      <div class="book__copy">
+        <SectionHead label="/book a consultation" id="book-title" title="Book a 30-minute scoping meeting." lede="Tell us when suits you. We reply by email to confirm the exact time and send a meeting link." />
+        <ol class="agenda reveal">
+          {agenda.map(([t, b]) => <li><span class="num">{t}</span><p>{b}</p></li>)}
+        </ol>
+        <div class="note reveal"><p><strong>No PRD yet?</strong> That is what this meeting is for. If the idea needs more shaping, we plan one or more follow-up sessions before the 7-day build starts.</p></div>
+      </div>
+      <div class="reveal"><BookingForm /></div>
+    </div>
+  </section>
+  <LaunchTimes />
+</Base>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .factors { margin: 0; dt { font-weight: 600; margin-bottom: var(--space-2); } dd { margin: 0; } }
+  .book { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(2rem, 5vw, 4rem); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .agenda {
+    list-style: none; display: grid; margin-bottom: var(--space-6);
+    li { display: grid; grid-template-columns: 4rem 1fr; gap: var(--space-3); padding: var(--space-4) 0; border-top: 1px solid var(--color-border); }
+    p { margin: 0; font-size: var(--text-sm); }
+  }
+</style>

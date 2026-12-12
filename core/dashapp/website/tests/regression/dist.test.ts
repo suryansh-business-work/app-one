@@ -5,8 +5,15 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 const dist = join(import.meta.dirname, '../../dist');
-const pages = ['index.html', 'privacy.html', '404.html'];
+const publicPages = [
+  'index.html', 'platform.html', 'mvp-development.html', 'market-validation.html', 'technology.html', 'solutions.html',
+  'pricing.html', 'about.html', 'contact.html', 'build-your-mvp.html', 'privacy.html',
+];
+const pages = [...publicPages, '404.html'];
 const read = (f: string) => readFileSync(join(dist, f), 'utf8');
+type Node = { '@type': string };
+const graph = (html: string): Node[] =>
+  JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '{}')['@graph'] ?? [];
 
 describe('built site', () => {
   it('exists', () => {
@@ -32,27 +39,56 @@ describe('built site', () => {
     expect(html).toMatch(/<meta name="viewport"/);
   });
 
+  it.each(pages)('%s has one h1, Open Graph tags and an Organization in its structured data', (page) => {
+    const html = read(page);
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toMatch(/<meta property="og:title" content="[^"]+"/);
+    expect(html).toMatch(/<meta property="og:image" content="https:\/\/dashapp\.cloud\/og\.png"/);
+    expect(graph(html).map((n) => n['@type'])).toContain('Organization');
+  });
+
   it('only the 404 page is noindex', () => {
     expect(read('404.html')).toContain('name="robots" content="noindex"');
-    expect(read('index.html')).not.toContain('noindex');
-    expect(read('privacy.html')).not.toContain('noindex');
+    for (const page of publicPages) expect(read(page), page).not.toContain('noindex');
   });
 
-  it('home page has structured data, one h1 and the contact form fields', () => {
-    const html = read('index.html');
-    const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '{}');
-    expect(ld['@type']).toBe('Organization');
-    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
-    for (const f of ['name', 'email', 'company', 'message']) {
-      expect(html).toMatch(new RegExp(`<label for="cf-${f}"`));
-    }
+  it('the Open Graph image exists at 1200x630', () => {
+    const png = readFileSync(join(dist, 'og.png'));
+    expect(png.readUInt32BE(16)).toBe(1200);
+    expect(png.readUInt32BE(20)).toBe(630);
   });
 
-  it('sitemap lists public pages and robots points to it', () => {
+  it('the contact page has the contact form fields and the spam trap', () => {
+    const html = read('contact.html');
+    for (const f of ['name', 'email', 'company', 'message']) expect(html).toMatch(new RegExp(`<label for="cf-${f}"`));
+    expect(html).toMatch(/<input[^>]*name="website"/);
+  });
+
+  it('the pricing page has the meeting form and publishes no prices', () => {
+    const html = read('pricing.html');
+    expect(html).toContain('id="booking-form"');
+    expect(html).toContain('id="book"');
+    expect(html).not.toMatch(/[$€£₹]\s?\d/);
+  });
+
+  it('the MVP builder has seven steps and the launch time of each platform', () => {
+    const html = read('build-your-mvp.html');
+    expect(html.match(/\sdata-step="/g)).toHaveLength(7);
+    for (const t of ['7 days + 1 day', '7 days + Apple review', '7 days + Google Play review']) expect(html).toContain(t);
+  });
+
+  it('the MVP development page carries FAQPage, Service and breadcrumb data', () => {
+    const types = graph(read('mvp-development.html')).map((n) => n['@type']);
+    expect(types).toEqual(expect.arrayContaining(['FAQPage', 'Service', 'BreadcrumbList']));
+  });
+
+  it('sitemap lists every public page and robots points to it', () => {
     const sitemaps = readdirSync(dist).filter((f) => f.startsWith('sitemap-') && f !== 'sitemap-index.xml');
     const xml = sitemaps.map(read).join('');
-    expect(xml).toContain('https://dashapp.cloud/');
-    expect(xml).toContain('https://dashapp.cloud/privacy');
+    for (const page of publicPages) {
+      const path = page === 'index.html' ? '' : page.replace('.html', '');
+      expect(xml).toContain(`<loc>https://dashapp.cloud/${path}</loc>`);
+    }
     expect(xml).not.toContain('404');
     expect(read('robots.txt')).toContain('Sitemap: https://dashapp.cloud/sitemap-index.xml');
   });
@@ -65,23 +101,20 @@ describe('built site', () => {
     expect(css).toContain('--radius-md:4px');
   });
 
-  // The page script must stay tiny: three.js is a lazy chunk fetched only when a <dash-scene> nears the viewport.
-  it('home page loads boot.js and keeps three.js out of the initial script', () => {
-    const html = read('index.html');
+  // The page script must stay small: no 3D or chart library, only the site's own interaction code.
+  it.each(pages)('%s loads boot.js and keeps its module scripts small', (page) => {
+    const html = read(page);
     expect(html).toContain('src="/boot.js"');
     expect(existsSync(join(dist, 'boot.js'))).toBe(true);
     const entries = [...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g)].map((m) => m[1] ?? '');
     expect(entries.length).toBeGreaterThan(0);
     for (const src of entries) {
-      const code = readFileSync(join(dist, src));
-      expect(gzipSync(code).length, `${src} gzip bytes`).toBeLessThan(20_000);
-      expect(code.toString('utf8')).not.toContain('WebGLRenderer');
+      expect(gzipSync(readFileSync(join(dist, src))).length, `${src} gzip bytes`).toBeLessThan(12_000);
     }
   });
 
-  it('self-hosts the display and body fonts (CSP allows only same-origin fonts)', () => {
+  it('self-hosts the body font (CSP allows only same-origin fonts)', () => {
     const files = readdirSync(join(dist, '_astro'));
-    expect(files.some((f) => /michroma.*\.woff2$/i.test(f))).toBe(true);
     expect(files.some((f) => /inter.*\.woff2$/i.test(f))).toBe(true);
     const css = files.filter((f) => f.endsWith('.css')).map((f) => read(join('_astro', f))).join('\n');
     expect(css).not.toMatch(/url\(\s*["']?https?:/);

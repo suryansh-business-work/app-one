@@ -1,3 +1,6 @@
-// Tokens and base styles, loaded on every page.
+// Every stylesheet the site needs, loaded once by the layout. Section-specific styles live with their component.
 @use 'base/tokens';
 @use 'base/global';
+@use 'layout/site';
+@use 'components/ui';
+@use 'components/forms';

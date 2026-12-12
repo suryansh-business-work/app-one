@@ -1,0 +1,51 @@
+---
+import { PRINCIPLES, STACK } from '../data/site';
+import SectionHead from './SectionHead.astro';
+
+interface Props { stack?: boolean }
+const { stack = true } = Astro.props;
+---
+<section class="section section--line grid-bg" id="engineering" aria-labelledby="eng-title">
+  <div class="container">
+    <SectionHead label="/technology & engineering" id="eng-title" title="Less Repetitive Code. More Engineering." align="split"
+      lede="AI handles the repetitive parts. Engineers spend their time on what makes your product different, and review everything that ships." />
+    <div class="eng">
+      <ol class="principles">
+        {PRINCIPLES.map(([t, b], i) => (
+          <li class="reveal" style={`--delay:${(i % 2) * 60}ms`}>
+            <span class="num">{String(i + 1).padStart(2, '0')}</span>
+            <div><h3>{t}</h3><p class="small muted">{b}</p></div>
+          </li>
+        ))}
+      </ol>
+      {stack && (
+        <aside class="stack reveal" aria-labelledby="stack-title">
+          <span class="label">/stack in production today</span>
+          <h3 id="stack-title" class="visually-hidden">Technology stack</h3>
+          <dl>{STACK.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          <a class="text-link" href="/technology">How we build <span class="arrow" aria-hidden="true">↗</span></a>
+        </aside>
+      )}
+    </div>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .eng { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-8); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .principles {
+    list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-8);
+    @include down($bp-sm) { grid-template-columns: 1fr; }
+    li { display: flex; gap: var(--space-4); padding: var(--space-5) 0; border-top: 1px solid var(--color-border); }
+    h3 { font-size: var(--text-md); margin-bottom: var(--space-1); }
+    p { margin: 0; }
+  }
+  .stack {
+    position: sticky; top: calc(var(--header-h) + var(--space-6));
+    padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-card);
+    dl { margin: 0 0 var(--space-6); display: grid; }
+    div { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); }
+    dt { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+    dd { margin: 2px 0 0; font-size: var(--text-sm); font-weight: 500; }
+  }
+</style>

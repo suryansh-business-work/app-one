@@ -1,0 +1,71 @@
+---
+import { JOURNEY } from '../data/site';
+import SectionHead from './SectionHead.astro';
+
+interface Props { id?: string }
+const { id = 'journey' } = Astro.props;
+---
+<section class="section section--line grid-bg" id={id} aria-labelledby={`${id}-title`}>
+  <div class="container">
+    <SectionHead label="/seven-day journey" id={`${id}-title`} title="Seven days from signed scope to store-ready." align="split"
+      lede="Every day has a clear output and a clear ask of you. Pick a day to see what happens." />
+    <div class="journey reveal" data-tabs="journey">
+      <div class="journey__rail" role="tablist" aria-label="Development days">
+        {JOURNEY.map((d, i) => (
+          <button class="jday" type="button" role="tab" id={`${id}-tab-${i}`} aria-controls={`${id}-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>
+            <span class="jday__n">{d.day}</span>
+            <span class="jday__t">{d.title}</span>
+          </button>
+        ))}
+      </div>
+      {JOURNEY.map((d, i) => (
+        <div class="journey__panel tabpanel" role="tabpanel" id={`${id}-panel-${i}`} aria-labelledby={`${id}-tab-${i}`} hidden={i !== 0}>
+          <div>
+            <span class="label">/{d.day.toLowerCase().replace(/[^a-z0-9]+/g, '-')}</span>
+            <h3 class="journey__title">{d.title}</h3>
+            <p class="muted">{d.does}</p>
+          </div>
+          <dl class="journey__facts">
+            <div><dt>You receive</dt><dd>{d.gets}</dd></div>
+            <div><dt>Your part</dt><dd>{d.you}</dd></div>
+          </dl>
+        </div>
+      ))}
+    </div>
+    <p class="journey__note reveal"><strong>The 7-day timeline applies to an agreed MVP scope.</strong> It starts once the Product Requirements Document is signed off. Third-party approvals, such as App Store and Google Play review or payment provider onboarding, may take additional time.</p>
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .journey { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-card); overflow: hidden; }
+  .journey__rail {
+    display: grid; grid-template-columns: repeat(6, minmax(9rem, 1fr)); overflow-x: auto; scrollbar-width: none;
+    border-bottom: 1px solid var(--color-border);
+    &::-webkit-scrollbar { display: none; }
+  }
+  .jday {
+    position: relative; display: grid; gap: 2px; text-align: left; padding: var(--space-4) var(--space-5);
+    background: transparent; border: 0; border-right: 1px solid var(--color-border);
+    transition: background-color var(--motion-fast);
+    &:last-child { border-right: 0; }
+    &:hover { background: var(--color-surface-raised); }
+    &::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--color-accent); transform: scaleX(0); transform-origin: left; transition: transform var(--motion-base) var(--ease-out); }
+    &[aria-selected='true'] { background: var(--color-surface-raised); &::after { transform: scaleX(1); } }
+  }
+  .jday__n { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-accent-text); }
+  .jday__t { font-size: var(--text-sm); font-weight: 600; line-height: 1.3; }
+  .journey__panel {
+    display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--space-8); padding: clamp(1.5rem, 4vw, 3rem);
+    @include down($bp-md) { grid-template-columns: 1fr; }
+    p { margin: 0; max-width: 36rem; }
+  }
+  .journey__title { font-size: var(--text-xl); letter-spacing: -0.03em; }
+  .journey__facts {
+    margin: 0; display: grid; gap: var(--space-3); align-content: start;
+    div { padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-page); }
+    dt { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+    dd { margin: var(--space-1) 0 0; font-weight: 600; }
+  }
+  .journey__note { margin: var(--space-6) 0 0; font-size: var(--text-sm); color: var(--color-text-secondary); max-width: 56rem; strong { color: var(--color-text-primary); } }
+</style>

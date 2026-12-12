@@ -1,0 +1,64 @@
+// Forms (standards/FORMS.md): visible labels, errors beside the field, input kept on failure.
+@use '../abstracts/mixins' as *;
+
+.form {
+  display: grid; gap: var(--space-5);
+  background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  padding: clamp(1.25rem, 3vw, 2rem);
+}
+.form-row { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); @include down($bp-sm) { grid-template-columns: 1fr; } }
+
+.field { display: grid; gap: var(--space-2); align-content: start; }
+.field > label, .fieldset > legend {
+  font-size: var(--text-sm); font-weight: 600; color: var(--color-text-primary); padding: 0;
+}
+.optional { font-weight: 400; color: var(--color-text-muted); }
+.hint { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+
+.input {
+  width: 100%; min-height: 2.75rem; padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-page); color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background-color var(--motion-fast);
+  &::placeholder { color: var(--color-text-muted); }
+  &:hover { border-color: var(--color-text-muted); }
+  &:focus-visible { outline: none; border-color: var(--color-focus); box-shadow: 0 0 0 3px var(--color-violet-soft); }
+  &[aria-invalid='true'] { border-color: var(--color-error); }
+}
+textarea.input { min-height: 8rem; resize: vertical; line-height: 1.5; }
+select.input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 2.5rem; }
+
+.error { color: var(--color-error); font-size: var(--text-sm); margin: 0; min-height: 1.25em; &:empty { min-height: 0; } }
+.form-note { font-size: var(--text-xs); color: var(--color-text-muted); margin: 0; }
+.status {
+  margin: 0; font-weight: 500; font-size: var(--text-sm);
+  &:empty { display: none; }
+  &[data-state='ok'] { color: var(--color-success); }
+  &[data-state='error'] { color: var(--color-error); }
+}
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+.fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-3); min-width: 0; }
+
+// Selectable cards for radio and checkbox groups.
+.choices {
+  display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr));
+}
+.choice {
+  position: relative; display: flex; align-items: flex-start; gap: var(--space-3);
+  padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-surface-page); cursor: pointer; font-size: var(--text-sm); line-height: 1.4;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), transform var(--motion-fast);
+  &:hover { border-color: var(--color-border-strong); }
+  &:active { transform: scale(0.99); }
+  input {
+    appearance: none; flex: none; width: 1rem; height: 1rem; margin: 0.1rem 0 0;
+    border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-card);
+    display: grid; place-items: center; transition: background-color var(--motion-fast), border-color var(--motion-fast);
+    &::after { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 1px; background: var(--color-on-accent); transform: scale(0); transition: transform var(--motion-fast) var(--ease-out); }
+    &:checked { background: var(--color-accent); border-color: var(--color-accent); &::after { transform: scale(1); } }
+    &:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  }
+  &:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
+  small { display: block; color: var(--color-text-muted); font-size: var(--text-xs); margin-top: 2px; }
+}

@@ -170,4 +170,43 @@ describe('bindContactForm', () => {
     await submit(form);
     expect(form.querySelector('#cf-status')?.textContent).toMatch(/fix the highlighted/);
   });
+
+  it('uses another id prefix, a custom input builder and a success hook', async () => {
+    document.body.innerHTML = `
+      <form>
+        <input id="bk-name" name="name" /><p id="bk-name-error"></p>
+        <input id="bk-message" name="message" /><p id="bk-message-error"></p>
+        <button type="submit">Send</button><p id="bk-status"></p>
+      </form>`;
+    const form = document.querySelector('form') as HTMLFormElement;
+    (form.querySelector('#bk-name') as HTMLInputElement).value = 'Asha';
+    const order: string[] = [];
+    const toInput = vi.fn((d: FormData) => ({ ...readInput(d), message: 'composed message' }));
+    const f = ok(success);
+    bindContactForm(form, f, {
+      prefix: 'bk',
+      toInput,
+      onSuccess: () => order.push(`hook:${(form.querySelector('#bk-name') as HTMLInputElement).value}`),
+    });
+    await submit(form);
+    expect(JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).variables.input.message).toBe('composed message');
+    expect(form.querySelector('#bk-status')?.textContent).toMatch(/Thanks/);
+    // The hook sees the values before the form is reset.
+    expect(order).toEqual(['hook:Asha']);
+    expect((form.querySelector('#bk-name') as HTMLInputElement).value).toBe('');
+  });
+
+  it('shows errors and focus under the custom prefix', async () => {
+    document.body.innerHTML = `
+      <form>
+        <textarea id="mb-message" name="message"></textarea><p id="mb-message-error"></p>
+        <button type="submit">Send</button><p id="mb-status"></p>
+      </form>`;
+    const form = document.querySelector('form') as HTMLFormElement;
+    const fields = [{ field: 'message', message: 'Too short.' }];
+    bindContactForm(form, ok({ data: { submitContact: { __typename: 'ValidationError', fields } } }), { prefix: 'mb' });
+    await submit(form);
+    expect(form.querySelector('#mb-message-error')?.textContent).toBe('Too short.');
+    expect(document.activeElement?.id).toBe('mb-message');
+  });
 });

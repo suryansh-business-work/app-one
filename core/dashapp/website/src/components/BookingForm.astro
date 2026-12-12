@@ -1,0 +1,56 @@
+---
+// Consultation request: a preferred day and time window; we confirm the exact time by email.
+// No calendar is connected, so the form never pretends a slot is booked.
+const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (16:00–19:00)', 'Any time'];
+---
+<form id="booking-form" class="form" novalidate>
+  <div class="form-row">
+    <div class="field">
+      <label for="bk-name">Name</label>
+      <input class="input" id="bk-name" name="name" autocomplete="name" required minlength="2" maxlength="100" aria-describedby="bk-name-error" />
+      <p class="error" id="bk-name-error" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="bk-email">Work email</label>
+      <input class="input" id="bk-email" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="bk-email-error" />
+      <p class="error" id="bk-email-error" role="alert"></p>
+    </div>
+  </div>
+  <div class="field">
+    <label for="bk-company">Company <span class="optional">(optional)</span></label>
+    <input class="input" id="bk-company" name="company" autocomplete="organization" maxlength="120" aria-describedby="bk-company-error" />
+    <p class="error" id="bk-company-error" role="alert"></p>
+  </div>
+  <div class="form-row">
+    <div class="field">
+      <label for="bk-date">Preferred date</label>
+      <input class="input" id="bk-date" name="date" type="date" />
+    </div>
+    <div class="field">
+      <label for="bk-slot">Preferred time</label>
+      <select class="input" id="bk-slot" name="slot">{slots.map((s) => <option>{s}</option>)}</select>
+    </div>
+  </div>
+  <div class="field">
+    <label for="bk-timezone">Your time zone</label>
+    <input class="input" id="bk-timezone" name="timezone" maxlength="60" placeholder="For example Asia/Kolkata" />
+  </div>
+  <fieldset class="fieldset">
+    <legend>Platforms you have in mind <span class="optional">(optional)</span></legend>
+    <div class="choices">
+      {['Mobile web', 'iOS', 'Android', 'Not sure yet'].map((p) => <label class="choice"><input type="checkbox" name="platforms" value={p} /><span>{p}</span></label>)}
+    </div>
+  </fieldset>
+  <div class="field">
+    <label for="bk-message">What would you like to discuss?</label>
+    <textarea class="input" id="bk-message" name="message" rows="4" required minlength="10" maxlength="3000" aria-describedby="bk-message-error" placeholder="Your idea in a few lines, and anything you want priced."></textarea>
+    <p class="error" id="bk-message-error" role="alert"></p>
+  </div>
+  <div class="hp" aria-hidden="true">
+    <label for="bk-website">Leave this empty</label>
+    <input id="bk-website" name="website" tabindex="-1" autocomplete="off" />
+  </div>
+  <p class="form-note">We reply by email to confirm an exact time. See our <a href="/privacy">privacy notice</a>.</p>
+  <div class="btn-row"><button class="btn btn--primary btn--lg" type="submit">Request a meeting</button></div>
+  <p class="status" id="bk-status" role="status" aria-live="polite"></p>
+</form>

@@ -26,7 +26,7 @@ function rpc(text: string): { result?: { content: { text: string }[] } } {
 
 test('a visitor message reaches the operator through MCP', async ({ page, request }, info) => {
   const email = `e2e-${info.project.name}-${Date.now()}@example.com`;
-  await page.goto('/#contact');
+  await page.goto('/contact');
   await page.getByLabel('Name').fill('E2E Visitor');
   await page.getByLabel('Work email').fill(email);
   await page.getByLabel('Company (optional)').fill('Playwright');
