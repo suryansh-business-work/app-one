@@ -13,7 +13,7 @@ Every product is created in the standards library's `apps/<slug>/` folder by the
 | `website/` | Public website built with Astro and TypeScript. |
 | `ui/` | Product interfaces. The Android and iOS app is a Kotlin Multiplatform project: `composeApp/` holds the shared code (`commonMain`, with `androidMain` and `iosMain` for platform code) and `iosApp/` is the Xcode wrapper. When the product needs a web app or portal, it lives in `ui/web/` (React, MUI and TypeScript). |
 | `server/` | Rust backend (Axum, async-graphql, MongoDB, MCP with `rmcp`), shipped as a Docker image. |
-| `marketing/` | Product manifest, localized campaign copy, screenshots and rendered assets. All products use the [shared React + Remotion renderer](../tools/react-remotion/README.md). |
+| `marketing/` | Product manifest, localized campaign copy, screenshots and rendered assets. All products use the [shared React + Remotion renderer](../core/react-remotion/README.md). |
 
 ## Shared code
 

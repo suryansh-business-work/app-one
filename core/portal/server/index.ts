@@ -56,7 +56,7 @@ function serveStatic(res: ServerResponse, pathname: string): void {
   const indexFile = path.join(DIST_DIR, 'index.html');
   if (!fs.existsSync(indexFile)) {
     res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('The portal UI is not built yet. Run "npm start" in tools/portal.');
+    res.end('The portal UI is not built yet. Run "npm start" in core/portal.');
     return;
   }
   let decoded: string;

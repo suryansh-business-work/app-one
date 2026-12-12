@@ -25,7 +25,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
             <Typography color="text.secondary" sx={{ mb: 2 }}>{subtitle}</Typography>
             {dbDown && (
               <Alert severity="warning" sx={{ mb: 2 }}>
-                The database is not connected. Run <code>npm run db:start</code> in <code>tools/portal</code>, then reload this page.
+                The database is not connected. Run <code>npm run db:start</code> in <code>core/portal</code>, then reload this page.
               </Alert>
             )}
             {children}

@@ -10,7 +10,7 @@ Greets the user by name: type a name, select **Greet**, and the server answers "
 
 ## Run locally
 
-1. **MongoDB** (replica set): `npm run db:start` in `tools/portal`, or any `mongodb://` replica set.
+1. **MongoDB** (replica set): `npm run db:start` in `core/portal`, or any `mongodb://` replica set.
 2. **Server:** copy `server/.env.example` to `server/.env.staging`, fill it in, then in `server/`:
    `set -a && . ./.env.staging && set +a && cargo run` (listens on `BIND_ADDR`, default `0.0.0.0:8080`).
 3. **Website:** in `website/`, `npm ci && PUBLIC_API_URL=http://localhost:8080 npm run dev`.
@@ -41,4 +41,4 @@ Not deployed yet: it needs a host name (for example `hello.dashapp.cloud`), DNS 
 
 ## Marketing
 
-After approval 1, `/create-app hello-world marketing` renders the store banners and walkthrough video into `marketing/output/` with `tools/react-remotion`.
+After approval 1, `/create-app hello-world marketing` renders the store banners and walkthrough video into `marketing/output/` with `core/react-remotion`.

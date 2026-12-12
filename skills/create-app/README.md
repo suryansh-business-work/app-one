@@ -37,7 +37,7 @@ apps/test-app/
 
 The build runs in this order, and stops twice for you:
 
-1. **Read.** All `.md` files, the images in `resource/`, the [standards](../../agent.md), and what the portal holds for the app (`npm --prefix tools/portal run app:context -- <folder>`).
+1. **Read.** All `.md` files, the images in `resource/`, the [standards](../../agent.md), and what the portal holds for the app (`npm --prefix core/portal run app:context -- <folder>`).
 2. **Plan.** `docs/PLAN.md`: features, screens, pages, data model, integrations and the standards checklist.
 3. **Build.** `server/`, `ui/` and `website/`, with tests at 100% coverage.
 4. **Run locally and show you.** The server and website run on your machine with the portal's staging values, the mobile app runs on an Android emulator (and an iOS simulator on macOS), and the agent shares the local links and screenshots. **Approval 1:** you approve the app or ask for changes.
