@@ -1,5 +1,5 @@
 export { PortalApp, type CustomSections } from './PortalApp.tsx';
-export { ApiError, errorMessage, orgApi, request, useApi } from './api.ts';
+export { ApiError, errorMessage, fileUrl, orgApi, request, uploadFile, useApi } from './api.ts';
 export { canManage, usePortal } from './context.ts';
 export { useDebounced } from './hooks.ts';
 export { ModuleSection } from './sections/ModuleSection.tsx';

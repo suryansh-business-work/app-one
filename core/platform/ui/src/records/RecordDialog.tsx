@@ -98,8 +98,11 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
           )}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5, alignItems: 'start', pt: 0.5 }}>
             {module.fields.map((field) => (
-              <Box key={field.key} sx={{ gridColumn: field.type === 'longtext' ? '1 / -1' : undefined, minWidth: 0 }}>
-                <FieldInput field={field} value={form[field.key] ?? ''} onChange={(value) => change(field.key, value)} error={errors[field.key]} />
+              <Box key={field.key} sx={{ gridColumn: field.type === 'longtext' || field.type === 'file' ? '1 / -1' : undefined, minWidth: 0 }}>
+                <FieldInput
+                  field={field} value={form[field.key] ?? ''} onChange={(value) => change(field.key, value)} error={errors[field.key]}
+                  org={org} module={module.id} link={base?.refs?.[field.key]}
+                />
               </Box>
             ))}
           </Box>

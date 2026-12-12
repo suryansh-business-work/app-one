@@ -7,10 +7,11 @@ use crate::config::Config;
 use crate::def::{ChartType, Dir, Format, SectionKind};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{AUDIT, EventStatus, STATS};
-use crate::records::{Actor, ListQuery, Outcome, Records};
+use crate::files;
+use crate::records::{Actor, ListQuery, Outcome, RecordView, Records};
 use crate::tenancy::{self, OrgAccess};
 use crate::values::{civil_from_days, days_from_civil, parse_date};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -28,6 +29,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 const BODY_LIMIT: usize = 256 * 1024;
+/// The largest file plus room for the multipart framing.
+const UPLOAD_LIMIT: usize = files::MAX_SIZE_MB as usize * 1024 * 1024 + 64 * 1024;
 const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
 connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
@@ -90,7 +93,8 @@ pub fn router(state: AppState) -> Router {
             "/o/{org}/m/{module}/{id}",
             get(read).put(update).delete(remove),
         )
-        .route("/o/{org}/m/{module}/{id}/restore", post(restore));
+        .route("/o/{org}/m/{module}/{id}/restore", post(restore))
+        .route("/o/{org}/files/{id}", get(files::download));
     let csp = state
         .records
         .ext
@@ -101,7 +105,14 @@ pub fn router(state: AppState) -> Router {
         Some(ext) => api.merge(ext.routes()),
         None => api,
     };
+    // JSON bodies stay small; only uploads may be large.
+    let uploads = Router::new()
+        .route("/o/{org}/files", post(files::upload))
+        .layer(DefaultBodyLimit::max(UPLOAD_LIMIT))
+        .layer(RequestBodyLimitLayer::new(UPLOAD_LIMIT));
     let api = api
+        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
+        .merge(uploads)
         .fallback(|| async { ApiError::not_found("No such API route.") })
         .layer(middleware::from_fn_with_state(state.clone(), write_guard));
     let dir = state.cfg.static_dir.clone();
@@ -111,7 +122,6 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .with_state(state)
         .fallback_service(web)
-        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(csp),
@@ -324,6 +334,7 @@ async fn create(
             &Actor::person(&user.email),
         )
         .await?;
+    let view = linked(&s, &org, &module, view).await?;
     Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
@@ -338,14 +349,25 @@ async fn read(
         .get(&org, &module, &id)
         .await?
         .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
-    Ok(Json(view.json()))
+    Ok(Json(linked(&s, &org, &module, view).await?))
 }
 
-fn outcome(o: Outcome) -> ApiResult<Json<Value>> {
+/// A record answer, with its links (`refs`) filled in.
+async fn linked(s: &AppState, org: &str, module: &str, mut view: RecordView) -> ApiResult<Value> {
+    let m = s.records.module(module)?;
+    s.records
+        .with_refs(org, m, std::slice::from_mut(&mut view))
+        .await?;
+    Ok(view.json())
+}
+
+async fn outcome(s: &AppState, org: &str, module: &str, o: Outcome) -> ApiResult<Json<Value>> {
     match o {
-        Outcome::Done(v) => Ok(Json(v.json())),
+        Outcome::Done(v) => Ok(Json(linked(s, org, module, v).await?)),
         Outcome::NotFound => Err(ApiError::not_found("This record does not exist.")),
-        Outcome::Conflict(current) => Err(ApiError::conflict(current.json())),
+        Outcome::Conflict(current) => {
+            Err(ApiError::conflict(linked(s, org, module, current).await?))
+        }
     }
 }
 
@@ -359,18 +381,18 @@ async fn update(
     let version = body
         .version
         .ok_or_else(|| ApiError::bad_request("version is required."))?;
-    outcome(
-        s.records
-            .update(
-                &org,
-                &module,
-                &id,
-                &body.values,
-                version,
-                &Actor::person(&user.email),
-            )
-            .await?,
-    )
+    let o = s
+        .records
+        .update(
+            &org,
+            &module,
+            &id,
+            &body.values,
+            version,
+            &Actor::person(&user.email),
+        )
+        .await?;
+    outcome(&s, &org, &module, o).await
 }
 
 #[derive(Deserialize)]
@@ -385,19 +407,23 @@ async fn remove(
     Query(q): Query<VersionQuery>,
 ) -> ApiResult<Response> {
     let (user, _) = s.org(&headers, &org).await?;
-    let _ = outcome(
-        s.records
-            .set_deleted(
-                &org,
-                &module,
-                &id,
-                true,
-                q.version,
-                &Actor::person(&user.email),
-            )
-            .await?,
-    )?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    match s
+        .records
+        .set_deleted(
+            &org,
+            &module,
+            &id,
+            true,
+            q.version,
+            &Actor::person(&user.email),
+        )
+        .await?
+    {
+        Outcome::Done(_) => Ok(StatusCode::NO_CONTENT.into_response()),
+        o => outcome(&s, &org, &module, o)
+            .await
+            .map(IntoResponse::into_response),
+    }
 }
 
 async fn restore(
@@ -406,11 +432,11 @@ async fn restore(
     Path((org, module, id)): Path<(String, String, String)>,
 ) -> ApiResult<Json<Value>> {
     let (user, _) = s.org(&headers, &org).await?;
-    outcome(
-        s.records
-            .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))
-            .await?,
-    )
+    let o = s
+        .records
+        .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))
+        .await?;
+    outcome(&s, &org, &module, o).await
 }
 
 async fn members(

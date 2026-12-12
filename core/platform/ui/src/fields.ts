@@ -1,10 +1,45 @@
-import type { Field, PortalRecord, RecordValues } from './types.ts';
+import type { Field, FileValue, PortalRecord, RecordValues } from './types.ts';
 
-/** A form value: text for text-like, number and date inputs; lists for multiselect and tags; booleans for switches. */
-export type FormValue = string | string[] | boolean;
+/**
+ * A form value: text for text-like, number and date inputs (and a ref's record id); lists for multiselect and tags;
+ * booleans for switches; uploaded files for file fields (a list even when the field takes one).
+ */
+export type FormValue = string | string[] | boolean | FileValue[];
 export type FormValues = Record<string, FormValue>;
 
-export const LIMITS = { text: 500, longtext: 10_000, url: 2000, listItems: 30, tag: 40 } as const;
+export const LIMITS = { text: 500, longtext: 10_000, url: 2000, listItems: 30, tag: 40, files: 10, fileMb: 10, maxFileMb: 25 } as const;
+
+/** What a file field takes when it names no `accept` (the engine's files::KNOWN_TYPES). */
+export const DEFAULT_ACCEPT = [
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint', 'text/csv', 'text/plain',
+] as const;
+
+export function isFileValue(value: unknown): value is FileValue {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.id === 'string' && typeof v.name === 'string' && typeof v.mime === 'string' && typeof v.size === 'number';
+}
+
+/** A file field's types, for the file input's `accept`. */
+export const acceptList = (field: Field): readonly string[] => field.accept ?? DEFAULT_ACCEPT;
+
+/** Does the file field take this type? `image/*` matches every image. */
+export function fileAccepts(field: Field, mime: string): boolean {
+  return acceptList(field).some((a) => (a.endsWith('/*') ? mime.startsWith(a.slice(0, -1)) : a === mime));
+}
+
+/** The largest file a file field takes, in bytes. */
+export const maxFileBytes = (field: Field): number => Math.min(field.maxSizeMb ?? LIMITS.fileMb, LIMITS.maxFileMb) * 1024 * 1024;
+
+/** A file field's value as a list. */
+export function fileList(value: unknown): FileValue[] {
+  if (Array.isArray(value)) return value.filter(isFileValue);
+  return isFileValue(value) ? [value] : [];
+}
 export const PHONE = /^\+?\d[\d ()-]{6,19}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -23,6 +58,7 @@ export function isoToLocalInput(iso: string): string {
 
 function toFormValue(field: Field, value: unknown): FormValue {
   if (field.type === 'boolean') return value === true;
+  if (field.type === 'file') return fileList(value);
   if (isListField(field)) return Array.isArray(value) ? value.map(String) : [];
   if (value === null || value === undefined) return '';
   if (field.type === 'datetime') return isoToLocalInput(String(value));
@@ -67,8 +103,15 @@ function checkText(field: Field, text: string): Checked {
 export function checkField(field: Field, raw: FormValue | undefined): Checked {
   if (field.type === 'boolean') return { value: raw === true };
 
+  if (field.type === 'file') {
+    const files = fileList(raw);
+    if (files.length === 0) return field.required ? { value: null, error: `${field.label} is required` } : { value: null };
+    if (!field.multiple) return files.length > 1 ? { value: files, error: 'Attach one file' } : { value: files[0] };
+    return files.length > LIMITS.files ? { value: files, error: `Attach at most ${LIMITS.files} files` } : { value: files };
+  }
+
   if (isListField(field)) {
-    const items = (Array.isArray(raw) ? raw : []).map((item) => item.trim()).filter(Boolean);
+    const items = (Array.isArray(raw) ? raw : []).filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean);
     const unique = [...new Set(items)];
     if (unique.length === 0) return field.required ? { value: null, error: 'Choose at least one' } : { value: null };
     if (unique.length > LIMITS.listItems) return { value: unique, error: `Use at most ${LIMITS.listItems} items` };
@@ -91,6 +134,7 @@ export function checkField(field: Field, raw: FormValue | undefined): Checked {
     }
     return { value: number };
   }
+  if (field.type === 'ref') return { value: text };
   if (field.type === 'date') return isValidDate(text) ? { value: text } : { value: text, error: 'Enter a date' };
   if (field.type === 'datetime') {
     const date = new Date(text);

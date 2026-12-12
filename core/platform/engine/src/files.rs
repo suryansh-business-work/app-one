@@ -1,0 +1,529 @@
+//! Files for `file` fields (README "Files"): stored with GridFS in the portal's own database (bucket `_files`), each
+//! one tied to the organization it was uploaded in. The type is read from the file's first bytes, never taken from
+//! the browser. A record stores `{ id, name, mime, size }`; the engine fills those in from the stored file.
+//!
+//! Files no record points at (not even a deleted one, so restoring keeps them) are removed by [`sweep`] once they
+//! are a day old.
+
+use crate::error::{ApiError, ApiResult};
+use crate::http::AppState;
+use crate::values::{FieldErrors, is_id};
+use axum::body::{Body, Bytes};
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures::{AsyncReadExt, AsyncWriteExt, TryStreamExt};
+use mongodb::bson::{Bson, DateTime, Document, doc};
+use mongodb::gridfs::GridFsBucket;
+use mongodb::options::GridFsBucketOptions;
+use mongodb::{Database, IndexModel};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+pub const BUCKET: &str = "_files";
+pub const DEFAULT_SIZE_MB: u32 = 10;
+pub const MAX_SIZE_MB: u32 = 25;
+/// At most this many files in a `multiple` field.
+pub const MAX_FILES: usize = 10;
+/// Files older than this that no record uses are removed.
+pub const ORPHAN_AFTER_MS: i64 = 24 * 3_600_000;
+const NAME_MAX: usize = 200;
+
+const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PPTX: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+/// Every type the portals take: images, PDF, office documents, CSV and plain text. It is also the default `accept`.
+pub const KNOWN_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+    DOCX,
+    XLSX,
+    PPTX,
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint",
+    "text/csv",
+    "text/plain",
+];
+
+/// `image/*` matches every image type; anything else matches only itself.
+pub fn mime_matches(accept: &str, mime: &str) -> bool {
+    match accept.strip_suffix("/*") {
+        Some(kind) => mime
+            .strip_prefix(kind)
+            .is_some_and(|rest| rest.starts_with('/')),
+        None => accept == mime,
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// The file's type from its first bytes ("magic numbers"). Office documents are told apart by what their ZIP or
+/// OLE container holds (or, for the old binary formats, by the name's extension); CSV and plain text, which have
+/// no signature, by the extension and valid UTF-8 without NUL bytes. `None` for anything else.
+pub fn sniff(bytes: &[u8], name: &str) -> Option<&'static str> {
+    let b = bytes;
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if b.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if b.starts_with(b"PK\x03\x04") {
+        if !contains(b, b"[Content_Types].xml") {
+            return None;
+        }
+        return if contains(b, b"word/") {
+            Some(DOCX)
+        } else if contains(b, b"ppt/") {
+            Some(PPTX)
+        } else if contains(b, b"xl/") {
+            Some(XLSX)
+        } else {
+            None
+        };
+    }
+    let ext = extension(name);
+    if b.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        return match ext.as_str() {
+            "doc" => Some("application/msword"),
+            "xls" => Some("application/vnd.ms-excel"),
+            "ppt" => Some("application/vnd.ms-powerpoint"),
+            _ => None,
+        };
+    }
+    let text = !b.is_empty() && !b.contains(&0) && std::str::from_utf8(b).is_ok();
+    match ext.as_str() {
+        "csv" if text => Some("text/csv"),
+        "txt" if text => Some("text/plain"),
+        _ => None,
+    }
+}
+
+/// A file name safe to store and show: no folders, no control characters, at most 200 characters.
+pub fn clean_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(NAME_MAX)
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        "file".into()
+    } else {
+        clean.to_owned()
+    }
+}
+
+/// Images and PDFs open in the browser; everything else downloads.
+pub fn inline(mime: &str) -> bool {
+    mime.starts_with("image/") || mime == "application/pdf"
+}
+
+/// `Content-Disposition` with an ASCII fallback name and the full UTF-8 name (RFC 6266).
+pub fn content_disposition(mime: &str, name: &str) -> String {
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if (c.is_ascii_graphic() && c != '"' && c != '\\') || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let kind = if inline(mime) { "inline" } else { "attachment" };
+    format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+/// A stored file, as records keep it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileMeta {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+}
+
+impl FileMeta {
+    pub fn json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name, "mime": self.mime, "size": self.size })
+    }
+
+    fn from_doc(d: &Document) -> Option<Self> {
+        let meta = d.get_document("metadata").ok()?;
+        #[allow(clippy::cast_sign_loss)]
+        let size = match d.get("length") {
+            Some(Bson::Int64(n)) => *n as u64,
+            Some(Bson::Int32(n)) => *n as u64,
+            _ => 0,
+        };
+        Some(Self {
+            id: d.get_str("_id").ok()?.to_owned(),
+            name: d.get_str("filename").unwrap_or("file").to_owned(),
+            mime: meta.get_str("mime").ok()?.to_owned(),
+            size,
+        })
+    }
+}
+
+pub fn bucket(db: &Database) -> GridFsBucket {
+    db.gridfs_bucket(
+        GridFsBucketOptions::builder()
+            .bucket_name(BUCKET.to_owned())
+            .build(),
+    )
+}
+
+fn files_coll(db: &Database) -> mongodb::Collection<Document> {
+    db.collection(&format!("{BUCKET}.files"))
+}
+
+pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> {
+    files_coll(db)
+        .create_indexes([
+            IndexModel::builder()
+                .keys(doc! { "metadata.orgId": 1, "_id": 1 })
+                .build(),
+            IndexModel::builder().keys(doc! { "uploadDate": 1 }).build(),
+        ])
+        .await?;
+    Ok(())
+}
+
+/// The organization's stored files among `ids`, by id.
+pub async fn lookup(
+    db: &Database,
+    org: &str,
+    ids: &[String],
+) -> Result<HashMap<String, FileMeta>, mongodb::error::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let docs: Vec<Document> = files_coll(db)
+        .find(doc! { "_id": { "$in": ids }, "metadata.orgId": org })
+        .await?
+        .try_collect()
+        .await?;
+    Ok(docs
+        .iter()
+        .filter_map(FileMeta::from_doc)
+        .map(|f| (f.id.clone(), f))
+        .collect())
+}
+
+/// Stores `bytes` for `org` and returns what records keep of it.
+pub async fn store(
+    db: &Database,
+    org: &str,
+    by: &str,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<FileMeta, mongodb::error::Error> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut up = bucket(db)
+        .open_upload_stream(name)
+        .id(Bson::String(id.clone()))
+        .metadata(doc! { "orgId": org, "mime": mime, "uploadedBy": by })
+        .await?;
+    let written = async {
+        up.write_all(bytes).await?;
+        up.close().await
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = up.abort().await;
+        return Err(mongodb::error::Error::custom(e.to_string()));
+    }
+    Ok(FileMeta {
+        id,
+        name: name.to_owned(),
+        mime: mime.to_owned(),
+        size: bytes.len() as u64,
+    })
+}
+
+/// Removes the files uploaded before `cutoff` that no record (deleted ones included) of any `file` field uses.
+/// Returns how many it removed. A file is only ever removed after this check, so a record never loses one it holds.
+pub async fn sweep(
+    records: &crate::records::Records,
+    cutoff: DateTime,
+) -> Result<u64, mongodb::error::Error> {
+    let db = &records.db;
+    let old: Vec<Document> = files_coll(db)
+        .find(doc! { "uploadDate": { "$lt": cutoff } })
+        .projection(doc! { "_id": 1, "metadata.orgId": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    let mut by_org: HashMap<String, Vec<String>> = HashMap::new();
+    for d in &old {
+        if let (Ok(id), Ok(meta)) = (d.get_str("_id"), d.get_document("metadata")) {
+            by_org
+                .entry(meta.get_str("orgId").unwrap_or_default().to_owned())
+                .or_default()
+                .push(id.to_owned());
+        }
+    }
+    let fields: Vec<(&str, String)> = records
+        .def
+        .modules
+        .iter()
+        .flat_map(|m| {
+            m.fields
+                .iter()
+                .filter(|f| f.kind == crate::def::FieldType::File)
+                .map(|f| (m.id.as_str(), format!("values.{}.id", f.key)))
+        })
+        .collect();
+    let bucket = bucket(db);
+    let mut removed = 0;
+    for (org, ids) in by_org {
+        for batch in ids.chunks(500) {
+            let mut used: HashSet<String> = HashSet::new();
+            for (module, path) in &fields {
+                let found = records
+                    .coll(module)
+                    .distinct(
+                        path.as_str(),
+                        doc! { "orgId": &org, path.as_str(): { "$in": batch } },
+                    )
+                    .await?;
+                used.extend(found.iter().filter_map(|b| b.as_str().map(str::to_owned)));
+            }
+            for id in batch.iter().filter(|id| !used.contains(*id)) {
+                match bucket.delete(Bson::String(id.clone())).await {
+                    Ok(()) => removed += 1,
+                    Err(e) if matches!(*e.kind, mongodb::error::ErrorKind::GridFs(_)) => {} // already gone
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// Field problems with an uploaded file, keyed `file` like a form field.
+fn file_error(message: impl Into<String>) -> ApiError {
+    let mut fields = FieldErrors::new();
+    fields.insert("file".into(), message.into());
+    ApiError::invalid(fields)
+}
+
+/// `POST /api/o/:org/files[?module=&field=]` (multipart, part `file`): stores one file and answers
+/// `{ id, name, mime, size }`. With `module` and `field`, the file must also fit that field's `accept` and size.
+pub async fn upload(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    mut multipart: Multipart,
+) -> ApiResult<Response> {
+    let (user, _) = s.org(&headers, &org).await?;
+    let field = match (q.get("module"), q.get("field")) {
+        (Some(m), Some(f)) => Some(
+            s.records
+                .module(m)?
+                .field(f)
+                .filter(|f| f.kind == crate::def::FieldType::File)
+                .ok_or_else(|| ApiError::bad_request(format!("{f} is not a file field.")))?,
+        ),
+        (None, None) => None,
+        _ => {
+            return Err(ApiError::bad_request(
+                "Send both module and field, or neither.",
+            ));
+        }
+    };
+    let max = field.map_or(u64::from(MAX_SIZE_MB) * 1024 * 1024, |f| f.max_bytes());
+    let too_large = || file_error(format!("Use a file of at most {} MB.", max / (1024 * 1024)));
+    let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
+    while let Some(mut part) = multipart.next_field().await.map_err(bad)? {
+        if part.name() != Some("file") {
+            continue;
+        }
+        let name = clean_name(part.file_name().unwrap_or("file"));
+        let mut bytes: Vec<u8> = Vec::new();
+        while let Some(chunk) = part.chunk().await.map_err(bad)? {
+            if (bytes.len() + chunk.len()) as u64 > max {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.is_empty() {
+            return Err(file_error("This file is empty."));
+        }
+        let mime = sniff(&bytes, &name).ok_or_else(|| {
+            file_error(
+                "This type of file is not allowed. Use an image, a PDF or an office document.",
+            )
+        })?;
+        if let Some(f) = field
+            && !f.accepts(mime)
+        {
+            return Err(file_error(format!(
+                "{} does not take this type of file.",
+                f.label
+            )));
+        }
+        let meta = store(&s.records.db, &org, &user.email, &name, mime, &bytes).await?;
+        return Ok((StatusCode::CREATED, axum::Json(meta.json())).into_response());
+    }
+    Err(ApiError::bad_request("Send the file in a part named file."))
+}
+
+/// `GET /api/o/:org/files/:id`: the file, to members of the organization it belongs to.
+pub async fn download(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    s.org(&headers, &org).await?;
+    let missing = || ApiError::not_found("This file does not exist.");
+    if !is_id(&id) {
+        return Err(missing());
+    }
+    let meta = lookup(&s.records.db, &org, std::slice::from_ref(&id))
+        .await?
+        .remove(&id)
+        .ok_or_else(missing)?;
+    let reader = bucket(&s.records.db)
+        .open_download_stream(Bson::String(id))
+        .await?;
+    let stream = futures::stream::try_unfold(reader, |mut r| async move {
+        let mut buf = vec![0_u8; 64 * 1024];
+        let n = r.read(&mut buf).await?;
+        if n == 0 {
+            return Ok::<_, std::io::Error>(None);
+        }
+        buf.truncate(n);
+        Ok(Some((Bytes::from(buf), r)))
+    });
+    let mut res = Body::from_stream(stream).into_response();
+    let h = res.headers_mut();
+    let value = |v: &str| {
+        HeaderValue::from_str(v).unwrap_or(HeaderValue::from_static("application/octet-stream"))
+    };
+    h.insert(header::CONTENT_TYPE, value(&meta.mime));
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(meta.size));
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&content_disposition(&meta.mime, &meta.name))
+            .unwrap_or(HeaderValue::from_static("attachment")),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    // A stored file never runs scripts here; images and PDFs still display.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(if meta.mime == "application/pdf" {
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'"
+        } else {
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+        }),
+    );
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_magic_bytes() {
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n....", "a.jpg"), Some("image/png"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0], "x"), Some("image/jpeg"));
+        assert_eq!(sniff(b"GIF89a....", "x"), Some("image/gif"));
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 ", "x"), Some("image/webp"));
+        assert_eq!(sniff(b"%PDF-1.7\n", "x.png"), Some("application/pdf"));
+        let docx = b"PK\x03\x04....[Content_Types].xml....word/document.xml";
+        assert_eq!(sniff(docx, "letter.docx"), Some(DOCX));
+        assert_eq!(
+            sniff(b"PK\x03\x04[Content_Types].xml xl/workbook.xml", "x"),
+            Some(XLSX)
+        );
+        assert_eq!(
+            sniff(b"PK\x03\x04[Content_Types].xml ppt/slides", "x"),
+            Some(PPTX)
+        );
+        assert_eq!(sniff(b"PK\x03\x04 a plain zip", "x.docx"), None);
+        let ole = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0];
+        assert_eq!(sniff(&ole, "old.XLS"), Some("application/vnd.ms-excel"));
+        assert_eq!(sniff(&ole, "old.exe"), None);
+        assert_eq!(sniff(b"a,b\n1,2\n", "rows.csv"), Some("text/csv"));
+        assert_eq!(sniff(b"hello", "notes.txt"), Some("text/plain"));
+        assert_eq!(sniff(b"hello\0", "notes.txt"), None);
+        assert_eq!(sniff(b"<svg onload=alert(1)>", "x.svg"), None);
+        assert_eq!(sniff(b"<html><script>", "page.html"), None);
+        assert_eq!(
+            sniff(b"MZ\x90\0", "setup.pdf"),
+            None,
+            "the name never decides alone"
+        );
+        assert_eq!(sniff(b"", "x.txt"), None);
+    }
+
+    #[test]
+    fn matches_accept_lists() {
+        assert!(mime_matches("image/*", "image/png"));
+        assert!(!mime_matches("image/*", "imagex/png"));
+        assert!(!mime_matches("image/*", "application/pdf"));
+        assert!(mime_matches("application/pdf", "application/pdf"));
+        assert!(!mime_matches("application/*", "image/png"));
+        for t in KNOWN_TYPES {
+            assert!(t.contains('/'));
+        }
+    }
+
+    #[test]
+    fn cleans_names_and_builds_headers() {
+        assert_eq!(clean_name("C:\\Users\\a\\report.pdf"), "report.pdf");
+        assert_eq!(clean_name("../../etc/passwd"), "passwd");
+        assert_eq!(clean_name("a\nb\u{0}.txt"), "ab.txt");
+        assert_eq!(clean_name("  "), "file");
+        assert_eq!(clean_name(".."), "file");
+        assert_eq!(clean_name(&"x".repeat(300)).len(), 200);
+        assert_eq!(
+            content_disposition("image/png", "logo.png"),
+            "inline; filename=\"logo.png\"; filename*=UTF-8''logo.png"
+        );
+        assert_eq!(
+            content_disposition("text/csv", "Ré\"port.csv"),
+            "attachment; filename=\"R__port.csv\"; filename*=UTF-8''R%C3%A9%22port.csv"
+        );
+        assert!(inline("application/pdf") && !inline(DOCX));
+    }
+}

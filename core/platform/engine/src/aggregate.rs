@@ -10,8 +10,11 @@ use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, doc};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub const TREND_DAYS: i64 = 30;
+/// Linked records a group chart over a `ref` field looks at (the largest groups).
+const REF_GROUPS: i64 = 50;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct KpiValue {
@@ -196,6 +199,13 @@ pub async fn chart(
                     p.push(doc! { "$limit": 12 });
                     (vec![], vec![], "category", p)
                 }
+                FieldType::Ref => {
+                    // By linked record; their titles are looked up (and equal titles merged) below.
+                    p.push(doc! { "$match": { "_id": { "$ne": Bson::Null } } });
+                    p.push(doc! { "$sort": { "v": -1, "_id": 1 } });
+                    p.push(doc! { "$limit": REF_GROUPS });
+                    (vec![], vec![], "category", p)
+                }
                 _ => (
                     f.options.iter().map(|o| o.label.clone()).collect(),
                     f.options
@@ -245,7 +255,17 @@ pub async fn chart(
         })?
         .try_collect()
         .await?;
-    let (labels, data) = if keys.is_empty() {
+    let link = field
+        .filter(|f| w.kind == WidgetKind::Group && f.kind == FieldType::Ref)
+        .and_then(|f| f.module.as_deref());
+    let (labels, data) = if let Some(target) = link {
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.get_str("_id").ok().map(str::to_owned))
+            .collect();
+        let titles = records.titles(org, target, &ids).await?;
+        group_by_title(&rows, &titles)
+    } else if keys.is_empty() {
         // Tags: the most used, in the order MongoDB returned them.
         rows.iter()
             .map(|r| {
@@ -289,6 +309,31 @@ pub async fn chart(
         },
         currency,
     })
+}
+
+/// Labels and values of a group chart over a `ref` field: rows `{ _id: record id, v }` become the linked records'
+/// titles (records that no longer exist show their id), equal titles add up, largest first, at most 12.
+fn group_by_title(
+    rows: &[Document],
+    titles: &HashMap<String, (String, bool)>,
+) -> (Vec<String>, Vec<f64>) {
+    let mut groups: Vec<(String, f64)> = Vec::new();
+    for r in rows {
+        let id = r.get_str("_id").unwrap_or_default();
+        let label = titles
+            .get(id)
+            .map(|t| t.0.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.to_owned());
+        let v = as_f64(r.get("v"));
+        match groups.iter_mut().find(|g| g.0 == label) {
+            Some(g) => g.1 += v,
+            None => groups.push((label, v)),
+        }
+    }
+    groups.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    groups.truncate(12);
+    groups.into_iter().unzip()
 }
 
 /// Every KPI and chart of the portal, featured first.
@@ -349,5 +394,25 @@ mod tests {
         assert_eq!(utc_today().len(), 10);
         assert_eq!(as_f64(Some(&Bson::Int32(3))), 3.0);
         assert_eq!(as_f64(None), 0.0);
+    }
+
+    #[test]
+    fn groups_links_by_title() {
+        let rows = vec![
+            doc! { "_id": "a", "v": 3_i32 },
+            doc! { "_id": "b", "v": 1_i32 },
+            doc! { "_id": "c", "v": 4_i32 },
+            doc! { "_id": "gone", "v": 1_i32 },
+        ];
+        let titles: HashMap<String, (String, bool)> = [
+            ("a".to_owned(), ("Sales".to_owned(), false)),
+            ("b".to_owned(), ("Sales".to_owned(), true)),
+            ("c".to_owned(), ("Ops".to_owned(), false)),
+        ]
+        .into_iter()
+        .collect();
+        let (labels, data) = group_by_title(&rows, &titles);
+        assert_eq!(labels, vec!["Ops", "Sales", "gone"]); // equal totals: by name
+        assert_eq!(data, vec![4.0, 4.0, 1.0]);
     }
 }

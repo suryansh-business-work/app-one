@@ -2,6 +2,8 @@
 //! check values like the API does, and write every call to `_mcp_audit`.
 
 use crate::aggregate::{self, utc_today};
+use crate::def::{Field, FieldType};
+use crate::files;
 use crate::records::{Actor, ListQuery, Outcome, RecordView, Records};
 use crate::tenancy;
 use futures::TryStreamExt;
@@ -31,7 +33,7 @@ pub struct ListArgs {
     pub module: String,
     /// Words to search for.
     pub q: Option<String>,
-    /// Field filters, e.g. {"stage": "won"} (select and boolean fields).
+    /// Field filters, e.g. {"stage": "won"} (select, boolean and ref fields; a ref takes the linked record's id).
     pub filters: Option<Map<String, Value>>,
     /// Page, from 1.
     pub page: Option<u64>,
@@ -112,6 +114,33 @@ fn reason(r: &str) -> Result<&str, McpError> {
     } else {
         Err(invalid("reason must be 3 to 500 characters"))
     }
+}
+
+/// One field for describe_portal: key, label, type, required, options and help; a `ref` adds the module it links
+/// to, a `file` its accepted types, size limit and whether it holds several files.
+fn describe_field(f: &Field) -> Value {
+    let mut d = json!({ "key": f.key, "label": f.label, "type": f.kind, "required": f.required,
+        "options": f.options.iter().map(|o| &o.value).collect::<Vec<_>>(), "help": f.help });
+    match f.kind {
+        FieldType::Ref => {
+            d["module"] = json!(f.module);
+            d["value"] = json!("the id of a record of that module (see list_records)");
+        }
+        FieldType::File => {
+            let accept: Vec<&str> = f.accept.as_ref().map_or_else(
+                || files::KNOWN_TYPES.to_vec(),
+                |a| a.iter().map(String::as_str).collect(),
+            );
+            d["accept"] = json!(accept);
+            d["maxSizeMb"] = json!(f.max_bytes() / (1024 * 1024));
+            d["multiple"] = json!(f.multiple);
+            d["value"] = json!(
+                "the id of a file uploaded in the portal (POST /api/o/<org>/files); MCP cannot upload files"
+            );
+        }
+        _ => {}
+    }
+    d
 }
 
 fn outcome(o: Outcome) -> Result<RecordView, McpError> {
@@ -195,8 +224,7 @@ impl PortalMcp {
             .iter()
             .map(|m| {
                 json!({ "id": m.id, "name": m.name, "description": m.description, "titleField": m.title_field,
-                    "fields": m.fields.iter().map(|f| json!({ "key": f.key, "label": f.label, "type": f.kind, "required": f.required,
-                        "options": f.options.iter().map(|o| &o.value).collect::<Vec<_>>(), "help": f.help })).collect::<Vec<_>>() })
+                    "fields": m.fields.iter().map(describe_field).collect::<Vec<_>>() })
             })
             .collect();
         json_result(
@@ -244,14 +272,18 @@ impl PortalMcp {
         &self,
         Parameters(a): Parameters<RecordArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let r = self
+        let mut r = self
             .records
             .get(&a.org, &a.module, &a.id)
             .await
+            .map_err(api)?
+            .ok_or_else(|| McpError::resource_not_found("No such record.".to_owned(), None))?;
+        let module = self.records.module(&a.module).map_err(api)?;
+        self.records
+            .with_refs(&a.org, module, std::slice::from_mut(&mut r))
+            .await
             .map_err(api)?;
-        json_result(
-            &r.ok_or_else(|| McpError::resource_not_found("No such record.".to_owned(), None))?,
-        )
+        json_result(&r)
     }
 
     #[tool(description = "Create a record. Ask the user first.")]

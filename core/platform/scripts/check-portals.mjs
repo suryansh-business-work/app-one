@@ -10,7 +10,14 @@ const catalog = JSON.parse(readFileSync(join(root, 'catalog/apps.json'), 'utf8')
 const problems = [];
 const fail = (where, message) => problems.push(`${where}: ${message}`);
 
-export const FIELD_TYPES = ['text', 'longtext', 'email', 'phone', 'url', 'number', 'currency', 'date', 'datetime', 'select', 'multiselect', 'tags', 'boolean'];
+export const FIELD_TYPES = ['text', 'longtext', 'email', 'phone', 'url', 'number', 'currency', 'date', 'datetime', 'select', 'multiselect', 'tags', 'boolean', 'ref', 'file'];
+// Types a file field may accept (the engine's files::KNOWN_TYPES); `image/*` style wildcards match their group.
+export const FILE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/msword', 'application/vnd.ms-excel',
+  'application/vnd.ms-powerpoint', 'text/csv', 'text/plain'];
+const MAX_SIZE_MB = 25;
+const mimeMatches = (accept, mime) => (accept.endsWith('/*') ? mime.startsWith(accept.slice(0, -1)) : accept === mime);
 const RESERVED = new Set(['id', 'orgId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'version', 'deletedAt', 'values', 'source']);
 const SLUG = /^[a-z][a-z0-9-]{1,30}$/;
 const KEY = /^[a-z][a-zA-Z0-9]{0,30}$/;
@@ -25,6 +32,7 @@ function checkValue(where, field, value) {
   const t = field.type;
   if (t === 'boolean') { if (typeof value !== 'boolean') fail(where, `${field.key} needs true or false`); return; }
   if (NUMERIC.includes(t)) { if (typeof value !== 'number') fail(where, `${field.key} needs a number`); return; }
+  if (t === 'ref' || t === 'file') return fail(where, `${field.key}: ref and file fields take ids, not fixed values`);
   if (t === 'multiselect' || t === 'tags') {
     if (!Array.isArray(value)) return fail(where, `${field.key} needs a list`);
     if (t === 'multiselect') for (const v of value) if (!field.options.some((o) => o.value === v)) fail(where, `${field.key}: "${v}" is not an option`);
@@ -43,6 +51,31 @@ function checkFilters(where, module, filters = []) {
     const values = ['in', 'nin'].includes(f.op) ? f.value : [f.value];
     if (!Array.isArray(values)) { fail(where, `${f.op} needs a list`); continue; }
     for (const v of values) checkValue(`${where} filter`, { ...field, type: field.type === 'multiselect' ? 'select' : field.type }, v);
+  }
+}
+
+// ref: `module` names a module of this portal (not required when it is the field's own); file: `accept`,
+// `maxSizeMb` (1–25) and `multiple`. Neither is searched or has a default; files are no filters.
+function checkLinkField(portal, module, field, fw) {
+  const isRef = field.type === 'ref';
+  const isFile = field.type === 'file';
+  if ((field.module !== undefined) !== isRef) fail(fw, 'module goes with ref fields (and they need one)');
+  if (!isFile && (field.accept !== undefined || field.maxSizeMb !== undefined || field.multiple !== undefined)) fail(fw, 'accept, maxSizeMb and multiple go with file fields');
+  if (!isRef && !isFile) return;
+  if (field.search) fail(fw, 'ref and file fields cannot be searched');
+  if (field.defaultValue !== undefined) fail(fw, 'ref and file fields have no defaultValue');
+  if (isRef && field.module !== undefined) {
+    if (!(portal.modules ?? []).some((m) => m.id === field.module)) fail(fw, `module ${field.module} is not a module of ${portal.id}`);
+    else if (field.module === module.id && field.required) fail(fw, 'a link to its own module cannot be required');
+  }
+  if (isFile) {
+    if (field.filter) fail(fw, 'file fields cannot be filters');
+    if (field.maxSizeMb !== undefined && !(Number.isInteger(field.maxSizeMb) && field.maxSizeMb >= 1 && field.maxSizeMb <= MAX_SIZE_MB)) fail(fw, `maxSizeMb must be a whole number from 1 to ${MAX_SIZE_MB}`);
+    if (field.multiple !== undefined && typeof field.multiple !== 'boolean') fail(fw, 'multiple must be true or false');
+    if (field.accept !== undefined) {
+      if (!Array.isArray(field.accept) || field.accept.length === 0) fail(fw, 'accept needs a list of file types');
+      else for (const a of field.accept) if (typeof a !== 'string' || !FILE_TYPES.some((t) => mimeMatches(a, t))) fail(fw, `accept ${a} is not a supported file type`);
+    }
   }
 }
 
@@ -69,18 +102,22 @@ function checkModule(portal, module) {
       }
     } else if (field.options) fail(fw, 'only select and multiselect have options');
     if (field.type === 'currency' && !/^[A-Z]{3}$/.test(field.currency ?? '')) fail(fw, 'currency fields need an ISO code');
-    if (field.filter && !['select', 'multiselect', 'boolean'].includes(field.type)) fail(fw, 'only select, multiselect and boolean fields can be filters');
+    if (field.filter && !['select', 'multiselect', 'boolean', 'ref'].includes(field.type)) fail(fw, 'only select, multiselect, boolean and ref fields can be filters');
     if (field.search && !['text', 'longtext', 'email', 'phone', 'url'].includes(field.type)) fail(fw, 'only text-like fields can be searched');
     if (field.pattern) { try { new RegExp(field.pattern); } catch { fail(fw, 'pattern is not a valid regular expression'); } }
     if (field.defaultValue !== undefined) checkValue(fw, field, field.defaultValue);
-    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency'].includes(k)) fail(fw, `unknown property ${k}`);
+    checkLinkField(portal, module, field, fw);
+    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency', 'module', 'accept', 'maxSizeMb', 'multiple'].includes(k)) fail(fw, `unknown property ${k}`);
   }
   const title = module.fields?.find((f) => f.key === module.titleField);
   if (!title || !['text', 'email'].includes(title.type) || !title.required) fail(where, 'titleField must be a required text field');
   if (module.boardField && module.fields?.find((f) => f.key === module.boardField)?.type !== 'select') fail(where, 'boardField must be a select field');
   const sort = module.defaultSort ?? {};
   if (!['asc', 'desc'].includes(sort.dir) || !(keys.has(sort.field) || ['createdAt', 'updatedAt'].includes(sort.field))) fail(where, 'defaultSort needs a known field and asc or desc');
-  for (const set of module.unique ?? []) for (const k of set) if (!keys.has(k)) fail(where, `unique field ${k} is unknown`);
+  for (const set of module.unique ?? []) for (const k of set) {
+    if (!keys.has(k)) fail(where, `unique field ${k} is unknown`);
+    else if (module.fields.find((f) => f.key === k).type === 'file') fail(where, `file field ${k} cannot be unique`);
+  }
   if (!module.fields?.some((f) => f.list)) fail(where, 'mark at least one field as list (table column)');
 }
 
@@ -115,7 +152,7 @@ export function checkPortal(portal, app) {
     const m = moduleOf(w.module);
     if (!m) { fail(ww, `module ${w.module} is unknown`); continue; }
     const field = m.fields.find((f) => f.key === w.field);
-    if (w.kind === 'group' && !['select', 'multiselect', 'tags', 'boolean'].includes(field?.type)) fail(ww, 'group needs a select, multiselect, tags or boolean field');
+    if (w.kind === 'group' && !['select', 'multiselect', 'tags', 'boolean', 'ref'].includes(field?.type)) fail(ww, 'group needs a select, multiselect, tags, boolean or ref field');
     if (w.kind === 'trend' && !(w.field === 'createdAt' || ['date', 'datetime'].includes(field?.type))) fail(ww, 'trend needs createdAt or a date field');
     if (w.sumField && !NUMERIC.includes(m.fields.find((f) => f.key === w.sumField)?.type)) fail(ww, 'sumField must be numeric');
     if (!['bar', 'line', 'doughnut'].includes(w.chart)) fail(ww, 'chart must be bar, line or doughnut');
@@ -160,6 +197,8 @@ export function checkReactions(portals) {
       for (const [key, value] of Object.entries(r.set ?? {})) {
         const field = target.fields.find((f) => f.key === key);
         if (!field) { fail(where, `set field ${key} is not in ${portal.id}/${r.module}`); continue; }
+        // Another portal's ids never name this portal's records or files.
+        if (field.type === 'ref' || field.type === 'file') { fail(where, `cannot set the ref or file field ${key}`); continue; }
         if (typeof value === 'string' && value.startsWith('$')) {
           if (['$title', '$actor', '$id'].includes(value)) continue;
           const m = /^\$values\.([a-zA-Z0-9]+)$/.exec(value);

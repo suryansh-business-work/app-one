@@ -46,7 +46,7 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
                   {details.map((field) => (
                     <Stack key={field.key} direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.25, fontSize: 12, minWidth: 0 }}>
                       <Typography variant="caption" sx={{ flexShrink: 0 }}>{field.label}</Typography>
-                      <Box sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><FieldValue field={field} value={record.values[field.key]} /></Box>
+                      <Box sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} /></Box>
                     </Stack>
                   ))}
                 </CardActionArea>

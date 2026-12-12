@@ -9,6 +9,7 @@ pub mod def;
 pub mod error;
 pub mod events;
 pub mod extension;
+pub mod files;
 pub mod http;
 #[cfg(test)]
 mod it;
@@ -125,6 +126,7 @@ pub async fn serve(
         status.set("down");
         tokio::spawn(events::run(records.clone(), url, status.clone()));
     }
+    tokio::spawn(sweep_files(records.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
         .await
@@ -134,6 +136,22 @@ pub async fn serve(
         .with_graceful_shutdown(shutdown)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Every hour, removes uploaded files that no record has used for a day (`files::sweep`).
+async fn sweep_files(records: Records) {
+    let mut every = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        every.tick().await;
+        let cutoff = mongodb::bson::DateTime::from_millis(
+            mongodb::bson::DateTime::now().timestamp_millis() - files::ORPHAN_AFTER_MS,
+        );
+        match files::sweep(&records, cutoff).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(removed = n, "removed unused files"),
+            Err(e) => tracing::warn!(error = %e, "removing unused files failed"),
+        }
+    }
 }
 
 /// MongoDB, indexes and sign-in. `None` when shutdown came first.
@@ -173,6 +191,7 @@ pub async fn connect(
             let hello = db.run_command(doc! { "hello": 1 }).await?;
             records.ensure_indexes().await?;
             events::ensure_indexes(&db).await?;
+            files::ensure_indexes(&db).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {
