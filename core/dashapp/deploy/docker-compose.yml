@@ -63,12 +63,17 @@ services:
       # connection after STARTTLS and no mail leaves. The relay is only on the private `mail` network
       # (it publishes no port), which is the case Mailflare's docs allow this for.
       SMTP_TLS_REJECT_UNAUTHORIZED: "false"
+      # STARTTLS on port 25 (inbound) with the Let's Encrypt certificate for mail.dashapp.cloud. Mailflare
+      # offers STARTTLS only when both are set. deploy.sh and the certbot hook keep ./mail-tls current (mail-tls.sh).
+      SMTP_TLS_CERT: /tls/fullchain.pem
+      SMTP_TLS_KEY: /tls/privkey.pem
     depends_on: [postfix]
     ports:
       - "127.0.0.1:3000:3000"
       - "25:25"
     volumes:
       - mailflare-data:/data
+      - ./mail-tls:/tls:ro
     networks: [mail]
 
   # Standards Portal on app.dashapp.cloud. It creates a database per app, so it gets its own MongoDB instead of

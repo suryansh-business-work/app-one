@@ -102,6 +102,11 @@ ln -sf /etc/nginx/sites-available/dashapp.conf /etc/nginx/sites-enabled/dashapp.
 nginx -t
 systemctl reload nginx
 
+# ---- STARTTLS on port 25: Mailflare's copy of the mail certificate, refreshed by certbot after each renewal ----
+install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+install -m 0755 mail-tls.sh /etc/letsencrypt/renewal-hooks/deploy/dashapp-mail-tls.sh
+bash mail-tls.sh
+
 # ---- Containers ----
 # SERVICES limits the run to some services, e.g. SERVICES="mongo website" bash deploy.sh
 docker compose pull ${SERVICES:-}

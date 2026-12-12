@@ -169,7 +169,7 @@ jobs:
           PORTAL_ALLOWED_EMAILS: ${{ secrets.PORTAL_ALLOWED_EMAILS }}
         run: |
           printf '%s\n' "$PORTAL_ALLOWED_EMAILS" > portal-allowed-emails
-          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
+          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
       - name: Deploy over the restricted key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}

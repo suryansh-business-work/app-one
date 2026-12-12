@@ -65,6 +65,7 @@ if [ -n "${SKIP_SMTP:-}" ]; then
   echo "SKIP  SMTP banner on port 25 (SKIP_SMTP set)"
 else
   check "SMTP 220 banner on port 25"  bash -c "exec 3<>/dev/tcp/$IP/25; timeout 10 head -c 3 <&3 | grep -q 220"
+  check "SMTP STARTTLS with a valid mail.dashapp.cloud certificate" bash -c "echo QUIT | timeout 20 openssl s_client -starttls smtp -connect $IP:25 -servername mail.dashapp.cloud -verify_hostname mail.dashapp.cloud 2>/dev/null | grep -q 'Verify return code: 0'"
 fi
 
 echo "== Standards Portal ($PORTAL)"
