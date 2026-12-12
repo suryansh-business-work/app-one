@@ -1,5 +1,7 @@
 ﻿# Project standards
 
+Push all code to `staging`; `main` changes only through a pull request from `staging`. Never create another branch (see [Git](standards/GIT.md)).
+
 Read the standards that apply to each change. Build every Android and iOS app with Kotlin Multiplatform and Compose Multiplatform, never React Native or Expo (see [Mobile](standards/MOBILE.md)). For mobile releases, also review the app store compliance checklist.
 
 Manage these standards, the create-app skill and its configuration from the local [Standards Portal](core/portal/README.md) (`cd core/portal && npm start`, then open http://localhost:4800).

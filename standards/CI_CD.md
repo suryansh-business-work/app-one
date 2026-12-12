@@ -2,7 +2,7 @@
 
 ## CI/CD
 
-Block deployment if tests, linting, security scans, or build checks fail. After each staging push, monitor the PR, staging pipeline and GitHub Actions every 10 minutes until all required checks pass. Fix failures on the same authorized branch and rerun only failed jobs where supported.
+Block deployment if tests, linting, security scans, or build checks fail. After each staging push, monitor the PR, staging pipeline and GitHub Actions every 10 minutes until all required checks pass. Fix failures on `staging` and rerun only failed jobs where supported. Code reaches `main` only through a pull request from `staging` (see [Git](GIT.md)).
 
 ## Change-based pipelines
 

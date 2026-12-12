@@ -49,6 +49,7 @@ Integrations (including MongoDB and the SSH deploy server) always come from the 
 
 ## Rules of thumb
 
+- Two branches only: push all code to `staging`, then open a pull request from `staging` to `main`. No feature branches; `main` rejects direct pushes (see [Git](standards/GIT.md)).
 - Read the standards that apply before each change.
 - Never commit secrets. Use `.env` locally (ignored by Git) and GitHub environment secrets (`<slug>-staging`, `<slug>-production`).
 - Back up `core/portal/data/secret.key`; saved API keys can't be decrypted without it.
