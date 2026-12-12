@@ -209,7 +209,7 @@ export type StartJobInput = {
 };
 
 /**
- * A folder the user prepared for create-app (apps/README.md): it has app.md and nothing built yet. Projects are created
+ * A folder the user prepared for create-app (tools/create-app/README.md): it has app.md and nothing built yet. Projects are created
  * in place in such a folder; any other existing folder is refused so a build never overwrites an app.
  */
 export function isPreparedAppFolder(projectDir: string): boolean {
