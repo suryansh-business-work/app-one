@@ -17,11 +17,13 @@ const bars = [3, 4, 3, 5, 6, 5, 7, 8];
 <section class="hero grid-bg" aria-labelledby="hero-title">
   <div class="container hero__top">
     <span class="label reveal">/ai-powered mvp development platform</span>
-    <h1 class="h-hero reveal" id="hero-title">From Idea to Market.<br /> In Just 7 Days.<span class="dots" aria-hidden="true"></span></h1>
+    <h1 class="h-hero reveal" id="hero-title">AI Makes Building Apps Easy.<br /> We Make Building the Right App Smarter.<span class="dots" aria-hidden="true"></span></h1>
+    <p class="hero__tag reveal" style="--delay: 60ms">Build lean. Validate early. Scale with confidence.</p>
     <p class="lede reveal" style="--delay: 80ms">
-      Turn your business idea into a functional, scalable application with AI-powered engineering. Launch quickly,
-      validate with real users and grow without starting over.
+      Launch a market-ready MVP without burning your budget. Gather real-world insights, validate market demand,
+      and scale your application on the same architecture — without rebuilding from scratch.
     </p>
+    <p class="hero__close reveal" style="--delay: 110ms">Start Small. Validate First. Scale Without Limits.</p>
     <div class="btn-row reveal" style="--delay: 140ms">
       <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
       <a class="btn btn--lg" href="/platform" data-cta="hero-platform">Explore the Platform</a>
@@ -123,7 +125,7 @@ const bars = [3, 4, 3, 5, 6, 5, 7, 8];
         </div>
       ))}
     </div>
-    <p class="stage__foot reveal"><Icon name="clock" size={14} /> 7 days applies to an MVP scope agreed in a clear PRD. App Store and Google Play review time is extra and set by Apple and Google.</p>
+    <p class="stage__foot reveal"><Icon name="clock" size={14} /> 30 days applies to an MVP scope agreed in a clear PRD. App Store and Google Play review time is extra and set by Apple and Google.</p>
   </div>
 </section>
 
@@ -136,6 +138,10 @@ const bars = [3, 4, 3, 5, 6, 5, 7, 8];
     .lede { margin-inline: auto; }
     .btn-row { justify-content: center; margin-top: var(--space-2); }
   }
+  // The headline is long, so it runs smaller than the default hero size.
+  .h-hero { font-size: clamp(2.25rem, 4.4vw, 3.5rem); max-width: 72rem; text-wrap: balance; }
+  .hero__tag { margin: 0 0 var(--space-3); font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-accent-text); }
+  .hero__close { margin: 0; font-weight: 600; }
   .hero__platforms { justify-content: center; margin-top: var(--space-8); }
 
   .stage {

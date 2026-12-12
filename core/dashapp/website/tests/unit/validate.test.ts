@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDER_CONTACT_RULES, CONTACT_RULES, bookingRules, checkField, checkForm, counterText } from '../../src/scripts/validate';
+import { BUILDER_CONTACT_RULES, BOOKING_RULES, CONTACT_RULES, checkField, checkForm, counterText } from '../../src/scripts/validate';
 
 describe('checkField', () => {
   it('reports a required field only when it is empty', () => {
@@ -25,12 +25,6 @@ describe('checkField', () => {
     expect(checkField(rule, '')).toBe('Enter your work email.');
   });
 
-  it('keeps dates from being earlier than the minimum', () => {
-    const date = bookingRules('2026-12-12').date!;
-    expect(checkField(date, '2026-12-11')).toBe('Choose today or a later date.');
-    expect(checkField(date, '2026-12-12')).toBe('');
-    expect(checkField(date, '')).toBe('');
-  });
 });
 
 describe('checkForm', () => {
@@ -53,14 +47,17 @@ describe('checkForm', () => {
   });
 
   it('applies the booking limits', () => {
-    const rules = bookingRules('2026-12-12');
     const d = new FormData();
     d.set('name', 'Asha');
     d.set('email', 'asha@acme.com');
-    d.set('date', '2026-01-01');
-    d.set('timezone', 'x'.repeat(61));
     d.set('message', '');
-    expect(checkForm(rules, d).map((e) => e.field)).toEqual(['date', 'timezone', 'message']);
+    expect(checkForm(BOOKING_RULES, d)).toEqual([
+      { field: 'slot', message: 'Pick a day and a time for the call.' },
+      { field: 'message', message: 'Tell us what you would like to discuss.' },
+    ]);
+    d.set('slot', '2026-12-14T04:30:00.000Z');
+    d.set('message', 'Short');
+    expect(checkForm(BOOKING_RULES, d)).toEqual([{ field: 'message', message: 'Write 10 to 3000 characters.' }]);
   });
 });
 

@@ -3,13 +3,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const PAGES: [path: string, h1: RegExp][] = [
-  ['/', /From Idea to Market/],
+  ['/', /AI Makes Building Apps Easy/],
   ['/platform', /./],
   ['/mvp-development', /./],
   ['/market-validation', /./],
-  ['/technology', /./],
+  ['/tech-stacks', /./],
   ['/solutions', /./],
-  ['/pricing', /Pricing is scoped/],
+  ['/pricing', /See the cost before the meeting/],
   ['/about', /./],
   ['/contact', /./],
   ['/build-your-mvp', /Scope your MVP in seven steps/],
@@ -89,7 +89,7 @@ test.describe('website', () => {
     await page.getByRole('group', { name: 'Who the app is for' }).locator('label').first().click();
     await next.click();
     await expect(page.getByRole('heading', { name: /Review your MVP scope/ })).toBeVisible();
-    await expect(page.locator('#builder-form [data-plan]')).toContainText('7 days');
+    await expect(page.locator('#builder-form [data-plan]')).toContainText('30 days');
     await expect(page.getByRole('button', { name: 'Submit enquiry' })).toBeVisible();
     await page.locator('#builder-form [data-back]').click();
     await expect(page.getByRole('heading', { name: /Define your target audience/ })).toBeVisible();
@@ -207,4 +207,23 @@ test.describe('website', () => {
     expect(res.status()).toBe(200);
     expect(await res.json()).toEqual({ status: 'ok', database: true });
   });
+});
+
+test('tech stack: category tabs, groups, search and billing filter', async ({ page }) => {
+  const problems = watch(page);
+  await page.goto('/tech-stacks');
+  await page.getByRole('tab', { name: /Payments & shipping/ }).click();
+  await expect(page.getByRole('heading', { name: 'Razorpay' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MongoDB', exact: true })).toBeHidden();
+  await page.getByRole('tab', { name: /Payments & shipping/ }).press('ArrowDown');
+  await expect(page.getByRole('tab', { name: /Database, cache & queue/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('searchbox', { name: 'Search tools' }).fill('whatsapp');
+  await expect(page.getByRole('tab', { name: /All tools/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: /AiSensy/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Self-hosted' }).click();
+  await expect(page.getByRole('heading', { name: /AiSensy/ })).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'OpenWA gateway' })).toBeVisible();
+  await page.goto('/tech-stacks#whatsapp');
+  await expect(page.getByRole('tab', { name: /Communications/ })).toHaveAttribute('aria-selected', 'true');
+  expect(problems).toEqual([]);
 });

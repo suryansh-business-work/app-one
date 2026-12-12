@@ -124,9 +124,9 @@ export interface LaunchLine {
 }
 
 const LAUNCH: Record<Platform, Omit<LaunchLine, 'platform'>> = {
-  web: { name: 'Mobile web (mWeb)', build: '7 days', launch: '1 day: live on your domain' },
-  ios: { name: 'iOS', build: '7 days', launch: 'Apple App Store review: set by Apple' },
-  android: { name: 'Android', build: '7 days', launch: 'Google Play review: set by Google' },
+  web: { name: 'Mobile web (mWeb)', build: '30 days', launch: '1 day: live on your domain' },
+  ios: { name: 'iOS', build: '30 days', launch: 'Apple App Store review: set by Apple' },
+  android: { name: 'Android', build: '30 days', launch: 'Google Play review: set by Google' },
 };
 
 /** Build and launch time per chosen platform, web first, then iOS, then Android. */
@@ -143,7 +143,7 @@ export function scopeNotes(a: BuilderAnswers): string[] {
     notes.push('A few more lines on who uses the app and the one job it must do will speed up the PRD.');
   }
   if (a.features.length > FEATURE_LIMIT) {
-    notes.push(`You picked ${a.features.length} features. A 7-day MVP usually proves the idea with ${FEATURE_LIMIT} or fewer; we will choose the first release together.`);
+    notes.push(`You picked ${a.features.length} features. A 30-day MVP usually proves the idea with ${FEATURE_LIMIT} or fewer; we will choose the first release together.`);
   }
   if (a.features.includes('Payments')) {
     notes.push('Payments need a merchant account with your provider. Its approval can take longer than the build.');

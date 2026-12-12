@@ -1,9 +1,25 @@
 ---
-// Consultation request: a preferred day and time window; we confirm the exact time by email.
-// No calendar is connected, so the form never pretends a slot is booked.
-const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (16:00–19:00)', 'Any time'];
+// Consultation request: the visitor picks a 30-minute slot in India working hours, shown in their own time zone
+// (src/scripts/meeting.ts), and we confirm it by email. No calendar is connected, so the form never says a slot is
+// booked. On /pricing the estimate from the planner travels with the request (hidden `estimate` field).
 ---
 <form id="booking-form" class="form" novalidate>
+  <fieldset class="fieldset">
+    <legend>Pick a day</legend>
+    <div class="slots slots--days" data-days role="radiogroup" aria-label="Day"></div>
+    <p class="hint" data-slots-fallback>Picking a time needs JavaScript. You can also email <a href="mailto:hello@dashapp.cloud">hello@dashapp.cloud</a>.</p>
+  </fieldset>
+  <div class="field">
+    <fieldset class="fieldset">
+      <legend>Pick a time <span class="optional">in your time zone, <span data-zone>India time</span></span></legend>
+      <div class="slots" data-times role="radiogroup" aria-label="Time" aria-describedby="bk-slot-error"></div>
+    </fieldset>
+    <input type="hidden" id="bk-slot" name="slot" />
+    <p class="error" id="bk-slot-error" role="alert"></p>
+  </div>
+  <input type="hidden" id="bk-timezone" name="timezone" />
+  <input type="hidden" id="bk-estimate" name="estimate" />
+
   <div class="form-row">
     <div class="field">
       <label for="bk-name">Name</label>
@@ -21,28 +37,6 @@ const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (
     <input class="input" id="bk-company" name="company" autocomplete="organization" maxlength="120" aria-describedby="bk-company-error" />
     <p class="error" id="bk-company-error" role="alert"></p>
   </div>
-  <div class="form-row">
-    <div class="field">
-      <label for="bk-date">Preferred date</label>
-      <input class="input" id="bk-date" name="date" type="date" aria-describedby="bk-date-error" />
-      <p class="error" id="bk-date-error" role="alert"></p>
-    </div>
-    <div class="field">
-      <label for="bk-slot">Preferred time</label>
-      <select class="input" id="bk-slot" name="slot">{slots.map((s) => <option>{s}</option>)}</select>
-    </div>
-  </div>
-  <div class="field">
-    <label for="bk-timezone">Your time zone</label>
-    <input class="input" id="bk-timezone" name="timezone" maxlength="60" placeholder="For example Asia/Kolkata" aria-describedby="bk-timezone-error" />
-    <p class="error" id="bk-timezone-error" role="alert"></p>
-  </div>
-  <fieldset class="fieldset">
-    <legend>Platforms you have in mind <span class="optional">(optional)</span></legend>
-    <div class="choices">
-      {['Mobile web', 'iOS', 'Android', 'Not sure yet'].map((p) => <label class="choice"><input type="checkbox" name="platforms" value={p} /><span>{p}</span></label>)}
-    </div>
-  </fieldset>
   <div class="field">
     <label for="bk-message">What would you like to discuss?</label>
     <textarea class="input" id="bk-message" name="message" rows="4" required minlength="10" maxlength="3000" data-counter="3000" aria-describedby="bk-message-error bk-message-count" placeholder="Your idea in a few lines, and anything you want priced."></textarea>
@@ -52,7 +46,28 @@ const slots = ['Morning (9:00–12:00)', 'Afternoon (12:00–16:00)', 'Evening (
     <label for="bk-website">Leave this empty</label>
     <input id="bk-website" name="website" tabindex="-1" autocomplete="off" />
   </div>
-  <p class="form-note">We reply by email to confirm an exact time. See our <a href="/privacy">privacy notice</a>.</p>
-  <div class="btn-row"><button class="btn btn--primary btn--lg" type="submit">Request a meeting</button></div>
+  <p class="form-note" data-estimate-note hidden>Your estimate from this page is sent with the request, so the meeting starts where you left off.</p>
+  <p class="form-note">We reply by email to confirm the time and send a meeting link. See our <a href="/privacy">privacy notice</a>.</p>
+  <div class="btn-row"><button class="btn btn--primary btn--lg" type="submit">Request this meeting</button></div>
   <p class="status" id="bk-status" role="status" aria-live="polite"></p>
 </form>
+
+<style lang="scss">
+  // Day and time buttons are created by src/ui/main.ts, so their styles are global under the scoped container.
+  .slots {
+    display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    &:empty { display: none; }
+  }
+  .slots :global(.slot) {
+    position: relative; display: grid; justify-items: center; gap: 1px;
+    padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+    background: var(--color-surface-page); cursor: pointer; text-align: center; font-size: var(--text-sm);
+    transition: border-color var(--motion-fast), background-color var(--motion-fast);
+    &:hover { border-color: var(--color-border-strong); }
+    input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+    b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    small { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); &:empty { display: none; } }
+    &:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
+    &:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  }
+</style>

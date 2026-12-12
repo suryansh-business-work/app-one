@@ -9,6 +9,7 @@
     "dev": "astro dev",
     "build": "astro check && astro build",
     "preview": "astro preview",
+    "rates": "node scripts/update-rates.mjs",
     "test": "vitest run --coverage",
     "coverage": "vitest run --coverage",
     "test:e2e": "playwright test"
@@ -26,6 +27,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "31.2.0",
     "sass": "1.109.0",
+    "simple-icons": "16.40.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

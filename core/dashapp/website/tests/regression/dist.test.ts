@@ -3,10 +3,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { toolLines } from '../../src/data/pricing';
+import { RATES } from '../../src/scripts/currency';
+import { ESTIMATE_NOTE } from '../../src/scripts/pricing';
 
 const dist = join(import.meta.dirname, '../../dist');
 const publicPages = [
-  'index.html', 'platform.html', 'mvp-development.html', 'market-validation.html', 'technology.html', 'solutions.html',
+  'index.html', 'platform.html', 'mvp-development.html', 'market-validation.html', 'tech-stacks.html', 'solutions.html',
   'pricing.html', 'about.html', 'contact.html', 'build-your-mvp.html', 'privacy.html',
 ];
 const pages = [...publicPages, '404.html'];
@@ -64,17 +67,34 @@ describe('built site', () => {
     expect(html).toMatch(/<input[^>]*name="website"/);
   });
 
-  it('the pricing page has the meeting form and publishes no prices', () => {
+  it('the pricing page has both calculators, every tool line and the meeting form', () => {
     const html = read('pricing.html');
+    expect(html).toContain('data-planner');
+    expect(html).toMatch(/role="tab"[^>]*id="pt-tools"|id="pt-tools"[^>]*role="tab"/);
+    expect(html).toMatch(/role="tab"[^>]*id="pt-build"|id="pt-build"[^>]*role="tab"/);
+    for (const line of toolLines) {
+      expect(html).toContain(`data-line="${line.id}"`);
+      // Every provider is linked to its own pricing page, opened safely in a new tab.
+      for (const v of line.vendors) expect(html).toContain(`<a href="${v.url}" target="_blank" rel="noopener noreferrer"`);
+    }
+    expect(html).toContain('US$99, paid up front, renews yearly');
+    expect(html).toContain('US$25 one time');
+    // The first paint shows the preset estimate in US dollars; every currency in the snapshot can be picked.
+    expect(html).toMatch(/\$\d/);
+    expect(html).toMatch(/<option value="USD" selected/);
+    expect(html.match(/<select[^>]*name="currency"[\s\S]*?<\/select>/)?.[0].match(/<option /g)).toHaveLength(Object.keys(RATES).length);
+    // Marked as a reference, not a final price, with the 20-30% margin, wherever the totals are.
+    expect(html.split(ESTIMATE_NOTE).length - 1).toBeGreaterThanOrEqual(2);
     expect(html).toContain('id="booking-form"');
     expect(html).toContain('id="book"');
-    expect(html).not.toMatch(/[$€£₹]\s?\d/);
+    expect(html).toContain('id="bk-slot"');
+    expect(html).toMatch(/<input[^>]*name="website"/);
   });
 
   it('the MVP builder has seven steps and the launch time of each platform', () => {
     const html = read('build-your-mvp.html');
     expect(html.match(/\sdata-step="/g)).toHaveLength(7);
-    for (const t of ['7 days + 1 day', '7 days + Apple review', '7 days + Google Play review']) expect(html).toContain(t);
+    for (const t of ['30 days + 1 day', '30 days + Apple review', '30 days + Google Play review']) expect(html).toContain(t);
   });
 
   it('the MVP development page carries FAQPage, Service and breadcrumb data', () => {
@@ -130,5 +150,42 @@ describe('built site', () => {
     expect(entries.some((js) => js.includes('WebGLRenderer'))).toBe(false);
     const chunks = readdirSync(join(dist, '_astro')).filter((f) => f.endsWith('.js'));
     expect(chunks.some((f) => read(join('_astro', f)).includes('WebGLRenderer'))).toBe(true);
+  });
+});
+
+// 2026-12-12: /technology and the tool stack became one page, /tech-stacks.
+describe('tech stack page', () => {
+  // The CSP allows only same-origin images, so a logo is inline SVG or a file under /logos, never a remote <img>.
+  it('lists every category with a tab, a "many more" tile and inline logos', async () => {
+    const { categories, toolCount } = await import('../../src/data/tech-stack');
+    const html = read('tech-stacks.html');
+    for (const c of categories) {
+      expect(html).toContain(`data-cat="${c.id}"`);
+      expect(html).toContain(`data-panel="${c.id}"`);
+      for (const g of c.groups ?? []) expect(html).toContain(`id="${g.id}"`);
+    }
+    expect(html.match(/data-tool[\s>]/g)).toHaveLength(toolCount);
+    expect(html.match(/data-tool[^>]*>\s*<span class="tool-logo/g)).toHaveLength(toolCount);
+    expect(html.match(/class="ts-more"/g)).toHaveLength(categories.length);
+    expect(html).not.toMatch(/<img[^>]+src="https?:/);
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+  });
+
+  it("gives every tool a real logo, and every logo file is shipped and safe", async () => {
+    const { categories } = await import("../../src/data/tech-stack");
+    for (const t of categories.flatMap((c) => c.tools)) {
+      expect(t.icon ?? t.logo, `${t.name} has no logo`).toBeTruthy();
+      if (!t.logo) continue;
+      expect(existsSync(join(dist, "logos", t.logo)), t.logo).toBe(true);
+      if (t.logo.endsWith(".svg")) expect(read(join("logos", t.logo))).not.toMatch(/<script|\son\w+=|<foreignObject|href="(https?:|\/\/)/i);
+    }
+    expect(read("tech-stacks.html")).not.toContain("is-mono");
+  });
+
+  it('no page links to the old /technology or /stack pages', () => {
+    for (const f of readdirSync(dist).filter((n) => n.endsWith('.html'))) {
+      expect(read(f), f).not.toMatch(/href="\/(technology|stack)[#"]/);
+    }
+    expect(existsSync(join(dist, 'technology.html'))).toBe(false);
   });
 });

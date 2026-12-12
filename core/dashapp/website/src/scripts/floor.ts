@@ -1,6 +1,6 @@
-// The home page "build floor": sixteen bays, one part of an MVP in each. Scrolling walks the seven days of a build;
+// The home page "build floor": sixteen bays, one part of an MVP in each. Scrolling walks the 30 days of a build;
 // a part's gate lifts and its lamp turns from amber to green on the day it ships. App Store and Play review keep two
-// lamps amber after day 7. This file is the data and the maths (unit-tested); src/ui/floor3d.ts draws it.
+// lamps amber after day 30. This file is the data and the maths (unit-tested); src/ui/floor3d.ts draws it.
 
 export type BayKind =
   | 'idea' | 'prd' | 'flows' | 'audience'
@@ -23,25 +23,30 @@ export interface Bay {
 
 /** Row by row, top to bottom: plan, core, features, launch. */
 export const BAYS: Bay[] = [
-  { kind: 'idea', name: 'The idea', desc: 'One sentence: who it is for and what it does.', icon: 'spark', day: 0.3, when: 'Day 1' },
-  { kind: 'prd', name: 'Signed PRD', desc: 'The agreed scope every later day builds to.', icon: 'tag', day: 0.55, when: 'Day 1' },
-  { kind: 'flows', name: 'User flows', desc: 'Every screen and the path between them.', icon: 'repeat', day: 0.8, when: 'Day 1' },
-  { kind: 'audience', name: 'Audience', desc: 'The first users the MVP has to win.', icon: 'users', day: 1, when: 'Day 1' },
-  { kind: 'api', name: 'API', desc: 'The Rust server behind every platform.', icon: 'code', day: 1.8, when: 'Day 2' },
-  { kind: 'database', name: 'Database', desc: 'Accounts and product data in one place.', icon: 'layers', day: 2.2, when: 'Day 3' },
-  { kind: 'signin', name: 'Sign-in', desc: 'Accounts, sessions and roles.', icon: 'shield', day: 2.9, when: 'Day 3' },
-  { kind: 'web', name: 'Web app', desc: 'The product in the browser.', icon: 'grid', day: 3.6, when: 'Day 4' },
-  { kind: 'payments', name: 'Payments', desc: 'Deposits, orders or subscriptions.', icon: 'cart', day: 4.3, when: 'Day 5' },
-  { kind: 'booking', name: 'Booking', desc: 'Slots, reminders and calendars.', icon: 'calendar', day: 4.6, when: 'Day 5' },
-  { kind: 'chat', name: 'Messages', desc: 'Chat, email and push notifications.', icon: 'mail', day: 5, when: 'Day 5' },
-  { kind: 'analytics', name: 'Analytics', desc: 'What users do, from the first visit.', icon: 'chart', day: 6, when: 'Day 6' },
-  { kind: 'ios', name: 'iOS app', desc: 'Ready on day 7, live when Apple approves.', icon: 'phone', day: 9.8, when: 'Day 7 + App Store review' },
-  { kind: 'android', name: 'Android app', desc: 'Ready on day 7, live when Google approves.', icon: 'phone', day: 9.3, when: 'Day 7 + Play review' },
-  { kind: 'mweb', name: 'Mobile web', desc: 'Live in every phone browser.', icon: 'cloud', day: 8, when: 'Day 7 + 1' },
-  { kind: 'launch', name: 'Launch', desc: 'The MVP goes out to real users.', icon: 'rocket', day: 7, when: 'Day 7' },
+  { kind: 'idea', name: 'The idea', desc: 'One sentence: who it is for and what it does.', icon: 'spark', day: 0.2, when: 'Day 1' },
+  { kind: 'prd', name: 'Signed PRD', desc: 'The agreed scope every later day builds to.', icon: 'tag', day: 0.45, when: 'Day 2' },
+  { kind: 'flows', name: 'User flows', desc: 'Every screen and the path between them.', icon: 'repeat', day: 0.7, when: 'Day 3' },
+  { kind: 'audience', name: 'Audience', desc: 'The first users the MVP has to win.', icon: 'users', day: 0.93, when: 'Day 4' },
+  { kind: 'api', name: 'API', desc: 'The Rust server behind every platform.', icon: 'code', day: 1.8, when: 'Day 8' },
+  { kind: 'database', name: 'Database', desc: 'Accounts and product data in one place.', icon: 'layers', day: 2.2, when: 'Day 10' },
+  { kind: 'signin', name: 'Sign-in', desc: 'Accounts, sessions and roles.', icon: 'shield', day: 2.9, when: 'Day 13' },
+  { kind: 'web', name: 'Web app', desc: 'The product in the browser.', icon: 'grid', day: 3.6, when: 'Day 16' },
+  { kind: 'payments', name: 'Payments', desc: 'Deposits, orders or subscriptions.', icon: 'cart', day: 4.3, when: 'Day 19' },
+  { kind: 'booking', name: 'Booking', desc: 'Slots, reminders and calendars.', icon: 'calendar', day: 4.6, when: 'Day 20' },
+  { kind: 'chat', name: 'Messages', desc: 'Chat, email and push notifications.', icon: 'mail', day: 5, when: 'Day 22' },
+  { kind: 'analytics', name: 'Analytics', desc: 'What users do, from the first visit.', icon: 'chart', day: 6, when: 'Day 26' },
+  { kind: 'ios', name: 'iOS app', desc: 'Ready on day 30, live when Apple approves.', icon: 'phone', day: 9.8, when: 'Day 30 + App Store review' },
+  { kind: 'android', name: 'Android app', desc: 'Ready on day 30, live when Google approves.', icon: 'phone', day: 9.3, when: 'Day 30 + Play review' },
+  { kind: 'mweb', name: 'Mobile web', desc: 'Live in every phone browser.', icon: 'cloud', day: 8, when: 'Day 30 + 1' },
+  { kind: 'launch', name: 'Launch', desc: 'The MVP goes out to real users.', icon: 'rocket', day: 7, when: 'Day 30' },
 ];
 
 export const COLUMNS = 4;
+/** The build runs from 0 to LAUNCH_T on the timeline; labels show it as BUILD_DAYS calendar days. */
+export const LAUNCH_T = 7;
+export const BUILD_DAYS = 30;
+/** The calendar day shown for a timeline point. A part at 2.2 ships "on day 10", so the counter rounds up. */
+export const buildDay = (t: number) => Math.ceil((t * BUILD_DAYS) / LAUNCH_T);
 /** The timeline ends here: every part has shipped. */
 export const END_DAY = 10;
 
@@ -53,23 +58,23 @@ export interface Step {
 export const STEPS: Step[] = [
   {
     title: 'Walk the build floor',
-    body: 'Sixteen bays, one MVP. Each bay holds one part of your product. While a part waits, its gate is down and its lamp glows amber; when it ships, the gate lifts and the lamp turns green. Scroll to walk the seven days.',
+    body: 'Sixteen bays, one MVP. Each bay holds one part of your product. While a part waits, its gate is down and its lamp glows amber; when it ships, the gate lifts and the lamp turns green. Scroll to walk the 30 days.',
   },
   {
-    title: 'Day 1: the idea becomes a plan',
-    body: 'The idea, a signed PRD, the user flows and the audience come first. Nothing is built until the scope is agreed, so the next six days build the right thing.',
+    title: 'Days 1 to 4: the idea becomes a plan',
+    body: 'The idea, a signed PRD, the user flows and the audience come first. Nothing is built until the scope is agreed, so the next 26 days build the right thing.',
   },
   {
-    title: 'Days 2 to 5: the build',
+    title: 'Days 5 to 22: the build',
     body: 'The API, the database, sign-in and the web app go up first. Then the features your idea needs, such as payments, booking and messages.',
   },
   {
-    title: 'Day 7: launch',
-    body: 'Analytics are wired in before launch, so you learn from the first user. On day 7 the MVP launches; the mobile web app is live the next day.',
+    title: 'Day 30: launch',
+    body: 'Analytics are wired in before launch, so you learn from the first user. On day 30 the MVP launches; the mobile web app is live the next day.',
   },
   {
     title: 'Two lamps stay on',
-    body: 'iOS and Android are ready on day 7, but Apple and Google review apps on their own clocks. We submit on day 7 and handle the review until both stores approve.',
+    body: 'iOS and Android are ready on day 30, but Apple and Google review apps on their own clocks. We submit on day 30 and handle the review until both stores approve.',
   },
   {
     title: 'Every lamp is green',
@@ -117,10 +122,9 @@ export function shippedCount(t: number): number {
 
 export function dayLabel(t: number): string {
   if (t >= END_DAY) return 'Live everywhere';
-  if (t > 8) return 'Day 7 + store review';
-  if (t > 7) return 'Day 7 + 1';
-  // A part with day 2.2 ships "on day 3", so the counter rounds up.
-  return `Day ${String(Math.ceil(t)).padStart(2, '0')} of 7`;
+  if (t > LAUNCH_T + 1) return `Day ${BUILD_DAYS} + store review`;
+  if (t > LAUNCH_T) return `Day ${BUILD_DAYS} + 1`;
+  return `Day ${String(buildDay(t)).padStart(2, '0')} of ${BUILD_DAYS}`;
 }
 
 /** Where a bay sits on the wall, in scene units: column and row from its index, centred on the origin. */

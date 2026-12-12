@@ -26,7 +26,7 @@ const notIncluded = [
   'Developer account fees for Apple and Google',
 ];
 const faq = [
-  ['When does the 7-day clock start?', 'When the Product Requirements Document is clear and signed off by both sides. If the idea needs more thought, we hold scoping meetings first, and those are not counted in the 7 days.'],
+  ['When does the 30-day clock start?', 'When the Product Requirements Document is clear and signed off by both sides. If the idea needs more thought, we hold scoping meetings first, and those are not counted in the 30 days.'],
   ['When is my app live?', 'Mobile web goes live 1 day after the build. iOS and Android go live once Apple and Google approve the builds; their review time is set by them.'],
   ['Is it a prototype?', 'No. The MVP runs on the same architecture we use for production, so you keep building on it after launch.'],
   ['What if I want to change the scope mid-build?', 'Changes go into the next release by default. If a change is essential, we agree a new timeline before starting it.'],
@@ -34,11 +34,11 @@ const faq = [
 const schema = [
   {
     '@type': 'Service',
-    name: 'MVP Development in 7 Days',
+    name: 'MVP Development in 30 Days',
     serviceType: 'AI-powered MVP development',
     provider: { '@id': 'https://dashapp.cloud/#org' },
     areaServed: 'Worldwide',
-    description: 'A native iOS, Android and web MVP built in 7 days from a signed-off Product Requirements Document, plus store review time.',
+    description: 'A native iOS, Android and web MVP built in 30 days from a signed-off Product Requirements Document, plus store review time.',
   },
   {
     '@type': 'FAQPage',
@@ -47,12 +47,12 @@ const schema = [
 ];
 ---
 <Base
-  title="MVP Development in 7 Days: Startup MVP Development"
-  description="Startup MVP development in 7 days: a native iOS, Android and web app built from a signed-off PRD, with tests, deployment and store submission. Launch timing per platform explained."
+  title="MVP Development in 30 Days: Startup MVP Development"
+  description="Startup MVP development in 30 days: a native iOS, Android and web app built from a signed-off PRD, with tests, deployment and store submission. Launch timing per platform explained."
   crumb="MVP Development"
   schema={schema}
 >
-  <PageHero label="/mvp-development" title="Your MVP, built in 7 days." lede="A fixed scope, a daily plan and a production-grade result. Mobile web is live the next day; iOS and Android follow store review.">
+  <PageHero label="/mvp-development" title="Your MVP, built in 30 days." lede="A fixed scope, a daily plan and a production-grade result. Mobile web is live the next day; iOS and Android follow store review.">
     <div class="btn-row">
       <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="mvp-hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
       <a class="btn btn--lg" href={BOOK_HREF} data-cta="mvp-hero-book">Book a Consultation</a>
@@ -62,7 +62,7 @@ const schema = [
   <LaunchTimes />
   <section class="section section--line" aria-labelledby="scope-title">
     <div class="container">
-      <SectionHead label="/what you get" id="scope-title" title="What is in the 7 days, and what is not." />
+      <SectionHead label="/what you get" id="scope-title" title="What is in the 30 days, and what is not." />
       <div class="grid grid-2">
         <article class="card reveal">
           <h3>Included</h3>

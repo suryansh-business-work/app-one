@@ -6,7 +6,7 @@ import SectionHead from './SectionHead.astro';
 <section class="section section--line" id="launch-times" aria-labelledby="launch-title">
   <div class="container">
     <SectionHead label="/build + launch time" id="launch-title" title="Build time is ours. Launch time depends on the platform."
-      lede="The build takes 7 days on every platform. How fast it reaches users afterwards depends on where it ships." />
+      lede="The build takes 30 days on every platform. How fast it reaches users afterwards depends on where it ships." />
     <div class="launch">
       {LAUNCH_TIMES.map((l, i) => (
         <article class="launch__card reveal" style={`--delay:${i * 70}ms`}>
@@ -30,8 +30,8 @@ import SectionHead from './SectionHead.astro';
         <h3>The clock starts with a clear Product Requirements Document (PRD).</h3>
       </div>
       <ul>
-        <li>The 7 days begin when the PRD is clear and signed off by both sides.</li>
-        <li>If the idea is not yet clear enough to write the PRD, we hold one or more scoping meetings first. Those meetings are not part of the 7 days.</li>
+        <li>The 30 days begin when the PRD is clear and signed off by both sides.</li>
+        <li>If the idea is not yet clear enough to write the PRD, we hold one or more scoping meetings first. Those meetings are not part of the 30 days.</li>
         <li>Changes to the agreed scope during the build move into the next release, or reset the timeline if you prefer to include them.</li>
         <li>Store review, payment provider onboarding and other third-party approvals follow their own timelines.</li>
       </ul>
@@ -59,8 +59,8 @@ import SectionHead from './SectionHead.astro';
   .launch__bar {
     display: flex; gap: 3px; height: 8px; margin-bottom: var(--space-4);
     span { border-radius: 1px; }
-    .b { flex: 7; background: var(--color-accent); }
-    .l { flex: 3; background: repeating-linear-gradient(90deg, var(--color-violet) 0 6px, transparent 6px 9px); opacity: 0.8; }
+    .b { flex: 30; background: var(--color-accent); }
+    .l { flex: 10; background: repeating-linear-gradient(90deg, var(--color-violet) 0 6px, transparent 6px 9px); opacity: 0.8; }
     .l--fixed { flex: 1; background: var(--color-violet); }
   }
   .terms {

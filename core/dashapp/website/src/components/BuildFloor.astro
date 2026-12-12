@@ -11,7 +11,7 @@ import Icon from './Icon.astro';
     <div class="floor__canvas" data-floor-canvas aria-hidden="true"></div>
     <div class="floor__hud" aria-hidden="true">
       <span class="label">/build floor</span>
-      <p class="floor__day" data-floor-day>Day 00 of 7</p>
+      <p class="floor__day" data-floor-day>Day 00 of 30</p>
       <p class="floor__count"><b data-floor-count>0</b> of {BAYS.length} shipped</p>
       <span class="floor__bar"><i data-floor-bar></i></span>
       <span class="floor__legend"><i class="wait"></i>Waiting <i class="ship"></i>Shipped</span>
@@ -35,7 +35,7 @@ import Icon from './Icon.astro';
         <div class="floor__card">
           {i === 0 ? (
             <>
-              <span class="label">/7 days, 16 parts</span>
+              <span class="label">/30 days, 16 parts</span>
               <h2 class="h-section" id="floor-title">{s.title}</h2>
             </>
           ) : (

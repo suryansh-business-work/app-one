@@ -30,9 +30,9 @@ export const MENU: MenuGroup[] = [
     label: 'Platform',
     items: [
       { href: '/platform', icon: 'grid', title: 'Platform overview', desc: 'Apps, portals and services on one shared core.' },
-      { href: '/mvp-development', icon: 'rocket', title: 'MVP Development', desc: 'Seven days from a signed PRD to a working product.' },
+      { href: '/mvp-development', icon: 'rocket', title: 'MVP Development', desc: '30 days from a signed PRD to a working product.' },
       { href: '/market-validation', icon: 'chart', title: 'Market Validation', desc: 'Analytics from the first user, and what to do next.' },
-      { href: '/technology', icon: 'code', title: 'Technology', desc: 'Rust, Kotlin Multiplatform, Astro and AI-assisted engineering.' },
+      { href: '/tech-stacks', icon: 'code', title: 'Tech stack', desc: 'Every tool we build with, by category, plus how AI fits in.' },
     ],
     feature: {
       label: '/start here',
@@ -40,7 +40,7 @@ export const MENU: MenuGroup[] = [
       desc: 'Scope your idea in seven steps and see the launch time for every platform.',
       href: BUILD_HREF,
       cta: 'Start scoping',
-      points: ['mWeb: 7 days + 1 day', 'iOS: 7 days + App Store review', 'Android: 7 days + Play review'],
+      points: ['mWeb: 30 days + 1 day', 'iOS: 30 days + App Store review', 'Android: 30 days + Play review'],
     },
   },
   {
@@ -74,9 +74,9 @@ export const TAGLINE = 'Build Fast. Validate Early. Scale Confidently.';
 // ---- Hero pipeline ----
 export const PIPELINE = [
   { id: 'idea', label: 'Idea', day: 'Day 0', title: 'Your idea, written down', body: 'One page that says who the app is for, the problem it solves and what the first release must do.' },
-  { id: 'build', label: 'MVP Development', day: 'Day 1–6', title: 'Built against a fixed standard', body: 'Design, API, database and apps, built with AI-assisted engineering and tested as they are written.' },
-  { id: 'launch', label: 'Market Launch', day: 'Day 7', title: 'Live and in review', body: 'Mobile web goes live on your domain. iOS and Android builds go to App Store and Google Play review.' },
-  { id: 'validate', label: 'Validation', day: 'Week 2+', title: 'Real users, real numbers', body: 'Sign-ups, activation, retention and feedback, in one dashboard you can act on.' },
+  { id: 'build', label: 'MVP Development', day: 'Day 1–29', title: 'Built against a fixed standard', body: 'Design, API, database and apps, built with AI-assisted engineering and tested as they are written.' },
+  { id: 'launch', label: 'Market Launch', day: 'Day 30', title: 'Live and in review', body: 'Mobile web goes live on your domain. iOS and Android builds go to App Store and Google Play review.' },
+  { id: 'validate', label: 'Validation', day: 'Month 2+', title: 'Real users, real numbers', body: 'Sign-ups, activation, retention and feedback, in one dashboard you can act on.' },
   { id: 'scale', label: 'Scale', day: 'Next', title: 'Grow the same app', body: 'Add modules, integrations and capacity to the codebase you already have. No rebuild.' },
 ] as const;
 
@@ -94,7 +94,7 @@ export const PROBLEMS = [
 
 // ---- Advantage (bento) ----
 export const ADVANTAGES = [
-  { id: 'seven', title: '7-Day MVP Development', body: 'A fixed, agreed scope built and shipped in seven working days once the PRD is signed off.', size: 'wide' },
+  { id: 'seven', title: '30-Day MVP Development', body: 'A fixed, agreed scope built and shipped in 30 working days once the PRD is signed off.', size: 'wide' },
   { id: 'native', title: 'Native Mobile Applications', body: 'One Kotlin Multiplatform codebase compiles to real native Android and iOS apps.', size: 'tall' },
   { id: 'ai', title: 'AI-Powered Engineering', body: 'Agents write the plan and the code against written engineering standards. People review every change.', size: '' },
   { id: 'validate', title: 'Real-Time Market Validation', body: 'Analytics wired in from day one, so the first users already produce data.', size: '' },
@@ -104,44 +104,44 @@ export const ADVANTAGES = [
   { id: 'cloud', title: 'Flexible Cloud Infrastructure', body: 'Docker containers on a server you choose, with HTTPS and automated deploys.', size: 'wide' },
 ] as const;
 
-// ---- Seven-day journey ----
+// ---- 30-day journey ----
 export const JOURNEY = [
   {
-    day: 'Day 1', title: 'Requirements and MVP scope',
+    day: 'Day 1–4', title: 'Requirements and MVP scope',
     does: 'We turn your PRD into a build plan: the screens, the data, the integrations and what is explicitly out of scope.',
     gets: 'A signed-off scope and plan', you: 'Approve the scope',
   },
   {
-    day: 'Day 2', title: 'Product design and architecture',
+    day: 'Day 5–9', title: 'Product design and architecture',
     does: 'User flows, the main screens and the data model, designed on a shared component library and theme.',
     gets: 'Screen designs and the data model', you: 'Review the main flows',
   },
   {
-    day: 'Day 3–4', title: 'AI-assisted frontend and backend',
+    day: 'Day 10–17', title: 'AI-assisted frontend and backend',
     does: 'The API, database and apps are built with AI agents working to our standards. Every change is reviewed and tested as it lands.',
     gets: 'A working build on your phone', you: 'Try it and leave comments',
   },
   {
-    day: 'Day 5', title: 'Essential integrations',
+    day: 'Day 18–21', title: 'Essential integrations',
     does: 'Sign-in, notifications, email or SMS, maps and analytics: whatever the agreed scope includes.',
     gets: 'Integrations connected in staging', you: 'Share any account access we need',
   },
   {
-    day: 'Day 6', title: 'Quality, security and performance',
+    day: 'Day 22–26', title: 'Quality, security and performance',
     does: 'Automated unit and end-to-end tests, a load test and a security pass on access rules and configuration.',
     gets: 'Test and coverage reports', you: 'Final review of the build',
   },
   {
-    day: 'Day 7', title: 'Deployment and store-ready delivery',
+    day: 'Day 27–30', title: 'Deployment and store-ready delivery',
     does: 'Production deploy with HTTPS, store listings and builds submitted for review, and a walkthrough of everything that was built.',
     gets: 'A live web app and store submissions', you: 'Approve the release',
   },
 ] as const;
 
 export const LAUNCH_TIMES = [
-  { platform: 'Mobile web (mWeb)', build: '7 days', launch: '1 day', detail: 'Live on your domain on day 8.' },
-  { platform: 'iOS', build: '7 days', launch: 'Apple review', detail: 'Live once Apple approves. Review time is set by Apple.' },
-  { platform: 'Android', build: '7 days', launch: 'Google Play review', detail: 'Live once Google approves. Review time is set by Google.' },
+  { platform: 'Mobile web (mWeb)', build: '30 days', launch: '1 day', detail: 'Live on your domain on day 31.' },
+  { platform: 'iOS', build: '30 days', launch: 'Apple review', detail: 'Live once Apple approves. Review time is set by Apple.' },
+  { platform: 'Android', build: '30 days', launch: 'Google Play review', detail: 'Live once Google approves. Review time is set by Google.' },
 ] as const;
 
 // ---- Ecosystem modules ----
@@ -283,7 +283,7 @@ export const USE_CASES = [
 
 // ---- Comparison ----
 export const COMPARISON = [
-  ['Development timeline', 'Usually months for a first release.', '7 days for an agreed MVP scope, plus store review.'],
+  ['Development timeline', 'Usually months for a first release.', '30 days for an agreed MVP scope, plus store review.'],
   ['Initial investment', 'Paid before anything is validated.', 'Sized to the first release only.'],
   ['AI-assisted engineering', 'Depends on the team.', 'Built into the process, with human review.'],
   ['Native application support', 'Often separate Android and iOS teams.', 'One Kotlin Multiplatform codebase, two native apps.'],

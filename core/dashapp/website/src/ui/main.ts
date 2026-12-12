@@ -1,7 +1,8 @@
 // Page behaviour for every page: theme, header, scroll reveal, tabs, attribution and forms.
 // Each part starts only when its markup is on the page. Logic worth unit-testing lives in src/scripts.
 import { bindContactForm, bindCounters, readInput } from '../scripts/contact';
-import { BUILDER_CONTACT_RULES, CONTACT_RULES, bookingRules } from '../scripts/validate';
+import { BOOKING_RULES, BUILDER_CONTACT_RULES, CONTACT_RULES } from '../scripts/validate';
+import { bookingMessage, dayParts, localZone, meetingDays, slotLabel, whenText, type Day } from '../scripts/meeting';
 import {
   BUILDER_STEPS,
   builderSections,
@@ -288,31 +289,80 @@ function initContactForm(): void {
   });
 }
 
+// ---- Consultation form: working-day slots in India time, shown in the visitor's zone (src/scripts/meeting.ts). ----
+function slotButton(name: string, value: string, main: string, sub: string): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'slot';
+  const input = document.createElement('input');
+  input.type = 'radio';
+  input.name = name;
+  input.value = value;
+  const b = document.createElement('b');
+  b.textContent = main;
+  const small = document.createElement('small');
+  small.textContent = sub;
+  label.append(input, b, small);
+  return label;
+}
+
 function initBookingForm(): void {
   const form = document.querySelector<HTMLFormElement>('#booking-form');
   if (!form) return;
-  const tz = form.querySelector<HTMLInputElement>('#bk-timezone');
-  if (tz && !tz.value) tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const date = form.querySelector<HTMLInputElement>('#bk-date');
-  const today = new Date().toISOString().slice(0, 10);
-  if (date) date.min = today;
+  const zone = localZone();
+  const slot = form.querySelector<HTMLInputElement>('#bk-slot')!;
+  const dayBox = form.querySelector<HTMLElement>('[data-days]')!;
+  const timeBox = form.querySelector<HTMLElement>('[data-times]')!;
+  form.querySelector<HTMLInputElement>('#bk-timezone')!.value = zone;
+  form.querySelectorAll('[data-zone]').forEach((n) => { n.textContent = zone; });
+  form.querySelector('[data-slots-fallback]')?.remove();
+
+  const days = meetingDays(new Date());
+  const showTimes = (day: Day) => {
+    slot.value = '';
+    timeBox.replaceChildren(...day.slots.map((s) => {
+      const { main, sub } = slotLabel(s, zone);
+      return slotButton('time', s.toISOString(), main, sub);
+    }));
+  };
+  const showDays = () => {
+    dayBox.replaceChildren(...days.map((d) => slotButton('day', d.key, ...dayParts(d.key))));
+    dayBox.querySelector('input')!.checked = true;
+    showTimes(days[0]!);
+  };
+  dayBox.addEventListener('change', (e) => {
+    showTimes(days.find((d) => d.key === (e.target as HTMLInputElement).value)!);
+  });
+  timeBox.addEventListener('change', (e) => {
+    slot.value = (e.target as HTMLInputElement).value;
+    // Lets the inline validation clear the "pick a time" message.
+    slot.dispatchEvent(new Event('change'));
+  });
+  // A reset keeps hidden values, so start the pickers again.
+  form.addEventListener('reset', () => setTimeout(showDays));
+  showDays();
+
   bindCounters(form);
   bindContactForm(form, send, {
     prefix: 'bk',
-    rules: bookingRules(today),
+    rules: BOOKING_RULES,
     toInput: (data) => {
       const input = readInput(data);
-      const text = (k: string) => String(data.get(k) ?? '');
-      const extra = [
-        ['Preferred date', text('date')],
-        ['Preferred time', text('slot')],
-        ['Time zone', text('timezone')],
-        ['Platforms', data.getAll('platforms').join(', ')],
-      ] as const;
-      return { ...input, message: withContext('Consultation request', 'To discuss', input.message, leadContext(), extra) };
+      const estimate = String(data.get('estimate') ?? '');
+      return { ...input, message: bookingMessage({ slot: slot.value, timeZone: zone, message: input.message, estimate }, leadContext()) };
     },
-    onSuccess: () => track('lead_submitted', { form: 'consultation' }),
+    onSuccess: () => {
+      track('lead_submitted', { form: 'consultation' });
+      const status = form.querySelector('#bk-status')!;
+      status.textContent = `Request sent for ${whenText(new Date(slot.value), zone)}. We will confirm by email with a meeting link.`;
+    },
   });
+}
+
+// ---- Pricing estimate: its own chunk, loaded only on the page that has it. ----
+function initPlanner(): void {
+  const planner = document.querySelector<HTMLElement>('[data-planner]');
+  if (!planner) return;
+  import('./planner').then(({ startPlanner }) => startPlanner(planner, track)).catch(() => planner.classList.add('planner--static'));
 }
 
 function initBuilder(): void {
@@ -428,5 +478,6 @@ initReveal();
 initTabs();
 initEcosystem();
 initContactForm();
+initPlanner();
 initBookingForm();
 initBuilder();

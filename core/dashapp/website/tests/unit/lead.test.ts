@@ -127,7 +127,7 @@ describe('launchPlan', () => {
   it('gives build plus launch time in web, iOS, Android order', () => {
     const plan = launchPlan(['android', 'web', 'ios']);
     expect(plan.map((l) => l.platform)).toEqual(['web', 'ios', 'android']);
-    expect(plan.every((l) => l.build === '7 days')).toBe(true);
+    expect(plan.every((l) => l.build === '30 days')).toBe(true);
     expect(plan[0]?.launch).toMatch(/^1 day/);
     expect(plan[1]?.launch).toMatch(/Apple/);
     expect(plan[2]?.launch).toMatch(/Google/);
@@ -164,7 +164,7 @@ describe('builderSections', () => {
       Features: 'Sign-up and login',
       'Business modules': 'Admin portal, CRM',
       Audience: 'Consumers (B2C): yoga studios',
-      'Launch plan': 'Mobile web (mWeb): build 7 days + launch 1 day: live on your domain; iOS: build 7 days + launch Apple App Store review: set by Apple',
+      'Launch plan': 'Mobile web (mWeb): build 30 days + launch 1 day: live on your domain; iOS: build 30 days + launch Apple App Store review: set by Apple',
     });
   });
 

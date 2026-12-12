@@ -29,11 +29,11 @@ describe('build floor data', () => {
 
   it('states the launch times the site gives elsewhere', () => {
     const when = Object.fromEntries(BAYS.map((b) => [b.kind, b.when]));
-    expect(when).toMatchObject({ mweb: 'Day 7 + 1', ios: 'Day 7 + App Store review', android: 'Day 7 + Play review', launch: 'Day 7' });
+    expect(when).toMatchObject({ mweb: 'Day 30 + 1', ios: 'Day 30 + App Store review', android: 'Day 30 + Play review', launch: 'Day 30' });
   });
 
   it('labels every bay with the day the counter shows when it ships', () => {
-    for (const b of BAYS.filter((x) => x.day <= 7)) expect(dayLabel(b.day)).toBe(`Day 0${b.when.slice(4)} of 7`);
+    for (const b of BAYS.filter((x) => x.day <= 7)) expect(dayLabel(b.day)).toBe(`Day ${b.when.slice(4).padStart(2, '0')} of 30`);
   });
 });
 
@@ -78,10 +78,11 @@ describe('maths', () => {
   });
 
   it('labels the day', () => {
-    expect(dayLabel(0)).toBe('Day 00 of 7');
-    expect(dayLabel(2.2)).toBe('Day 03 of 7');
-    expect(dayLabel(7.5)).toBe('Day 7 + 1');
-    expect(dayLabel(9)).toBe('Day 7 + store review');
+    expect(dayLabel(0)).toBe('Day 00 of 30');
+    expect(dayLabel(2.2)).toBe('Day 10 of 30');
+    expect(dayLabel(7)).toBe('Day 30 of 30');
+    expect(dayLabel(7.5)).toBe('Day 30 + 1');
+    expect(dayLabel(9)).toBe('Day 30 + store review');
     expect(dayLabel(END_DAY)).toBe('Live everywhere');
   });
 
