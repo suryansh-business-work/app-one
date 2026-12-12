@@ -642,8 +642,10 @@ fn definitions() -> Vec<(String, String)> {
 #[tokio::test]
 async fn every_module_and_reaction_of_every_portal_works() {
     let all = definitions();
+    // Reaction sources come from the real portals only: the fixture reuses the id "hr" and must not shadow it.
     let defs: HashMap<String, PortalDef> = all
         .iter()
+        .filter(|(file, _)| !file.starts_with("testdata::"))
         .map(|(_, json)| PortalDef::parse(json).unwrap())
         .map(|d| (d.id.clone(), d))
         .collect();
