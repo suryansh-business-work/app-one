@@ -104,6 +104,7 @@ check "the image build (docker-bake.hcl) covers every catalog portal" bash -c '
   done' _ "$catalog"
 check "deploy.sh generates the integrations encryption key once" bash -c "grep -q \"grep -q '^INTEGRATIONS_KEY=' platform/integrations.env\" deploy.sh && grep -q 'INTEGRATIONS_KEY=%s' deploy.sh"
 check "the platform certificate is expanded when a portal is added" bash -c "grep -q 'if ! platform_cert_covers; then' deploy.sh && grep -q -- '--expand --cert-name platform.dashapp.cloud' deploy.sh"
+check "compose leaves container variables to the container (\$\$VAR, not \$VAR)" bash -c "! grep -nE '(^|[^\$])\\\$[A-Z_]{3,}' docker-compose.yml | grep -v '\${IMAGE_TAG'"
 check "RabbitMQ publishes no port" bash -c "! awk '/^  rabbitmq:/,/^  platform-mongo:/' docker-compose.yml | grep -q 'ports:'"
 check "platform MongoDB publishes no port and runs with a keyfile" bash -c "awk '/^  platform-mongo:/,/^$/' docker-compose.yml | grep -q -- '--keyFile' && ! awk '/^  platform-mongo:/,/^$/' docker-compose.yml | grep -q 'ports:'"
 check "portals mount only the SSO public key" bash -c "grep -q './sso/public.pem:/run/sso/public.pem:ro' docker-compose.yml && [ \"\$(grep -c 'sso/private.pem' docker-compose.yml)\" = 1 ]"
