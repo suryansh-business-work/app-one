@@ -1,0 +1,26 @@
+# Main journey: greet by name, greet the world, refuse a name that is too long.
+# Needs the server running and the app pointed at it (PUBLIC_API_URL, default http://10.0.2.2:8080 on the emulator).
+#   maestro test .maestro/greet.yaml
+appId: com.example.helloworld
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Say hello"
+- takeScreenshot: greet-empty
+- tapOn: "Your name"
+- inputText: "Asha"
+- tapOn: "Greet"
+- extendedWaitUntil:
+    visible: "Hello, Asha!"
+    timeout: 10000
+- takeScreenshot: greet-name
+- eraseText: 10
+- tapOn: "Greet"
+- extendedWaitUntil:
+    visible: "Hello, World!"
+    timeout: 10000
+- tapOn: "Your name"
+- inputText: "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijX"
+- tapOn: "Greet"
+- assertVisible: "Use 50 characters or fewer"
+- takeScreenshot: greet-too-long

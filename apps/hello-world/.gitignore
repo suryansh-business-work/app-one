@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+target/
+coverage/
+.astro/
+marketing/output/
+.env*
+!.env.example

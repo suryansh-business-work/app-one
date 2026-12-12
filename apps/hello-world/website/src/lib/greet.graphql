@@ -1,0 +1,14 @@
+query Greet($name: String) {
+  greet(name: $name) {
+    __typename
+    ... on Greeting {
+      message
+    }
+    ... on ValidationError {
+      fields {
+        field
+        message
+      }
+    }
+  }
+}

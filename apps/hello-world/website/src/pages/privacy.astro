@@ -1,0 +1,24 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Privacy" description="How Hello World handles the name you type: it is used for one greeting and never saved.">
+  <section class="section">
+    <div class="container prose">
+      <h1>Privacy notice</h1>
+      <p>Last updated: 11 December 2026.</p>
+      <h2>What we collect</h2>
+      <p>Nothing about you is stored. The name you type is sent to our server once, to build your greeting, and is not saved or written to logs.</p>
+      <h2>Where it goes</h2>
+      <p>Only to the Hello World server, over an encrypted HTTPS connection. It is not shared with anyone.</p>
+      <h2>Cookies and tracking</h2>
+      <p>This website and the app set no cookies and use no analytics or third-party trackers.</p>
+      <h2>Questions</h2>
+      <p>If you have a question about this notice, contact the site owner.</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .prose h2 { font-size: var(--text-lg); margin-top: var(--space-8); }
+  .prose p { color: var(--color-text-secondary); }
+</style>
