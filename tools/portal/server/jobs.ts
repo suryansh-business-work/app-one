@@ -119,6 +119,53 @@ function detail(job: Job, logs: LogLine[] = []): JobDetail {
   return { ...summary(job), projectExists: fs.existsSync(job.projectDir), insideApps: isDeletableProjectDir(job.projectDir), logs };
 }
 
+const APP_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The app's display name: the first `# ` heading of app.md, or the folder name. */
+function appTitle(projectDir: string, slug: string): string {
+  try {
+    const heading = /^#\s+(.+)$/m.exec(fs.readFileSync(path.join(projectDir, 'app.md'), 'utf8'));
+    return heading?.[1]?.trim() || slug;
+  } catch {
+    return slug;
+  }
+}
+
+/**
+ * Adds a project for every app in apps/ that no portal run made, for example an app built with /create-app on a laptop
+ * and pushed. Only folders with app.md count, and `_`-prefixed folders are skipped. Runs at startup, after the
+ * repository is updated; a project removed in the portal comes back at the next start while its folder exists.
+ */
+export function importExistingApps(): JobSummary[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(APPS_DIR, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const creates = [...jobs.values()].filter((job) => job.kind === 'create');
+  const knownDirs = new Set(creates.map((job) => path.resolve(job.projectDir)));
+  const knownSlugs = new Set(creates.map((job) => job.slug));
+  const imported: JobSummary[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !APP_SLUG.test(entry.name) || knownSlugs.has(entry.name)) continue;
+    const projectDir = path.join(APPS_DIR, entry.name);
+    if (knownDirs.has(path.resolve(projectDir)) || !fs.existsSync(path.join(projectDir, 'app.md'))) continue;
+    const at = Math.round(fs.statSync(projectDir).mtimeMs);
+    const job: Job = {
+      id: randomUUID(), kind: 'create', parentId: null, agent: 'claude', displayName: appTitle(projectDir, entry.name), slug: entry.name,
+      projectDir, prompt: '', status: 'succeeded', startedAt: at, endedAt: at, exitCode: 0, publish: null,
+      listeners: new Set(), child: null, cancelRequested: false,
+    };
+    jobs.set(job.id, job);
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    addLog(job, 'info', `Imported ${projectDir}. It was built outside the portal, so its build log is not here.`);
+    imported.push(summary(job));
+  }
+  if (imported.length > 0) persist();
+  return imported;
+}
+
 /** Projects: one per create run, newest first. Change runs are listed per project with listRuns. */
 export function listJobs(): JobDetail[] {
   return [...jobs.values()].filter((job) => job.kind === 'create').sort((a, b) => b.startedAt - a.startedAt).map((job) => detail(job));

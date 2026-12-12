@@ -4,7 +4,7 @@ A local web portal to manage this standards repository:
 
 - **Standards**: read, edit and create the files in `standards/`. New standards are linked from `agent.md` automatically.
 - **Create app**: describe the app; the `create-app` skill (Claude Code or Codex) plans it against the standards and builds it in `apps/`, with a live log. You can cancel a run.
-- **Projects**: every app, with an overview (brief info and charts), its **Prompts** (change the app with a prompt), integrations, release and log.
+- **Projects**: every app, with an overview (brief info and charts), its **Prompts** (change the app with a prompt), integrations, release and log. Apps already in `apps/` that the portal did not create (built with `/create-app` elsewhere and pushed) are added at startup; on a server the container updates its copy of the repository first.
 - **Portals**: every app gets its own CRM, Tech, Marketing, Communication and Analytics portal, each with its own MongoDB database. See [Portals (per app)](#portals-per-app).
 - **Publishing**: after a successful run, the portal commits the app and pushes it to `staging`; CI checks it and sends test builds to Google Play internal testing and TestFlight. See [Prompts and publishing](#prompts-and-publishing).
 - **Configuration**: edit `agent.md`, the create-app and update-app skills, the root workflows and other config files. Set the portal defaults (agent, Claude permission mode, CLI paths, Auto publish).

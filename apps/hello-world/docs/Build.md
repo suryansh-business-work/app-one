@@ -1,0 +1,33 @@
+# Mobile builds, CI and releases
+
+All apps live in one repository, each in its own `apps/<slug>/` folder with its own identifiers, dependencies, GitHub environments and Slack channel. Two root workflows in `.github/workflows/` check and release every app, so a new app needs no workflow files of its own. All apps release through one shared Google Play account and one App Store Connect account, managed in the [Standards Portal](../tools/portal/README.md). The Android and iOS app in `ui/` is a Kotlin Multiplatform project per [Mobile](MOBILE.md); there is no Expo or EAS.
+
+| Workflow | Behavior |
+| --- | --- |
+| `apps-ci.yml` | On PRs, staging pushes and manual runs (optionally for one app), finds the apps and parts that changed and runs one job per changed part: `<app> / ui` (JDK 21 and Gradle: `./gradlew ktlintCheck detekt allTests koverVerify`, 100% lines and branches; plus `npm run coverage` and `npm run build` in `ui/web/` when the app has a React web app), `<app> / server` (`cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo llvm-cov` at 100% lines, functions and regions) and `<app> / website` (`npm run build`). A `ui/` part is detected by `ui/settings.gradle.kts`. Changes to the `apps-*` workflows, manual runs and new branches check everything. The `CI result` job always reports and fails if any check failed. On a staging push, every app whose mobile code in `ui/` changed is sent to the test track through `apps-release.yml` once all checks pass. |
+| `apps-release.yml` | Started by `apps-ci.yml`, from the portal, or manually with an `app` input. Android builds on Ubuntu with Gradle (`./gradlew :composeApp:bundleRelease`, signed with the upload key) and uploads with fastlane `supply`. iOS builds on `macos-latest`: it runs `./gradlew iosSimulatorArm64Test`, signs with fastlane `match` (read-only), archives `iosApp` with Xcode and uploads with fastlane `pilot`. Build numbers continue from the highest number already in each store. **test**: Google Play internal testing and TestFlight. **production**: Google Play production with a staged rollout fraction, and App Store Connect upload (submit for review in App Store Connect). Keeps the signed AAB or IPA as a run artifact for 30 days, writes a build summary and posts the result to the app's Slack channel. |
+
+Require `CI result` in branch protection. It is always reported, even when no app changed.
+
+Each app has two GitHub environments in the repository, `<slug>-staging` and `<slug>-production`, holding the app's identifiers and its integration secrets and variables (see [Integrations and Environments](INTEGRATIONS.md)). Test releases use `<slug>-staging`; production releases use `<slug>-production`, which the portal creates with the signed-in GitHub user as required reviewer so production releases need approval. Credentials shared by every app are repository secrets. The release workflow exports client-safe variables as `PUBLIC_*` environment variables, which BuildKonfig compiles into the app; server secrets never reach mobile builds.
+
+## From request to test build
+
+1. In the portal, **Create app** with a name and a description of what the app should do. The agent writes `docs/PLAN.md` against the standards and builds the app in `apps/<slug>/`.
+2. With **Auto publish** on (Configuration → Portal settings), the portal then syncs the app's GitHub values, commits `apps/<slug>` and pushes it to the release branch (`staging` by default). The local repository must be on that branch.
+3. `apps-ci.yml` checks the app and, when its mobile code in `ui/` changed, `apps-release.yml` sends test builds to Google Play internal testing and TestFlight.
+4. Later changes start from the app's **Prompts** tab and follow the same path. Production releases start only from the app's **Release** tab, with confirmation and environment approval.
+
+## One-time setup
+
+1. Use JDK 21 and the committed Gradle wrapper for `ui/` (Xcode on macOS for iOS), Node.js 24 for `ui/web/` and `website/`, and stable Rust for `server/`. Commit the Gradle wrapper with `gradlew` executable (`git update-index --chmod=+x ui/gradlew`) and the lockfiles (`package-lock.json`, `Cargo.lock`). Verify locally with `./gradlew ktlintCheck detekt allTests koverVerify` in `ui/`, `cargo llvm-cov --fail-under-lines 100` in `server/`, and `npm run build` in `website/`.
+2. Push the repository to GitHub with the root workflows on the release branch (`staging` by default), and keep the local checkout on that branch.
+3. In the portal's **Integrations** page, configure App Store Connect, Google Play, GitHub and Slack once for all apps, plus the staging and production defaults for services such as Postal, MSG91, AiSensy, Google Maps, GA4, social accounts, Cloudflare and DNS.
+4. Publishing syncs the values below; the app's **Integrations** and **Release** tabs can also sync them by hand.
+   - Repository secrets `SLACK_BOT_TOKEN`, `ASC_API_KEY_P8_BASE64` and `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64`, and repository variables `ASC_API_KEY_ID`, `ASC_API_ISSUER_ID` and `APPLE_TEAM_ID`.
+   - In `<slug>-staging` and `<slug>-production`: `IOS_BUNDLE_ID`, `ANDROID_PACKAGE`, `SLACK_CHANNEL_ID`, `ASC_APP_ID` and the app's integration values.
+5. Add the signing values once as repository settings (the portal does not sync them yet):
+   - Android upload key, shared by all apps (Play App Signing keeps each app's signing key): secrets `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD`. `composeApp/build.gradle.kts` reads `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` from the environment for the release signing config.
+   - iOS signing with fastlane match: a private Git repository for certificates and profiles (variable `MATCH_GIT_URL`), and secrets `MATCH_PASSWORD` and `MATCH_GIT_BASIC_AUTHORIZATION` (base64 of `user:token` with read access).
+6. Per app, create the store records once: the App Store Connect app with the same bundle ID, and the Play Console app with the same package. Google Play requires the first Android build to be uploaded manually before the API can publish to a track: build it with `./gradlew :composeApp:bundleRelease` and upload it in Play Console. Create the iOS App Store profile once from a Mac with `fastlane match appstore --app_identifier <bundle ID>`; CI only reads it. [fastlane supply](https://docs.fastlane.tools/actions/upload_to_play_store/) · [fastlane match](https://docs.fastlane.tools/actions/match/) · [fastlane pilot](https://docs.fastlane.tools/actions/upload_to_testflight/)
+7. Invite the Slack bot to each app's channel.
