@@ -1,0 +1,161 @@
+---
+// Guided MVP builder. With JavaScript it runs one step at a time (src/ui/main.ts); without it every step shows
+// as one long form. The scope notes on the review step are fixed rules, not AI output.
+import { AUDIENCES, BUSINESS_MODULES, FEATURES, INDUSTRIES } from '../data/site';
+import { IDEA_MAX } from '../scripts/lead';
+
+const platforms = [
+  ['web', 'Mobile web', 'Live on your domain 1 day after the build'],
+  ['ios', 'iOS', 'Live after Apple App Store review'],
+  ['android', 'Android', 'Live after Google Play review'],
+] as const;
+---
+<div class="builder">
+  <form id="builder-form" class="builder__form" novalidate>
+    <div class="builder__top">
+      <span class="label" data-step-count>7 steps</span>
+      <div class="builder__progress" data-progress aria-hidden="true"><span></span></div>
+    </div>
+
+    <section class="bstep" data-step="idea" aria-labelledby="bs-idea">
+      <h2 id="bs-idea" tabindex="-1"><span class="num">01</span> Describe your business idea</h2>
+      <p class="muted small">Who is it for, what problem does it solve, and what is the one thing the first release must do?</p>
+      <label class="visually-hidden" for="mb-idea">Your business idea</label>
+      <textarea class="input" id="mb-idea" name="idea" rows="7" maxlength={IDEA_MAX} data-counter={IDEA_MAX} aria-describedby="mb-idea-count" placeholder="For example: a booking app for yoga studios. Members book a class, pay a deposit and get an SMS reminder. Studio owners see bookings in an admin portal."></textarea>
+      <div class="field__foot"><span></span><span class="counter" id="mb-idea-count"></span></div>
+    </section>
+
+    <section class="bstep" data-step="industry" aria-labelledby="bs-industry">
+      <h2 id="bs-industry" tabindex="-1"><span class="num">02</span> Select your industry</h2>
+      <fieldset class="fieldset">
+        <legend class="visually-hidden">Industry</legend>
+        <div class="choices">{INDUSTRIES.map((i) => <label class="choice"><input type="radio" name="industry" value={i} /><span>{i}</span></label>)}</div>
+      </fieldset>
+    </section>
+
+    <section class="bstep" data-step="platforms" aria-labelledby="bs-platforms">
+      <h2 id="bs-platforms" tabindex="-1"><span class="num">03</span> Choose your platforms</h2>
+      <p class="muted small">Every platform is built in 30 days. Launch time depends on where it ships.</p>
+      <fieldset class="fieldset">
+        <legend class="visually-hidden">Platforms</legend>
+        <div class="choices choices--wide">{platforms.map(([v, n, d]) => <label class="choice"><input type="checkbox" name="platforms" value={v} /><span>{n}<small>{d}</small></span></label>)}</div>
+      </fieldset>
+    </section>
+
+    <section class="bstep" data-step="features" aria-labelledby="bs-features">
+      <h2 id="bs-features" tabindex="-1"><span class="num">04</span> Select the features you need</h2>
+      <p class="muted small">Choose what the first release needs. You can add the rest later on the same codebase.</p>
+      <fieldset class="fieldset">
+        <legend class="visually-hidden">Features</legend>
+        <div class="choices">{FEATURES.map(([f, d]) => <label class="choice"><input type="checkbox" name="features" value={f} /><span>{f}{d && <small>{d}</small>}</span></label>)}</div>
+      </fieldset>
+    </section>
+
+    <section class="bstep" data-step="modules" aria-labelledby="bs-modules">
+      <h2 id="bs-modules" tabindex="-1"><span class="num">05</span> Choose business modules</h2>
+      <p class="muted small">Optional. The tools your team uses to run the business around the app.</p>
+      <fieldset class="fieldset">
+        <legend class="visually-hidden">Business modules</legend>
+        <div class="choices">{BUSINESS_MODULES.map(([m, d], i) => <label class="choice"><input type="checkbox" name="modules" value={m} checked={i === 0} /><span>{m}{d && <small>{d}</small>}</span></label>)}</div>
+      </fieldset>
+    </section>
+
+    <section class="bstep" data-step="audience" aria-labelledby="bs-audience">
+      <h2 id="bs-audience" tabindex="-1"><span class="num">06</span> Define your target audience</h2>
+      <fieldset class="fieldset">
+        <legend class="visually-hidden">Who the app is for</legend>
+        <div class="choices">{AUDIENCES.map(([a, d]) => <label class="choice"><input type="radio" name="audienceType" value={a} /><span>{a}<small>{d}</small></span></label>)}</div>
+      </fieldset>
+      <div class="field">
+        <label for="mb-audience">Describe them <span class="optional">(optional)</span></label>
+        <input class="input" id="mb-audience" name="audience" maxlength="300" placeholder="For example: studio members aged 25–45 in Bengaluru" />
+      </div>
+    </section>
+
+    <section class="bstep" data-step="review" aria-labelledby="bs-review">
+      <h2 id="bs-review" tabindex="-1"><span class="num">07</span> Review your MVP scope</h2>
+      <dl class="summary" data-summary></dl>
+      <div class="table-wrap">
+        <table class="table plan">
+          <caption class="visually-hidden">Build and launch time</caption>
+          <thead><tr><th scope="col">Platform</th><th scope="col">Build</th><th scope="col">Launch</th></tr></thead>
+          <tbody data-plan></tbody>
+        </table>
+      </div>
+      <div class="note" data-notes-box hidden><div><strong>Scope check</strong><ul class="notes" data-notes></ul></div></div>
+      <p class="small muted">The 30-day build starts once the Product Requirements Document (PRD) is clear and signed off. If we need to clarify the idea first, we will set up a short meeting.</p>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="mb-name">Name</label>
+          <input class="input" id="mb-name" name="name" autocomplete="name" required minlength="2" maxlength="100" aria-describedby="mb-name-error" />
+          <p class="error" id="mb-name-error" role="alert"></p>
+        </div>
+        <div class="field">
+          <label for="mb-email">Work email</label>
+          <input class="input" id="mb-email" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="mb-email-error" />
+          <p class="error" id="mb-email-error" role="alert"></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="mb-company">Company <span class="optional">(optional)</span></label>
+        <input class="input" id="mb-company" name="company" autocomplete="organization" maxlength="120" aria-describedby="mb-company-error" />
+        <p class="error" id="mb-company-error" role="alert"></p>
+      </div>
+      <p class="error" id="mb-message-error" role="alert"></p>
+      <div class="hp" aria-hidden="true">
+        <label for="mb-website">Leave this empty</label>
+        <input id="mb-website" name="website" tabindex="-1" autocomplete="off" />
+      </div>
+      <p class="form-note">We use your details only to reply about this enquiry. See our <a href="/privacy">privacy notice</a>.</p>
+    </section>
+
+    <p class="error builder__err" id="mb-step-error" role="alert"></p>
+    <div class="builder__nav">
+      <button class="btn" type="button" data-back hidden>← Back</button>
+      <button class="btn btn--primary" type="button" data-next>Continue <span class="arrow" aria-hidden="true">→</span></button>
+      <button class="btn btn--primary" type="submit">Submit enquiry</button>
+    </div>
+    <p class="status" id="mb-status" role="status" aria-live="polite"></p>
+  </form>
+
+  <div class="builder__done" data-builder-done hidden>
+    <span class="label">/received</span>
+    <h2 tabindex="-1">Thanks. Your MVP enquiry is with us.</h2>
+    <p class="muted">We will read your scope and reply by email, usually with a few questions for the PRD. If anything is unclear, we will suggest a short scoping meeting.</p>
+    <div class="btn-row"><a class="btn" href="/mvp-development">How the 30 days work</a><a class="btn" href="/">Back to home</a></div>
+  </div>
+</div>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .builder__form, .builder__done {
+    background: var(--color-surface-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: clamp(1.25rem, 4vw, 2.5rem);
+  }
+  .builder__top { display: grid; gap: var(--space-3); margin-bottom: var(--space-8); .label { margin: 0; } }
+  .builder__progress {
+    height: 3px; background: var(--color-surface-sunken); border-radius: 1px; overflow: hidden;
+    span { display: block; height: 100%; width: 100%; background: var(--color-accent); transform-origin: left; transform: scaleX(var(--p, 1)); transition: transform var(--motion-base) var(--ease-out); }
+  }
+  .bstep {
+    display: grid; gap: var(--space-4); padding-bottom: var(--space-8); margin-bottom: var(--space-8); border-bottom: 1px solid var(--color-border);
+    h2 { font-size: var(--text-xl); letter-spacing: -0.03em; margin: 0; display: flex; align-items: baseline; gap: var(--space-3); outline: none; }
+    > p { margin: 0; }
+  }
+  .is-stepped .bstep { border-bottom: 0; padding-bottom: 0; margin-bottom: var(--space-6); @include motion { animation: step-in var(--motion-base) var(--ease-out); } }
+  @keyframes step-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+  .choices--wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+  .summary {
+    margin: 0; display: grid; gap: 1px; background: var(--color-border); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;
+    :global(div) { display: grid; grid-template-columns: 10rem 1fr; gap: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--color-surface-page); @include down($bp-sm) { grid-template-columns: 1fr; gap: 0; } }
+    :global(dt) { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); padding-top: 2px; }
+    :global(dd) { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+  }
+  .plan { min-width: 0; }
+  .notes { margin: var(--space-2) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); list-style: square; }
+  .builder__err { margin-bottom: var(--space-3); }
+  .builder__nav { display: flex; gap: var(--space-3); justify-content: flex-end; flex-wrap: wrap; [data-back] { margin-right: auto; } }
+  // Without JavaScript only the submit button would be useless, so hide the step buttons and keep the long form.
+  html:not(.js) .builder__nav [data-next], html:not(.js) .builder__nav [data-back] { display: none; }
+  .builder__done { h2 { font-size: var(--text-2xl); outline: none; } }
+</style>

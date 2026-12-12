@@ -1,0 +1,43 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import ContactForm from '../components/ContactForm.astro';
+import { BOOK_HREF, BUILD_HREF } from '../data/site';
+
+const routes = [
+  { t: 'Have an idea ready?', b: 'Describe it step by step and get a scope review.', href: BUILD_HREF, cta: 'Build Your MVP', id: 'contact-route-build' },
+  { t: 'Need a price?', b: 'Book a 30-minute scoping meeting.', href: BOOK_HREF, cta: 'Book a Consultation', id: 'contact-route-book' },
+] as const;
+---
+<Base title="Contact DashApp" description="Contact DashApp about an MVP, a consultation or anything else. Send a message or email hello@dashapp.cloud." crumb="Contact">
+  <PageHero label="/contact" title="Talk to us." lede="Send a message and we will reply by email. For a new product, the MVP builder or a scoping meeting is usually the quickest start." />
+  <section class="section" id="contact" aria-labelledby="contact-title">
+    <div class="container contact">
+      <div>
+        <h2 class="h-section contact__t" id="contact-title">Send a message</h2>
+        <ContactForm />
+      </div>
+      <aside class="contact__side">
+        {routes.map((r) => (
+          <a class="card card--hover route" href={r.href} data-cta={r.id}>
+            <h3>{r.t}</h3>
+            <p class="small muted">{r.b}</p>
+            <span class="text-link">{r.cta} <span class="arrow" aria-hidden="true">↗</span></span>
+          </a>
+        ))}
+        <div class="card">
+          <h3>Email</h3>
+          <p class="small"><a href="mailto:hello@dashapp.cloud">hello@dashapp.cloud</a></p>
+        </div>
+      </aside>
+    </div>
+  </section>
+</Base>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .contact { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-8); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .contact__t { font-size: var(--text-xl); }
+  .contact__side { display: grid; gap: var(--space-3); }
+  .route { text-decoration: none; color: inherit; display: grid; gap: var(--space-1); &:hover { color: inherit; } p { margin: 0 0 var(--space-2); } }
+</style>

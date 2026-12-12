@@ -2,7 +2,7 @@
 
 Read the standards that apply to each change. Build every Android and iOS app with Kotlin Multiplatform and Compose Multiplatform, never React Native or Expo (see [Mobile](standards/MOBILE.md)). For mobile releases, also review the app store compliance checklist.
 
-Manage these standards, the create-app skill and its configuration from the local [Standards Portal](tools/portal/README.md) (`cd tools/portal && npm start`, then open http://localhost:4800).
+Manage these standards, the create-app skill and its configuration from the local [Standards Portal](core/portal/README.md) (`cd core/portal && npm start`, then open http://localhost:4800).
 
 - [Technology Stack](standards/TECHNOLOGY_STACK.md)
 - [Coding Standards](standards/CODING_STANDARDS.md)

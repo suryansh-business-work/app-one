@@ -1,0 +1,292 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import BookingForm from '../components/BookingForm.astro';
+import LaunchTimes from '../components/LaunchTimes.astro';
+import CustomAdd from '../components/CustomAdd.astro';
+import { BUSINESS_MODULES, FEATURES } from '../data/site';
+import {
+  defaultUserStop,
+  extraPlatformDetail,
+  featurePrices,
+  growthUsers,
+  infras,
+  modulePrices,
+  platformPrices,
+  presetFeatures,
+  presetModules,
+  presetPlatforms,
+  supportPlans,
+  toolLines,
+  userStops,
+  type PlanPlatform,
+} from '../data/pricing';
+import {
+  buildEstimate,
+  choicePrice,
+  ESTIMATE_NOTE,
+  lineAmount,
+  perUserText,
+  rangeText,
+  recapText,
+  toolsEstimate,
+  usersText,
+  type Plan,
+} from '../scripts/pricing';
+import { currencyOptions, DEFAULT_CURRENCY, formatMoney, RATES_DATE, RATES_SOURCE } from '../scripts/currency';
+import { launchPlan, type Platform } from '../scripts/lead';
+import '../styles/pricing.scss';
+
+// The first paint shows the preset plan; src/ui/planner.ts recalculates as soon as anything changes.
+const plan: Plan = {
+  users: userStops[defaultUserStop],
+  platforms: presetPlatforms,
+  features: presetFeatures,
+  custom: { platforms: [], features: [], modules: [], infra: [] },
+  modules: presetModules,
+  infra: infras[0]!.id,
+  support: supportPlans[0]!.id,
+  currency: DEFAULT_CURRENCY,
+};
+const cur = plan.currency;
+const currencies = currencyOptions();
+const tools = toolsEstimate(plan);
+const build = buildEstimate(plan);
+const maxHigh = Math.max(1, ...tools.lines.map((l) => l.cost.high));
+const pct = (n: number) => `${(n / maxHigh) * 100}%`;
+const platformDetail: Record<PlanPlatform, string> = {
+  ...(Object.fromEntries(launchPlan(['web', 'ios', 'android']).map((l) => [l.platform, `Build ${l.build}, then ${l.launch}`])) as Record<Platform, string>),
+  ...extraPlatformDetail,
+};
+const platformIds = Object.keys(platformPrices) as PlanPlatform[];
+
+const agenda = [
+  ['10 min', 'Your idea, your users and the one question the MVP must answer.'],
+  ['10 min', 'The first-release scope: what is in, what waits.'],
+  ['10 min', 'Platforms, launch timing and a fixed quote for the agreed scope.'],
+] as const;
+---
+<Base
+  title="Pricing: Estimate Your MVP and Book a Meeting"
+  description="Estimate what your MVP costs to build with DashApp and what its tools cost to run each month, then book a 30-minute meeting to agree the scope and a fixed quote."
+  crumb="Pricing"
+>
+  <PageHero label="/pricing" title="See the cost before the meeting." lede="See how we work out the price of an MVP: what it costs to build and what its tools cost to run, in your own currency. It is a reference, not a final price. The final scope and price are agreed in a 30-minute meeting.">
+    <div class="btn-row">
+      <a class="btn btn--primary btn--lg" href="#estimate" data-cta="pricing-hero-estimate">Estimate my MVP <span class="arrow" aria-hidden="true">↓</span></a>
+      <a class="btn btn--lg" href="#book" data-cta="pricing-hero-book">Book a meeting</a>
+    </div>
+  </PageHero>
+
+  <section class="section" id="estimate" aria-labelledby="estimate-title">
+    <div class="container">
+      <SectionHead label="/estimate" id="estimate-title" title="Two bills, both in the open." align="split"
+        lede="The tools are billed to you by each provider, with no markup from us. DashApp bills once for the build, plus support if you want it." />
+
+      <div class="planner" data-planner>
+        <form class="planner__form" data-plan>
+          <div class="planner__top">
+            <p class="estimate-note" role="note">{ESTIMATE_NOTE}</p>
+            <div class="field currency">
+              <label for="pl-currency">Show prices in</label>
+              <select class="input" id="pl-currency" name="currency" aria-describedby="pl-currency-note">
+                <optgroup label="Common">
+                  {currencies.filter((c) => c.common).map((c) => <option value={c.code} selected={c.code === cur}>{c.code} · {c.name}</option>)}
+                </optgroup>
+                <optgroup label="All currencies">
+                  {currencies.filter((c) => !c.common).map((c) => <option value={c.code}>{c.code} · {c.name}</option>)}
+                </optgroup>
+              </select>
+              <p class="form-note" id="pl-currency-note">
+                DashApp prices are set in rupees; tools in the currency each provider bills in. Converted at the rates of
+                {' '}{RATES_DATE} from <a class="text-link" href={RATES_SOURCE} target="_blank" rel="noopener noreferrer">ExchangeRate-API</a>, so approximate.
+              </p>
+            </div>
+          </div>
+          <div data-tabs="planner">
+            <div class="tablist" role="tablist" aria-label="Estimate">
+              <button type="button" class="tab" role="tab" id="pt-tools" aria-controls="pp-tools" aria-selected="true">01 Running cost: tools</button>
+              <button type="button" class="tab" role="tab" id="pt-build" aria-controls="pp-build" aria-selected="false" tabindex="-1">02 Build price: DashApp</button>
+            </div>
+
+            <div class="tabpanel planner__panel" role="tabpanel" id="pp-tools" aria-labelledby="pt-tools">
+              <fieldset class="fieldset">
+                <legend>Monthly active users</legend>
+                <div class="users">
+                  <div class="users__track">
+                    <input type="range" name="users" min="0" max={userStops.length - 1} step="1" value={defaultUserStop} aria-label="Monthly active users" aria-valuetext={`${usersText(plan.users)} monthly users`} />
+                    <ol class="users__ticks" aria-hidden="true">{userStops.map((u) => <li>{usersText(u)}</li>)}</ol>
+                  </div>
+                  <output class="users__out" data-out="users">{usersText(plan.users)}</output>
+                </div>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend>Platforms</legend>
+                <div class="choices choices--wide" data-custom-grid="platforms">
+                  {platformIds.map((p) => (
+                    <label class="choice"><input type="checkbox" name="platforms" value={p} checked={plan.platforms.includes(p)} /><span>{platformPrices[p].name}<small>{platformDetail[p]} · <span data-inr={platformPrices[p].build}>{choicePrice(platformPrices[p].build, cur)}</span></small></span></label>
+                  ))}
+                  <CustomAdd section="platforms" placeholder="Another platform?" taken={platformIds.map((p) => platformPrices[p].name)} />
+                </div>
+                <p class="form-note" id="pl-custom-platforms-msg" aria-live="polite" data-custom-msg="platforms" hidden></p>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend>Features</legend>
+                <p class="form-note">
+                  The common features, to show how a price is built. Your app can need many more: we go through every
+                  feature in the meeting, and the final scope and price are agreed there.
+                </p>
+                <div class="choices" data-custom-grid="features">
+                  {FEATURES.map(([f, d]) => (
+                    <label class="choice"><input type="checkbox" name="features" value={f} checked={plan.features.includes(f)} /><span>{f}<small>{d ? `${d} · ` : ''}<span data-inr={featurePrices[f]}>{choicePrice(featurePrices[f], cur)}</span></small></span></label>
+                  ))}
+                  <CustomAdd section="features" placeholder="Another feature?" taken={FEATURES.map(([f]) => f)} />
+                </div>
+                <p class="form-note" id="pl-custom-features-msg" aria-live="polite" data-custom-msg="features" hidden></p>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend>Business modules and integrations</legend>
+                <div class="choices" data-custom-grid="modules">
+                  {BUSINESS_MODULES.map(([m, d]) => (
+                    <label class="choice"><input type="checkbox" name="modules" value={m} checked={plan.modules.includes(m)} /><span>{m}<small>{d ? `${d} · ` : ''}<span data-inr={modulePrices[m]}>{choicePrice(modulePrices[m], cur)}</span></small></span></label>
+                  ))}
+                  <CustomAdd section="modules" placeholder="Another module or integration?" taken={BUSINESS_MODULES.map(([m]) => m)} />
+                </div>
+                <p class="form-note" id="pl-custom-modules-msg" aria-live="polite" data-custom-msg="modules" hidden></p>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend>Infrastructure</legend>
+                <div class="choices choices--wide" data-custom-grid="infra">
+                  {infras.map((i, n) => (
+                    <label class="choice"><input type="radio" name="infra" value={i.id} checked={n === 0} /><span>{i.name}<small>{i.blurb} <span data-inr={i.build}>{choicePrice(i.build, cur)}</span></small></span></label>
+                  ))}
+                  <CustomAdd section="infra" placeholder="Something else, e.g. a CDN?" taken={infras.map((i) => i.name)} />
+                </div>
+                <p class="form-note" id="pl-custom-infra-msg" aria-live="polite" data-custom-msg="infra" hidden></p>
+              </fieldset>
+
+              <div class="costs">
+                <div class="costs__head">
+                  <h3>Running cost per month</h3>
+                  <p>
+                    <b data-out="tools">{rangeText(tools.total, cur)}</b>
+                    <span data-setup hidden={!tools.setup.high}>+ <span data-out="setup">{rangeText(tools.setup, cur)}</span> up front</span>
+                    <span data-out="per-user">{perUserText(tools.perUser, cur)}</span>
+                  </p>
+                </div>
+                <ul class="lines">
+                  {toolLines.map((t) => {
+                    const hit = tools.lines.find((l) => l.line.id === t.id);
+                    return (
+                      <li data-line={t.id} hidden={!hit}>
+                        <span class="lines__name">{t.name}<a href={`/tech-stacks#${t.anchor}`}>{t.covers}</a></span>
+                        <span class="lines__bar" data-bar style={hit ? `--from:${pct(hit.cost.low)};--to:${pct(hit.cost.high)}` : undefined}><i></i></span>
+                        <span class="lines__amt" data-amount>{hit ? lineAmount(hit, cur) : ''}</span>
+                        <ul class="lines__vendors" aria-label={`${t.name}: official pricing`}>
+                          {t.vendors.map((v) => (
+                            <li><a href={v.url} target="_blank" rel="noopener noreferrer">{v.name}<span aria-hidden="true"> ↗</span></a>{v.price && <span>{v.price}</span>}</li>
+                          ))}
+                        </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p class="note-line" data-scale-note hidden={plan.users < growthUsers}>
+                  At this size more of the stack usually joins: database replicas, a CDN, more workers and paid monitoring.
+                  We price those with you. <a class="text-link" href="/tech-stacks#scale-title">See the levels</a>
+                </p>
+                <p class="form-note">
+                  Ranges built from each provider’s public price list, linked under each line, before taxes. Providers
+                  change their prices and many vary by region, so check the link for today’s figure. Free and self-hosted
+                  tools cost nothing extra. Every invoice comes to you straight from the provider.{' '}
+                  <a class="text-link" href="/tech-stacks">See every tool</a>
+                </p>
+              </div>
+              <div class="btn-row planner__next"><button type="button" class="btn btn--primary" data-goto="pt-build">Next: build price <span class="arrow" aria-hidden="true">→</span></button></div>
+            </div>
+
+            <div class="tabpanel planner__panel" role="tabpanel" id="pp-build" aria-labelledby="pt-build">
+              <p class="recap"><span class="mono small">/scope</span> <span data-out="recap">{recapText(plan)}</span> <button type="button" class="text-link" data-goto="pt-tools">Change</button></p>
+
+              <div class="costs">
+                <div class="costs__head">
+                  <h3>One-time build price</h3>
+                  <p><b data-out="build">{rangeText(build.price, cur)}</b><span>Before taxes such as GST</span></p>
+                </div>
+                <ul class="items" data-build-items>
+                  {build.items.map((i) => <li><span>{i.label}</span><span class="amt">{formatMoney(i.amount, cur)}</span></li>)}
+                </ul>
+                <p class="form-note">
+                  The core platform covers the PRD, design on our component library, the API, database, sign-in, admin
+                  portal, analytics, CI/CD and deployment. Estimated, not final: allow 20–30% either way for what we learn
+                  from your idea. The meeting ends with a fixed quote.
+                </p>
+              </div>
+
+              <div class="costs">
+                <div class="costs__head"><h3>Build and launch time</h3><p><b>30 days</b><span>After the PRD is signed</span></p></div>
+                <ul class="items" data-launch>
+                  {build.launch.map((l) => <li><span>{l.name}</span><span class="amt">{l.time}</span></li>)}
+                </ul>
+                <p class="note-line" data-over-limit hidden={!build.overLimit}>
+                  That is more features than one 30-day release usually holds. We will choose the first release together
+                  and plan the rest as the next one.
+                </p>
+              </div>
+
+              <fieldset class="fieldset">
+                <legend>Support after launch</legend>
+                <div class="choices choices--wide">
+                  {supportPlans.map((s, n) => (
+                    <label class="choice"><input type="radio" name="support" value={s.id} checked={n === 0} /><span>{s.name}<small>{s.blurb} <span data-inr={s.monthly} data-per="month">{choicePrice(s.monthly, cur, 'month')}</span></small></span></label>
+                  ))}
+                </div>
+              </fieldset>
+              <div class="btn-row planner__next"><a class="btn btn--primary" href="#book" data-cta="pricing-estimate-book">Book a meeting <span class="arrow" aria-hidden="true">↓</span></a></div>
+            </div>
+          </div>
+        </form>
+
+        <aside class="planner__sum" aria-label="Your estimate">
+          <span class="label">/your estimate</span>
+          <dl aria-live="polite">
+            <div><dt>Tools, per month</dt><dd class="big" data-out="tools">{rangeText(tools.total, cur)}</dd><dd class="sub" data-setup hidden={!tools.setup.high}>+ <span data-out="setup">{rangeText(tools.setup, cur)}</span> up front</dd><dd class="sub">Billed to you by each provider</dd></div>
+            <div><dt>DashApp build, one time</dt><dd class="big" data-out="build">{rangeText(build.price, cur)}</dd><dd class="sub">30-day build after the PRD</dd></div>
+            <div><dt>Support</dt><dd data-out="support">None</dd></div>
+          </dl>
+          <a class="btn btn--primary" href="#book" data-cta="pricing-summary-book">Book a meeting</a>
+          <p class="estimate-note estimate-note--small">{ESTIMATE_NOTE}</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--sunken" id="book" aria-labelledby="book-title">
+    <div class="container book">
+      <div class="book__copy">
+        <SectionHead label="/book a consultation" id="book-title" title="Book a 30-minute scoping meeting." lede="Pick a time that suits you. We reply by email to confirm it and send a meeting link." />
+        <ol class="agenda reveal">
+          {agenda.map(([t, b]) => <li><span class="num">{t}</span><p>{b}</p></li>)}
+        </ol>
+        <div class="note reveal"><p><strong>No PRD yet?</strong> That is what this meeting is for. If the idea needs more shaping, we plan one or more follow-up sessions before the 30-day build starts.</p></div>
+      </div>
+      <div class="reveal"><BookingForm /></div>
+    </div>
+  </section>
+  <LaunchTimes />
+</Base>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .book { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(2rem, 5vw, 4rem); align-items: start; @include down($bp-lg) { grid-template-columns: 1fr; } }
+  .agenda {
+    list-style: none; display: grid; margin-bottom: var(--space-6);
+    li { display: grid; grid-template-columns: 4rem 1fr; gap: var(--space-3); padding: var(--space-4) 0; border-top: 1px solid var(--color-border); }
+    p { margin: 0; font-size: var(--text-sm); }
+  }
+</style>

@@ -8,7 +8,7 @@ Use platform UI dialogs for alerts, confirmations and prompts.
 | --- | --- |
 | Android and iOS apps | Compose Multiplatform with Material 3 |
 | mWeb (web app) | MUI |
-| Portals: admin panels, dashboards, back-office and internal tools, including the [Standards Portal](../tools/portal/README.md) | MUI with `@mui/icons-material` |
+| Portals: admin panels, dashboards, back-office and internal tools, including the [Standards Portal](../core/portal/README.md) | MUI with `@mui/icons-material` |
 | Public website | Astro |
 
 Build portals with React and MUI components only. Do not add another component library (Ant Design, Chakra, Bootstrap, Tailwind UI kits) to a portal. Use MUI X for advanced components such as date pickers and data grids, and apply the shared tokens and themes from [Themes](THEME.md) through the MUI theme.

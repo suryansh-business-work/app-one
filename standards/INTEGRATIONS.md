@@ -1,6 +1,6 @@
 # Integrations and Environments
 
-Every app has two deployed environments, **staging** and **production**, with separate credentials, domains, data and third-party accounts or keys. Integrations are managed in the [Standards Portal](../tools/portal/README.md); this standard defines the rules the portal and the apps follow.
+Every app has two deployed environments, **staging** and **production**, with separate credentials, domains, data and third-party accounts or keys. Integrations are managed in the [Standards Portal](../core/portal/README.md); this standard defines the rules the portal and the apps follow.
 
 ## Environments
 
@@ -32,7 +32,7 @@ Every app has two deployed environments, **staging** and **production**, with se
 
 Deployment-only values, such as the SSH key, host key and server folder, go only to the app's GitHub environments for the deployment pipeline. They are never written to the app's `.env` files and app code never reads them.
 
-Add a new integration by adding a definition to the portal catalog (`tools/portal/server/catalog/`) with its fields, environment variable names and, where the provider allows, a read-only connection test.
+Add a new integration by adding a definition to the portal catalog (`core/portal/server/catalog/`) with its fields, environment variable names and, where the provider allows, a read-only connection test.
 
 ## Variables and secrets
 

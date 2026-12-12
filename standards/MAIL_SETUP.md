@@ -14,6 +14,7 @@ Team mailboxes on a project domain (`hello@`, `support@`, `postmaster@`) run on 
 - Generate `mailflare.env` on the server on first deploy (mode 600). It holds `APP_URL=https://mail.<domain>`, `TRUST_PROXY=1`, `SMTP_INBOUND_PORT=25`, `MAIL_HOSTNAME=mail.<domain>`, `SMTP_URL=smtp://postfix:587` and a random `MCP_ENCRYPTION_KEY`. Never commit it.
 - Set `ALLOWED_SENDER_DOMAINS=<domain>`, `POSTFIX_myhostname=mail.<domain>`, `DKIM_AUTOGENERATE=true` and `DKIM_SELECTOR=mail` on the relay.
 - Set `SMTP_TLS_REJECT_UNAUTHORIZED=false` on Mailflare in `docker-compose.yml` (not in `mailflare.env`, which is written only on first deploy). The relay's STARTTLS certificate is self-signed; without this, Mailflare drops the connection after STARTTLS and sends nothing (Postfix logs `SSL_accept error ... lost connection after STARTTLS`). It is safe only because the relay is on the private `mail` network and publishes no port.
+- Set `SMTP_TLS_CERT` and `SMTP_TLS_KEY` on Mailflare so port 25 offers STARTTLS. Without both, senders deliver in plain text, Gmail shows a red padlock and checkers report "Does not support TLS". Mailflare runs as uid 1000 and cannot read Let's Encrypt's root-only key, so a deploy step copies `mail.<domain>`'s `fullchain.pem` and `privkey.pem` into a directory owned by uid 1000 (mode 600) and mounts it read-only. Mailflare reads the files only at start: install the copy step as a certbot deploy hook that also restarts Mailflare (`deploy/mail-tls.sh`).
 - Keep three named volumes: `mailflare-data` (mailboxes and accounts), `dkim-keys` (the DKIM private key) and the certificate directory. Back up `mailflare-data` daily. Never delete `dkim-keys`: a new key breaks DKIM until the DNS record is updated.
 - Open ports 22, 80, 443 and 25 in the firewall (`ufw`). Choose a VPS provider that allows outbound port 25 and lets you set reverse DNS.
 
@@ -57,7 +58,8 @@ Before announcing a mailbox, confirm each item:
 - [ ] A test message to a Gmail address arrives in the inbox, and **Show original** reports `SPF: PASS`, `DKIM: PASS` and `DMARC: PASS`.
 - [ ] A message from Gmail to the new mailbox arrives.
 - [ ] [mail-tester.com](https://www.mail-tester.com/) scores 9/10 or higher.
-- [ ] The production sanity suite (`deploy/tests/sanity.sh`) passes: login reachable, `/setup` reachable, register refuses an empty request, HTTP redirects to HTTPS, the certificate is valid for more than 14 days, TLS 1.1 is refused and SMTP on port 25 answers.
+- [ ] The production sanity suite (`deploy/tests/sanity.sh`) passes: login reachable, `/setup` reachable, register refuses an empty request, HTTP redirects to HTTPS, the certificate is valid for more than 14 days, TLS 1.1 is refused, SMTP on port 25 answers and offers STARTTLS with a valid certificate. GitHub-hosted runners block port 25, so run the SMTP checks from a machine that allows it.
+- [ ] [MXToolbox Email Health](https://mxtoolbox.com/emailhealth/) shows no SMTP warnings ("Does not support TLS", "Reverse DNS does not match SMTP Banner").
 
 ## Troubleshooting
 
@@ -68,6 +70,8 @@ Before announcing a mailbox, confirm each item:
 | `/setup` returns 404 | Nginx blocks it (an old config) | Deploy the current Nginx config; `/setup` must stay reachable |
 | Register returns 403 | The primary admin exists | Expected; add users from **Admin → Accounts** |
 | Mail lands in spam | Missing PTR or DKIM, or `p=none` with failing alignment | Check the verification list; request the PTR record |
+| "Does not support TLS" on port 25 | `SMTP_TLS_CERT` or `SMTP_TLS_KEY` missing, or the files are not readable by uid 1000 | Set both, copy the certificate per the Architecture section, restart Mailflare |
+| "Reverse DNS does not match SMTP Banner" | The VPS IP's PTR still has the provider's default name (Hostinger: `srvNNN.hstgr.cloud`) | Set the PTR to `mail.<domain>` in hPanel → VPS → Settings → Reverse DNS |
 | Mail to the domain bounces | Null MX or the MX record points elsewhere | Fix the MX record; confirm port 25 is open |
 | DKIM fails after a rebuild | The `dkim-keys` volume was recreated | Publish the new key from the relay in `mail._domainkey` |
 
@@ -83,5 +87,5 @@ Resetting Mailflare (removing `mailflare-data`) deletes every mailbox and accoun
 | SPF | `v=spf1 mx a:mail.dashapp.cloud -all` |
 | DKIM | `mail._domainkey`, key from the `dkim-keys` volume |
 | DMARC | `v=DMARC1; p=quarantine; rua=mailto:postmaster@dashapp.cloud` |
-| PTR | `148.135.136.107 → mail.dashapp.cloud` (requested from Hostinger) |
-| Code | [apps/dashapp/deploy](../apps/dashapp/deploy) and [apps/dashapp/README.md](../apps/dashapp/README.md) |
+| PTR | `148.135.136.107 → mail.dashapp.cloud` (still `srv912221.hstgr.cloud` on 2026-12-11: set it in hPanel) |
+| Code | [core/dashapp/deploy](../core/dashapp/deploy) and [core/dashapp/README.md](../core/dashapp/README.md) |

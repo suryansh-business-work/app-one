@@ -1,0 +1,197 @@
+// /pricing: the estimate (tools running cost and DashApp build price) beside a sticky summary.
+// Built on the shared tokens and blocks (tablist, choices, label, btn, form-note). Rows inside [data-build-items]
+// and [data-launch] are created by src/ui/planner.ts, which is why this sheet is global, not scoped.
+@use 'abstracts/mixins' as *;
+
+.planner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem);
+  gap: clamp(1.5rem, 4vw, 3rem);
+  align-items: start;
+  [hidden] { display: none !important; }
+  @include down($bp-lg) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.planner__panel {
+  display: grid;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+  legend { margin-bottom: var(--space-1); }
+}
+
+.planner__next { justify-content: flex-end; }
+
+// Above the tabs: the "estimate only" note and the currency picker.
+.planner__top { display: grid; gap: var(--space-4); margin-bottom: var(--space-6); }
+.currency { max-width: 26rem; select { width: 100%; } }
+.estimate-note {
+  margin: 0; padding: var(--space-3) var(--space-4); font-size: var(--text-sm); font-weight: 600;
+  background: var(--color-violet-soft); border-left: 2px solid var(--color-accent); border-radius: var(--radius-sm);
+}
+.estimate-note--small { font-size: var(--text-xs); }
+
+// Users slider.
+.users { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
+.users__track { flex: 1 1 12rem; min-width: 0; display: grid; gap: var(--space-1); }
+.users__track input { width: 100%; height: 1.75rem; accent-color: var(--color-accent); cursor: pointer; }
+.users__ticks {
+  display: flex; justify-content: space-between; list-style: none; margin: 0; padding: 0;
+  font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
+  @include down($bp-sm) { li:nth-child(even) { visibility: hidden; } }
+}
+.users__out { min-width: 7ch; text-align: right; font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+
+// Cost boxes.
+.costs {
+  display: grid;
+  gap: var(--space-4);
+  padding: clamp(1.25rem, 3vw, 1.75rem);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
+}
+
+.costs__head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-6);
+  padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-border);
+  h3 { margin: 0; font-size: var(--text-md); }
+  p { display: grid; justify-items: end; gap: 2px; margin: 0; }
+  b { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  span { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+  @include down($bp-sm) { p { justify-items: start; } }
+}
+
+.lines, .items { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+
+.lines > li {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.2fr) minmax(4rem, 1fr) minmax(9.5rem, auto);
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+  @include down($bp-md) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 8rem);
+    .lines__bar { grid-column: 1 / -1; grid-row: 2; }
+  }
+}
+
+.lines__name {
+  display: grid; font-weight: 600;
+  a { font-weight: 400; font-size: var(--text-xs); color: var(--color-text-muted); text-decoration: none; &:hover { color: var(--color-accent-text); text-decoration: underline; } }
+}
+
+// A range bar: violet up to the low estimate, accent from low to high.
+.lines__bar {
+  position: relative; height: 6px; border-radius: 1px; overflow: hidden; background: var(--color-surface-raised);
+  &::before, i { content: ''; position: absolute; inset-block: 0; transition: left var(--motion-base) var(--ease-out), width var(--motion-base) var(--ease-out); }
+  &::before { left: 0; width: var(--from, 0%); background: var(--color-violet-soft); }
+  i { left: var(--from, 0%); width: max(3px, calc(var(--to, 0%) - var(--from, 0%))); background: var(--color-accent); }
+}
+
+.lines__amt { text-align: right; font-variant-numeric: tabular-nums; }
+
+// The providers behind a line, each linked to its own pricing page.
+.lines__vendors {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4);
+  margin: calc(var(--space-2) * -1) 0 0; padding: 0 0 var(--space-3); list-style: none;
+  border-bottom: 1px dashed var(--color-border); font-size: var(--text-xs); color: var(--color-text-muted);
+  li { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+  li > span::before { content: "· "; }
+  a { color: var(--color-accent-text); }
+}
+
+.items li {
+  display: flex; justify-content: space-between; gap: var(--space-4);
+  padding-bottom: var(--space-3); border-bottom: 1px dashed var(--color-border); font-size: var(--text-sm);
+  .amt { font-variant-numeric: tabular-nums; text-align: right; }
+}
+
+.note-line {
+  margin: 0; padding: var(--space-3) var(--space-4); font-size: var(--text-sm);
+  background: var(--color-violet-soft); border-left: 2px solid var(--color-violet); border-radius: var(--radius-sm);
+}
+
+.recap {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-3); margin: 0;
+  padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-surface-card); font-size: var(--text-sm);
+  .mono { color: var(--color-accent-text); }
+  button { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+}
+
+// Summary: sticky beside the form on wide screens.
+.planner__sum {
+  position: sticky;
+  top: calc(var(--header-h, 4rem) + var(--space-6));
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
+  box-shadow: inset 0 2px 0 var(--color-accent);
+  .label { margin: 0; }
+  dl { display: grid; gap: var(--space-4); margin: 0; }
+  dl > div { display: grid; gap: 2px; padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-border); }
+  dl > div:last-child { padding-bottom: 0; border-bottom: 0; }
+  dt { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+  dd { margin: 0; }
+  .big { font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .sub { font-size: var(--text-xs); color: var(--color-text-muted); }
+  .btn { justify-content: center; }
+  @include down($bp-lg) { position: static; }
+}
+
+// The visitor's own items (src/ui/planner.ts): a choice card with a price field inside it and a remove button.
+// The add tile only shows once the script runs.
+.choice-custom {
+  position: relative; display: flex;
+  > .choice { flex: 1; padding-right: 2.5rem; padding-bottom: 3rem; }
+}
+.choice-custom__price {
+  // Lines up with the card text: card padding + checkbox + gap (see .choice in components/_forms.scss).
+  position: absolute; left: calc(var(--space-4) + 1rem + var(--space-3)); right: var(--space-3); bottom: var(--space-3);
+  display: flex; align-items: center; gap: var(--space-2);
+  font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted);
+  input {
+    flex: 1; min-width: 0; padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-card);
+    color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+    &::placeholder { color: var(--color-text-muted); }
+    &:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+  }
+}
+.choice-custom__remove {
+  position: absolute; top: var(--space-2); right: var(--space-2);
+  display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted);
+  font-size: 1.125rem; line-height: 1; cursor: pointer;
+  &:hover { color: var(--color-text-primary); background: var(--color-surface-raised); }
+  &:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+}
+
+// The last tile of each grid: a name, an optional one-time price in the currency shown, and Add.
+.choice-add {
+  display: grid; gap: var(--space-2); align-content: center; min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px dashed var(--color-border-strong); border-radius: var(--radius-md); background: var(--color-surface-card);
+  &:focus-within { border-color: var(--color-accent); border-style: solid; }
+}
+.choice-add__input {
+  width: 100%; min-width: 0; padding: var(--space-1) 0; border: 0; background: transparent;
+  color: var(--color-text-primary); font: inherit; font-size: var(--text-sm);
+  &::placeholder { color: var(--color-text-muted); }
+  &:focus { outline: none; }
+}
+.choice-add__row { display: flex; align-items: center; gap: var(--space-2); }
+.choice-add__cur { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+.choice-add__price {
+  flex: 1; width: 100%; min-width: 0; padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-page);
+  color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+  &::placeholder { color: var(--color-text-muted); }
+  &:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+}
+.choice-add__btn { min-height: 2.25rem; padding: 0 var(--space-3); }
+[data-custom-msg].is-error { color: var(--color-error); }

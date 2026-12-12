@@ -1,6 +1,6 @@
 # Mobile builds, CI and releases
 
-All apps live in one repository, each in its own `apps/<slug>/` folder with its own identifiers, dependencies, GitHub environments and Slack channel. Two root workflows in `.github/workflows/` check and release every app, so a new app needs no workflow files of its own. All apps release through one shared Google Play account and one App Store Connect account, managed in the [Standards Portal](../tools/portal/README.md). The Android and iOS app in `ui/` is a Kotlin Multiplatform project per [Mobile](MOBILE.md); there is no Expo or EAS.
+All apps live in one repository, each in its own `apps/<slug>/` folder with its own identifiers, dependencies, GitHub environments and Slack channel. Two root workflows in `.github/workflows/` check and release every app, so a new app needs no workflow files of its own. All apps release through one shared Google Play account and one App Store Connect account, managed in the [Standards Portal](../core/portal/README.md). The Android and iOS app in `ui/` is a Kotlin Multiplatform project per [Mobile](MOBILE.md); there is no Expo or EAS.
 
 | Workflow | Behavior |
 | --- | --- |

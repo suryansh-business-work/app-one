@@ -1,0 +1,35 @@
+---
+import { BOOK_HREF, BUILD_HREF } from '../data/site';
+
+interface Props {
+  title?: string;
+  body?: string;
+  source?: string;
+}
+const {
+  title = 'Your Next Business Starts With an MVP.',
+  body = 'Don’t spend months wondering if your idea will work. Build it, launch it, validate it and scale it with DashApp.',
+  source = 'final',
+} = Astro.props;
+---
+<section class="cta-band grid-bg" aria-labelledby={`cta-${source}`}>
+  <div class="container cta-band__in reveal">
+    <span class="label">/start</span>
+    <h2 class="h-section" id={`cta-${source}`}>{title}<span class="dots" aria-hidden="true"></span></h2>
+    <p class="lede">{body}</p>
+    <div class="btn-row">
+      <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta={`${source}-build`}>Start Building Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="btn btn--lg" href={BOOK_HREF} data-cta={`${source}-book`}>Book a Consultation</a>
+    </div>
+  </div>
+</section>
+
+<style lang="scss">
+  .cta-band { border-top: 1px solid var(--color-border); padding-block: clamp(5rem, 12vw, 9rem); text-align: center; position: relative; overflow: hidden; }
+  .cta-band::before {
+    content: ''; position: absolute; left: 50%; top: 100%; width: 60rem; height: 30rem; transform: translate(-50%, -50%);
+    background: radial-gradient(closest-side, var(--color-accent-soft), transparent); pointer-events: none;
+  }
+  .cta-band__in { position: relative; display: grid; justify-items: center; .lede { margin-inline: auto; } .btn-row { justify-content: center; margin-top: var(--space-4); } }
+  h2 { max-width: 46rem; }
+</style>

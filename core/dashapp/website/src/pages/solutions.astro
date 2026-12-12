@@ -1,0 +1,20 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import UseCases from '../components/UseCases.astro';
+import Comparison from '../components/Comparison.astro';
+import FinalCta from '../components/FinalCta.astro';
+import { BUILD_HREF } from '../data/site';
+---
+<Base
+  title="Solutions: Startup MVPs, Marketplaces, Booking and AI Apps"
+  description="DashApp builds MVPs for startup founders, serial entrepreneurs, e-commerce, marketplaces, communities, SaaS, on-demand services, booking platforms, AI applications and enterprise innovation teams."
+  crumb="Solutions"
+>
+  <PageHero label="/solutions" title="Whatever you are building, start with an MVP." lede="Founders and teams use DashApp to put a real product in front of real users quickly. Here is how it fits different kinds of business.">
+    <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="solutions-hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+  </PageHero>
+  <UseCases detailed />
+  <Comparison />
+  <FinalCta source="solutions" />
+</Base>

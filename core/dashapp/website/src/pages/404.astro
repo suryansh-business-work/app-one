@@ -1,0 +1,21 @@
+---
+import Base from '../layouts/Base.astro';
+import { BUILD_HREF } from '../data/site';
+---
+<Base title="Page not found" description="This page does not exist or has moved." noindex>
+  <section class="section grid-bg nf">
+    <div class="container">
+      <span class="label">/404</span>
+      <h1 class="h-hero">Page not found</h1>
+      <p class="lede">The page you are looking for does not exist or has moved.</p>
+      <div class="btn-row">
+        <a class="btn btn--primary btn--lg" href="/">Go to the home page</a>
+        <a class="btn btn--lg" href={BUILD_HREF}>Build Your MVP</a>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .nf { min-height: 60vh; display: grid; align-items: center; }
+</style>

@@ -1,0 +1,241 @@
+# Standards Portal
+
+A local web portal to manage this standards repository:
+
+- **Standards**: read, edit and create the files in `standards/`. New standards are linked from `agent.md` automatically.
+- **Create app**: describe the app; the `create-app` skill (Claude Code or Codex) plans it against the standards and builds it in `apps/`, with a live log. You can cancel a run.
+- **Projects**: every app, with an overview (brief info and charts), its **Prompts** (change the app with a prompt), integrations, release and log. Apps already in `apps/` that the portal did not create (built with `/create-app` elsewhere and pushed) are added at startup; on a server the container updates its copy of the repository first.
+- **Portals**: every app gets its own CRM, Tech, Marketing, Communication and Analytics portal, each with its own MongoDB database. See [Portals (per app)](#portals-per-app).
+- **Publishing**: after a successful run, the portal commits the app and pushes it to `staging`; CI checks it and sends test builds to Google Play internal testing and TestFlight. See [Prompts and publishing](#prompts-and-publishing).
+- **Configuration**: edit `agent.md`, the create-app and update-app skills, the root workflows and other config files. Set the portal defaults (agent, Claude permission mode, CLI paths, Auto publish).
+
+## Run
+
+```sh
+cd core/portal
+npm ci
+npm run db:start   # local MongoDB replica set
+npm start          # builds the UI and starts the server
+```
+
+Open http://localhost:4800, create an account on the sign-up page, and sign in. Use `npm run serve` to start without rebuilding.
+
+## Run on a server
+
+The portal also runs as a container behind a TLS proxy; https://app.dashapp.cloud is deployed this way by [dashapp-deploy.yml](../../.github/workflows/dashapp-deploy.yml) (see [core/dashapp](../../core/dashapp/README.md)). The `Dockerfile` builds the UI and runs the server with git installed; `docker-entrypoint.sh` clones the repository into `/repo` on first start. With no public origin set, nothing below changes local use.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORTAL_PUBLIC_ORIGIN` | The https origin, e.g. `https://app.dashapp.cloud`. Its host and origin pass the DNS-rebinding and cross-site checks, and the session cookie becomes `Secure`. |
+| `PORTAL_ALLOWED_EMAILS` | Comma-separated emails that may sign up. On a public portal nobody else can; everyone signs in with their own account. |
+| `PORTAL_TRUST_PROXY` | `1` to take the client IP from `X-Real-IP` for rate limits and login history. Only behind a proxy that sets it. |
+| `PORTAL_BIND_HOST`, `PORTAL_PORT` | Listen address (`0.0.0.0` in the container) and port (4800). Publish the port on 127.0.0.1 only. |
+| `PORTAL_REPO_ROOT`, `PORTAL_REPO_URL`, `PORTAL_REPO_BRANCH` | Where the repository clone lives, what to clone and which branch. |
+| `PORTAL_MONGODB_URI`, `PORTAL_DATA_DIR` | Database and data folder (the encryption key for saved secrets lives in the data folder). |
+| `GITHUB_TOKEN` | Optional fine-grained token with contents write on the repository, so publishing can push. Without it pushes fail. |
+
+Agent runs (Create app, Prompts) need the Claude Code or Codex CLI and its credentials inside the container; set the CLI path under Configuration.
+
+## Database
+
+The portal stores users and sessions in MongoDB, run as a single-node replica set (`rs0`) per the [database standard](../../standards/DATABASE.md).
+
+| Command | What it does |
+| --- | --- |
+| `npm run db:start` | Starts MongoDB on `127.0.0.1:27017` without Docker or admin rights. On first run it downloads the latest MongoDB server zip from mongodb.org, verifies its SHA-256 and installs it in `%LOCALAPPDATA%\standards-portal`. |
+| `npm run db:stop` | Shuts MongoDB down cleanly. |
+| `npm run db:status` | Shows whether MongoDB is running. |
+| `npm run db:docker` | Alternative: runs MongoDB in Docker with `docker-compose.yml` (needs a working Docker Desktop). |
+
+Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the database and retries every 5 seconds. The sign-in page shows a warning until MongoDB is reachable.
+
+## Accounts
+
+- Sign up with name, email and password (8–128 characters). Passwords are hashed with Argon2id (19 MiB, 2 passes) using Node's built-in `crypto.argon2`.
+- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie. Only a SHA-256 hash of the token is stored. Sessions expire after 24 hours idle or 30 days in total, and MongoDB removes expired sessions with a TTL index.
+- Sign-in is rate-limited: 5 failures per account or 20 per IP address in 15 minutes. Wrong passwords and unknown emails get the same message.
+- Every API route except sign-up, sign-in and the session check requires a signed-in user.
+
+## Profile
+
+Open **Profile** from the sidebar or the account menu in the header.
+
+- Change your name and optional date of birth.
+- Change your email after entering your current password. Wrong passwords are rate-limited.
+- Upload, change or remove a profile photo. The browser crops it to a square and resizes it to 256 px, which also removes metadata such as location. The server accepts PNG, JPEG or WebP up to 512 KB and checks the file signature.
+- See your last 10 sign-in events (time, result, browser and OS, IP address) and the number of active sessions, and sign out all other sessions. Login history is deleted automatically after 90 days.
+
+## Integrations
+
+Rules: [Integrations and Environments](../../standards/INTEGRATIONS.md).
+
+Integrations are tiles (logo, enable switch, **Configure**, **Test connection**, status per environment), grouped by category with search. The same grid appears at two levels:
+
+- **Global** (sidebar → Integrations): shared accounts and the default settings every app can inherit.
+- **App** (project → Integrations tab): which services this app uses, and for each one **Use global settings** or **Customize for this app**. In a customized integration, blank fields inherit the global value.
+
+| Category | Integrations | Environments |
+| --- | --- | --- |
+| Stores and builds | App Store Connect, Google Play Console, Expo (EAS, legacy: apps now build with Gradle, Xcode and fastlane in GitHub Actions, and the release workflow ignores the Expo token) | Shared (global only) |
+| Developer tools | GitHub, Slack | Shared (global only) |
+| Email and messaging | Postal (HTTP API and SMTP), MSG91 (SMS/OTP), AiSensy (WhatsApp) | Staging and production |
+| Maps and analytics | Google Maps Platform, Google Analytics 4 | Staging and production |
+| Social media | Facebook, Instagram, Threads, LinkedIn | Staging and production |
+| Infrastructure | Cloudflare (shared), DNS configuration, MongoDB (app database), Server (SSH deploy) | DNS, MongoDB and SSH: staging and production |
+
+- Secrets are encrypted with AES-256-GCM (key in `data/secret.key`) and never sent back to the browser; only a hint is shown. Leave a secret blank to keep it.
+- Connection tests are read-only where the provider allows. MSG91 can only be fully verified with a live OTP to a test number (its balance check returns 0 for invalid keys too), and AiSensy only with a live message, so both show **warning** until then. The Postal test checks the API key and, if set, logs in over SMTP with STARTTLS or TLS; it never sends credentials over an unencrypted connection.
+- MongoDB is always included in new apps (required by the database standard); its test connects and pings the database. Server (SSH deploy) values are marked deployment-only: they are synced to the GitHub environments but never written to `server/.env.*`.
+- To add a service, add a definition to `server/catalog/` (fields, environment variable names, scopes) and, optionally, a tester in `server/testers.ts`. The forms, validation, `.env` export and GitHub sync follow automatically.
+
+### App environments and DNS
+
+The app's Integrations tab also shows:
+
+- **Environments**: the variables and secret names each environment receives from the enabled integrations, any missing required values, **Write server/.env.staging** / **.env.production** for local development, and **Sync to GitHub environments** (creates the `staging` and `production` environments in the app repository and sets their secrets and variables). Public values are also exported as `EXPO_PUBLIC_*` (a legacy prefix); the release workflow passes them to the Kotlin Multiplatform mobile build as `PUBLIC_*` values, which BuildKonfig compiles into the app.
+- **DNS** (when DNS is enabled): **Check records** compares the app and API hosts and additional records with Cloudflare; **Apply** creates or updates them (never deletes). Production changes require typing the app name.
+
+### Creating an app
+
+**Create app** is a wizard: Basics (name, agent, Slack channel) → Domains (staging and production hosts suggested from the global root domain, single-level so Cloudflare's free certificate covers them) → Integrations (Postal and MongoDB are always included) → Review. To build an app folder you already prepared (`apps/<folder>/app.md`, see [skills/create-app/README.md](../create-app/README.md)), use the folder name as the app name; the skill builds in that folder. The portal saves the app's integrations, domains and release settings, and passes the identifiers and environment variable names to the create-app skill.
+
+## Release and analytics (per app)
+
+A project's **Release** tab holds that app's iOS bundle ID, Android package, GitHub repository (the shared repository, from this checkout's `origin` remote), release branch and Slack channel (identifier defaults come from the GitHub prefix).
+
+- **Sync secrets to GitHub** sets the shared store, Expo (unused by the current release workflow) and Slack credentials as repository secrets and variables, and the app's identifiers in its `<slug>-staging` and `<slug>-production` environments, using the GitHub CLI. Publishing does this automatically. The portal does not sync the Android upload key or the fastlane match values yet; add them once as repository secrets and variables per [Mobile builds, CI and releases](../../standards/Build.md).
+- **Push to test** starts `apps-release.yml` for this app (Android built with Gradle and iOS with Xcode, uploaded with fastlane to Google Play internal testing and TestFlight). The Release tab still asks for the Expo integration before it enables its buttons, so keep an Expo token configured until the portal drops that check. **Release to production** asks for the project name and an Android rollout percentage, and waits for the `<slug>-production` environment approval.
+- **Workflow runs** lists this app's release runs and the CI runs of its commits. **Store builds** shows live App Store Connect builds and versions, and Google Play tracks.
+
+The Analytics portal's **Store downloads** section shows iOS downloads (App Store Connect daily sales reports, about two days behind) and Android installs, uninstalls and active devices (Play Console install reports), for 7, 30 or 90 days, as a chart or table. Each platform reports its own errors, so a missing setting on one platform does not hide the other.
+
+When you create an app, you can pick its Slack channel; the portal saves the release settings and posts a message to that channel.
+
+## Where apps are created
+
+Every app is created in the repository's `apps/` folder (`apps/<slug>/`) and is committed to this same repository. The portal does not let you choose another location, and the create-app skill follows the same rule. The portal's file browser does not list files inside `apps/`.
+
+## Prompts and publishing
+
+- **Create app** asks what the app should do. The request is saved to `data/briefs/<run>.md` and only its path is passed to the agent, so free text never reaches the command line. The agent writes `docs/PLAN.md` against the standards, copies the request to `docs/prompts/`, and builds the app.
+- A project's **Prompts** tab sends a change request to the `update-app` skill, which plans the change, updates code, tests and docs inside `apps/<slug>/` only, and records the prompt. Every run (the create run and each prompt) is listed with its request, status, publish result and log. One run per app at a time.
+- **Auto publish** (on by default, **Configuration → Portal settings**): after a successful run the portal
+  1. syncs the shared credentials and the app's `<slug>-staging` and `<slug>-production` values to GitHub (failures are logged and do not stop the push),
+  2. stages only `apps/<slug>`, refuses files that look like secrets (`.env*` except `.env.example`, `.secrets/`, `.p8`, `.pem`, `.key`, keystores, service account JSON) and nested `.git` folders,
+  3. commits with a Conventional Commit scoped to the app (`feat(<slug>): …`) and pushes the release branch (`staging` by default). Other changes in your checkout stay as they are.
+- The checkout must be on the release branch, and `git push` must work without a prompt. If the branch differs or GitHub has newer commits, the run shows **Publish failed** with the fix; select **Publish** on the run after fixing it.
+- `.github/workflows/apps-ci.yml` then checks the changed apps, and for apps whose `ui/` changed runs `apps-release.yml` to send test builds to Google Play internal testing and TestFlight. See [Mobile builds, CI and releases](../../standards/Build.md) for the one-time store setup each app needs.
+
+## Deleting a project
+
+Use the delete icon on **Projects** or **Delete** on a project's page:
+
+- **Remove from the portal only** deletes the run log, release settings, app-level integration settings (including encrypted secrets) and the app's portal databases on the portal's MongoDB server, and keeps the folder. Databases on a custom MongoDB server are never dropped.
+- **Also delete the project folder** permanently deletes the folder and all its files. It is available only for folders directly inside `apps/`, after you type the project name. Projects created elsewhere before this rule can only be removed from the list.
+- A project whose create-app run is still in progress cannot be deleted; cancel the run first.
+
+## Project configuration
+
+Click a row on **Projects** to open that project's configuration:
+
+- **Overview**: the app brief (status, production and staging domains, bundle ID and package, repository, how many variables, secrets and missing values each environment has), a **Records added per day** chart across all portals, one card per portal (headline numbers, integration health, 30-day activity), **Integration health** and featured portal charts, then the folders (`website/`, `ui/`, `server/`, `marketing/`, `docs/`) and enabled integrations.
+- **Prompts**: change the app with a prompt and see every run (see [Prompts and publishing](#prompts-and-publishing)).
+- **Integrations**: all of the app's services, environments and DNS (see above).
+- **Release**: see above. Old `?tab=analytics` links open the Analytics portal.
+- **Run log**: the live or saved create-app log.
+
+## Portals (per app)
+
+Every app has five portals at `/projects/<project id>/portal/<portal>`. The sidebar lists them while you are inside a project, and each section has its own URL (`?tab=<section>`).
+
+| Portal | Path | What it holds |
+| --- | --- | --- |
+| CRM | `portal/crm` | Lead management: leads with stage, source, deal value, owner and follow-up date, as a table or a board by stage. KPIs: leads, open pipeline, won value, conversion rate, follow-ups due. |
+| Tech | `portal/tech` | Environments, custom environment variables, Cloudflare, DNS, MongoDB and SSH integrations, DNS records, an infrastructure inventory and every portal database of the app. |
+| Marketing | `portal/marketing` | Facebook, Instagram, Threads and LinkedIn, and a content calendar of posts per channel. |
+| Communication | `portal/communication` | Postal, MSG91, AiSensy and Google Maps, and the email, SMS (DLT) and WhatsApp templates with their approval status. |
+| Analytics | `portal/analytics` | Store downloads, Google Analytics 4 and the event tracking plan from the [analytics standard](../../standards/ANALYTICS.md). |
+
+### Everything comes from the definition
+
+Each portal is plain data in `server/portals/defs/` (shared by the server and the browser): its modules (record types with typed fields), KPIs, charts, integrations and sections. From it:
+
+- the server creates each module's collection with MongoDB JSON Schema validation and indexes, validates every write with the same Zod schema the form uses, and computes KPIs and charts with aggregations in the viewer's time zone;
+- the browser builds the navigation, tables (server-side search, filters, sorting, paging), boards, forms (MUI X date pickers), stat tiles and charts (with **Table** view and a written takeaway).
+
+To add a portal, add a definition to `server/portals/defs/` and list it in `server/portals/registry.ts`; every app gets it, with no new routes or pages. New section kinds need a component in `src/components/portal/PortalSection.tsx`.
+
+### Customizing a portal for one app
+
+A portal's **Settings** apply to that app only:
+
+- **Fields**: add up to 20 custom fields per module (text, number, amount, date, choice, tags, yes/no and more) and edit the options of built-in choice fields, such as CRM stages or lead sources. Custom choice fields get their own chart, and filterable ones get a filter and an index. Removing a field hides it; saved values stay in the records.
+- **Database**: see below.
+
+### One database per portal
+
+Each portal of each app stores its records in its own MongoDB database on the portal's server, named `app_<slug>_<id prefix>_<portal>` (for example `app_pet_care_6c744c26_crm`), so apps and portals never share data. **Settings → Database → Change** can move a portal to a custom MongoDB server: the connection string is tested, stored encrypted and shown only as its host. Records are not copied when you switch. The Tech portal's **Databases** section lists every portal database of the app with record counts and size.
+
+### Records
+
+- Every record has `createdAt`, `updatedAt`, `createdBy`, `updatedBy` and a `version`. Saving an older version than the stored one fails with a message to reload (optimistic concurrency).
+- **Delete** is a soft delete: turn on **Deleted** to see deleted records and restore them.
+- Board cards move between columns with their **Move to** menu, so the board works by keyboard and screen reader.
+
+### Custom environment variables
+
+The Tech portal's **Variables** are added to the app's environments after the integration values (a variable with the same name replaces the integration value; a staging or production value replaces the "all environments" one). Values are stored encrypted and shown only as a hint. **Sensitive** variables become GitHub environment secrets; others become variables and appear in **Environments**, `server/.env.<environment>` and the GitHub sync.
+
+Back up `data/secret.key`: without it, saved API keys cannot be decrypted and must be entered again.
+
+## Dates
+
+Date inputs use MUI X pickers with date-fns, and displayed dates use date-fns with the browser locale (English (India), Hindi or US English).
+
+## Layout
+
+- The sidebar has three modes: **full**, **icon** and **closed**. Switch with the header button or `Ctrl+B`, or use the arrow at the bottom of the sidebar to switch between full and icon. The portal remembers your choice. On narrow screens the sidebar opens as an overlay.
+- The **Create** dropdown in the header opens a new app, a new standard or the create-app skill.
+- All corners are 4px or less, per the radius rule in [UI/UX](../../standards/UI_UX.md).
+
+For UI development, run `npm run dev:server` and `npm run dev:web` in two terminals, then open http://localhost:5173.
+
+## How create-app runs
+
+The portal finds the agent CLI on `PATH` or in the newest VS Code extension (Claude Code or ChatGPT/Codex). You can set paths in **Configuration → Portal settings**. It then runs one of these commands, in `apps/` for a new app or in `apps/<slug>/` for a prompt:
+
+| Agent | Command |
+| --- | --- |
+| Claude Code | `claude -p "/create-app <Name> (<identifiers>, brief <file>)" --permission-mode auto --output-format stream-json --verbose --add-dir <repo>` |
+| Codex | `codex exec --sandbox workspace-write -c sandbox_workspace_write.network_access=true --add-dir <repo> -C <folder> "$create-app <Name> (…)"` |
+
+Prompts use `/update-app <slug> (brief <file>)` the same way. Both skills must be linked into `~/.claude/skills/` and `~/.codex/skills/`. The Dashboard shows the link status and links them with one click, using junctions (no admin rights needed).
+
+A run counts as **Created** only if the agent exits successfully and the project folder exists. With Auto publish on, the run stays in progress until publishing finishes. Portal runs cannot ask for approval, so create-app stops after building and verifying the app; run `/create-app <slug> marketing` once you have approved it.
+
+When create-app runs from the command line, it asks the portal what the app needs:
+
+```sh
+npm run app:context -- <folder>                  # integrations, variable names, missing values (no secret values)
+npm run app:context -- <folder> --write          # also writes apps/<folder>/server/.env.staging
+npm run app:context -- <folder> --env production
+```
+
+It reads the portal's data and changes nothing in the portal. A folder the portal manages uses the app's own integration settings; any other folder gets the shared (global) values of every enabled app integration, plus the required ones.
+
+## Security
+
+- The server listens on `127.0.0.1` only and rejects requests with an unknown `Host` header, which blocks DNS rebinding.
+- Write requests need the `x-portal-request` header and a local `Origin`, so other websites cannot call the API.
+- The file API only opens `.md`, `.yml`, `.yaml` and `.json` files inside this repository. It excludes `node_modules`, build output, lockfiles and the portal itself.
+- A save fails if the file changed after you opened it.
+- Agent processes run with argument arrays and no shell. Project names allow only letters, numbers, spaces, dots, hyphens and underscores.
+
+Runtime data (settings, project list, run logs) is stored in `core/portal/data/`, which Git ignores.
+
+## Checks
+
+```sh
+npm run typecheck
+npm test
+```

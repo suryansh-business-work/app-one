@@ -1,0 +1,68 @@
+---
+import Base from '../layouts/Base.astro';
+import PageHero from '../components/PageHero.astro';
+import SectionHead from '../components/SectionHead.astro';
+import Validation from '../components/Validation.astro';
+import FinalCta from '../components/FinalCta.astro';
+import { BUILD_HREF } from '../data/site';
+
+const metrics = [
+  ['User acquisition', 'Where new users come from and what each one costs.'],
+  ['Application downloads', 'Installs from the App Store and Google Play, next to mobile web visits.'],
+  ['Engagement', 'Sessions, actions per session and the features people actually use.'],
+  ['Daily and monthly active users', 'How many people use the app on a typical day and month.'],
+  ['Retention', 'The share of each week’s new users still active after 1, 7 and 30 days.'],
+  ['Conversion funnels', 'Where people drop between first visit, sign-up, first action and payment.'],
+  ['Revenue and transactions', 'Payments, order value and repeat purchases, where the app takes payments.'],
+  ['Customer feedback', 'In-app feedback and store reviews, tagged and in one place.'],
+  ['Feature adoption', 'Which features are used, by whom and how often.'],
+  ['Customer acquisition cost', 'Spend per channel divided by the users each channel brings.'],
+] as const;
+const plan = [
+  ['Before launch', 'Agree the one question the MVP must answer and the number that would answer it.'],
+  ['Week 1', 'Bring the first users in through one or two channels you can measure.'],
+  ['Weeks 2–4', 'Watch activation and retention, read the feedback and fix the biggest drop-off.'],
+  ['Then', 'Decide: continue, improve, pivot or scale, with the data in front of you.'],
+] as const;
+---
+<Base
+  title="Market Validation Platform: Test Your Idea With Real Users"
+  description="Validate your business idea with real users. DashApp wires analytics into every MVP: acquisition, retention, funnels, revenue and feedback, so you can decide to continue, improve, pivot or scale."
+  crumb="Market Validation"
+>
+  <PageHero label="/market-validation" title="Know whether it works before you invest heavily." lede="Every MVP launches with analytics already wired in. Real users produce real numbers from the first day, and you decide what to do next with them in front of you.">
+    <a class="btn btn--primary btn--lg" href={BUILD_HREF} data-cta="validation-hero-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a>
+  </PageHero>
+  <Validation />
+  <section class="section section--line" aria-labelledby="metrics-title">
+    <div class="container">
+      <SectionHead label="/what we measure" id="metrics-title" title="The numbers that answer ‘should we keep going?’" align="split" lede="Measured per app, so each idea is judged on its own data." />
+      <dl class="metrics">
+        {metrics.map(([t, b], i) => <div class="reveal" style={`--delay:${(i % 2) * 50}ms`}><dt>{t}</dt><dd class="muted small">{b}</dd></div>)}
+      </dl>
+    </div>
+  </section>
+  <section class="section section--sunken" aria-labelledby="plan-title">
+    <div class="container">
+      <SectionHead label="/a validation plan" id="plan-title" title="Four steps from launch to a decision." />
+      <ol class="grid grid-4 plan">
+        {plan.map(([t, b], i) => <li class="card reveal" style={`--delay:${i * 60}ms`}><span class="num">{t}</span><p>{b}</p></li>)}
+      </ol>
+      <p class="fine">Analytics describe what users do. They cannot guarantee that a business will succeed, and the right decision still depends on your market and your goals.</p>
+    </div>
+  </section>
+  <FinalCta source="validation" title="Put your idea in front of real users." body="Build the smallest version that can answer your biggest question, then let the data guide the next step." />
+</Base>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .metrics {
+    margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-8);
+    @include down($bp-md) { grid-template-columns: 1fr; }
+    div { padding: var(--space-5) 0; border-top: 1px solid var(--color-border); }
+    dt { font-weight: 600; margin-bottom: var(--space-1); }
+    dd { margin: 0; }
+  }
+  .plan { list-style: none; p { margin: var(--space-3) 0 0; } }
+  .fine { margin: var(--space-6) 0 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); }
+</style>

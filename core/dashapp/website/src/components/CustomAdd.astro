@@ -1,0 +1,27 @@
+---
+// The last tile of a /pricing choice grid: add an item of your own, with an optional one-time price in the currency
+// shown. Hidden until src/ui/planner.ts wires it (it needs JavaScript); the message line goes after the grid.
+import { CUSTOM_NAME_MAX, SECTION_NOUN, type Section } from '../scripts/custom-items';
+
+interface Props {
+  section: Section;
+  /** Placeholder for the name field, such as 'Another feature?'. */
+  placeholder: string;
+  /** Names already listed in the section, which cannot be added again. */
+  taken: readonly string[];
+}
+
+const { section, placeholder, taken } = Astro.props;
+const id = `pl-custom-${section}`;
+const noun = SECTION_NOUN[section];
+---
+<div class="choice-add" data-custom-add={section} data-taken={JSON.stringify(taken)} hidden>
+  <label class="visually-hidden" for={id}>Add a {noun} of your own</label>
+  <input class="choice-add__input" id={id} type="text" maxlength={CUSTOM_NAME_MAX} placeholder={placeholder} autocomplete="off" enterkeyhint="next" aria-describedby={`${id}-msg`} data-custom-input />
+  <div class="choice-add__row">
+    <label class="visually-hidden" for={`${id}-price`}>Its one-time price, optional, in <span data-out="currency-code">USD</span></label>
+    <span class="choice-add__cur" aria-hidden="true" data-out="currency-code">USD</span>
+    <input class="choice-add__price" id={`${id}-price`} type="text" inputmode="decimal" placeholder="Price" autocomplete="off" enterkeyhint="done" aria-describedby={`${id}-msg`} data-custom-price />
+    <button type="button" class="btn choice-add__btn" data-custom-btn>Add</button>
+  </div>
+</div>

@@ -1,0 +1,44 @@
+---
+import { BUILD_HREF, USE_CASES, useCaseId } from '../data/site';
+import SectionHead from './SectionHead.astro';
+
+interface Props { detailed?: boolean }
+const { detailed = false } = Astro.props;
+---
+<section class="section section--line" id="solutions" aria-labelledby="uc-title">
+  <div class="container">
+    <SectionHead label="/solutions & use cases" id="uc-title" title="Built for people with more ideas than time." align="split"
+      lede="The same platform fits very different businesses. These are the ones it suits best." />
+    <ul class="uc">
+      {USE_CASES.map((u, i) => (
+        <li class="uc__card reveal" id={detailed ? useCaseId(u.name) : undefined} style={`--delay:${(i % 5) * 50}ms`}>
+          <span class="num">{String(i + 1).padStart(2, '0')}</span>
+          <h3>{u.name}</h3>
+          <p class="small muted">{u.body}</p>
+          {detailed && <p class="uc__ex"><span class="label">/typical first release</span>{u.example}</p>}
+        </li>
+      ))}
+    </ul>
+    {!detailed && <p class="uc__more reveal"><a class="text-link" href="/solutions">See every use case <span class="arrow" aria-hidden="true">↗</span></a></p>}
+    {detailed && <p class="uc__more reveal"><a class="btn btn--primary" href={BUILD_HREF} data-cta="solutions-build">Build Your MVP <span class="arrow" aria-hidden="true">→</span></a></p>}
+  </div>
+</section>
+
+<style lang="scss">
+  @use '../styles/abstracts/mixins' as *;
+  .uc {
+    list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px;
+    background: var(--color-border); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden;
+    @include down($bp-xl) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @include down($bp-md) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @include down(26rem) { grid-template-columns: 1fr; }
+  }
+  .uc__card {
+    padding: var(--space-6) var(--space-5); background: var(--color-surface-page); transition: background-color var(--motion-base) var(--ease-out);
+    &:hover { background: var(--color-surface-card); }
+    h3 { font-size: var(--text-md); margin: var(--space-3) 0 var(--space-2); }
+    p { margin: 0; }
+  }
+  .uc__ex { margin-top: var(--space-4) !important; font-size: var(--text-sm); .label { display: block; margin-bottom: var(--space-1); } }
+  .uc__more { margin: var(--space-8) 0 0; }
+</style>

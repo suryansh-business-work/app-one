@@ -30,5 +30,5 @@ Lock dependency versions, scan for known vulnerabilities, and choose maintained 
 - Allow permissive licenses (MIT, Apache-2.0, BSD, ISC). Get approval before adding copyleft licenses (GPL, AGPL, LGPL) or unlicensed code.
 - Generate a software bill of materials (SBOM) for each release.
 - Review vendors that receive personal data for security, data location and contract terms, and add them to the data inventory in [Privacy Compliance](PRIVACY_COMPLIANCE.md).
-- Update dependencies regularly with automated PRs (Dependabot or Renovate), and patch critical vulnerabilities within 7 days.
+- Update dependencies regularly with automated PRs (Dependabot or Renovate), and patch critical vulnerabilities within 30 days.
 

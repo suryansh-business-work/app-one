@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Regression suite for the deployment files: one check per defect found, plus config invariants.
+# Static checks run anywhere; the Nginx syntax check needs Docker.
+#   bash deploy/tests/regression.sh
+set -uo pipefail
+cd "$(dirname "$0")/.."
+pass=0; fail=0
+ok()  { echo "PASS  $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL  $1"; fail=$((fail + 1)); }
+check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+
+# 2026-12-11: Ubuntu's nginx.conf already sets these at http level; repeating them in a site file fails `nginx -t`.
+for d in server_tokens ssl_protocols ssl_prefer_server_ciphers ssl_session_cache; do
+  check "nginx site file does not set $d at http level" bash -c "! grep -E '^$d' nginx/dashapp.conf"
+done
+check "TLS settings live in the snippet" grep -q '^ssl_protocols TLSv1.2 TLSv1.3;' nginx/tls.conf
+check "every HTTPS server includes the TLS snippet" test "$(grep -c 'listen 443 ssl;' nginx/dashapp.conf)" = "$(grep -c 'include snippets/dashapp-tls.conf;' nginx/dashapp.conf)"
+
+# 2026-12-11: `nginx -t && reload` hid a failed config test under `set -e`.
+check "deploy.sh never chains nginx -t with &&" bash -c "! grep -E 'nginx -t *&&' deploy.sh"
+check "deploy.sh runs with set -euo pipefail" grep -q '^set -euo pipefail' deploy.sh
+
+# 2026-12-11: boky/postfix keeps rspamd DKIM keys in /var/lib/rspamd/dkim; a wrong mount regenerates the key on restart.
+check "DKIM keys persisted at the rspamd path" grep -q 'dkim-keys:/var/lib/rspamd/dkim' docker-compose.yml
+
+# 2026-12-11: the owner runs Mailflare's first-run /setup publicly; Nginx must not block it.
+check "mail host does not block /setup or register" bash -c "! grep -qE 'location .*(setup|api/auth/register)' nginx/dashapp.conf"
+
+# 2026-12-11: Postfix's STARTTLS certificate is self-signed; Mailflare verified it, dropped the connection
+# ("SSL_accept error ... lost connection after STARTTLS") and sent no mail.
+check "Mailflare accepts the relay's self-signed certificate" bash -c "awk '/^  mailflare:/,/^  portal-mongo:/' docker-compose.yml | grep -q 'SMTP_TLS_REJECT_UNAUTHORIZED: \"false\"'"
+
+# 2026-12-11: MXToolbox "Does not support TLS": Mailflare offers STARTTLS on port 25 only when both SMTP_TLS_CERT
+# and SMTP_TLS_KEY are set; it runs as uid 1000 and reads the files only at start.
+mf=$(awk '/^  mailflare:/,/^  portal-mongo:/' docker-compose.yml)
+check "Mailflare offers STARTTLS (cert and key set)" bash -c "grep -q 'SMTP_TLS_CERT: /tls/fullchain.pem' <<<\"\$1\" && grep -q 'SMTP_TLS_KEY: /tls/privkey.pem' <<<\"\$1\"" _ "$mf"
+check "Mailflare mounts its certificate copy read-only" grep -q -- '- ./mail-tls:/tls:ro' <<<"$mf"
+check "mail-tls.sh copies the key for uid 1000 with mode 600" grep -q 'install -m 0600 -o 1000 -g 1000' mail-tls.sh
+check "mail-tls.sh restarts Mailflare when the certificate changes" grep -q 'docker compose restart mailflare' mail-tls.sh
+check "deploy.sh installs mail-tls.sh as a certbot deploy hook" grep -q 'renewal-hooks/deploy/dashapp-mail-tls.sh' deploy.sh
+check "deploy.sh copies the certificate before starting containers" test "$(grep -n '^bash mail-tls.sh' deploy.sh | cut -d: -f1)" -lt "$(grep -n '^docker compose up' deploy.sh | cut -d: -f1)"
+check "the certificate copy is git-ignored" grep -qx 'mail-tls/' .gitignore
+
+# Only Nginx and SMTP face the internet.
+check "MongoDB publishes no port" bash -c "! awk '/^  mongo:/,/^  api:/' docker-compose.yml | grep -q 'ports:'"
+check "Postfix publishes no port" bash -c "! awk '/^  postfix:/,/^  mailflare:/' docker-compose.yml | grep -q 'ports:'"
+check "HTTP ports bind to 127.0.0.1 only" bash -c "! grep -E '^\s+- \"[0-9]+:[0-9]+\"' docker-compose.yml | grep -v '\"25:25\"'"
+check "MongoDB runs with a keyfile (auth on)" grep -q -- '--keyFile' docker-compose.yml
+
+# The test stack must send the same CSP as production, or e2e tests miss CSP breakage.
+prod_csp=$(grep -o 'Content-Security-Policy "[^"]*"' nginx/dashapp.conf)
+test_csp=$(grep -o 'Content-Security-Policy "[^"]*"' test-stack/proxy.conf)
+check "test proxy CSP equals production CSP" test -n "$prod_csp" -a "$prod_csp" = "$test_csp"
+
+# MCP through Nginx: long-lived streams need buffering off and the public Host.
+check "MCP location disables proxy buffering" bash -c "awk '/location \/mcp/,/}/' nginx/dashapp.conf | grep -q 'proxy_buffering off'"
+check "MCP location forwards Host" bash -c "awk '/location \/mcp/,/}/' nginx/dashapp.conf | grep -q 'proxy_set_header Host \$host'"
+check "HSTS on every HTTPS server" test "$(grep -c 'listen 443 ssl;' nginx/dashapp.conf)" = "$(grep -c 'Strict-Transport-Security' nginx/dashapp.conf)"
+
+# Secrets are generated on the server, never committed.
+check "no secret values in deploy files" bash -c "! grep -rEn '(PASSWORD|TOKEN|SECRET|KEY)=[A-Za-z0-9]{12,}' --include='*.yml' --include='*.sh' --include='*.conf' ."
+
+# Deploys run only through GitHub Actions and the forced-command script.
+wf=../../../.github/workflows/dashapp-deploy.yml
+ci_files=$(sed -n 's/^FILES=(\(.*\))$/\1/p' ci-deploy.sh | tr ' ' '\n' | sort | tr '\n' ' ')
+wf_files=$(grep -o 'tar -czf "$RUNNER_TEMP/deploy.tgz" .*' "$wf" 2>/dev/null | cut -d" " -f4- | tr " " "\n" | grep -vx portal-allowed-emails | sort | tr '\n' ' ')
+check "workflow bundles exactly the files ci-deploy.sh installs" test -n "$ci_files" -a "$ci_files" = "$wf_files"
+check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ] || exit 1; done"
+check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
+check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
+check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
+check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
+
+# Standards Portal on app.dashapp.cloud.
+check "workflow bundles the portal sign-up allowlist" grep -q "deploy.tgz.* portal-allowed-emails$" "$wf"
+check "ci-deploy installs the allowlist with mode 600" grep -q "install -m 0600 \"\$tmp/portal-allowed-emails\"" ci-deploy.sh
+check "allowlist file is git-ignored" grep -qx "portal-allowed-emails" .gitignore
+check "portal env limits sign-up and trusts only the proxy" bash -c "grep -qx 'PORTAL_PUBLIC_ORIGIN=https://app.dashapp.cloud' deploy.sh && grep -q '^PORTAL_ALLOWED_EMAILS=' deploy.sh && grep -qx 'PORTAL_TRUST_PROXY=1' deploy.sh"
+check "portal port binds to 127.0.0.1 only" grep -q "\"127.0.0.1:4800:4800\"" docker-compose.yml
+check "portal proxy streams job logs (buffering off)" bash -c "awk '/server_name app.dashapp.cloud;/,/^}/' nginx/dashapp.conf | grep -q 'proxy_buffering off;'"
+check "portal password endpoints are rate limited" bash -c "awk '/server_name app.dashapp.cloud;/,/^}/' nginx/dashapp.conf | grep -q 'limit_req zone=portal_auth'"
+check "app.dashapp.cloud certificate is issued by deploy.sh" grep -q -- "--cert-name app.dashapp.cloud" deploy.sh
+
+# Full Nginx syntax check with dummy certificates (needs Docker).
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  tmp=$(mktemp -d)
+  # One dummy certificate per name that dashapp.conf references.
+  for h in $(sed -n "s|.*/etc/letsencrypt/live/\([^/]*\)/fullchain.pem;|\1|p" nginx/dashapp.conf | sort -u); do
+    mkdir -p "$tmp/le/live/$h"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=$h" \
+      -keyout "$tmp/le/live/$h/privkey.pem" -out "$tmp/le/live/$h/fullchain.pem" >/dev/null 2>&1
+  done
+  check "nginx -t accepts the production config" docker run --rm \
+    -v "$PWD/nginx/dashapp.conf:/etc/nginx/conf.d/default.conf:ro" \
+    -v "$PWD/nginx/tls.conf:/etc/nginx/snippets/dashapp-tls.conf:ro" \
+    -v "$tmp/le:/etc/letsencrypt:ro" nginx:alpine nginx -t
+  rm -rf "$tmp"
+else
+  echo "SKIP  nginx -t (Docker not available)"
+fi
+
+echo "== $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
