@@ -1,5 +1,10 @@
 ---
 import { steps } from '../data/home';
+
+// Three steps stand as columns; the last one is a wide row where a route draws through the build outputs.
+const columns = steps.slice(0, -1);
+const last = steps.at(-1)!;
+const builds = ['AAB', 'IPA', 'WEB', 'API'];
 ---
 <section id="how" class="how" data-how>
   <div class="how-head">
@@ -12,7 +17,7 @@ import { steps } from '../data/home';
   </div>
 
   <ol class="cols">
-    {steps.map((s, i) => (
+    {columns.map((s, i) => (
       <li class="col" data-col data-i={i}>
         <svg class={`art art-${i + 1}`} viewBox="0 0 200 160" aria-hidden="true" focusable="false">
           {i === 0 && (
@@ -41,18 +46,23 @@ import { steps } from '../data/home';
               <path class="a-check" pathLength="1" d="M78 112 L94 126 L124 98" />
             </>
           )}
-          {i === 3 && (
-            <>
-              <path class="a-route" pathLength="1" d="M30 120 H80 V70 H130" />
-              <rect class="a-node" x="22" y="112" width="16" height="16" />
-              <rect class="a-store st1" x="130" y="40" width="40" height="22" />
-              <rect class="a-store st2 accent" x="130" y="62" width="40" height="22" />
-            </>
-          )}
         </svg>
         <h3 class="display"><span class="col-n">{s.n}</span> {s.title}</h3>
         <p>{s.body}</p>
       </li>
     ))}
+    <li class="col col-wide" data-col data-i={columns.length}>
+      <div class="trace" aria-hidden="true">
+        <span class="wire w1"></span><span class="wire w2"></span><span class="wire w3"></span>
+        <span class="node n1"></span><span class="node n2"></span>
+        <ul class="files">
+          {builds.map((b, i) => <li class="file" style={`--i:${i}`}><span>{b}</span></li>)}
+        </ul>
+      </div>
+      <div class="trace-text">
+        <h3 class="display"><span class="col-n">{last.n}</span> {last.title}</h3>
+        <p>{last.body}</p>
+      </div>
+    </li>
   </ol>
 </section>
