@@ -1,0 +1,112 @@
+{
+  "id": "finance",
+  "name": "Finance",
+  "description": "Invoices, expenses and budgets: what comes in, what goes out and what is left.",
+  "modules": [
+    {
+      "id": "invoices",
+      "name": "Invoices",
+      "singular": "Invoice",
+      "description": "Invoices to customers, from draft to paid.",
+      "titleField": "customer",
+      "boardField": "status",
+      "unique": [["number"]],
+      "defaultSort": { "field": "issueDate", "dir": "desc" },
+      "fields": [
+        { "key": "customer", "label": "Customer", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "number", "label": "Invoice no.", "type": "text", "list": true, "search": true, "help": "Leave empty on drafts; set it when the invoice is issued." },
+        { "key": "reference", "label": "Reference", "type": "text", "search": true, "help": "Deal, PO or project this invoice is for." },
+        { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true, "help": "Total including GST." },
+        { "key": "gstRate", "label": "GST %", "type": "number", "defaultValue": 18 },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "sent", "label": "Sent" }, { "value": "paid", "label": "Paid" }, { "value": "overdue", "label": "Overdue" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "issueDate", "label": "Issued", "type": "date", "list": true },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "paidOn", "label": "Paid on", "type": "date" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "expenses",
+      "name": "Expenses",
+      "singular": "Expense",
+      "description": "Company spending and employee claims waiting for approval or payment.",
+      "titleField": "description",
+      "boardField": "status",
+      "defaultSort": { "field": "date", "dir": "desc" },
+      "fields": [
+        { "key": "description", "label": "Description", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "travel", "label": "Travel" }, { "value": "meals", "label": "Meals" }, { "value": "accommodation", "label": "Accommodation" }, { "value": "office-supplies", "label": "Office supplies" }, { "value": "software", "label": "Software" }, { "value": "training", "label": "Training" }, { "value": "rent", "label": "Rent" }, { "value": "utilities", "label": "Utilities" }, { "value": "marketing", "label": "Marketing" }, { "value": "salaries", "label": "Salaries" }, { "value": "taxes", "label": "Taxes" }, { "value": "other", "label": "Other" }] },
+        { "key": "date", "label": "Date", "type": "date", "required": true, "list": true },
+        { "key": "vendor", "label": "Vendor", "type": "text", "list": true, "search": true },
+        { "key": "submittedBy", "label": "Submitted by", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "submitted", "list": true, "filter": true, "options": [{ "value": "submitted", "label": "Submitted" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }] },
+        { "key": "receipt", "label": "Receipt", "type": "url" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "budgets",
+      "name": "Budgets",
+      "singular": "Budget",
+      "description": "Spending limits per department and period.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "startDate", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "department", "label": "Department", "type": "text", "list": true, "search": true },
+        { "key": "period", "label": "Period", "type": "select", "required": true, "defaultValue": "quarterly", "list": true, "filter": true, "options": [{ "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "yearly", "label": "Yearly" }] },
+        { "key": "amount", "label": "Budget", "type": "currency", "currency": "INR", "required": true, "list": true },
+        { "key": "spent", "label": "Spent so far", "type": "currency", "currency": "INR", "list": true },
+        { "key": "startDate", "label": "Start", "type": "date", "list": true },
+        { "key": "endDate", "label": "End", "type": "date", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "active", "label": "Active" }, { "value": "closed", "label": "Closed" }] }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "receivables", "label": "Receivables", "module": "invoices", "kind": "sum", "field": "amount", "where": [{ "field": "status", "op": "in", "value": ["sent", "overdue"] }], "format": "currency", "hint": "Invoiced and not yet paid", "featured": true },
+    { "id": "overdue", "label": "Overdue invoices", "module": "invoices", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["sent", "overdue"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unpaid invoices due today or earlier", "featured": true },
+    { "id": "collected", "label": "Collected", "module": "invoices", "kind": "sum", "field": "amount", "where": [{ "field": "status", "op": "eq", "value": "paid" }], "format": "currency", "hint": "Paid invoices" },
+    { "id": "to-approve", "label": "Expenses to approve", "module": "expenses", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "submitted" }], "format": "number", "hint": "Expenses and claims waiting for approval", "featured": true },
+    { "id": "spend", "label": "Approved spend", "module": "expenses", "kind": "sum", "field": "amount", "where": [{ "field": "status", "op": "in", "value": ["approved", "paid"] }], "format": "currency", "hint": "Approved and paid expenses" },
+    { "id": "budget", "label": "Active budgets", "module": "budgets", "kind": "sum", "field": "amount", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "currency", "hint": "Total of active budgets" }
+  ],
+  "widgets": [
+    { "id": "invoices-by-status", "title": "Invoices by status", "module": "invoices", "kind": "group", "field": "status", "sumField": "amount", "chart": "bar", "description": "Invoice value in each status.", "featured": true },
+    { "id": "expenses-by-category", "title": "Spend by category", "module": "expenses", "kind": "group", "field": "category", "sumField": "amount", "chart": "doughnut", "description": "Where the money goes." },
+    { "id": "invoices-issued", "title": "Invoices issued", "module": "invoices", "kind": "trend", "field": "issueDate", "chart": "bar", "description": "Invoices issued each day." },
+    { "id": "expenses-per-day", "title": "Expenses per day", "module": "expenses", "kind": "trend", "field": "date", "chart": "line", "description": "Expenses recorded each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "invoices", "label": "Invoices", "kind": "module", "module": "invoices" },
+    { "id": "expenses", "label": "Expenses", "kind": "module", "module": "expenses" },
+    { "id": "budgets", "label": "Budgets", "kind": "module", "module": "budgets" }
+  ],
+  "reactions": [
+    {
+      "on": "crm.deals.updated",
+      "when": [{ "field": "stage", "op": "changed" }, { "field": "stage", "op": "eq", "value": "won" }],
+      "action": "create",
+      "module": "invoices",
+      "set": { "customer": "$values.company", "amount": "$values.value", "status": "draft", "reference": "$title" }
+    },
+    {
+      "on": "employee.expense-claims.created",
+      "action": "create",
+      "module": "expenses",
+      "set": {
+        "description": "$title",
+        "amount": "$values.amount",
+        "category": "$values.category",
+        "date": "$values.date",
+        "status": "submitted",
+        "submittedBy": "$actor",
+        "receipt": "$values.receipt"
+      }
+    }
+  ]
+}

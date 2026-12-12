@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { findAgentBinary, isSkillLinked, linkSkill, type AgentKind } from './agents.ts';
-import { currentUser, requireUser, signIn, signOut, signUp } from './auth.ts';
+import { currentUserDoc, refreshSso, requireUser, signIn, signOut, signUp, toPublic } from './auth.ts';
+import { isPlatformAdmin } from './platform/tenants.ts';
 import { startChange } from './changeApp.ts';
 import { APPS_DIR, REPO_ROOT, SKILL_DIR } from './config.ts';
 import { createApp } from './createApp.ts';
@@ -13,6 +14,7 @@ import { integrationRoutes } from './integrationRoutes.ts';
 import { removeAppIntegrations } from './integrations.ts';
 import { cancelJob, deleteJob, jobDetail, listJobs, listRuns, runningCount, subscribe } from './jobs.ts';
 import { republish } from './pipeline.ts';
+import { platformRoutes } from './platform/routes.ts';
 import { portalRoutes } from './portals/routes.ts';
 import { removePortalData } from './portals/service.ts';
 import { changeEmail, deletePhoto, getProfile, sendPhoto, signOutOtherSessions, updateProfile, uploadPhoto } from './profile.ts';
@@ -23,8 +25,11 @@ import { HttpError, parseInput, standardTitleSchema } from './validate.ts';
 export const HANDLED = Symbol('handled');
 export type Context = { req: IncomingMessage; res: ServerResponse; url: URL; params: string[]; body: unknown };
 type Handler = (context: Context) => Promise<unknown>;
-/** Routes are private (signed-in users only) unless `public` is true. */
-type Route = { method: string; pattern: RegExp; handler: Handler; public?: boolean };
+/**
+ * Routes are private (signed-in users only) unless `public` is true. Private routes are for platform admins only
+ * unless `member` is true: invited members may use their profile and the organization launcher, nothing else.
+ */
+export type Route = { method: string; pattern: RegExp; handler: Handler; public?: boolean; member?: boolean };
 
 const agentSchema = z.enum(['claude', 'codex']);
 const ID = '([0-9a-f-]{36})';
@@ -45,20 +50,23 @@ export const routes: Route[] = [
   { method: 'POST', pattern: /^\/api\/auth\/signup$/, public: true, handler: async ({ req, res, body }) => signUp(req, res, body) },
   { method: 'POST', pattern: /^\/api\/auth\/signin$/, public: true, handler: async ({ req, res, body }) => signIn(req, res, body) },
   {
-    method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req }) => {
+    method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req, res }) => {
       const status = dbStatus();
-      return { user: status.connected ? await currentUser(req) : null, db: status };
+      const doc = status.connected ? await currentUserDoc(req) : null;
+      // Keep the portals' sign-in fresh while the super-admin is open.
+      if (doc) refreshSso(res, doc);
+      return { user: doc ? toPublic(doc) : null, admin: doc ? isPlatformAdmin(doc.email) : false, db: status };
     },
   },
-  { method: 'POST', pattern: /^\/api\/auth\/signout$/, handler: async ({ req, res }) => signOut(req, res) },
-  { method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
-  { method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
-  { method: 'PUT', pattern: /^\/api\/profile\/email$/, handler: async ({ req, body }) => changeEmail(req, body) },
-  { method: 'POST', pattern: /^\/api\/profile\/sessions\/revoke-others$/, handler: async ({ req }) => signOutOtherSessions(req) },
-  { method: 'POST', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, body }) => uploadPhoto(req, body) },
-  { method: 'DELETE', pattern: /^\/api\/profile\/photo$/, handler: async ({ req }) => deletePhoto(req) },
+  { method: 'POST', pattern: /^\/api\/auth\/signout$/, member: true, handler: async ({ req, res }) => signOut(req, res) },
+  { member: true, method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
+  { member: true, method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
+  { member: true, method: 'PUT', pattern: /^\/api\/profile\/email$/, handler: async ({ req, body }) => changeEmail(req, body) },
+  { member: true, method: 'POST', pattern: /^\/api\/profile\/sessions\/revoke-others$/, handler: async ({ req }) => signOutOtherSessions(req) },
+  { member: true, method: 'POST', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, body }) => uploadPhoto(req, body) },
+  { member: true, method: 'DELETE', pattern: /^\/api\/profile\/photo$/, handler: async ({ req }) => deletePhoto(req) },
   {
-    method: 'GET', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, res }) => {
+    member: true, method: 'GET', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, res }) => {
       await sendPhoto(req, res);
       return HANDLED;
     },
@@ -113,6 +121,7 @@ export const routes: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/jobs$/, handler: async () => listJobs() },
+  ...platformRoutes,
   ...integrationRoutes,
   ...portalRoutes,
   // All apps are created inside <repo>/apps; the client cannot choose another location.

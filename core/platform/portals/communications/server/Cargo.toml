@@ -1,0 +1,9 @@
+[package]
+name = "portal-communications"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Communications portal: Announcements, email, SMS and WhatsApp messages, and their templates."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

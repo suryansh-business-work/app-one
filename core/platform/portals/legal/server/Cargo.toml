@@ -1,0 +1,9 @@
+[package]
+name = "portal-legal"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Legal portal: Contracts, policies and compliance tasks."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

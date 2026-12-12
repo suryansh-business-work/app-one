@@ -33,8 +33,29 @@ The portal also runs as a container behind a TLS proxy; https://app.dashapp.clou
 | `PORTAL_REPO_ROOT`, `PORTAL_REPO_URL`, `PORTAL_REPO_BRANCH` | Where the repository clone lives, what to clone and which branch. |
 | `PORTAL_MONGODB_URI`, `PORTAL_DATA_DIR` | Database and data folder (the encryption key for saved secrets lives in the data folder). |
 | `GITHUB_TOKEN` | Optional fine-grained token with contents write on the repository, so publishing can push. Without it pushes fail. |
+| `PORTAL_SSO_PRIVATE_KEY_FILE`, `PORTAL_SSO_COOKIE_DOMAIN` | Ed25519 key that signs the `dashapp_sso` cookie, and its domain (`.dashapp.cloud`), for the [organization portals](../platform/README.md). |
+| `PORTAL_AMQP_URL` | RabbitMQ: organization and member changes go to the portals as `superadmin.*` events. Without it nothing is sent. |
+| `PORTAL_CATALOG_FILE` | The portals' catalog (`core/platform/catalog/apps.json`; the image has its own copy). |
+| `PORTAL_APP_URL_PATTERN` | A portal's address, default `https://{id}.dashapp.cloud`; locally e.g. `http://localhost:{port}`. |
 
 Agent runs (Create app, Prompts) need the Claude Code or Codex CLI and its credentials inside the container; set the CLI path under Configuration.
+
+## Super-admin (organizations and portals)
+
+On app.dashapp.cloud the portal is also the super-admin of the multi-tenant [organization portals](../platform/README.md)
+(`admin`, `crm`, `hr`, … on `<id>.dashapp.cloud`).
+
+- **Organizations** (platform admins only, the `PORTAL_ALLOWED_EMAILS` accounts): add a client organization, upload its
+  logo (PNG, JPEG or WebP, up to 256 KB; it shows in the top bar of every portal), and invite people by email with a role:
+  owners and admins open every portal, members only the portals ticked for them.
+- **Invitations**: an invited email may sign up even when it is not in `PORTAL_ALLOWED_EMAILS`. Invited people see only
+  **My organizations** and the portals they may open; the standards and app pages stay with platform admins.
+- **Apps**: every portal as a tree by group, with its use case.
+- **Single sign-on**: signing in sets a `dashapp_sso` cookie on `.dashapp.cloud` (Ed25519 JWT, 12 hours) that every
+  portal accepts. A portal without it sends the browser to `/sso?return=…`, which signs in and returns. `/signout`
+  ends both.
+- **Events**: each change is written to an outbox in the same step and published to RabbitMQ with confirms. A portal
+  that starts asks for a snapshot and gets every organization and member again.
 
 ## Database
 

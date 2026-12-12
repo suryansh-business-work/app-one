@@ -1,0 +1,81 @@
+{
+  "id": "ai",
+  "name": "AI",
+  "description": "AI agents, a shared prompt library and what each model costs.",
+  "modules": [
+    {
+      "id": "agents",
+      "name": "Agents",
+      "singular": "Agent",
+      "description": "AI agents at work in the organization, what they do and what they may spend.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "purpose", "label": "Purpose", "type": "longtext", "search": true, "help": "What the agent does and for whom." },
+        { "key": "model", "label": "Model", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "claude-opus", "label": "Claude Opus" }, { "value": "claude-sonnet", "label": "Claude Sonnet" }, { "value": "claude-haiku", "label": "Claude Haiku" }, { "value": "gpt", "label": "OpenAI GPT" }, { "value": "gemini", "label": "Google Gemini" }, { "value": "other", "label": "Other" }] },
+        { "key": "portal", "label": "Works in", "type": "select", "list": true, "filter": true, "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "testing", "label": "Testing" }, { "value": "live", "label": "Live" }, { "value": "paused", "label": "Paused" }, { "value": "retired", "label": "Retired" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "tools", "label": "Tools", "type": "tags", "help": "Tools or MCP servers it may call." },
+        { "key": "monthlyBudget", "label": "Monthly budget", "type": "currency", "currency": "INR", "list": true },
+        { "key": "humanReview", "label": "Human review", "type": "boolean", "defaultValue": true, "filter": true, "help": "A person approves its output before it is sent." }
+      ]
+    },
+    {
+      "id": "prompts",
+      "name": "Prompts",
+      "singular": "Prompt",
+      "description": "The shared prompt library: tested prompts anyone can reuse.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "sales", "label": "Sales" }, { "value": "marketing", "label": "Marketing" }, { "value": "support", "label": "Support" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "engineering", "label": "Engineering" }, { "value": "general", "label": "General" }] },
+        { "key": "prompt", "label": "Prompt", "type": "longtext", "required": true, "search": true, "help": "Write {{placeholders}} for the parts people fill in." },
+        { "key": "model", "label": "Best with", "type": "select", "list": true, "filter": true, "options": [{ "value": "claude-opus", "label": "Claude Opus" }, { "value": "claude-sonnet", "label": "Claude Sonnet" }, { "value": "claude-haiku", "label": "Claude Haiku" }, { "value": "gpt", "label": "OpenAI GPT" }, { "value": "gemini", "label": "Google Gemini" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "approved", "label": "Approved" }, { "value": "deprecated", "label": "Deprecated" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "tags", "label": "Tags", "type": "tags" }
+      ]
+    },
+    {
+      "id": "usage",
+      "name": "Usage",
+      "singular": "Usage entry",
+      "description": "Model usage by day: tokens and cost, by agent or person.",
+      "titleField": "task",
+      "defaultSort": { "field": "date", "dir": "desc" },
+      "fields": [
+        { "key": "task", "label": "Task", "type": "text", "required": true, "list": true, "search": true, "help": "What the model was used for, e.g. \"Ticket summaries\"." },
+        { "key": "model", "label": "Model", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "claude-opus", "label": "Claude Opus" }, { "value": "claude-sonnet", "label": "Claude Sonnet" }, { "value": "claude-haiku", "label": "Claude Haiku" }, { "value": "gpt", "label": "OpenAI GPT" }, { "value": "gemini", "label": "Google Gemini" }, { "value": "other", "label": "Other" }] },
+        { "key": "agent", "label": "Agent or person", "type": "text", "list": true, "search": true },
+        { "key": "date", "label": "Date", "type": "date", "required": true, "list": true },
+        { "key": "tokensIn", "label": "Tokens in", "type": "number", "list": true },
+        { "key": "tokensOut", "label": "Tokens out", "type": "number", "list": true },
+        { "key": "cost", "label": "Cost", "type": "currency", "currency": "INR", "required": true, "list": true }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "live-agents", "label": "Live agents", "module": "agents", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "live" }], "format": "number", "hint": "Agents at work now", "featured": true },
+    { "id": "approved-prompts", "label": "Approved prompts", "module": "prompts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "approved" }], "format": "number", "hint": "Prompts ready for everyone" },
+    { "id": "spend", "label": "AI spend", "module": "usage", "kind": "sum", "field": "cost", "format": "currency", "hint": "Cost of all recorded usage", "featured": true },
+    { "id": "tokens-out", "label": "Tokens generated", "module": "usage", "kind": "sum", "field": "tokensOut", "format": "number", "hint": "Output tokens of all recorded usage" },
+    { "id": "agent-budget", "label": "Monthly agent budget", "module": "agents", "kind": "sum", "field": "monthlyBudget", "where": [{ "field": "status", "op": "eq", "value": "live" }], "format": "currency", "hint": "Budget of live agents per month" }
+  ],
+  "widgets": [
+    { "id": "cost-by-model", "title": "Cost by model", "module": "usage", "kind": "group", "field": "model", "sumField": "cost", "chart": "doughnut", "description": "Where the AI spend goes.", "featured": true },
+    { "id": "usage-per-day", "title": "Usage per day", "module": "usage", "kind": "trend", "field": "date", "chart": "line", "description": "Usage entries recorded each day." },
+    { "id": "prompts-by-category", "title": "Prompts by category", "module": "prompts", "kind": "group", "field": "category", "chart": "bar", "description": "Which teams the library serves." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "agents", "label": "Agents", "kind": "module", "module": "agents" },
+    { "id": "prompts", "label": "Prompts", "kind": "module", "module": "prompts" },
+    { "id": "usage", "label": "Usage", "kind": "module", "module": "usage" }
+  ]
+}

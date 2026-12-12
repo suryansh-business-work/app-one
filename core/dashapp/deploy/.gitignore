@@ -1,2 +1,7 @@
 portal-allowed-emails
 mail-tls/
+sso/
+platform/
+mongo/platform-keyfile
+*.env
+mongo/*keyfile

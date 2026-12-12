@@ -1,0 +1,95 @@
+{
+  "id": "employee",
+  "name": "Employee",
+  "description": "Self-service for every employee: leave, expense claims and requests to IT, admin and HR.",
+  "modules": [
+    {
+      "id": "leave-requests",
+      "name": "Leave",
+      "singular": "Leave request",
+      "description": "Ask for time off; HR approves it and the status updates here.",
+      "titleField": "summary",
+      "boardField": "status",
+      "defaultSort": { "field": "startDate", "dir": "desc" },
+      "fields": [
+        { "key": "summary", "label": "Reason", "type": "text", "required": true, "list": true, "search": true, "help": "A few words, e.g. \"Sister's wedding in Jaipur\"." },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
+        { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
+        { "key": "days", "label": "Days", "type": "number", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "help": "Set by HR.", "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "handover", "label": "Handover notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "expense-claims",
+      "name": "Expense claims",
+      "singular": "Expense claim",
+      "description": "Claim back money spent for work; Finance approves and pays it.",
+      "titleField": "description",
+      "boardField": "status",
+      "defaultSort": { "field": "date", "dir": "desc" },
+      "fields": [
+        { "key": "description", "label": "Description", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "travel", "label": "Travel" }, { "value": "meals", "label": "Meals" }, { "value": "accommodation", "label": "Accommodation" }, { "value": "office-supplies", "label": "Office supplies" }, { "value": "software", "label": "Software" }, { "value": "training", "label": "Training" }, { "value": "other", "label": "Other" }] },
+        { "key": "date", "label": "Date spent", "type": "date", "required": true, "list": true },
+        { "key": "receipt", "label": "Receipt", "type": "url", "help": "Link to the bill or receipt." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "submitted", "list": true, "filter": true, "help": "Set by Finance.", "options": [{ "value": "submitted", "label": "Submitted" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }] },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "requests",
+      "name": "Requests",
+      "singular": "Request",
+      "description": "Ask IT, admin, HR or finance for anything else you need.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Request", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "type", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "it", "label": "IT" }, { "value": "admin", "label": "Admin & facilities" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "other", "label": "Other" }] },
+        { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "declined", "label": "Declined" }] },
+        { "key": "neededBy", "label": "Needed by", "type": "date", "list": true },
+        { "key": "assignee", "label": "Handled by", "type": "text", "list": true, "search": true },
+        { "key": "details", "label": "Details", "type": "longtext", "search": true }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "leave-pending", "label": "Leave awaiting approval", "module": "leave-requests", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Leave requests HR has not decided yet", "featured": true },
+    { "id": "claims-pending", "label": "Claims to be paid", "module": "expense-claims", "kind": "sum", "field": "amount", "where": [{ "field": "status", "op": "in", "value": ["submitted", "approved"] }], "format": "currency", "hint": "Claims submitted or approved but not yet paid", "featured": true },
+    { "id": "open-requests", "label": "Open requests", "module": "requests", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "in-progress"] }], "format": "number", "hint": "Requests not yet done", "featured": true },
+    { "id": "requests-overdue", "label": "Requests past due", "module": "requests", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "in-progress"] }, { "field": "neededBy", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open requests needed today or earlier" }
+  ],
+  "widgets": [
+    { "id": "requests-by-type", "title": "Requests by team", "module": "requests", "kind": "group", "field": "type", "chart": "bar", "description": "Who the requests are for.", "featured": true },
+    { "id": "claims-by-category", "title": "Claims by category", "module": "expense-claims", "kind": "group", "field": "category", "sumField": "amount", "chart": "doughnut", "description": "What people spend on." },
+    { "id": "leave-by-type", "title": "Leave by type", "module": "leave-requests", "kind": "group", "field": "leaveType", "chart": "bar", "description": "Leave requests by type." },
+    { "id": "requests-per-day", "title": "Requests per day", "module": "requests", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Requests raised each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "leave-requests", "label": "Leave", "kind": "module", "module": "leave-requests" },
+    { "id": "expense-claims", "label": "Expense claims", "kind": "module", "module": "expense-claims" },
+    { "id": "requests", "label": "Requests", "kind": "module", "module": "requests" }
+  ],
+  "reactions": [
+    {
+      "on": "hr.leave.updated",
+      "when": [{ "field": "status", "op": "changed" }],
+      "action": "update",
+      "module": "leave-requests",
+      "set": { "status": "$values.status" }
+    },
+    {
+      "on": "finance.expenses.updated",
+      "when": [{ "field": "status", "op": "changed" }],
+      "action": "update",
+      "module": "expense-claims",
+      "set": { "status": "$values.status" }
+    }
+  ]
+}

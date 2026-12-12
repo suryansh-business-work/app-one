@@ -1,0 +1,9 @@
+[package]
+name = "portal-finance"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Finance portal: Invoices, expenses and budgets."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

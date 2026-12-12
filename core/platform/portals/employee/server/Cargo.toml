@@ -1,0 +1,9 @@
+[package]
+name = "portal-employee"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Employee portal: Self-service for every employee: leave, expense claims and requests."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

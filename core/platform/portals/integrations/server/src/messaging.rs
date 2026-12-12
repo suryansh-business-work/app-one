@@ -1,0 +1,556 @@
+//! WhatsApp, SMS and calling providers. Phone numbers without a country code are taken as Indian (+91).
+
+use crate::adapters::{Outbound, Sent};
+use crate::http::{Ctx, json_or_error};
+use crate::oauth::value_str;
+use crate::store::Conn;
+use serde_json::{Value, json};
+
+#[cfg(test)]
+pub fn supported(id: &str) -> bool {
+    matches!(
+        id,
+        "meta-whatsapp"
+            | "aisensy"
+            | "wati"
+            | "gupshup"
+            | "interakt"
+            | "twilio-sms"
+            | "msg91"
+            | "fast2sms"
+            | "vonage"
+            | "plivo-sms"
+            | "twilio-voice"
+            | "vobiz"
+            | "exotel"
+            | "plivo-voice"
+    )
+}
+
+/// Digits with the country code (no +): "9876543210" → "919876543210".
+pub fn intl_digits(phone: &str) -> Result<String, String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches("00").to_owned();
+    let d = if digits.len() == 10 && !phone.trim_start().starts_with('+') {
+        format!("91{digits}")
+    } else if digits.len() == 11 && digits.starts_with('0') {
+        format!("91{}", &digits[1..])
+    } else {
+        digits
+    };
+    if (10..=15).contains(&d.len()) {
+        Ok(d)
+    } else {
+        Err(format!("\"{phone}\" is not a phone number."))
+    }
+}
+
+pub fn e164(phone: &str) -> Result<String, String> {
+    intl_digits(phone).map(|d| format!("+{d}"))
+}
+
+/// The 10-digit Indian number (Fast2SMS, Interakt).
+pub fn indian_local(phone: &str) -> Result<String, String> {
+    let d = intl_digits(phone)?;
+    d.strip_prefix("91")
+        .filter(|l| l.len() == 10)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{phone} is not an Indian mobile number."))
+}
+
+async fn send_json(req: reqwest::RequestBuilder) -> Result<Value, String> {
+    json_or_error(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+fn exotel_host(conn: &Conn) -> &'static str {
+    if conn.cfg("region") == "mumbai" {
+        "https://api.in.exotel.com"
+    } else {
+        "https://api.exotel.com"
+    }
+}
+
+pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
+    let c = &*conn;
+    match c.provider.id.as_str() {
+        "meta-whatsapp" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "https://graph.facebook.com/{}/{}",
+                        c.cfg("api_version"),
+                        c.cfg("phone_number_id")
+                    )))
+                    .bearer_auth(c.secret("access_token")),
+            )
+            .await?;
+            Ok(format!(
+                "{} ({}), quality {}.",
+                value_str(&v["verified_name"]),
+                value_str(&v["display_phone_number"]),
+                value_str(&v["quality_rating"])
+            ))
+        }
+        "wati" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "{}/api/ext/v3/messageTemplates?page_number=1&page_size=1",
+                        c.cfg("api_host").trim_end_matches('/')
+                    )))
+                    .bearer_auth(c.secret("api_token")),
+            )
+            .await?;
+            Ok(format!("Connected; {} templates.", value_str(&v["total"])))
+        }
+        "gupshup" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "https://api.gupshup.io/wa/app/{}/template",
+                        c.cfg("app_id")
+                    )))
+                    .header("apikey", c.secret("api_key")),
+            )
+            .await?;
+            Ok(format!(
+                "Connected; {} templates.",
+                v["templates"].as_array().map_or(0, Vec::len)
+            ))
+        }
+        "aisensy" | "interakt" => Ok(format!(
+            "Saved. {} has no test call: send a test message to check it.",
+            c.provider.name
+        )),
+        "twilio-sms" | "twilio-voice" => {
+            let sid = c.cfg("account_sid");
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "https://api.twilio.com/2010-04-01/Accounts/{sid}.json"
+                    )))
+                    .basic_auth(&sid, Some(c.secret("auth_token"))),
+            )
+            .await?;
+            Ok(format!(
+                "Account {} is {}.",
+                value_str(&v["friendly_name"]),
+                value_str(&v["status"])
+            ))
+        }
+        "msg91" => {
+            send_json(
+                ctx.http
+                    .get(ctx.url("https://control.msg91.com/api/v5/flows"))
+                    .header("authkey", c.secret("authkey")),
+            )
+            .await?;
+            Ok("The auth key works.".into())
+        }
+        "fast2sms" => {
+            let v = send_json(
+                ctx.http
+                    .post(ctx.url("https://www.fast2sms.com/dev/wallet"))
+                    .header("authorization", c.secret("api_key")),
+            )
+            .await?;
+            if v["return"] == json!(true) {
+                Ok(format!("Wallet balance ₹{}.", value_str(&v["wallet"])))
+            } else {
+                Err(value_str(&v["message"]))
+            }
+        }
+        "vonage" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url("https://rest.nexmo.com/account/get-balance"))
+                    .basic_auth(c.cfg("api_key"), Some(c.secret("api_secret"))),
+            )
+            .await?;
+            Ok(format!("Balance €{}.", value_str(&v["value"])))
+        }
+        "plivo-sms" | "plivo-voice" => {
+            let id = c.cfg("auth_id");
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!("https://api.plivo.com/v1/Account/{id}/")))
+                    .basic_auth(&id, Some(c.secret("auth_token"))),
+            )
+            .await?;
+            Ok(format!("Credits ${}.", value_str(&v["cash_credits"])))
+        }
+        "vobiz" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url("https://api.vobiz.ai/api/v1/auth/me"))
+                    .header("X-Auth-ID", c.cfg("auth_id"))
+                    .header("X-Auth-Token", c.secret("auth_token")),
+            )
+            .await?;
+            Ok(format!(
+                "Account {} is active: {}.",
+                value_str(&v["name"]),
+                value_str(&v["is_active"])
+            ))
+        }
+        "exotel" => {
+            let sid = c.cfg("account_sid");
+            send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "{}/v1/Accounts/{sid}/Balance.json",
+                        exotel_host(c)
+                    )))
+                    .basic_auth(c.cfg("api_key"), Some(c.secret("api_token"))),
+            )
+            .await?;
+            Ok("The API key works.".into())
+        }
+        other => Err(format!("No test for {other}.")),
+    }
+}
+
+/// `name=value` lines become named variables; other lines are positional.
+fn named(params: &[String]) -> Vec<(String, String)> {
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match p.split_once('=') {
+            Some((k, v)) if !k.trim().is_empty() && !k.contains(' ') => {
+                (k.trim().to_owned(), v.trim().to_owned())
+            }
+            _ => (format!("VAR{}", i + 1), p.clone()),
+        })
+        .collect()
+}
+
+pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
+    let c = &*conn;
+    match out {
+        Outbound::Message {
+            to,
+            body,
+            template,
+            params,
+            ..
+        } => {
+            let template = template.as_deref().filter(|t| !t.trim().is_empty());
+            match c.provider.id.as_str() {
+                "meta-whatsapp" => {
+                    let payload = match template {
+                        Some(name) => {
+                            json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": e164(to)?, "type": "template",
+                            "template": { "name": name, "language": { "code": c.cfg("language") },
+                                "components": if params.is_empty() { json!([]) } else { json!([{ "type": "body", "parameters": params.iter().map(|p| json!({ "type": "text", "text": p })).collect::<Vec<_>>() }]) } } })
+                        }
+                        None => {
+                            json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": e164(to)?, "type": "text", "text": { "body": body } })
+                        }
+                    };
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(&format!(
+                                "https://graph.facebook.com/{}/{}/messages",
+                                c.cfg("api_version"),
+                                c.cfg("phone_number_id")
+                            )))
+                            .bearer_auth(c.secret("access_token"))
+                            .json(&payload),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["messages"][0]["id"]), "sent"))
+                }
+                "aisensy" => {
+                    let campaign = template.map_or_else(|| c.cfg("campaign_name"), str::to_owned);
+                    let v = send_json(ctx.http.post(ctx.url("https://backend.aisensy.com/campaign/t1/api/v2")).json(&json!({
+                        "apiKey": c.secret("api_key"), "campaignName": campaign, "destination": e164(to)?, "userName": "Customer", "templateParams": params
+                    }))).await?;
+                    if value_str(&v["success"]) == "true" {
+                        Ok(Sent::new(value_str(&v["submitted_message_id"]), "sent"))
+                    } else {
+                        Err(format!("AiSensy did not accept the message: {v}"))
+                    }
+                }
+                "wati" => {
+                    let host = c.cfg("api_host");
+                    let host = host.trim_end_matches('/');
+                    let v = match template {
+                        Some(name) => {
+                            let mut req = json!({ "template_name": name, "broadcast_name": format!("dashapp-{name}"), "recipients": [{ "phone_number": intl_digits(to)?, "custom_params": params.iter().enumerate().map(|(i, p)| json!({ "name": (i + 1).to_string(), "value": p })).collect::<Vec<_>>() }] });
+                            if !c.cfg("channel").is_empty() {
+                                req["channel"] = json!(c.cfg("channel"));
+                            }
+                            let v =
+                                send_json(
+                                    ctx.http
+                                        .post(ctx.url(&format!(
+                                            "{host}/api/ext/v3/messageTemplates/send"
+                                        )))
+                                        .bearer_auth(c.secret("api_token"))
+                                        .json(&req),
+                                )
+                                .await?;
+                            if let Some(e) = v["recipients"][0]["errors"]
+                                .as_array()
+                                .and_then(|e| e.first())
+                            {
+                                return Err(format!(
+                                    "WATI: {}",
+                                    value_str(e.get("message").unwrap_or(e))
+                                ));
+                            }
+                            v
+                        }
+                        None => {
+                            send_json(
+                                ctx.http
+                                    .post(ctx.url(&format!(
+                                        "{host}/api/ext/v3/conversations/messages/text"
+                                    )))
+                                    .bearer_auth(c.secret("api_token"))
+                                    .json(&json!({ "target": intl_digits(to)?, "text": body })),
+                            )
+                            .await?
+                        }
+                    };
+                    Ok(Sent::new(
+                        value_str(
+                            v.get("broadcast_id")
+                                .or_else(|| v.get("id"))
+                                .unwrap_or(&Value::Null),
+                        ),
+                        "sent",
+                    ))
+                }
+                "gupshup" => {
+                    let mut form = vec![
+                        ("channel", "whatsapp".to_owned()),
+                        ("source", c.cfg("source_number")),
+                        ("destination", intl_digits(to)?),
+                        ("src.name", c.cfg("app_name")),
+                    ];
+                    let url = match template {
+                        Some(id) => {
+                            form.push((
+                                "template",
+                                json!({ "id": id, "params": params }).to_string(),
+                            ));
+                            "https://api.gupshup.io/wa/api/v1/template/msg"
+                        }
+                        None => {
+                            form.push((
+                                "message",
+                                json!({ "type": "text", "text": body }).to_string(),
+                            ));
+                            "https://api.gupshup.io/wa/api/v1/msg"
+                        }
+                    };
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(url))
+                            .header("apikey", c.secret("api_key"))
+                            .form(&form),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["messageId"]), "sent"))
+                }
+                "interakt" => {
+                    let name = template.ok_or("Interakt sends only templates: set the message's Template to the template code name.")?;
+                    let v = send_json(ctx.http.post(ctx.url("https://api.interakt.ai/v1/public/message/")).header("Authorization", format!("Basic {}", c.secret("api_key"))).json(&json!({
+                        "countryCode": "+91", "phoneNumber": indian_local(to)?, "type": "Template", "template": { "name": name, "languageCode": c.cfg("language"), "bodyValues": params }
+                    }))).await?;
+                    if v["result"] == json!(true) {
+                        Ok(Sent::new(value_str(&v["id"]), "sent"))
+                    } else {
+                        Err(value_str(&v["message"]))
+                    }
+                }
+                "twilio-sms" => {
+                    let sid = c.cfg("account_sid");
+                    let from = c.cfg("from");
+                    let sender = if from.starts_with("MG") {
+                        ("MessagingServiceSid", from)
+                    } else {
+                        ("From", from)
+                    };
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(&format!(
+                                "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+                            )))
+                            .basic_auth(&sid, Some(c.secret("auth_token")))
+                            .form(&[
+                                ("To", e164(to)?),
+                                (sender.0, sender.1),
+                                ("Body", body.clone()),
+                            ]),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["sid"]), "sent"))
+                }
+                "msg91" => {
+                    let mut recipient = serde_json::Map::new();
+                    recipient.insert("mobiles".into(), json!(intl_digits(to)?));
+                    for (k, v) in named(params) {
+                        recipient.insert(k, json!(v));
+                    }
+                    let v = send_json(ctx.http.post(ctx.url("https://control.msg91.com/api/v5/flow")).header("authkey", c.secret("authkey")).json(&json!({
+                        "template_id": template.map_or_else(|| c.cfg("template_id"), str::to_owned), "short_url": "0", "recipients": [recipient]
+                    }))).await?;
+                    if v["type"] == "success" {
+                        Ok(Sent::new(value_str(&v["message"]), "sent"))
+                    } else {
+                        Err(value_str(&v["message"]))
+                    }
+                }
+                "fast2sms" => {
+                    let v = send_json(ctx.http.post(ctx.url("https://www.fast2sms.com/dev/bulkV2")).header("authorization", c.secret("api_key")).json(&json!({
+                        "route": "dlt", "sender_id": c.cfg("sender_id"), "message": template.map_or_else(|| c.cfg("message_id"), str::to_owned), "variables_values": params.join("|"), "numbers": indian_local(to)?
+                    }))).await?;
+                    if v["return"] == json!(true) {
+                        Ok(Sent::new(value_str(&v["request_id"]), "sent"))
+                    } else {
+                        Err(value_str(&v["message"]))
+                    }
+                }
+                "vonage" => {
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url("https://rest.nexmo.com/sms/json"))
+                            .basic_auth(c.cfg("api_key"), Some(c.secret("api_secret")))
+                            .form(&[
+                                ("from", c.cfg("from")),
+                                ("to", intl_digits(to)?),
+                                ("text", body.clone()),
+                            ]),
+                    )
+                    .await?;
+                    let m = &v["messages"][0];
+                    if m["status"] == "0" {
+                        Ok(Sent::new(value_str(&m["message-id"]), "sent"))
+                    } else {
+                        Err(format!("Vonage: {}", value_str(&m["error-text"])))
+                    }
+                }
+                "plivo-sms" => {
+                    let id = c.cfg("auth_id");
+                    let v = send_json(
+                        ctx.http
+                            .post(
+                                ctx.url(&format!("https://api.plivo.com/v1/Account/{id}/Message/")),
+                            )
+                            .basic_auth(&id, Some(c.secret("auth_token")))
+                            .json(&json!({ "src": c.cfg("src"), "dst": e164(to)?, "text": body })),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["message_uuid"][0]), "sent"))
+                }
+                other => Err(format!("{other} cannot send messages.")),
+            }
+        }
+        Outbound::Call { to, agent } => {
+            let (to, agent) = (e164(to)?, e164(agent)?);
+            match c.provider.id.as_str() {
+                "twilio-voice" => {
+                    let sid = c.cfg("account_sid");
+                    let twiml = format!(
+                        "<Response><Dial callerId=\"{}\">{to}</Dial></Response>",
+                        xml_escape(&c.cfg("from"))
+                    );
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(&format!(
+                                "https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json"
+                            )))
+                            .basic_auth(&sid, Some(c.secret("auth_token")))
+                            .form(&[("To", agent), ("From", c.cfg("from")), ("Twiml", twiml)]),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["sid"]), "initiated"))
+                }
+                "exotel" => {
+                    let sid = c.cfg("account_sid");
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(&format!(
+                                "{}/v1/Accounts/{sid}/Calls/connect.json",
+                                exotel_host(c)
+                            )))
+                            .basic_auth(c.cfg("api_key"), Some(c.secret("api_token")))
+                            .form(&[
+                                ("From", agent),
+                                ("To", to),
+                                ("CallerId", c.cfg("caller_id")),
+                            ]),
+                    )
+                    .await?;
+                    Ok(Sent::new(value_str(&v["Call"]["Sid"]), "initiated"))
+                }
+                "vobiz" | "plivo-voice" => {
+                    let answer = crate::voice::answer_url(&c.cfg("from"), &to)
+                        .ok_or("Calling is not set up on this server (PUBLIC_ORIGIN).")?;
+                    let req = if c.provider.id == "vobiz" {
+                        let id = c.cfg("auth_id");
+                        ctx.http
+                            .post(
+                                ctx.url(&format!("https://api.vobiz.ai/api/v1/Account/{id}/Call/")),
+                            )
+                            .header("X-Auth-ID", id)
+                            .header("X-Auth-Token", c.secret("auth_token"))
+                    } else {
+                        let id = c.cfg("auth_id");
+                        ctx.http
+                            .post(ctx.url(&format!("https://api.plivo.com/v1/Account/{id}/Call/")))
+                            .basic_auth(&id, Some(c.secret("auth_token")))
+                    };
+                    let v = send_json(req.json(&json!({ "from": c.cfg("from").trim_start_matches('+'), "to": agent.trim_start_matches('+'), "answer_url": answer, "answer_method": "GET" }))).await?;
+                    Ok(Sent::new(value_str(&v["request_uuid"]), "initiated"))
+                }
+                other => Err(format!("{other} cannot place calls.")),
+            }
+        }
+        Outbound::Post { .. } => Err("Messaging connections do not publish posts.".into()),
+    }
+}
+
+pub fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_numbers() {
+        assert_eq!(intl_digits("98765 43210").unwrap(), "919876543210");
+        assert_eq!(intl_digits("+44 7700 900000").unwrap(), "447700900000");
+        assert_eq!(intl_digits("09876543210").unwrap(), "919876543210");
+        assert_eq!(e164("919876543210").unwrap(), "+919876543210");
+        assert_eq!(indian_local("+91 98765 43210").unwrap(), "9876543210");
+        assert!(indian_local("+44 7700 900000").is_err());
+        assert!(intl_digits("call me").is_err());
+    }
+
+    #[test]
+    fn variables() {
+        let p = vec![
+            "Asha".to_owned(),
+            "otp=1234".to_owned(),
+            "two words=x".to_owned(),
+        ];
+        assert_eq!(
+            named(&p),
+            vec![
+                ("VAR1".into(), "Asha".into()),
+                ("otp".into(), "1234".into()),
+                ("VAR3".into(), "two words=x".into())
+            ]
+        );
+        assert_eq!(xml_escape("a<b>&\"'"), "a&lt;b&gt;&amp;&quot;&apos;");
+    }
+}

@@ -1,0 +1,84 @@
+{
+  "id": "website",
+  "name": "Website",
+  "description": "Website pages, blog posts and everything visitors send through the forms.",
+  "modules": [
+    {
+      "id": "pages",
+      "name": "Pages",
+      "singular": "Page",
+      "description": "Pages of the website, their address and search settings.",
+      "titleField": "title",
+      "boardField": "status",
+      "unique": [["path"]],
+      "defaultSort": { "field": "path", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "path", "label": "Path", "type": "text", "required": true, "list": true, "search": true, "pattern": "^/[a-z0-9/_-]*$", "patternMessage": "Start with / and use lowercase letters, digits, - and _." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "archived", "label": "Archived" }] },
+        { "key": "seoTitle", "label": "SEO title", "type": "text" },
+        { "key": "metaDescription", "label": "Meta description", "type": "longtext", "help": "Shown by search engines; keep it under 160 characters." },
+        { "key": "inNavigation", "label": "In navigation", "type": "boolean", "defaultValue": false, "list": true, "filter": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "lastReviewed", "label": "Last reviewed", "type": "date", "list": true }
+      ]
+    },
+    {
+      "id": "posts",
+      "name": "Posts",
+      "singular": "Post",
+      "description": "Blog posts, from draft to published.",
+      "titleField": "title",
+      "boardField": "status",
+      "unique": [["slug"]],
+      "defaultSort": { "field": "publishDate", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9-]+$", "patternMessage": "Lowercase letters, digits and hyphens." },
+        { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "options": [{ "value": "news", "label": "News" }, { "value": "guides", "label": "Guides" }, { "value": "product", "label": "Product" }, { "value": "customer-stories", "label": "Customer stories" }, { "value": "company", "label": "Company" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
+        { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
+        { "key": "tags", "label": "Tags", "type": "tags" },
+        { "key": "excerpt", "label": "Excerpt", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "submissions",
+      "name": "Submissions",
+      "singular": "Submission",
+      "description": "Messages people send through the website forms.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
+        { "key": "formType", "label": "Form", "type": "select", "required": true, "defaultValue": "contact", "list": true, "filter": true, "help": "Contact, demo and quote requests also become CRM leads.", "options": [{ "value": "contact", "label": "Contact" }, { "value": "demo", "label": "Demo" }, { "value": "quote", "label": "Quote" }, { "value": "careers", "label": "Careers" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "other", "label": "Other" }] },
+        { "key": "message", "label": "Message", "type": "longtext", "search": true },
+        { "key": "pageUrl", "label": "Sent from", "type": "url" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "spam", "label": "Spam" }] }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "new-submissions", "label": "New submissions", "module": "submissions", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "new" }], "format": "number", "hint": "Form submissions nobody has picked up", "featured": true },
+    { "id": "published-pages", "label": "Live pages", "module": "pages", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Published pages" },
+    { "id": "published-posts", "label": "Published posts", "module": "posts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }], "format": "number", "hint": "Blog posts that are live", "featured": true },
+    { "id": "posts-due", "label": "Posts due", "module": "posts", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["draft", "in-review", "scheduled"] }, { "field": "publishDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unpublished posts due today or earlier" },
+    { "id": "spam-rate", "label": "Spam rate", "module": "submissions", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "spam" }], "of": [], "format": "percent", "hint": "Share of submissions marked spam" }
+  ],
+  "widgets": [
+    { "id": "submissions-per-day", "title": "Submissions per day", "module": "submissions", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Form submissions received each day.", "featured": true },
+    { "id": "submissions-by-form", "title": "Submissions by form", "module": "submissions", "kind": "group", "field": "formType", "chart": "doughnut", "description": "Which forms people use." },
+    { "id": "posts-by-status", "title": "Posts by status", "module": "posts", "kind": "group", "field": "status", "chart": "bar", "description": "How the blog pipeline is moving." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "pages", "label": "Pages", "kind": "module", "module": "pages" },
+    { "id": "posts", "label": "Posts", "kind": "module", "module": "posts" },
+    { "id": "submissions", "label": "Submissions", "kind": "module", "module": "submissions" }
+  ]
+}

@@ -1,5 +1,5 @@
 name: dashapp deploy
-# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it (pushes to staging are tested, not deployed).
+# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud), the super-admin (app.dashapp.cloud) and the organization portals (core/platform, <id>.dashapp.cloud) on every push to main that changes it (pushes to staging are tested, not deployed).
 # Nothing is deployed by hand: the VPS accepts only this workflow's key, and that key can run nothing but
 # core/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
 # images -> deploy (production environment) -> production sanity -> retag :latest.
@@ -12,12 +12,14 @@ on:
     paths:
       - core/dashapp/**
       - core/portal/**
+      - core/platform/**
       - .github/workflows/dashapp-deploy.yml
   # Pull requests run the same checks.
   pull_request:
     paths:
       - core/dashapp/**
       - core/portal/**
+      - core/platform/**
       - .github/workflows/dashapp-deploy.yml
   workflow_dispatch:
 permissions:
@@ -96,6 +98,53 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  platform:
+    name: Organization portals (fmt, clippy, tests with MongoDB and RabbitMQ, web build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core/platform
+    services:
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 10s --health-timeout 10s --health-retries 15
+    env:
+      TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+      TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }" 2>/dev/null | grep -q 1 && exit 0
+            sleep 2
+          done
+          exit 1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/platform
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Engine unit and integration tests (MongoDB, RabbitMQ, SSO, reactions)
+        run: cargo test --workspace --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: core/platform/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
   infra:
     name: Deployment regression checks
     runs-on: ubuntu-latest
@@ -105,7 +154,7 @@ jobs:
 
   images:
     name: Build and push images
-    needs: [server, website, portal, infra]
+    needs: [server, website, portal, platform, infra]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -131,10 +180,23 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: core/portal
+          build-contexts: catalog=core/platform/catalog
           push: true
           tags: ${{ env.PORTAL_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-portal
           cache-to: type=gha,scope=dashapp-portal,mode=max
+      - name: Organization portal images (one per portal, built from one Rust workspace build)
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          workdir: core/platform
+          files: docker-bake.hcl
+          push: true
+          set: |
+            *.cache-from=type=gha,scope=dashapp-platform
+            *.cache-to=type=gha,scope=dashapp-platform,mode=max
+        env:
+          TAG: ${{ github.sha }}
 
   e2e:
     name: E2E and stress on the built images
@@ -170,7 +232,7 @@ jobs:
           PORTAL_ALLOWED_EMAILS: ${{ secrets.PORTAL_ALLOWED_EMAILS }}
         run: |
           printf '%s\n' "$PORTAL_ALLOWED_EMAILS" > portal-allowed-emails
-          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf mongo/init.js portal-allowed-emails
+          tar -czf "$RUNNER_TEMP/deploy.tgz" docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf nginx/platform.conf mongo/init.js portal-allowed-emails
       - name: Deploy over the restricted key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -205,3 +267,6 @@ jobs:
           docker buildx imagetools create -t "$API_REPO:latest" "$API_REPO:$GITHUB_SHA"
           docker buildx imagetools create -t "$WEBSITE_REPO:latest" "$WEBSITE_REPO:$GITHUB_SHA"
           docker buildx imagetools create -t "$PORTAL_REPO:latest" "$PORTAL_REPO:$GITHUB_SHA"
+          for id in $(jq -r '.apps[].id' core/platform/catalog/apps.json); do
+            docker buildx imagetools create -t "$PORTAL_REPO-$id:latest" "$PORTAL_REPO-$id:$GITHUB_SHA"
+          done

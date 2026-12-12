@@ -10,6 +10,7 @@
     "build": "astro check && astro build",
     "preview": "astro preview",
     "rates": "node scripts/update-rates.mjs",
+    "favicons": "node scripts/favicons.mjs",
     "test": "vitest run --coverage",
     "coverage": "vitest run --coverage",
     "test:e2e": "playwright test"

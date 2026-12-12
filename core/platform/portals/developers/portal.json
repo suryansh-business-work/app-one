@@ -1,0 +1,83 @@
+{
+  "id": "developers",
+  "name": "Developers",
+  "description": "API clients, webhooks and integrations for the people who build on the organization's data.",
+  "modules": [
+    {
+      "id": "api-clients",
+      "name": "API clients",
+      "singular": "API client",
+      "description": "Apps and partners that call the organization's API, and what they may do.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [["name", "environment"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "contactEmail", "label": "Contact email", "type": "email", "search": true },
+        { "key": "environment", "label": "Environment", "type": "select", "required": true, "defaultValue": "sandbox", "list": true, "filter": true, "options": [{ "value": "sandbox", "label": "Sandbox" }, { "value": "production", "label": "Production" }] },
+        { "key": "scopes", "label": "Scopes", "type": "multiselect", "list": true, "filter": true, "options": [{ "value": "read", "label": "Read" }, { "value": "write", "label": "Write" }, { "value": "delete", "label": "Delete" }, { "value": "webhooks", "label": "Webhooks" }, { "value": "admin", "label": "Admin" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "active", "list": true, "filter": true, "options": [{ "value": "active", "label": "Active" }, { "value": "suspended", "label": "Suspended" }, { "value": "revoked", "label": "Revoked" }] },
+        { "key": "rateLimit", "label": "Requests per minute", "type": "number", "defaultValue": 60 },
+        { "key": "keyPrefix", "label": "Key prefix", "type": "text", "help": "First characters of the key, to recognise it. Never store the full key here." },
+        { "key": "expiresOn", "label": "Key expires", "type": "date", "list": true }
+      ]
+    },
+    {
+      "id": "webhooks",
+      "name": "Webhooks",
+      "singular": "Webhook",
+      "description": "URLs that receive events from the organization's portals.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "url", "label": "URL", "type": "url", "required": true, "list": true, "search": true, "pattern": "^https://", "patternMessage": "Webhooks must use https://" },
+        { "key": "events", "label": "Events", "type": "tags", "list": true, "help": "Event patterns such as crm.deals.* or support.tickets.created." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "active", "list": true, "filter": true, "options": [{ "value": "active", "label": "Active" }, { "value": "paused", "label": "Paused" }, { "value": "failing", "label": "Failing" }] },
+        { "key": "failures", "label": "Failed deliveries", "type": "number", "list": true },
+        { "key": "lastDelivery", "label": "Last delivery", "type": "datetime", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true }
+      ]
+    },
+    {
+      "id": "integrations",
+      "name": "Integrations",
+      "singular": "Integration",
+      "description": "Third-party services connected to the organization.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "provider", "label": "Provider", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "razorpay", "label": "Razorpay" }, { "value": "stripe", "label": "Stripe" }, { "value": "google-workspace", "label": "Google Workspace" }, { "value": "microsoft-365", "label": "Microsoft 365" }, { "value": "slack", "label": "Slack" }, { "value": "whatsapp-business", "label": "WhatsApp Business" }, { "value": "tally", "label": "Tally" }, { "value": "zoho", "label": "Zoho" }, { "value": "shopify", "label": "Shopify" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "options": [{ "value": "payments", "label": "Payments" }, { "value": "email", "label": "Email" }, { "value": "messaging", "label": "Messaging" }, { "value": "accounting", "label": "Accounting" }, { "value": "crm", "label": "CRM" }, { "value": "commerce", "label": "Commerce" }, { "value": "storage", "label": "Storage" }, { "value": "other", "label": "Other" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "planned", "list": true, "filter": true, "options": [{ "value": "planned", "label": "Planned" }, { "value": "connected", "label": "Connected" }, { "value": "error", "label": "Error" }, { "value": "disconnected", "label": "Disconnected" }] },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "connectedOn", "label": "Connected on", "type": "date", "list": true },
+        { "key": "docsUrl", "label": "Docs", "type": "url" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "active-clients", "label": "Active API clients", "module": "api-clients", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "number", "hint": "Clients that may call the API", "featured": true },
+    { "id": "expiring", "label": "Keys expired", "module": "api-clients", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }, { "field": "expiresOn", "op": "lte", "value": "$today" }], "format": "number", "hint": "Active clients whose key expires today or earlier", "featured": true },
+    { "id": "failing", "label": "Failing webhooks", "module": "webhooks", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failing" }], "format": "number", "hint": "Webhooks whose deliveries fail", "featured": true },
+    { "id": "connected", "label": "Connected integrations", "module": "integrations", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "connected" }], "format": "number", "hint": "Integrations working now" }
+  ],
+  "widgets": [
+    { "id": "integrations-by-status", "title": "Integrations by status", "module": "integrations", "kind": "group", "field": "status", "chart": "doughnut", "description": "Which integrations work.", "featured": true },
+    { "id": "clients-by-environment", "title": "API clients by environment", "module": "api-clients", "kind": "group", "field": "environment", "chart": "bar", "description": "Sandbox versus production clients." },
+    { "id": "webhooks-by-status", "title": "Webhooks by status", "module": "webhooks", "kind": "group", "field": "status", "chart": "bar", "description": "Healthy, paused and failing webhooks." },
+    { "id": "clients-added", "title": "API clients added", "module": "api-clients", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Clients registered each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "api-clients", "label": "API clients", "kind": "module", "module": "api-clients" },
+    { "id": "webhooks", "label": "Webhooks", "kind": "module", "module": "webhooks" },
+    { "id": "integrations", "label": "Integrations", "kind": "module", "module": "integrations" }
+  ]
+}

@@ -1,0 +1,9 @@
+[package]
+name = "portal-website"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Website portal: Website pages, blog posts and form submissions."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

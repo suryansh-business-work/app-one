@@ -1,0 +1,228 @@
+/**
+ * Client organizations and who may open which portal in them (core/platform/README.md "Sign-in"). The super-admin is
+ * the source of truth; every change is sent to the portals as an event.
+ *
+ * Platform admins are the PORTAL_ALLOWED_EMAILS (everyone on a local, non-public super-admin). They manage every
+ * organization. Members are invited by email: they can sign up with that email and open the portals they were given
+ * (owners and admins of an organization open all of them).
+ */
+import { Binary, MongoServerError } from 'mongodb';
+import { z } from 'zod';
+import { getDb } from '../db.ts';
+import { PUBLIC_MODE } from '../publicMode.ts';
+import { HttpError, parseInput } from '../validate.ts';
+import { appUrl, catalog, portalIds } from './catalog.ts';
+import { onSnapshotRequest, queueEvent } from './events.ts';
+
+export type OrgDoc = {
+  _id: string; name: string; status: 'active' | 'suspended'; version: number;
+  logo: { mime: string; data: Binary } | null; createdAt: Date; updatedAt: Date; createdBy: string;
+};
+export type Role = 'owner' | 'admin' | 'member';
+export type MemberDoc = {
+  _id: string; org: string; email: string; role: Role; portals: string[]; version: number;
+  invitedBy: string; createdAt: Date; updatedAt: Date;
+};
+
+export const orgs = () => getDb().collection<OrgDoc>('platformOrgs');
+export const members = () => getDb().collection<MemberDoc>('platformMembers');
+
+export const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const LOGO_MAX_BYTES = 256 * 1024;
+
+export function isPlatformAdmin(email: string): boolean {
+  return PUBLIC_MODE.origin === null || PUBLIC_MODE.allowedEmails.has(email.trim().toLowerCase());
+}
+
+export function requirePlatformAdmin(email: string): void {
+  if (!isPlatformAdmin(email)) throw new HttpError(403, 'Only platform administrators can do this');
+}
+
+/** May this email sign up? Platform admins and invited people. */
+export async function invited(email: string): Promise<boolean> {
+  return (await members().countDocuments({ email: email.trim().toLowerCase() }, { limit: 1 })) > 0;
+}
+
+const slugSchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/, 'Use 2–40 lowercase letters, digits and dashes');
+const nameSchema = z.string().trim().min(2, 'Use at least 2 characters').max(80, 'Use at most 80 characters');
+const createSchema = z.object({ name: nameSchema, slug: slugSchema });
+const updateSchema = z.object({ name: nameSchema, status: z.enum(['active', 'suspended']), version: z.number().int().min(1) });
+const logoSchema = z.object({ mime: z.enum(LOGO_TYPES), data: z.string().max(Math.ceil(LOGO_MAX_BYTES / 3) * 4 + 4) });
+const memberSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter an email address').max(254),
+  role: z.enum(['owner', 'admin', 'member']),
+  portals: z.array(z.string()).max(50),
+});
+
+export type OrgView = {
+  slug: string; name: string; status: string; version: number; hasLogo: boolean; logoUrl: string | null;
+  memberCount: number; createdAt: number; updatedAt: number;
+};
+
+function orgView(o: OrgDoc, memberCount = 0): OrgView {
+  return {
+    slug: o._id, name: o.name, status: o.status, version: o.version, hasLogo: Boolean(o.logo),
+    logoUrl: o.logo ? `/api/platform/orgs/${o._id}/logo?v=${o.version}` : null,
+    memberCount, createdAt: o.createdAt.getTime(), updatedAt: o.updatedAt.getTime(),
+  };
+}
+
+function memberView(m: MemberDoc) {
+  return { email: m.email, role: m.role, portals: m.portals, version: m.version, invitedBy: m.invitedBy, createdAt: m.createdAt.getTime(), updatedAt: m.updatedAt.getTime() };
+}
+
+function orgEvent(o: OrgDoc) {
+  return { slug: o._id, name: o.name, status: o.status, version: o.version, logo: o.logo ? { mime: o.logo.mime, data: Buffer.from(o.logo.data.buffer).toString('base64') } : null };
+}
+
+function memberEvent(m: MemberDoc) {
+  return { org: m.org, email: m.email, role: m.role, portals: m.portals, version: m.version };
+}
+
+async function findOrg(slug: string): Promise<OrgDoc> {
+  const org = await orgs().findOne({ _id: slug });
+  if (!org) throw new HttpError(404, 'No such organization');
+  return org;
+}
+
+export async function listOrgs() {
+  const [all, counts] = await Promise.all([
+    orgs().find({}, { projection: { 'logo.data': 0 } }).sort({ name: 1 }).toArray(),
+    members().aggregate<{ _id: string; n: number }>([{ $group: { _id: '$org', n: { $sum: 1 } } }]).toArray(),
+  ]);
+  const count = new Map(counts.map((c) => [c._id, c.n]));
+  return all.map((o) => orgView(o, count.get(o._id) ?? 0));
+}
+
+export async function getOrg(slug: string) {
+  const org = await findOrg(slug);
+  return { ...orgView(org, await members().countDocuments({ org: slug })), members: (await members().find({ org: slug }).sort({ email: 1 }).toArray()).map(memberView) };
+}
+
+export async function createOrg(body: unknown, actor: string) {
+  const input = parseInput(createSchema, body);
+  const now = new Date();
+  const doc: OrgDoc = { _id: input.slug, name: input.name, status: 'active', version: 1, logo: null, createdAt: now, updatedAt: now, createdBy: actor };
+  try {
+    await orgs().insertOne(doc);
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === 11000) throw new HttpError(409, 'slug: Another organization already uses this address');
+    throw error;
+  }
+  await queueEvent('superadmin.org.upserted', doc._id, actor, orgEvent(doc));
+  return orgView(doc);
+}
+
+async function bump(slug: string, version: number, set: Partial<OrgDoc>, actor: string) {
+  const updated = await orgs().findOneAndUpdate(
+    { _id: slug, version },
+    { $set: { ...set, updatedAt: new Date() }, $inc: { version: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) {
+    await findOrg(slug);
+    throw new HttpError(409, 'Someone else changed this organization. Reload and try again.');
+  }
+  await queueEvent('superadmin.org.upserted', slug, actor, orgEvent(updated));
+  return orgView(updated, await members().countDocuments({ org: slug }));
+}
+
+export async function updateOrg(slug: string, body: unknown, actor: string) {
+  const input = parseInput(updateSchema, body);
+  return bump(slug, input.version, { name: input.name, status: input.status }, actor);
+}
+
+export async function setLogo(slug: string, body: unknown, actor: string) {
+  const input = parseInput(logoSchema, body);
+  const bytes = Buffer.from(input.data, 'base64');
+  if (bytes.length === 0 || bytes.length > LOGO_MAX_BYTES) throw new HttpError(400, 'Use a PNG, JPEG or WebP logo up to 256 KB');
+  const magic: Record<string, (b: Buffer) => boolean> = {
+    'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8,
+    'image/webp': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+  };
+  if (!magic[input.mime]?.(bytes)) throw new HttpError(400, 'The file is not the image type it claims to be');
+  const org = await findOrg(slug);
+  return bump(slug, org.version, { logo: { mime: input.mime, data: new Binary(bytes) } }, actor);
+}
+
+export async function removeLogo(slug: string, actor: string) {
+  const org = await findOrg(slug);
+  return bump(slug, org.version, { logo: null }, actor);
+}
+
+export async function logo(slug: string): Promise<{ mime: string; bytes: Buffer } | null> {
+  const org = await orgs().findOne({ _id: slug }, { projection: { logo: 1 } });
+  return org?.logo ? { mime: org.logo.mime, bytes: Buffer.from(org.logo.data.buffer) } : null;
+}
+
+export async function deleteOrg(slug: string, confirm: unknown, actor: string) {
+  const org = await findOrg(slug);
+  if (parseInput(z.object({ confirmName: z.string() }), confirm).confirmName !== org.name) {
+    throw new HttpError(400, 'confirmName: Type the organization name exactly to delete it');
+  }
+  await members().deleteMany({ org: slug });
+  await orgs().deleteOne({ _id: slug });
+  await queueEvent('superadmin.org.deleted', slug, actor, { slug });
+  return { deleted: slug };
+}
+
+export async function upsertMember(slug: string, body: unknown, actor: string) {
+  await findOrg(slug);
+  const input = parseInput(memberSchema, body);
+  const known = new Set(portalIds());
+  const unknown = input.portals.filter((p) => !known.has(p));
+  if (unknown.length) throw new HttpError(400, `portals: Unknown portal ${unknown.join(', ')}`);
+  const now = new Date();
+  const portals = input.role === 'member' ? [...new Set(input.portals)].sort() : [];
+  const doc = await members().findOneAndUpdate(
+    { _id: `${slug}|${input.email}` },
+    {
+      $set: { org: slug, email: input.email, role: input.role, portals, updatedAt: now },
+      $inc: { version: 1 },
+      $setOnInsert: { invitedBy: actor, createdAt: now },
+    },
+    { upsert: true, returnDocument: 'after' },
+  );
+  if (!doc) throw new HttpError(500, 'Could not save the member');
+  await queueEvent('superadmin.member.upserted', slug, actor, memberEvent(doc));
+  return memberView(doc);
+}
+
+export async function removeMember(slug: string, email: string, actor: string) {
+  const address = email.trim().toLowerCase();
+  const result = await members().deleteOne({ _id: `${slug}|${address}` });
+  if (result.deletedCount === 0) throw new HttpError(404, 'No such member');
+  await queueEvent('superadmin.member.removed', slug, actor, { org: slug, email: address });
+  return { removed: address };
+}
+
+/** The organizations a signed-in person can open, with the portals and their addresses (the launcher). */
+export async function myOrgs(email: string) {
+  const address = email.trim().toLowerCase();
+  const apps = catalog().apps;
+  const all = apps.map((a) => a.id);
+  const admin = isPlatformAdmin(address);
+  const list = await orgs().find(admin ? {} : { status: 'active' }, { projection: { 'logo.data': 0 } }).sort({ name: 1 }).toArray();
+  const mine = admin ? [] : await members().find({ email: address }).toArray();
+  return {
+    admin,
+    orgs: list.flatMap((o) => {
+      const m = mine.find((x) => x.org === o._id);
+      if (!admin && !m) return [];
+      const ids = admin || m?.role !== 'member' ? all : all.filter((id) => m?.portals.includes(id));
+      return [{
+        ...orgView(o), role: admin ? 'owner' : m?.role,
+        portals: ids.map((id) => ({ id, name: apps.find((a) => a.id === id)?.name ?? id, url: `${appUrl(id)}/o/${o._id}` })),
+      }];
+    }),
+  };
+}
+
+/** Re-sends every organization and member (a portal started and asked for a snapshot). */
+export async function queueSnapshot(): Promise<void> {
+  for await (const o of orgs().find()) await queueEvent('superadmin.org.upserted', o._id, 'snapshot', orgEvent(o));
+  for await (const m of members().find()) await queueEvent('superadmin.member.upserted', m.org, 'snapshot', memberEvent(m));
+}
+
+onSnapshotRequest(queueSnapshot);

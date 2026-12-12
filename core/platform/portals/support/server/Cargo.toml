@@ -1,0 +1,9 @@
+[package]
+name = "portal-support"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Support portal: Customer tickets, response times and the knowledge base."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

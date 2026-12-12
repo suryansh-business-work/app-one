@@ -1,0 +1,127 @@
+{
+  "id": "hr",
+  "name": "HR",
+  "description": "Employees, hiring, leave approvals and performance reviews.",
+  "modules": [
+    {
+      "id": "employees",
+      "name": "Employees",
+      "singular": "Employee",
+      "description": "Everyone on the payroll, their role and where they work.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [["email"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "email", "label": "Work email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "jobTitle", "label": "Job title", "type": "text", "list": true, "search": true },
+        { "key": "department", "label": "Department", "type": "text", "list": true, "search": true },
+        { "key": "manager", "label": "Manager", "type": "text", "search": true },
+        { "key": "location", "label": "Location", "type": "text" },
+        { "key": "employmentType", "label": "Employment", "type": "select", "required": true, "defaultValue": "full-time", "list": true, "filter": true, "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "onboarding", "list": true, "filter": true, "options": [{ "value": "onboarding", "label": "Onboarding" }, { "value": "active", "label": "Active" }, { "value": "on-notice", "label": "On notice" }, { "value": "exited", "label": "Exited" }] },
+        { "key": "joinDate", "label": "Joined", "type": "date", "list": true },
+        { "key": "exitDate", "label": "Last day", "type": "date" }
+      ]
+    },
+    {
+      "id": "candidates",
+      "name": "Candidates",
+      "singular": "Candidate",
+      "description": "The hiring pipeline, from application to offer.",
+      "titleField": "name",
+      "boardField": "stage",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "role", "label": "Role", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "applied", "list": true, "filter": true, "options": [{ "value": "applied", "label": "Applied" }, { "value": "screening", "label": "Screening" }, { "value": "interview", "label": "Interview" }, { "value": "offer", "label": "Offer" }, { "value": "hired", "label": "Hired" }, { "value": "rejected", "label": "Rejected" }] },
+        { "key": "sourcedFrom", "label": "Source", "type": "select", "list": true, "filter": true, "options": [{ "value": "referral", "label": "Referral" }, { "value": "careers-page", "label": "Careers page" }, { "value": "linkedin", "label": "LinkedIn" }, { "value": "naukri", "label": "Naukri" }, { "value": "agency", "label": "Agency" }, { "value": "other", "label": "Other" }] },
+        { "key": "expectedCtc", "label": "Expected CTC", "type": "currency", "currency": "INR", "help": "Yearly cost to company." },
+        { "key": "interviewDate", "label": "Next interview", "type": "date", "list": true },
+        { "key": "recruiter", "label": "Recruiter", "type": "text", "list": true, "search": true },
+        { "key": "resumeUrl", "label": "Résumé", "type": "url" }
+      ]
+    },
+    {
+      "id": "leave",
+      "name": "Leave",
+      "singular": "Leave request",
+      "description": "Leave requests to approve; requests from the Employee portal arrive here.",
+      "titleField": "employee",
+      "boardField": "status",
+      "defaultSort": { "field": "startDate", "dir": "asc" },
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
+        { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
+        { "key": "days", "label": "Days", "type": "number", "list": true },
+        { "key": "reason", "label": "Reason", "type": "text", "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "approver", "label": "Approver", "type": "text", "list": true, "search": true },
+        { "key": "decisionNote", "label": "Decision note", "type": "longtext", "help": "Sent back to the employee with the decision." }
+      ]
+    },
+    {
+      "id": "reviews",
+      "name": "Reviews",
+      "singular": "Review",
+      "description": "Performance reviews by cycle, with self and manager assessment.",
+      "titleField": "employee",
+      "boardField": "status",
+      "unique": [["employee", "cycle"]],
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "cycle", "label": "Cycle", "type": "text", "required": true, "list": true, "help": "e.g. FY 2026-27 H1" },
+        { "key": "reviewer", "label": "Reviewer", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "not-started", "list": true, "filter": true, "options": [{ "value": "not-started", "label": "Not started" }, { "value": "self-review", "label": "Self review" }, { "value": "manager-review", "label": "Manager review" }, { "value": "completed", "label": "Completed" }] },
+        { "key": "rating", "label": "Rating", "type": "select", "list": true, "filter": true, "options": [{ "value": "exceeds", "label": "Exceeds" }, { "value": "meets", "label": "Meets" }, { "value": "partly-meets", "label": "Partly meets" }, { "value": "below", "label": "Below" }] },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "goals", "label": "Goals for next cycle", "type": "longtext" },
+        { "key": "summary", "label": "Summary", "type": "longtext" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "headcount", "label": "Headcount", "module": "employees", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["onboarding", "active", "on-notice"] }], "format": "number", "hint": "People employed now", "featured": true },
+    { "id": "pipeline", "label": "Candidates in pipeline", "module": "candidates", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["hired", "rejected"] }], "format": "number", "hint": "Candidates still in the process" },
+    { "id": "leave-pending", "label": "Leave to approve", "module": "leave", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Leave requests waiting for a decision", "featured": true },
+    { "id": "reviews-overdue", "label": "Reviews overdue", "module": "reviews", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "completed" }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unfinished reviews due today or earlier", "featured": true },
+    { "id": "offer-rate", "label": "Offer acceptance", "module": "candidates", "kind": "ratio", "where": [{ "field": "stage", "op": "eq", "value": "hired" }], "of": [{ "field": "stage", "op": "in", "value": ["offer", "hired"] }], "format": "percent", "hint": "Hired ÷ (offer + hired)" }
+  ],
+  "widgets": [
+    { "id": "candidates-by-stage", "title": "Hiring pipeline", "module": "candidates", "kind": "group", "field": "stage", "chart": "bar", "description": "Candidates in each stage.", "featured": true },
+    { "id": "employees-by-type", "title": "Employees by type", "module": "employees", "kind": "group", "field": "employmentType", "chart": "doughnut", "description": "Full-time, part-time, contract and interns." },
+    { "id": "leave-by-type", "title": "Leave by type", "module": "leave", "kind": "group", "field": "leaveType", "sumField": "days", "chart": "bar", "description": "Days of leave taken by type." },
+    { "id": "leave-calendar", "title": "Leave starting", "module": "leave", "kind": "trend", "field": "startDate", "chart": "bar", "description": "Leave starting each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "employees", "label": "Employees", "kind": "module", "module": "employees" },
+    { "id": "candidates", "label": "Candidates", "kind": "module", "module": "candidates" },
+    { "id": "leave", "label": "Leave", "kind": "module", "module": "leave" },
+    { "id": "reviews", "label": "Reviews", "kind": "module", "module": "reviews" }
+  ],
+  "reactions": [
+    {
+      "on": "employee.leave-requests.created",
+      "action": "create",
+      "module": "leave",
+      "set": {
+        "employee": "$actor",
+        "leaveType": "$values.leaveType",
+        "startDate": "$values.startDate",
+        "endDate": "$values.endDate",
+        "days": "$values.days",
+        "reason": "$title",
+        "status": "pending"
+      }
+    }
+  ]
+}

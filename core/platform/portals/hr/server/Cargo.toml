@@ -1,0 +1,9 @@
+[package]
+name = "portal-hr"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud HR portal: Employees, hiring, leave approvals and reviews."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

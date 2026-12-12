@@ -1,0 +1,353 @@
+//! The overview: KPI values and chart data built from the definition's `kpis` and `widgets` (README "Kpi", "Widget").
+
+use crate::def::{
+    ChartType, FieldType, Filter, Format, Kpi, KpiKind, Module, Op, Widget, WidgetKind,
+};
+use crate::error::{ApiError, ApiResult};
+use crate::records::Records;
+use crate::values::{civil_from_days, days_from_civil, parse_date};
+use futures::TryStreamExt;
+use mongodb::bson::{self, Bson, DateTime, Document, doc};
+use serde::Serialize;
+use serde_json::Value;
+
+pub const TREND_DAYS: i64 = 30;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct KpiValue {
+    pub id: String,
+    pub label: String,
+    pub value: Option<f64>,
+    pub format: Format,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Series {
+    pub key: String,
+    pub label: String,
+    pub data: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ChartSpec {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub kind: ChartType,
+    pub axis: &'static str,
+    pub labels: Vec<String>,
+    pub series: Vec<Series>,
+    pub format: Format,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+}
+
+/// A time zone name MongoDB can use (`Asia/Kolkata`, `UTC`, `+05:30`).
+pub fn valid_tz(tz: &str) -> bool {
+    (1..=40).contains(&tz.len())
+        && tz
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/_+-:".contains(&c))
+}
+
+/// Today's date in UTC (`YYYY-MM-DD`), for when the browser did not send one.
+pub fn utc_today() -> String {
+    civil_from_days(DateTime::now().timestamp_millis().div_euclid(86_400_000))
+}
+
+/// The last `TREND_DAYS` dates ending with `today`, oldest first.
+pub fn trend_days(today: &str) -> Vec<String> {
+    let (y, m, d) = parse_date(today).unwrap_or((1970, 1, 1));
+    let end = days_from_civil(y, m, d);
+    (0..TREND_DAYS)
+        .rev()
+        .map(|i| civil_from_days(end - i))
+        .collect()
+}
+
+/// A MongoDB filter for definition filters. `$today` becomes the viewer's date.
+pub fn compile(filters: &[Filter], today: &str) -> ApiResult<Vec<Document>> {
+    filters
+        .iter()
+        .map(|f| {
+            let value = if f.value == Value::String("$today".into()) {
+                Value::String(today.into())
+            } else {
+                f.value.clone()
+            };
+            let v = bson::to_bson(&value).map_err(|e| ApiError::internal(&e))?;
+            let path = format!("values.{}", f.field);
+            Ok(match f.op {
+                Op::Eq => doc! { path: v },
+                Op::Ne => doc! { path: { "$ne": v } },
+                Op::In => doc! { path: { "$in": v } },
+                Op::Nin => doc! { path: { "$nin": v } },
+                Op::Lte => doc! { path: { "$lte": v } },
+                Op::Gte => doc! { path: { "$gte": v } },
+            })
+        })
+        .collect()
+}
+
+fn matcher(org: &str, filters: &[Filter], today: &str) -> ApiResult<Document> {
+    let mut and = vec![doc! { "orgId": org, "deletedAt": Bson::Null }];
+    and.extend(compile(filters, today)?);
+    Ok(doc! { "$and": and })
+}
+
+fn as_f64(b: Option<&Bson>) -> f64 {
+    match b {
+        Some(Bson::Double(d)) => *d,
+        Some(Bson::Int32(i)) => f64::from(*i),
+        #[allow(clippy::cast_precision_loss)]
+        Some(Bson::Int64(i)) => *i as f64,
+        _ => 0.0,
+    }
+}
+
+fn currency_of(module: &Module, field: Option<&str>) -> Option<String> {
+    field
+        .and_then(|f| module.field(f))
+        .filter(|f| f.kind == FieldType::Currency)
+        .and_then(|f| f.currency.clone())
+}
+
+pub async fn kpi(records: &Records, org: &str, k: &Kpi, today: &str) -> ApiResult<KpiValue> {
+    let module = records.module(&k.module)?;
+    let coll = records.coll(&k.module);
+    #[allow(clippy::cast_precision_loss)]
+    let value = match k.kind {
+        KpiKind::Count => Some(
+            coll.count_documents(matcher(org, &k.filters, today)?)
+                .await? as f64,
+        ),
+        KpiKind::Ratio => {
+            let part = coll
+                .count_documents(matcher(org, &k.filters, today)?)
+                .await?;
+            let whole = coll.count_documents(matcher(org, &k.of, today)?).await?;
+            (whole > 0).then(|| part as f64 / whole as f64)
+        }
+        KpiKind::Sum => {
+            let field = k.field.as_deref().unwrap_or_default();
+            let row = coll
+                .aggregate(vec![
+                    doc! { "$match": matcher(org, &k.filters, today)? },
+                    doc! { "$group": { "_id": Bson::Null, "total": { "$sum": { "$ifNull": [format!("$values.{field}"), 0] } } } },
+                ])
+                .await?
+                .try_next()
+                .await?;
+            Some(row.map_or(0.0, |r| as_f64(r.get("total"))))
+        }
+    };
+    Ok(KpiValue {
+        id: k.id.clone(),
+        label: k.label.clone(),
+        value,
+        format: k.format,
+        currency: if k.format == Format::Currency {
+            currency_of(module, k.field.as_deref())
+        } else {
+            None
+        },
+        hint: k.hint.clone(),
+    })
+}
+
+pub async fn chart(
+    records: &Records,
+    org: &str,
+    w: &Widget,
+    tz: &str,
+    today: &str,
+) -> ApiResult<ChartSpec> {
+    let module = records.module(&w.module)?;
+    let field = module.field(&w.field);
+    let value_expr: Bson = match &w.sum_field {
+        Some(s) => doc! { "$sum": { "$ifNull": [format!("$values.{s}"), 0] } }.into(),
+        None => doc! { "$sum": 1 }.into(),
+    };
+    let base = doc! { "orgId": org, "deletedAt": Bson::Null };
+    let path = format!("$values.{}", w.field);
+    let (labels, keys, axis, pipeline): (Vec<String>, Vec<Bson>, &str, Vec<Document>) = match w.kind
+    {
+        WidgetKind::Group => {
+            let f = field.ok_or_else(|| ApiError::internal(&"widget field"))?;
+            let mut p = vec![doc! { "$match": base }];
+            if f.kind.is_list() {
+                p.push(doc! { "$unwind": &path });
+            }
+            p.push(doc! { "$group": { "_id": &path, "v": value_expr } });
+            match f.kind {
+                FieldType::Boolean => (
+                    vec!["Yes".into(), "No".into()],
+                    vec![Bson::Boolean(true), Bson::Boolean(false)],
+                    "category",
+                    p,
+                ),
+                FieldType::Tags => {
+                    p.push(doc! { "$match": { "_id": { "$ne": Bson::Null } } });
+                    p.push(doc! { "$sort": { "v": -1, "_id": 1 } });
+                    p.push(doc! { "$limit": 12 });
+                    (vec![], vec![], "category", p)
+                }
+                _ => (
+                    f.options.iter().map(|o| o.label.clone()).collect(),
+                    f.options
+                        .iter()
+                        .map(|o| Bson::String(o.value.clone()))
+                        .collect(),
+                    "category",
+                    p,
+                ),
+            }
+        }
+        WidgetKind::Trend => {
+            let days = trend_days(today);
+            let first = days[0].clone();
+            let (match_doc, date_expr) = match field.map(|f| f.kind) {
+                Some(FieldType::Date) => (doc! { &path[1..]: { "$gte": &first, "$lte": today } }, Bson::String(path.clone())),
+                Some(FieldType::Datetime) => (
+                    doc! { &path[1..]: { "$ne": Bson::Null } },
+                    doc! { "$dateToString": { "format": "%Y-%m-%d", "timezone": tz, "date": { "$dateFromString": { "dateString": &path } } } }.into(),
+                ),
+                _ => {
+                    let (y, m, d) = parse_date(&first).unwrap_or((1970, 1, 1));
+                    let since = DateTime::from_millis((days_from_civil(y, m, d) - 1) * 86_400_000);
+                    (doc! { "createdAt": { "$gte": since } }, doc! { "$dateToString": { "format": "%Y-%m-%d", "timezone": tz, "date": "$createdAt" } }.into())
+                }
+            };
+            let mut m = base;
+            m.extend(match_doc);
+            let p = vec![
+                doc! { "$match": m },
+                doc! { "$group": { "_id": date_expr, "v": value_expr } },
+            ];
+            let keys = days.iter().map(|d| Bson::String(d.clone())).collect();
+            (days, keys, "date", p)
+        }
+    };
+    let rows: Vec<Document> = records
+        .coll(&w.module)
+        .aggregate(pipeline)
+        .await
+        .map_err(|e| {
+            if e.to_string().contains("timezone") {
+                ApiError::bad_request("Unknown time zone.")
+            } else {
+                ApiError::from(e)
+            }
+        })?
+        .try_collect()
+        .await?;
+    let (labels, data) = if keys.is_empty() {
+        // Tags: the most used, in the order MongoDB returned them.
+        rows.iter()
+            .map(|r| {
+                (
+                    r.get_str("_id").unwrap_or_default().to_owned(),
+                    as_f64(r.get("v")),
+                )
+            })
+            .unzip()
+    } else {
+        let data = keys
+            .iter()
+            .map(|k| {
+                rows.iter()
+                    .find(|r| r.get("_id") == Some(k))
+                    .map_or(0.0, |r| as_f64(r.get("v")))
+            })
+            .collect();
+        (labels, data)
+    };
+    let currency = w
+        .sum_field
+        .as_deref()
+        .and_then(|s| currency_of(module, Some(s)));
+    Ok(ChartSpec {
+        id: w.id.clone(),
+        title: w.title.clone(),
+        description: w.description.clone(),
+        kind: w.chart,
+        axis,
+        labels,
+        series: vec![Series {
+            key: w.id.clone(),
+            label: w.title.clone(),
+            data,
+        }],
+        format: if currency.is_some() {
+            Format::Currency
+        } else {
+            Format::Number
+        },
+        currency,
+    })
+}
+
+/// Every KPI and chart of the portal, featured first.
+pub async fn summary(records: &Records, org: &str, tz: &str, today: &str) -> ApiResult<Value> {
+    if !valid_tz(tz) {
+        return Err(ApiError::bad_request("Unknown time zone."));
+    }
+    if parse_date(today).is_none() {
+        return Err(ApiError::bad_request("today must be YYYY-MM-DD."));
+    }
+    let def = records.def.clone();
+    let mut kpis: Vec<&Kpi> = def.kpis.iter().collect();
+    kpis.sort_by_key(|k| !k.featured);
+    let mut widgets: Vec<&Widget> = def.widgets.iter().collect();
+    widgets.sort_by_key(|w| !w.featured);
+    let mut kv = Vec::new();
+    for k in kpis {
+        kv.push(kpi(records, org, k, today).await?);
+    }
+    let mut charts = Vec::new();
+    for w in widgets {
+        charts.push(chart(records, org, w, tz, today).await?);
+    }
+    Ok(serde_json::json!({ "kpis": kv, "charts": charts }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiles_filters_with_today() {
+        let f: Vec<Filter> = serde_json::from_value(serde_json::json!([
+            { "field": "due", "op": "lte", "value": "$today" },
+            { "field": "stage", "op": "nin", "value": ["won", "lost"] },
+            { "field": "x", "op": "eq", "value": true },
+            { "field": "x", "op": "ne", "value": 1 },
+            { "field": "x", "op": "in", "value": ["a"] },
+            { "field": "x", "op": "gte", "value": 2 }
+        ]))
+        .unwrap();
+        let c = compile(&f, "2026-12-12").unwrap();
+        assert_eq!(c[0], doc! { "values.due": { "$lte": "2026-12-12" } });
+        assert_eq!(c[1], doc! { "values.stage": { "$nin": ["won", "lost"] } });
+        assert_eq!(c[2], doc! { "values.x": true });
+        assert_eq!(c.len(), 6);
+    }
+
+    #[test]
+    fn builds_trend_days_and_checks_zones() {
+        let d = trend_days("2026-03-01");
+        assert_eq!(d.len(), 30);
+        assert_eq!(d[29], "2026-03-01");
+        assert_eq!(d[0], "2026-01-31");
+        assert!(
+            valid_tz("Asia/Kolkata") && valid_tz("+05:30") && !valid_tz("x;y") && !valid_tz("")
+        );
+        assert_eq!(utc_today().len(), 10);
+        assert_eq!(as_f64(Some(&Bson::Int32(3))), 3.0);
+        assert_eq!(as_f64(None), 0.0);
+    }
+}

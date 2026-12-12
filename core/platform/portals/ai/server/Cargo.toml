@@ -1,0 +1,9 @@
+[package]
+name = "portal-ai"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud AI portal: AI agents, a shared prompt library and usage by model."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

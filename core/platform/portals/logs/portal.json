@@ -1,0 +1,43 @@
+{
+  "id": "logs",
+  "name": "Logs",
+  "description": "An audit trail of every change in every portal, and alert rules for the events that matter.",
+  "modules": [
+    {
+      "id": "alert-rules",
+      "name": "Alert rules",
+      "singular": "Alert rule",
+      "description": "Who is told, and how, when matching events happen in any portal.",
+      "titleField": "name",
+      "boardField": "severity",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "pattern", "label": "Event pattern", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z#*][a-z0-9.*#-]*$", "patternMessage": "Use a routing pattern such as crm.deals.* or finance.#", "help": "<portal>.<module>.<action>; * matches one word, # any number." },
+        { "key": "severity", "label": "Severity", "type": "select", "required": true, "defaultValue": "info", "list": true, "filter": true, "options": [{ "value": "info", "label": "Info" }, { "value": "warning", "label": "Warning" }, { "value": "critical", "label": "Critical" }] },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "slack", "label": "Slack" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "webhook", "label": "Webhook" }] },
+        { "key": "recipient", "label": "Send to", "type": "text", "list": true, "search": true, "help": "Email, phone, Slack channel or webhook URL." },
+        { "key": "enabled", "label": "Enabled", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "rules", "label": "Alert rules", "module": "alert-rules", "kind": "count", "format": "number", "hint": "All alert rules" },
+    { "id": "enabled", "label": "Enabled rules", "module": "alert-rules", "kind": "count", "where": [{ "field": "enabled", "op": "eq", "value": true }], "format": "number", "hint": "Rules that are switched on", "featured": true },
+    { "id": "critical", "label": "Critical alerts", "module": "alert-rules", "kind": "count", "where": [{ "field": "enabled", "op": "eq", "value": true }, { "field": "severity", "op": "eq", "value": "critical" }], "format": "number", "hint": "Enabled rules marked critical", "featured": true }
+  ],
+  "widgets": [
+    { "id": "by-severity", "title": "Rules by severity", "module": "alert-rules", "kind": "group", "field": "severity", "chart": "doughnut", "description": "How alert rules are graded.", "featured": true },
+    { "id": "by-channel", "title": "Rules by channel", "module": "alert-rules", "kind": "group", "field": "channel", "chart": "bar", "description": "Where alerts are delivered." },
+    { "id": "rules-added", "title": "Rules added", "module": "alert-rules", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Alert rules added each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "events", "label": "Events", "kind": "events" },
+    { "id": "alert-rules", "label": "Alert rules", "kind": "module", "module": "alert-rules" }
+  ],
+  "subscribe": ["#"],
+  "store": "audit"
+}

@@ -1,0 +1,101 @@
+{
+  "id": "tech",
+  "name": "Tech",
+  "description": "Engineering issues, releases and incidents in one place.",
+  "modules": [
+    {
+      "id": "issues",
+      "name": "Issues",
+      "singular": "Issue",
+      "description": "Bugs, features and tasks for the engineering team.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "defaultValue": "task", "list": true, "filter": true, "options": [{ "value": "bug", "label": "Bug" }, { "value": "feature", "label": "Feature" }, { "value": "improvement", "label": "Improvement" }, { "value": "task", "label": "Task" }] },
+        { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "urgent", "label": "Urgent" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "backlog", "list": true, "filter": true, "options": [{ "value": "backlog", "label": "Backlog" }, { "value": "to-do", "label": "To do" }, { "value": "in-progress", "label": "In progress" }, { "value": "in-review", "label": "In review" }, { "value": "done", "label": "Done" }] },
+        { "key": "assignee", "label": "Assignee", "type": "text", "list": true, "search": true },
+        { "key": "reportedBy", "label": "Reported by", "type": "text", "search": true },
+        { "key": "release", "label": "Release", "type": "text", "list": true },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "releases",
+      "name": "Releases",
+      "singular": "Release",
+      "description": "Versions shipped to staging and production.",
+      "titleField": "release",
+      "boardField": "status",
+      "unique": [["release", "environment"]],
+      "defaultSort": { "field": "releaseDate", "dir": "desc" },
+      "fields": [
+        { "key": "release", "label": "Version", "type": "text", "required": true, "list": true, "search": true, "pattern": "^v?\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z.-]+)?$", "patternMessage": "Use a version such as 1.4.0 or v2.0.1-rc.1." },
+        { "key": "name", "label": "Name", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "planned", "list": true, "filter": true, "options": [{ "value": "planned", "label": "Planned" }, { "value": "in-progress", "label": "In progress" }, { "value": "released", "label": "Released" }, { "value": "rolled-back", "label": "Rolled back" }] },
+        { "key": "environment", "label": "Environment", "type": "select", "required": true, "defaultValue": "production", "list": true, "filter": true, "options": [{ "value": "staging", "label": "Staging" }, { "value": "production", "label": "Production" }] },
+        { "key": "releaseDate", "label": "Release date", "type": "date", "list": true },
+        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
+        { "key": "notes", "label": "Release notes", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "incidents",
+      "name": "Incidents",
+      "singular": "Incident",
+      "description": "Outages and degradations, from first alert to post-mortem.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "startedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "severity", "label": "Severity", "type": "select", "required": true, "defaultValue": "sev3", "list": true, "filter": true, "options": [{ "value": "sev1", "label": "SEV1 – outage" }, { "value": "sev2", "label": "SEV2 – major" }, { "value": "sev3", "label": "SEV3 – minor" }, { "value": "sev4", "label": "SEV4 – cosmetic" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "investigating", "list": true, "filter": true, "options": [{ "value": "investigating", "label": "Investigating" }, { "value": "identified", "label": "Identified" }, { "value": "monitoring", "label": "Monitoring" }, { "value": "resolved", "label": "Resolved" }] },
+        { "key": "service", "label": "Service", "type": "text", "list": true, "search": true },
+        { "key": "impact", "label": "Customer impact", "type": "longtext", "search": true, "help": "What users see; Communications drafts an announcement from it." },
+        { "key": "startedAt", "label": "Started", "type": "datetime", "list": true },
+        { "key": "resolvedAt", "label": "Resolved", "type": "datetime" },
+        { "key": "commander", "label": "Incident lead", "type": "text", "list": true, "search": true },
+        { "key": "postmortemUrl", "label": "Post-mortem", "type": "url" }
+      ]
+    }
+  ],
+  "kpis": [
+    { "id": "open-bugs", "label": "Open bugs", "module": "issues", "kind": "count", "where": [{ "field": "type", "op": "eq", "value": "bug" }, { "field": "status", "op": "ne", "value": "done" }], "format": "number", "hint": "Bugs not yet done", "featured": true },
+    { "id": "urgent", "label": "Urgent issues", "module": "issues", "kind": "count", "where": [{ "field": "priority", "op": "eq", "value": "urgent" }, { "field": "status", "op": "ne", "value": "done" }], "format": "number", "hint": "Urgent issues still open" },
+    { "id": "overdue", "label": "Overdue issues", "module": "issues", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "done" }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open issues due today or earlier" },
+    { "id": "active-incidents", "label": "Active incidents", "module": "incidents", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "resolved" }], "format": "number", "hint": "Incidents not yet resolved", "featured": true },
+    { "id": "released", "label": "Production releases", "module": "releases", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "released" }, { "field": "environment", "op": "eq", "value": "production" }], "format": "number", "hint": "Releases shipped to production" }
+  ],
+  "widgets": [
+    { "id": "issues-by-status", "title": "Issues by status", "module": "issues", "kind": "group", "field": "status", "chart": "bar", "description": "Work in each stage.", "featured": true },
+    { "id": "issues-by-type", "title": "Issues by type", "module": "issues", "kind": "group", "field": "type", "chart": "doughnut", "description": "Bugs versus planned work." },
+    { "id": "incidents-per-day", "title": "Incidents per day", "module": "incidents", "kind": "trend", "field": "startedAt", "chart": "bar", "description": "Incidents started each day." },
+    { "id": "issues-opened", "title": "Issues opened", "module": "issues", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Issues added each day." }
+  ],
+  "sections": [
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "issues", "label": "Issues", "kind": "module", "module": "issues" },
+    { "id": "releases", "label": "Releases", "kind": "module", "module": "releases" },
+    { "id": "incidents", "label": "Incidents", "kind": "module", "module": "incidents" }
+  ],
+  "reactions": [
+    {
+      "on": "support.tickets.created",
+      "when": [{ "field": "category", "op": "eq", "value": "bug" }],
+      "action": "create",
+      "module": "issues",
+      "set": {
+        "title": "$title",
+        "type": "bug",
+        "priority": "$values.priority",
+        "status": "backlog",
+        "reportedBy": "$actor",
+        "description": "$values.description"
+      }
+    }
+  ]
+}
