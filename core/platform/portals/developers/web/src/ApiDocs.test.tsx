@@ -1,0 +1,92 @@
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import { jsonResponse, renderPage } from '@dashapp/platform-ui/testing';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import portal from '../../portal.json';
+import { ApiDocs } from './ApiDocs.tsx';
+import { API_ENDPOINTS, buildBody, buildCurl, buildPath } from './apiReference.ts';
+
+const definition = portal as PortalDefinition;
+const endpoint = (id: string) => API_ENDPOINTS.find((e) => e.id === id)!;
+
+describe('the API reference', () => {
+  it('fills path tokens and query parameters', () => {
+    expect(buildPath(endpoint('list'), { org: 'acme', module: 'api-clients', q: 'billing sync', page: ' 2 ' })).toBe('/api/o/acme/m/api-clients?q=billing%20sync&page=2');
+    expect(buildPath(endpoint('read'), { org: 'acme', module: '', id: 'r1' })).toBe('/api/o/acme/m/{module}/r1');
+  });
+
+  it('builds the body from JSON and numbers and refuses bad JSON', () => {
+    expect(buildBody(endpoint('update'), { values: '{ "name": "A" }', version: '3' })).toEqual({ values: { name: 'A' }, version: 3 });
+    expect(buildBody(endpoint('list'), {})).toBeNull();
+    expect(() => buildBody(endpoint('create'), { values: '{ name: A }' })).toThrow('values is not valid JSON.');
+  });
+
+  it('writes the curl with the right sign-in for each call', () => {
+    expect(buildCurl(endpoint('whoami'), {}, 'https://developers.dashapp.cloud', '')).toBe(
+      "curl -X GET 'https://developers.dashapp.cloud/api/v1/whoami' \\\n  -H 'x-api-key: YOUR_API_KEY'",
+    );
+    const create = buildCurl(endpoint('create'), { org: 'acme', module: 'webhooks', values: '{"name":"Hook"}' }, 'https://x', 'k');
+    expect(create).toContain("-H 'Cookie: dashapp_sso=YOUR_SESSION'");
+    expect(create).toContain("-H 'x-portal-request: 1'");
+    expect(create).toContain(`-d '{"values":{"name":"Hook"}}'`);
+  });
+});
+
+describe('API docs', () => {
+  it('lists every group and endpoint and fills the key into the examples', async () => {
+    renderPage(<ApiDocs title="API docs" />, { definition });
+    for (const g of ['API keys', 'Portal', 'Records', 'Files', 'MCP']) expect(screen.getByRole('heading', { name: g })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('API key'), 'dk_live_abc');
+    await userEvent.click(screen.getByRole('button', { name: 'GET /api/v1/whoami' }));
+    expect(screen.getByLabelText('Example').textContent).toContain("x-api-key: dk_live_abc");
+  });
+
+  it('tries a key call with the key in its header and shows the answer', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ organization: { slug: 'acme' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ApiDocs title="API docs" />, { definition });
+    await userEvent.click(screen.getByRole('button', { name: 'GET /api/v1/whoami' }));
+    expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled();
+    expect(screen.getByText('Enter an API key above to try this call.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('API key'), 'dk_live_abc');
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Status 200')).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v1/whoami');
+    expect((init.headers as Record<string, string>)['x-api-key']).toBe('dk_live_abc');
+    expect(screen.getByLabelText('Response').textContent).toContain('"slug": "acme"');
+  });
+
+  it('sends writes with the portal header, refuses bad JSON and shows errors', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ error: 'Check the highlighted fields.' }, 422));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ApiDocs title="API docs" />, { definition });
+    await userEvent.click(screen.getByRole('button', { name: 'POST /api/o/{org}/m/{module}' }));
+    const panel = screen.getByRole('region');
+    expect(within(panel).getByLabelText(/org \(path\)/)).toHaveValue('acme');
+    const body = within(panel).getByLabelText(/values \(body\)/);
+    await userEvent.clear(body);
+    await userEvent.type(body, '{{name: broken');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Send request' }));
+    expect(within(panel).getByText('values is not valid JSON.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await userEvent.clear(body);
+    await userEvent.type(body, '{{"name":"Hook"}');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Send request' }));
+    expect(await within(panel).findByText('Status 422')).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/o/acme/m/api-clients');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['x-portal-request']).toBe('1');
+    expect(init.body).toBe('{"values":{"name":"Hook"}}');
+  });
+
+  it('says when the request could not be sent', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Network down'); }));
+    renderPage(<ApiDocs title="API docs" />, { definition });
+    await userEvent.click(screen.getByRole('button', { name: 'GET /health' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+  });
+});

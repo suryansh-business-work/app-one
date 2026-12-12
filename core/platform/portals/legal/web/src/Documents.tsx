@@ -1,0 +1,239 @@
+/**
+ * Legal documents: each with a number, a type from a grouped list (or any other), its wording, and every earlier
+ * wording kept as a version. A document can be cloned, printed, switched off and signed; once signed it is locked.
+ */
+import {
+  Card, check, FormDialog, formatDateTime, KeyValues, LogView, StatusChip, useApi, usePortal, type PortalRecord,
+} from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { api, isSigned, jsonList, num, str, type Items, type Signatory } from './api.ts';
+import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useLabel, useModule } from './common.tsx';
+import { categoryOfType, DOCUMENT_TYPES, editDocumentSchema, newDocumentSchema } from './schemas.ts';
+import { SignDialog } from './SignDialog.tsx';
+
+export const LOCKED = 'This document is signed and can no longer be edited.';
+
+export function Documents({ title }: Readonly<{ title: string }>) {
+  const module = useModule('documents');
+  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<PortalRecord | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const refresh = () => setReloadKey((k) => k + 1);
+
+  return (
+    <Stack spacing={2}>
+      <Typography variant="h1">{title}</Typography>
+      <LogView
+        module={module}
+        tabs={{ field: 'category', all: 'All documents' }}
+        filters={['signingStatus']}
+        columns={['title', 'documentNo', 'documentType', 'category', 'signingStatus', 'active']}
+        tone={toneOf}
+        reloadKey={reloadKey}
+        onOpen={setOpen}
+        empty="No documents yet. Create the first one."
+        actions={<Button variant="contained" color="inherit" onClick={() => setCreating(true)}>New document</Button>}
+      />
+      {creating && (
+        <DocumentForm
+          document={null}
+          onClose={() => setCreating(false)}
+          onSaved={(doc) => { setCreating(false); refresh(); setOpen(doc); }}
+        />
+      )}
+      {open && (
+        <DocumentDetail
+          key={open.id}
+          document={open}
+          onClose={() => setOpen(null)}
+          onChanged={(doc) => { refresh(); setOpen(doc); }}
+        />
+      )}
+    </Stack>
+  );
+}
+
+type Draft = { title: string; documentType: string; category: string; description: string; content: string };
+
+/** A new document, or the edit of an unsigned one. */
+export function DocumentForm({ document, onClose, onSaved }: Readonly<{ document: PortalRecord | null; onClose: () => void; onSaved: (doc: PortalRecord) => void }>) {
+  const { org } = usePortal();
+  const [draft, setDraft] = useState<Draft>(() => ({
+    title: str(document?.values.title),
+    documentType: str(document?.values.documentType),
+    category: str(document?.values.category) || 'other',
+    description: str(document?.values.description),
+    content: str(document?.values.content),
+  }));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
+
+  return (
+    <FormDialog
+      title={document ? 'Edit document' : 'New document'}
+      description={document ? 'Saving new wording keeps the old one in the update history.' : undefined}
+      submitLabel={document ? 'Save' : 'Create document'}
+      maxWidth="md"
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(document ? editDocumentSchema : newDocumentSchema, draft);
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        const saved = document
+          ? await api.editDocument(org.slug, document.id, { ...checked.value, version: document.version })
+          : await api.createDocument(org.slug, checked.value);
+        onSaved(saved);
+      }}
+    >
+      <TextField label="Document name" value={draft.title} onChange={set('title')} error={Boolean(errors.title)} helperText={errors.title} size="small" fullWidth />
+      <Autocomplete
+        freeSolo
+        options={DOCUMENT_TYPES}
+        groupBy={(o) => (typeof o === 'string' ? '' : o.group)}
+        getOptionLabel={(o) => (typeof o === 'string' ? o : o.label)}
+        inputValue={draft.documentType}
+        onInputChange={(_, value) => setDraft((d) => ({ ...d, documentType: value, category: categoryOfType(value) ?? d.category }))}
+        renderInput={(params) => <TextField {...params} label="Document type" size="small" error={Boolean(errors.documentType)} helperText={errors.documentType ?? 'Pick one or type your own.'} />}
+      />
+      <OptionField module="documents" field="category" value={draft.category} onChange={(v) => setDraft((d) => ({ ...d, category: v }))} error={errors.category} />
+      <TextField label="Description" value={draft.description} onChange={set('description')} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
+      <TextField label="Content" value={draft.content} onChange={set('content')} error={Boolean(errors.content)} helperText={errors.content} size="small" fullWidth multiline minRows={8} />
+    </FormDialog>
+  );
+}
+
+function SignatoryList({ record }: Readonly<{ record: PortalRecord }>) {
+  const list = jsonList<Signatory>(record.values.signatories);
+  if (list.length === 0) return null;
+  return (
+    <Stack spacing={0.5}>
+      <Typography variant="subtitle2">Signatures</Typography>
+      {list.map((s) => (
+        <Typography key={s.email} variant="body2">
+          {s.fullName} ({s.designation}, {s.initials}) — {s.signedAt ? `signed ${formatDateTime(s.signedAt)}` : 'not signed yet'}
+        </Typography>
+      ))}
+    </Stack>
+  );
+}
+
+/** A printable copy of the wording in a new window. */
+export function printDocument(record: PortalRecord) {
+  const win = window.open('', '_blank');
+  if (!win) return;
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+  win.document.write(`<!doctype html><title>${esc(str(record.values.title))}</title><body style="font-family:serif;max-width:720px;margin:40px auto;white-space:pre-wrap"><h1>${esc(str(record.values.title))}</h1>${esc(str(record.values.content))}</body>`);
+  win.document.close();
+  win.print();
+}
+
+type Dialog = 'edit' | 'sign' | 'delete' | null;
+
+export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ document: PortalRecord; onClose: () => void; onChanged: (doc: PortalRecord | null) => void }>) {
+  const { org } = usePortal();
+  const [doc, setDoc] = useState(document);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const versions = useApi<Items>(api.documentVersions(org.slug, doc.id));
+  const category = useLabel('documents', 'category');
+  const signed = isSigned(doc);
+  const changed = (next: PortalRecord) => { setDoc(next); onChanged(next); versions.reload(); };
+  const act = async (work: () => Promise<PortalRecord>) => {
+    setProblem(null);
+    try {
+      changed(await work());
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="document-title">
+      <DialogTitle id="document-title">{str(doc.values.title)}</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
+            <StatusChip label={signed ? 'Signed' : 'Unsigned'} tone={signed ? 'good' : 'warn'} />
+            <StatusChip label={doc.values.active === false ? 'Inactive' : 'Active'} tone={doc.values.active === false ? 'neutral' : 'info'} />
+          </Stack>
+          {signed && <Alert severity="info">{LOCKED}</Alert>}
+          {problem && <Alert severity="error">{problem}</Alert>}
+          <KeyValues
+            items={[
+              ['Number', str(doc.values.documentNo) || '—'],
+              ['Type', str(doc.values.documentType) || '—'],
+              ['Category', category(doc.values.category) || '—'],
+              ['Last updated', formatDateTime(doc.updatedAt)],
+              ['Signed', doc.values.signedAt ? formatDateTime(str(doc.values.signedAt)) : '—'],
+              ['Edits', String(num(doc.values.versionCount) ?? 0)],
+            ]}
+          />
+          {str(doc.values.description) && <Typography variant="body2" color="text.secondary">{str(doc.values.description)}</Typography>}
+          <Card title="Content">
+            <Box sx={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{str(doc.values.content) || <Empty>No content yet.</Empty>}</Box>
+          </Card>
+          <SignatoryList record={doc} />
+          <Card title="Update history">
+            {versions.loading && !versions.data && <Loading />}
+            {versions.error && <Problem error={versions.error} retry={versions.reload} />}
+            {versions.data && versions.data.items.length === 0 && <Empty>No edits yet — this is the original version.</Empty>}
+            {versions.data?.items.map((v) => (
+              <Box key={v.id} sx={{ py: 1, borderTop: 1, borderColor: 'divider' }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  Version {num(v.values.versionNo) ?? '—'} · replaced {formatDateTime(v.createdAt)} by {str(v.values.editedBy) || 'someone'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{str(v.values.content)}</Typography>
+              </Box>
+            ))}
+          </Card>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <FormControlLabel
+          control={<Switch checked={doc.values.active !== false} onChange={(e) => void act(() => api.setActive(org.slug, doc.id, e.target.checked, doc.version))} />}
+          label="Active"
+          sx={{ mr: 'auto', ml: 1 }}
+        />
+        <Button color="inherit" onClick={() => printDocument(doc)}>Print</Button>
+        <Button color="inherit" onClick={() => void navigator.clipboard?.writeText(str(doc.values.content))}>Copy text</Button>
+        <Button color="inherit" onClick={() => void act(() => api.cloneDocument(org.slug, doc.id))}>Clone</Button>
+        <Button color="error" onClick={() => setDialog('delete')}>Delete</Button>
+        <Button color="inherit" disabled={signed} onClick={() => setDialog('edit')}>Edit</Button>
+        <Button variant="contained" color="inherit" disabled={signed} onClick={() => setDialog('sign')}>Sign</Button>
+        <Button color="inherit" onClick={onClose}>Close</Button>
+      </DialogActions>
+      {dialog === 'edit' && <DocumentForm document={doc} onClose={() => setDialog(null)} onSaved={(d) => { setDialog(null); changed(d); }} />}
+      {dialog === 'sign' && <SignDialog module="documents" record={doc} onClose={() => setDialog(null)} onSigned={(d) => { setDialog(null); changed(d); }} />}
+      {dialog === 'delete' && (
+        <Confirm
+          title="Delete document?"
+          confirmLabel="Delete"
+          danger
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await api.deleteDocument(org.slug, doc.id, doc.version);
+            setDialog(null);
+            onChanged(null);
+            onClose();
+          }}
+        >
+          This permanently deletes “{str(doc.values.title)}” and its history.
+        </Confirm>
+      )}
+    </Dialog>
+  );
+}

@@ -1,81 +1,39 @@
-//! Provider credentials are encrypted at rest with AES-256-GCM. The associated data binds a ciphertext to its
-//! organization and connection, so a copied secret does not decrypt anywhere else.
+//! Provider credentials are encrypted at rest with the engine's AES-256-GCM sealer (`portal_engine::seal`). The
+//! associated data binds a ciphertext to its organization and connection, so a copied secret does not decrypt
+//! anywhere else.
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use rand::RngExt;
+use portal_engine::seal::Sealer;
 use serde_json::{Map, Value};
 
-const NONCE: usize = 12;
+pub use portal_engine::seal::token;
 
 #[derive(Clone)]
-pub struct Vault(Aes256Gcm);
+pub struct Vault(Sealer);
 
 impl Vault {
     /// `INTEGRATIONS_KEY`: 32 random bytes, base64.
     pub fn from_base64(key: &str) -> Result<Self, String> {
-        let bytes = STANDARD
-            .decode(key.trim())
-            .map_err(|_| "INTEGRATIONS_KEY is not base64")?;
-        if bytes.len() != 32 {
-            return Err("INTEGRATIONS_KEY must be 32 bytes (openssl rand -base64 32)".into());
-        }
-        Ok(Self(
-            Aes256Gcm::new_from_slice(&bytes).map_err(|e| e.to_string())?,
-        ))
+        Sealer::from_base64(key, "INTEGRATIONS_KEY").map(Self)
     }
 
     pub fn seal(&self, secrets: &Map<String, Value>, aad: &str) -> Result<Vec<u8>, String> {
-        let mut nonce = [0_u8; NONCE];
-        rand::rng().fill(&mut nonce);
-        let plain = serde_json::to_vec(secrets).map_err(|e| e.to_string())?;
-        let ct = self
-            .0
-            .encrypt(
-                &Nonce::from(nonce),
-                Payload {
-                    msg: &plain,
-                    aad: aad.as_bytes(),
-                },
-            )
-            .map_err(|_| "could not encrypt the credentials")?;
-        let mut out = nonce.to_vec();
-        out.extend(ct);
-        Ok(out)
+        self.0
+            .seal(secrets, aad)
+            .map_err(|_| "could not encrypt the credentials".into())
     }
 
     pub fn open(&self, sealed: &[u8], aad: &str) -> Result<Map<String, Value>, String> {
-        if sealed.len() <= NONCE {
-            return Err("stored credentials are damaged".into());
-        }
-        let (nonce, ct) = sealed.split_at(NONCE);
-        let nonce: [u8; NONCE] = nonce.try_into().map_err(|_| "bad nonce")?;
-        let plain = self
-            .0
-            .decrypt(
-                &Nonce::from(nonce),
-                Payload {
-                    msg: ct,
-                    aad: aad.as_bytes(),
-                },
-            )
-            .map_err(|_| "stored credentials cannot be decrypted (wrong key or moved data)")?;
-        serde_json::from_slice(&plain).map_err(|e| e.to_string())
+        self.0.open(sealed, aad).map_err(|_| {
+            "stored credentials cannot be decrypted (wrong key, moved or damaged data)".into()
+        })
     }
-}
-
-/// Random URL-safe token (OAuth state, PKCE verifier).
-pub fn token(bytes: usize) -> String {
-    let mut b = vec![0_u8; bytes];
-    rand::rng().fill(&mut b[..]);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use serde_json::json;
 
     fn vault() -> Vault {

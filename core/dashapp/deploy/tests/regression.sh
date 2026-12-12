@@ -103,6 +103,7 @@ check "the image build (docker-bake.hcl) covers every catalog portal" bash -c '
     grep -E "^ +matrix" ../../platform/docker-bake.hcl | grep -qF "\"$id\"" || exit 1
   done' _ "$catalog"
 check "deploy.sh generates the integrations encryption key once" bash -c "grep -q \"grep -q '^INTEGRATIONS_KEY=' platform/integrations.env\" deploy.sh && grep -q 'INTEGRATIONS_KEY=%s' deploy.sh"
+check "deploy.sh generates the HR bank sealing key once" bash -c "grep -q \"grep -q '^HR_SEAL_KEY=' platform/hr.env\" deploy.sh && grep -q 'HR_SEAL_KEY=%s' deploy.sh"
 check "the platform certificate is expanded when a portal is added" bash -c "grep -q 'if ! platform_cert_covers; then' deploy.sh && grep -q -- '--expand --cert-name platform.dashapp.cloud' deploy.sh"
 check "compose leaves container variables to the container (\$\$VAR, not \$VAR)" bash -c "! grep -nE '(^|[^\$])\\\$[A-Z_]{3,}' docker-compose.yml | grep -v '\${IMAGE_TAG'"
 check "deploy.sh declares the event exchanges before topic permissions" bash -c "awk '/import_definitions/{d=NR} /set_topic_permissions/{t=NR} END{exit !(d && t && d < t)}' deploy.sh && grep -q '\"name\":\"dashapp.events\",\"vhost\":\"/\",\"type\":\"topic\",\"durable\":true' deploy.sh && grep -q '\"name\":\"dashapp.dlx\",\"vhost\":\"/\",\"type\":\"direct\",\"durable\":true' deploy.sh"

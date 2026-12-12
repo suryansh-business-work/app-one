@@ -1,0 +1,611 @@
+//! The HR desk's API end to end against MongoDB (`TEST_MONGODB_URI`): HR people sign in with cookies; members are
+//! turned away; records that other portals would send arrive through the store as the reactions would put them.
+
+use crate::Hr;
+use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use mongodb::bson::{Document, doc};
+use portal_engine::events::Envelope;
+use portal_engine::records::Actor;
+use portal_engine::seal::Sealer;
+use portal_engine::testing::{Harness, member_event, org_event, sso};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+const DEFINITION: &str = include_str!("../../portal.json");
+const ORG: &str = "acme";
+
+struct World {
+    h: Harness,
+    hr: String,
+    member: String,
+    owner: String,
+}
+
+/// The extension with a fixed test key.
+fn test_hr() -> Hr {
+    Hr {
+        sealer: Sealer::from_base64(&STANDARD.encode([9_u8; 32]), crate::bank::KEY_VAR).unwrap(),
+    }
+}
+
+impl World {
+    async fn call(
+        &self,
+        who: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.h
+            .call(method, &format!("/api/o/{ORG}/hr{path}"), body, Some(who))
+            .await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call(&self.hr, Method::POST, path, Some(body)).await
+    }
+
+    /// A record as a reaction (from the Employee portal) would write it.
+    async fn seed(&self, module: &str, values: Value) -> String {
+        let values: Map<String, Value> = values.as_object().unwrap().clone();
+        self.h
+            .records
+            .create(
+                ORG,
+                module,
+                &values,
+                None,
+                &Actor::person("employee@events"),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("seed {module}: {} {:?}", e.message, e.extra))
+            .id
+    }
+
+    /// Hires someone who joined on 2024-01-01 with ₹1,00,000 a month (and bank details when `bank`).
+    async fn hire(&self, name: &str, email: &str, bank: bool) -> String {
+        let mut body = json!({
+            "name": name, "email": email, "jobTitle": "Engineer", "employmentType": "full-time", "joinDate": "2024-01-01",
+            "compensation": { "effectiveFrom": "2024-01-01", "reason": "hire", "currency": "INR",
+                "lines": [{ "label": "Basic", "kind": "earning", "amount": 100000 }] },
+        });
+        if bank {
+            body["bank"] = json!({ "accountName": name, "accountNumber": "123456789012", "ifsc": "HDFC0001234", "bankName": "HDFC" });
+        }
+        let (s, v) = self.post("/hire", body).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        v["employee"]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+async fn world() -> World {
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_hr()))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "hr@acme.com", "manager", &["hr"], 1))
+        .await;
+    h.send(member_event(ORG, "asha@acme.com", "member", &["hr"], 1))
+        .await;
+    h.send(member_event(ORG, "olga@acme.com", "owner", &[], 1))
+        .await;
+    World {
+        h,
+        hr: sso("hr@acme.com", false),
+        member: sso("asha@acme.com", false),
+        owner: sso("olga@acme.com", false),
+    }
+}
+
+#[tokio::test]
+async fn members_cannot_use_the_desk() {
+    let w = world().await;
+    for path in ["/overview", "/settings", "/payroll/runs", "/leave/balances"] {
+        let (s, _) = w.call(&w.member, Method::GET, path, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (s, _) = w
+        .call(&w.member, Method::POST, "/hire", Some(json!({})))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, o) = w.call(&w.hr, Method::GET, "/overview", None).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(o["counts"]["headcount"], 0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn hiring_checks_fields_numbers_people_and_writes_history() {
+    let w = world().await;
+    let (s, bad) = w
+        .post(
+            "/hire",
+            json!({ "name": "", "email": "nope", "employmentType": "x", "joinDate": "2024-13-01",
+            "bank": { "accountNumber": "12", "ifsc": "bad" } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    for f in [
+        "name",
+        "email",
+        "jobTitle",
+        "employmentType",
+        "joinDate",
+        "bank.accountNumber",
+        "bank.ifsc",
+    ] {
+        assert!(bad["fields"][f].is_string(), "{f}: {bad}");
+    }
+    let asha = w.hire("Asha Rao", "asha@acme.com", true).await;
+    let ravi = w.hire("Ravi Kumar", "ravi@acme.com", false).await;
+    let (s, p) = w
+        .call(
+            &w.hr,
+            Method::GET,
+            &format!("/employees/{asha}/profile"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let v = &p["employee"]["values"];
+    assert_eq!(v["employeeCode"], "EMP0001");
+    assert_eq!(v["status"], "active");
+    assert_eq!(v["bankAccountMasked"], "•••• 9012");
+    let (_, p2) = w
+        .call(
+            &w.hr,
+            Method::GET,
+            &format!("/employees/{ravi}/profile"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        p2["employee"]["values"]["employeeCode"], "EMP0002",
+        "the next code was taken"
+    );
+    assert!(!p["history"].as_array().unwrap().is_empty(), "{p}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn exits_are_scheduled_cancelled_and_rehired() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", true).await;
+    let path = format!("/employees/{asha}");
+    let (s, e) = w
+        .post(&format!("{path}/exit"), json!({ "exitType": "resignation", "exitDate": "2999-01-31", "eligibleForRehire": true }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert_eq!(e["employee"]["values"]["status"], "on-notice");
+    let (s, e) = w
+        .post(
+            &format!("{path}/exit/cancel"),
+            json!({ "reason": "Stays on" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert_eq!(e["employee"]["values"]["status"], "active");
+    // Rehire is only for people who left.
+    let (s, _) = w
+        .post(
+            &format!("{path}/rehire"),
+            json!({ "joinDate": "2999-03-01", "reason": "Back" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn leave_is_decided_by_someone_else_and_balances_adjust() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", true).await;
+    w.seed("leave-types", json!({ "name": "Casual", "code": "casual", "paid": true, "annualQuota": 12, "accrual": "yearly", "active": true }))
+        .await;
+    let own = w
+        .seed("leave", json!({ "employee": "hr@acme.com", "leaveType": "casual", "startDate": "2999-01-04", "endDate": "2999-01-04", "status": "pending" }))
+        .await;
+    let (s, _) = w
+        .post(
+            &format!("/leave/{own}/decision"),
+            json!({ "approve": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "nobody decides their own leave");
+    let id = w
+        .seed("leave", json!({ "employee": "asha@acme.com", "leaveType": "casual", "startDate": "2999-01-04", "endDate": "2999-01-04", "status": "pending" }))
+        .await;
+    let (s, bad) = w
+        .post(
+            &format!("/leave/{id}/decision"),
+            json!({ "approve": false }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad["fields"]["note"], "Say why the request is declined");
+    let (s, ok) = w
+        .post(&format!("/leave/{id}/decision"), json!({ "approve": true }))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{ok}");
+    assert_eq!(ok["leave"]["values"]["status"], "approved");
+    let (s, _) = w
+        .post(&format!("/leave/{id}/decision"), json!({ "approve": true }))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let year: i64 = crate::rules::today()[..4].parse().unwrap();
+    let (s, a) = w
+        .post("/leave/adjustments", json!({ "employeeId": asha, "leaveType": "casual", "leaveYear": year, "days": 2, "note": "Worked a holiday" }))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    let casual = a["balances"]["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["code"] == "casual")
+        .unwrap();
+    assert_eq!(casual["adjusted"], 2.0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn bank_requests_are_approved_onto_the_record() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", false).await;
+    let id = w
+        .seed("bank-requests", json!({ "employee": "asha@acme.com", "accountName": "Asha Rao", "accountNumber": "999988887777", "ifsc": "ICIC0000001", "status": "pending" }))
+        .await;
+    let (s, bad) = w
+        .post(
+            &format!("/bank-requests/{id}/decision"),
+            json!({ "approve": false }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad["fields"]["note"], "Say why the request is rejected");
+    let (s, ok) = w
+        .post(
+            &format!("/bank-requests/{id}/decision"),
+            json!({ "approve": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{ok}");
+    assert_eq!(ok["request"]["values"]["status"], "approved");
+    let (_, p) = w
+        .call(
+            &w.hr,
+            Method::GET,
+            &format!("/employees/{asha}/profile"),
+            None,
+        )
+        .await;
+    assert_eq!(p["employee"]["values"]["ifsc"], "ICIC0000001");
+    assert_eq!(p["employee"]["values"]["bankAccountMasked"], "•••• 7777");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_payroll_run_is_held_approved_returned_and_released() {
+    let w = world().await;
+    w.hire("Asha Rao", "asha@acme.com", true).await;
+    w.hire("Ravi Kumar", "ravi@acme.com", false).await;
+    let (s, r) = w.post("/payroll/runs", json!({ "month": "2024-03" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let run = r["run"]["id"].as_str().unwrap().to_owned();
+    let lines = r["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    let asha = lines
+        .iter()
+        .find(|l| l["values"]["employeeEmail"] == "asha@acme.com")
+        .unwrap();
+    let ravi = lines
+        .iter()
+        .find(|l| l["values"]["employeeEmail"] == "ravi@acme.com")
+        .unwrap();
+    assert_eq!(asha["values"]["gross"], 100000.0);
+    assert!(
+        ravi["values"]["issues"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("no-bank"))
+    );
+    let (asha_line, ravi_line) = (
+        asha["id"].as_str().unwrap().to_owned(),
+        ravi["id"].as_str().unwrap().to_owned(),
+    );
+
+    let (s, _) = w.post("/payroll/runs", json!({ "month": "2024-03" })).await;
+    assert_eq!(s, StatusCode::CONFLICT, "one run a month");
+    let (s, _) = w
+        .post(&format!("/payroll/runs/{run}/approve"), json!({}))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "a blocking issue stops approval");
+
+    let (s, bad) = w
+        .post(&format!("/payroll/lines/{ravi_line}/hold"), json!({}))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    let (s, _) = w
+        .post(
+            &format!("/payroll/lines/{ravi_line}/hold"),
+            json!({ "reason": "No bank details yet" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, adj) = w
+        .post(
+            &format!("/payroll/lines/{asha_line}/adjustments"),
+            json!({ "label": "Bonus", "kind": "earning", "amount": 5000 }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{adj}");
+    assert_eq!(adj["line"]["values"]["gross"], 105000.0);
+
+    let (s, a) = w
+        .post(&format!("/payroll/runs/{run}/approve"), json!({}))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    assert_eq!(a["run"]["values"]["status"], "approved");
+    let (s, _) = w
+        .post(&format!("/payroll/runs/{run}/return"), json!({}))
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "sending back needs a note"
+    );
+    let (s, back) = w
+        .post(
+            &format!("/payroll/runs/{run}/return"),
+            json!({ "note": "Check the bonus" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{back}");
+    assert_eq!(back["run"]["values"]["status"], "draft");
+    w.post(&format!("/payroll/runs/{run}/approve"), json!({}))
+        .await;
+    let (s, done) = w
+        .post(&format!("/payroll/runs/{run}/release"), json!({}))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{done}");
+    assert_eq!(done["run"]["values"]["status"], "released");
+    for l in done["lines"].as_array().unwrap() {
+        let paid = l["values"]["employeeEmail"] == "asha@acme.com";
+        assert_eq!(l["values"]["published"] == json!(true), paid, "{l}");
+    }
+    let (s, _) = w
+        .call(&w.hr, Method::DELETE, &format!("/payroll/runs/{run}"), None)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "a released run stays");
+    w.h.drop().await;
+}
+
+/// Every stored record of `module` as raw BSON text, to check no full number is in it.
+async fn stored_text(w: &World, module: &str) -> String {
+    let rows: Vec<Document> =
+        futures::TryStreamExt::try_collect(w.h.records.coll(module).find(doc! {}).await.unwrap())
+            .await
+            .unwrap();
+    format!("{rows:?}")
+}
+
+async fn vault_text(w: &World) -> String {
+    let rows: Vec<Document> = futures::TryStreamExt::try_collect(
+        w.h.records
+            .db
+            .collection::<Document>(crate::bank::VAULT)
+            .find(doc! {})
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    format!("{rows:?}")
+}
+
+#[tokio::test]
+async fn bank_numbers_are_sealed_and_revealed_only_to_owners_and_admins() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", true).await;
+    let (_, p) = w
+        .call(
+            &w.hr,
+            Method::GET,
+            &format!("/employees/{asha}/profile"),
+            None,
+        )
+        .await;
+    assert_eq!(p["employee"]["values"]["bankAccountMasked"], "•••• 9012");
+    assert!(p["employee"]["values"].get("bankAccountNumber").is_none());
+    assert!(!stored_text(&w, "employees").await.contains("123456789012"));
+    let vault = vault_text(&w).await;
+    assert!(vault.contains("acme|employees|"), "{vault}");
+    assert!(!vault.contains("123456789012"), "sealed, not plain");
+
+    let reveal = format!("/employees/{asha}/bank/reveal");
+    for who in [&w.hr, &w.member] {
+        let (s, _) = w.call(who, Method::POST, &reveal, None).await;
+        assert_eq!(
+            s,
+            StatusCode::FORBIDDEN,
+            "managers and members cannot reveal"
+        );
+    }
+    let (s, r) = w.call(&w.owner, Method::POST, &reveal, None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["accountNumber"], "123456789012");
+    assert_eq!(r["ifsc"], "HDFC0001234");
+    let root = sso("root@dashapp.cloud", true);
+    let (s, r) = w.call(&root, Method::POST, &reveal, None).await;
+    assert_eq!(s, StatusCode::OK, "platform admins: {r}");
+
+    // Every reveal is audited: in the reveal log and in the person's history.
+    let reveals =
+        w.h.records
+            .db
+            .collection::<Document>(crate::bank::REVEALS)
+            .count_documents(doc! { "orgId": ORG, "record": &asha })
+            .await
+            .unwrap();
+    assert_eq!(reveals, 2);
+    let mut kind = Map::new();
+    kind.insert("kind".into(), json!("bank-revealed"));
+    let history =
+        w.h.records
+            .all(ORG, "employee-history", &kind)
+            .await
+            .unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(history.iter().any(|h| {
+        h.values["summary"]
+            .as_str()
+            .unwrap()
+            .contains("olga@acme.com")
+    }));
+
+    // A changed account replaces the sealed number.
+    let (s, b) = w
+        .post(
+            &format!("/employees/{asha}/bank"),
+            json!({ "accountName": "Asha Rao", "accountNumber": "55554444", "ifsc": "SBIN0000001", "reason": "New salary account" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["employee"]["values"]["bankAccountMasked"], "•••• 4444");
+    let (_, r) = w.call(&w.owner, Method::POST, &reveal, None).await;
+    assert_eq!(r["accountNumber"], "55554444");
+
+    // Someone without an account on file: nothing to reveal.
+    let ravi = w.hire("Ravi Kumar", "ravi@acme.com", false).await;
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/employees/{ravi}/bank/reveal"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn bank_changes_from_the_employee_portal_are_sealed_on_arrival() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", false).await;
+    let ev = Envelope::new(
+        "employee.bank-changes.created",
+        "employee",
+        ORG,
+        "asha@acme.com",
+        0,
+        json!({ "id": "bc1", "title": "asha@acme.com", "changed": [], "source": null, "values": {
+            "employee": "asha@acme.com", "employeeName": "Asha Rao", "accountName": "Asha Rao",
+            "accountNumber": "999988887777", "ifsc": "ICIC0000001", "status": "pending" } }),
+    );
+    w.h.send(ev).await;
+    let req =
+        w.h.records
+            .find_by_source(ORG, "bank-requests", "employee.bank-changes:bc1")
+            .await
+            .unwrap()
+            .expect("the reaction made the request");
+    assert_eq!(req.values["accountNumber"], "•••• 7777");
+    assert!(
+        !stored_text(&w, "bank-requests")
+            .await
+            .contains("999988887777")
+    );
+
+    let reveal = format!("/bank-requests/{}/reveal", req.id);
+    let (s, _) = w.call(&w.hr, Method::POST, &reveal, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, r) = w.call(&w.owner, Method::POST, &reveal, None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["accountNumber"], "999988887777");
+
+    // Approving moves the sealed number onto the employee.
+    let (s, ok) = w
+        .post(
+            &format!("/bank-requests/{}/decision", req.id),
+            json!({ "approve": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{ok}");
+    let (_, r) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/employees/{asha}/bank/reveal"),
+            None,
+        )
+        .await;
+    assert_eq!(r["accountNumber"], "999988887777");
+    assert!(!stored_text(&w, "employees").await.contains("999988887777"));
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn plain_numbers_from_before_sealing_are_sealed_at_start() {
+    let w = world().await;
+    let asha = w.hire("Asha Rao", "asha@acme.com", false).await;
+    let req = w
+        .seed("bank-requests", json!({ "employee": "asha@acme.com", "accountName": "Asha Rao", "accountNumber": "111122223333", "ifsc": "ICIC0000001", "status": "pending" }))
+        .await;
+    w.h.records
+        .coll("employees")
+        .update_one(
+            doc! { "_id": &asha },
+            doc! { "$set": { "values.bankAccountNumber": "444455556666" } },
+        )
+        .await
+        .unwrap();
+    let hr = test_hr();
+    assert_eq!(
+        crate::bank::migrate(&w.h.records, &hr.sealer)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        crate::bank::migrate(&w.h.records, &hr.sealer)
+            .await
+            .unwrap(),
+        0,
+        "only once"
+    );
+    let emp =
+        w.h.records
+            .get(ORG, "employees", &asha)
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(emp.values.get("bankAccountNumber").is_none());
+    assert_eq!(emp.values["bankAccountMasked"], "•••• 6666");
+    let r =
+        w.h.records
+            .get(ORG, "bank-requests", &req)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(r.values["accountNumber"], "•••• 3333");
+    let (_, shown) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/employees/{asha}/bank/reveal"),
+            None,
+        )
+        .await;
+    assert_eq!(shown["accountNumber"], "444455556666");
+    let (_, shown) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/bank-requests/{req}/reveal"),
+            None,
+        )
+        .await;
+    assert_eq!(shown["accountNumber"], "111122223333");
+    w.h.drop().await;
+}

@@ -76,6 +76,7 @@ pub fn supported(p: &Provider) -> bool {
             | "google-maps"
             | "leaflet"
             | "mapbox"
+            | "slack"
     ) || messaging::supported(&p.id)
 }
 
@@ -157,6 +158,14 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         return messaging::test(ctx, conn).await;
     }
     match conn.provider.id.as_str() {
+        "slack" => {
+            let me = slack(ctx, conn, "auth.test", &[]).await?;
+            Ok(format!(
+                "Posting to {} as {}.",
+                value_str(&me["team"]),
+                value_str(&me["user"])
+            ))
+        }
         "gmail" | "microsoft365" | "linkedin" | "x" | "youtube" => {
             identify(ctx, conn).await?;
             Ok(format!("Connected as {}.", conn.account("name")))
@@ -327,6 +336,20 @@ fn mailbox(conn: &Conn, address: &str) -> Result<Mailbox, String> {
     ))
 }
 
+/// A body written as HTML (a rendered email template) goes out as HTML; anything else as plain text.
+pub fn is_html(body: &str) -> bool {
+    let t = body.trim_start();
+    t.starts_with('<') && body.contains("</")
+}
+
+fn content_type(body: &str) -> ContentType {
+    if is_html(body) {
+        ContentType::TEXT_HTML
+    } else {
+        ContentType::TEXT_PLAIN
+    }
+}
+
 fn mime(conn: &Conn, from: &str, to: &str, subject: &str, body: &str) -> Result<Vec<u8>, String> {
     let msg = lettre::Message::builder()
         .from(mailbox(conn, from)?)
@@ -334,7 +357,7 @@ fn mime(conn: &Conn, from: &str, to: &str, subject: &str, body: &str) -> Result<
             .parse::<Mailbox>()
             .map_err(|e| format!("To address: {e}"))?)
         .subject(subject)
-        .header(ContentType::TEXT_PLAIN)
+        .header(content_type(body))
         .body(body.to_owned())
         .map_err(|e| e.to_string())?;
     Ok(msg.formatted())
@@ -379,7 +402,93 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             _ => Err("Social connections only publish posts.".into()),
         },
         Category::Maps => Err("Maps connections do not send anything.".into()),
+        Category::Chat => match out {
+            Outbound::Message { to, body, .. } => send_slack(ctx, conn, to, body).await,
+            _ => Err("Slack connections only post messages.".into()),
+        },
     }
+}
+
+/// One Slack Web API call with the bot token, form-encoded (every method takes that). Slack answers a refusal with
+/// HTTP 200 and `ok: false`.
+async fn slack(
+    ctx: &Ctx,
+    conn: &Conn,
+    method: &str,
+    form: &[(&str, &str)],
+) -> Result<Value, String> {
+    let v = json_or_error(
+        ctx.http
+            .post(ctx.url(&format!("https://slack.com/api/{method}")))
+            .bearer_auth(conn.secret("bot_token"))
+            .form(form)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?,
+    )
+    .await?;
+    if v["ok"] == json!(true) {
+        Ok(v)
+    } else {
+        let error = value_str(&v["error"]);
+        Err(match error.as_str() {
+            "not_in_channel" => {
+                "Slack: the bot is not in that channel; invite it with /invite first.".into()
+            }
+            "channel_not_found" => {
+                "Slack: no channel by that name or ID that the bot can see.".into()
+            }
+            "invalid_auth" | "not_authed" | "token_revoked" => {
+                "Slack refused the bot token; paste a current xoxb- token.".into()
+            }
+            "missing_scope" => format!(
+                "Slack: the bot token lacks the {} scope.",
+                value_str(&v["needed"])
+            ),
+            "" => "Slack did not accept the request.".into(),
+            other => format!("Slack: {other}"),
+        })
+    }
+}
+
+/// Posts to a channel (the message's, else the connection's default) and links to the posted message.
+async fn send_slack(ctx: &Ctx, conn: &Conn, to: &str, text: &str) -> Result<Sent, String> {
+    let channel = Some(to.trim().to_owned())
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| conn.cfg("default_channel"));
+    if channel.is_empty() {
+        return Err("Choose a Slack channel, or set a default channel on the connection.".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Slack messages need text.".into());
+    }
+    let posted = slack(
+        ctx,
+        conn,
+        "chat.postMessage",
+        &[
+            ("channel", channel.as_str()),
+            ("text", text),
+            ("unfurl_links", "false"),
+        ],
+    )
+    .await?;
+    let (id, ts) = (value_str(&posted["channel"]), value_str(&posted["ts"]));
+    // The link is a nicety: a message that went out is sent even when Slack will not say where.
+    let link = slack(
+        ctx,
+        conn,
+        "chat.getPermalink",
+        &[("channel", id.as_str()), ("message_ts", ts.as_str())],
+    )
+    .await
+    .ok()
+    .map(|v| value_str(&v["permalink"]))
+    .filter(|l| !l.is_empty());
+    Ok(Sent {
+        link,
+        ..Sent::new(format!("{id}/{ts}"), "sent")
+    })
 }
 
 async fn send_email(
@@ -413,7 +522,7 @@ async fn send_email(
         "microsoft365" => {
             let (token, _) = oauth::access_token(ctx, conn).await?;
             json_or_error(ctx.http.post(ctx.url("https://graph.microsoft.com/v1.0/me/sendMail")).bearer_auth(token).json(&json!({
-                "message": { "subject": subject, "body": { "contentType": "Text", "content": body }, "toRecipients": [{ "emailAddress": { "address": to } }] },
+                "message": { "subject": subject, "body": { "contentType": if is_html(body) { "HTML" } else { "Text" }, "content": body }, "toRecipients": [{ "emailAddress": { "address": to } }] },
                 "saveToSentItems": true
             })).send().await.map_err(|e| e.to_string())?).await?;
             Ok(Sent::new("", "sent"))
@@ -425,7 +534,7 @@ async fn send_email(
                     .parse::<Mailbox>()
                     .map_err(|e| format!("To address: {e}"))?)
                 .subject(subject)
-                .header(ContentType::TEXT_PLAIN)
+                .header(content_type(body))
                 .body(body.to_owned())
                 .map_err(|e| e.to_string())?;
             let res = smtp_transport(conn)?
@@ -462,7 +571,7 @@ async fn send_email(
                 from["name"] = json!(conn.cfg("from_name"));
             }
             let res = ctx.http.post(ctx.url(&format!("{host}/v3/mail/send"))).bearer_auth(conn.secret("api_key")).json(&json!({
-                "personalizations": [{ "to": [{ "email": to }] }], "from": from, "subject": subject, "content": [{ "type": "text/plain", "value": body }]
+                "personalizations": [{ "to": [{ "email": to }] }], "from": from, "subject": subject, "content": [{ "type": if is_html(body) { "text/html" } else { "text/plain" }, "value": body }]
             })).send().await.map_err(|e| e.to_string())?;
             let id = res
                 .headers()
@@ -479,7 +588,7 @@ async fn send_email(
                     .post(ctx.url("https://api.resend.com/emails"))
                     .bearer_auth(conn.secret("api_key"))
                     .json(&json!({
-                        "from": conn.cfg("from_email"), "to": [to], "subject": subject, "text": body
+                        "from": conn.cfg("from_email"), "to": [to], "subject": subject, (if is_html(body) { "html" } else { "text" }): body
                     }))
                     .send()
                     .await

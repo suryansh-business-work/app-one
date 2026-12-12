@@ -21,7 +21,7 @@ type Props = Readonly<{
   module: Module; page: RecordPage; apps: readonly SessionApp[];
   sort: Sort; onSort: (sort: Sort) => void;
   onPage: (page: number, pageSize: number) => void;
-  onOpen: (record: PortalRecord) => void; onDelete: (record: PortalRecord) => void; onRestore: (record: PortalRecord) => void;
+  onOpen: (record: PortalRecord) => void; onDelete?: (record: PortalRecord) => void; onRestore?: (record: PortalRecord) => void;
   deleted: boolean;
 }>;
 
@@ -87,8 +87,8 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
                 </TableCell>
                 <TableCell align="right" onClick={(event) => event.stopPropagation()} sx={{ py: 0 }}>
                   {deleted
-                    ? <Tooltip title="Restore"><IconButton aria-label={`Restore ${module.singular.toLowerCase()}`} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
-                    : <Tooltip title="Delete"><IconButton aria-label={`Delete ${module.singular.toLowerCase()}`} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
+                    ? onRestore && <Tooltip title="Restore"><IconButton aria-label={`Restore ${module.singular.toLowerCase()}`} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
+                    : onDelete && <Tooltip title="Delete"><IconButton aria-label={`Delete ${module.singular.toLowerCase()}`} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
                 </TableCell>
               </TableRow>
             ))}

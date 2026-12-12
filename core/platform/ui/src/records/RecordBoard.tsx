@@ -17,7 +17,7 @@ import { SourceChip } from './SourceChip.tsx';
 
 type Props = Readonly<{
   module: Module; columns: BoardColumn[]; apps: readonly SessionApp[];
-  onOpen: (record: PortalRecord) => void; onMove: (record: PortalRecord, value: string) => void;
+  onOpen: (record: PortalRecord) => void; onMove?: (record: PortalRecord, value: string) => void;
 }>;
 
 /**
@@ -50,12 +50,12 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
                     </Stack>
                   ))}
                 </CardActionArea>
-                <IconButton
+                {onMove && <IconButton
                   aria-label={`Move ${recordTitle(module.titleField, record, module.singular)}`} onClick={(event) => setMenu({ anchor: event.currentTarget, record })}
                   sx={{ position: 'absolute', top: 4, right: 4 }}
                 >
                   <MoreVert fontSize="small" />
-                </IconButton>
+                </IconButton>}
               </Card>
             ))}
             {column.total > column.items.length && <Typography variant="caption" sx={{ px: 0.5 }}>{column.total - column.items.length} more; use the table to see all.</Typography>}
@@ -66,7 +66,7 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
       <Menu anchorEl={menu?.anchor} open={!!menu} onClose={() => setMenu(null)}>
         <MenuItem disabled>Move to</MenuItem>
         {columns.filter((column) => column.value !== '' && column.value !== current).map((column) => (
-          <MenuItem key={column.value} onClick={() => { if (menu) onMove(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
+          <MenuItem key={column.value} onClick={() => { if (menu) onMove?.(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
         ))}
       </Menu>
     </Box>

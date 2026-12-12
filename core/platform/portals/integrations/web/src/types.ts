@@ -1,6 +1,6 @@
 /** Shapes of the integrations API (portals/integrations/server/src/routes.rs). */
 
-export type CategoryId = 'whatsapp' | 'sms' | 'voice' | 'email' | 'social' | 'maps';
+export type CategoryId = 'whatsapp' | 'sms' | 'voice' | 'email' | 'social' | 'maps' | 'chat';
 export type AuthKind = 'key' | 'oauth' | 'none';
 
 export type Category = { id: CategoryId; name: string; summary: string };

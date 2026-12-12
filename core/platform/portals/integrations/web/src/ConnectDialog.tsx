@@ -49,6 +49,23 @@ function initialValues(provider: Provider, connection?: Connection): Record<stri
   return values;
 }
 
+/**
+ * The problem with a provider field's value, if any. A provider `pattern` (`^pk\.`) is a JavaScript RegExp tested
+ * against the value, like the server does; the HTML `pattern` attribute would demand a whole-value match instead.
+ * Blank values pass: a blank secret keeps the saved one, and required fields are checked by the form.
+ */
+export function fieldProblem(field: ProviderField, value: string): string | undefined {
+  const v = value.trim();
+  if (!v || !field.pattern) return undefined;
+  let re: RegExp;
+  try {
+    re = new RegExp(field.pattern);
+  } catch {
+    return undefined; // The server checks it anyway.
+  }
+  return re.test(v) ? undefined : `${field.label} does not look right.`;
+}
+
 function FieldInput({
   field,
   value,
@@ -79,7 +96,7 @@ function FieldInput({
       autoComplete={field.secret ? 'new-password' : 'off'}
       error={!!error}
       helperText={help}
-      slotProps={{ htmlInput: { spellCheck: false, pattern: field.pattern } }}
+      slotProps={{ htmlInput: { spellCheck: false } }}
       fullWidth
     />
   );
@@ -100,9 +117,15 @@ export function ConnectDialog({ org, provider, category, redirectUri, connection
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setSaving(true);
+    const problems: Record<string, string> = {};
+    for (const field of provider.fields) {
+      const problem = fieldProblem(field, values[field.key] ?? '');
+      if (problem) problems[field.key] = problem;
+    }
     setError(null);
-    setErrors({});
+    setErrors(problems);
+    if (Object.keys(problems).length > 0) return;
+    setSaving(true);
     // Blank secrets are left out, so the server keeps the saved ones.
     const sent = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== '' || !provider.fields.find((f) => f.key === key)?.secret));
     const body = { provider: provider.id, name: name.trim(), values: sent, portals, isDefault, version: connection?.version };

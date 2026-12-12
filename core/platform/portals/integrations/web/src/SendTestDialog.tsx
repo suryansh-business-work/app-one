@@ -6,7 +6,10 @@ import type { Connection, Provider } from './types.ts';
 
 type Props = Readonly<{ org: string; connection: Connection; provider: Provider; onClose: () => void; onSent: () => void }>;
 
-const VERB: Record<string, string> = { voice: 'Call', social: 'Publish' };
+const VERB: Record<string, string> = { voice: 'Call', social: 'Publish', chat: 'Post' };
+
+/** Providers that send one thing only: an OTP widget sends a sign-in code, never typed text. */
+const CODE_ONLY = new Set(['msg91-otp']);
 
 /** Sends one real message, call or post through a connection; it is logged under Deliveries like any other. */
 export function SendTestDialog({ org, connection, provider, onClose, onSent }: Props) {
@@ -15,7 +18,8 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
   const [result, setResult] = useState<Result | null>(null);
   const set = (key: keyof SendInput) => (event: { target: { value: string } }) => setInput((v) => ({ ...v, [key]: event.target.value }));
   const category = provider.category;
-  const templated = category === 'whatsapp' || category === 'sms';
+  const codeOnly = CODE_ONLY.has(provider.id);
+  const templated = (category === 'whatsapp' || category === 'sms') && !codeOnly;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -51,6 +55,23 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
             <>
               <TextField label="Your phone (rings first)" value={input.agent ?? ''} onChange={set('agent')} required type="tel" placeholder="+91 98765 43210" />
               <TextField label="Customer phone" value={input.to ?? ''} onChange={set('to')} required type="tel" placeholder="+91 98765 43210" />
+            </>
+          ) : category === 'chat' ? (
+            <>
+              <TextField
+                label="Channel"
+                value={input.to ?? ''}
+                onChange={set('to')}
+                required
+                placeholder="#alerts"
+                helperText="A channel name or ID the bot has been invited to."
+              />
+              <TextField label="Message" value={input.body ?? ''} onChange={set('body')} multiline minRows={3} required />
+            </>
+          ) : codeOnly ? (
+            <>
+              <TextField label="To (phone)" value={input.to ?? ''} onChange={set('to')} required type="tel" placeholder="+91 98765 43210" />
+              <Alert severity="info">The provider makes the code and sends it; nothing is typed here.</Alert>
             </>
           ) : category === 'social' ? (
             <>

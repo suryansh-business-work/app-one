@@ -1,26 +1,335 @@
 {
   "id": "crm",
   "name": "CRM",
-  "description": "Capture leads, move deals through the pipeline and keep every customer contact in one place.",
+  "description": "Capture leads, score their quality, move them through your pipeline and deals, and reach them by call, email or broadcast.",
   "modules": [
     {
       "id": "leads",
       "name": "Leads",
       "singular": "Lead",
-      "description": "People and companies interested in buying, before there is a deal.",
+      "description": "People and companies interested in buying, before there is a deal. Open one on the Pipeline page for its score, stage and history.",
       "titleField": "name",
       "boardField": "stage",
-      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
       "fields": [
-        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
-        { "key": "email", "label": "Email", "type": "email", "search": true },
-        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
-        { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "contacted", "label": "Contacted" }, { "value": "qualified", "label": "Qualified" }, { "value": "converted", "label": "Converted" }, { "value": "lost", "label": "Lost" }] },
-        { "key": "leadSource", "label": "Source", "type": "select", "list": true, "filter": true, "options": [{ "value": "website", "label": "Website" }, { "value": "referral", "label": "Referral" }, { "value": "social", "label": "Social" }, { "value": "ads", "label": "Ads" }, { "value": "event", "label": "Event" }, { "value": "outbound", "label": "Outbound" }, { "value": "partner", "label": "Partner" }, { "value": "other", "label": "Other" }] },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true, "help": "Who follows up with this lead." },
-        { "key": "nextFollowUp", "label": "Next follow-up", "type": "date", "list": true },
-        { "key": "notes", "label": "Notes", "type": "longtext", "search": true }
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "leadType",
+          "label": "Lead type",
+          "type": "select",
+          "options": [
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "required": true,
+          "defaultValue": "business",
+          "list": true,
+          "filter": true,
+          "help": "What kind of lead this is. Each type has its own quality score model."
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "search": true
+        },
+        {
+          "key": "whatsapp",
+          "label": "WhatsApp",
+          "type": "phone",
+          "search": true
+        },
+        {
+          "key": "website",
+          "label": "Website",
+          "type": "url"
+        },
+        {
+          "key": "socialProfile",
+          "label": "Social profile",
+          "type": "url",
+          "help": "Instagram, LinkedIn or another public profile."
+        },
+        {
+          "key": "city",
+          "label": "City",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "area",
+          "label": "Area",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "pipelineStage",
+          "label": "Pipeline stage",
+          "type": "text",
+          "required": true,
+          "defaultValue": "new",
+          "list": true,
+          "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
+          "patternMessage": "Use a stage key from Settings › Lead stages, e.g. new.",
+          "help": "The stage key (Settings › Lead stages). Move leads on the Pipeline page."
+        },
+        {
+          "key": "stage",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "new",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "new",
+              "label": "New"
+            },
+            {
+              "value": "contacted",
+              "label": "Contacted"
+            },
+            {
+              "value": "qualified",
+              "label": "Qualified"
+            },
+            {
+              "value": "converted",
+              "label": "Converted"
+            },
+            {
+              "value": "lost",
+              "label": "Lost"
+            }
+          ],
+          "help": "Follows the pipeline stage: new, contacted (marketing stages), qualified (sales stages), converted (won) or lost."
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "select",
+          "required": true,
+          "defaultValue": "medium",
+          "filter": true,
+          "options": [
+            {
+              "value": "high",
+              "label": "High"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "low",
+              "label": "Low"
+            }
+          ]
+        },
+        {
+          "key": "leadSource",
+          "label": "Source",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "referral",
+              "label": "Referral"
+            },
+            {
+              "value": "social",
+              "label": "Social"
+            },
+            {
+              "value": "ads",
+              "label": "Ads"
+            },
+            {
+              "value": "event",
+              "label": "Event"
+            },
+            {
+              "value": "outbound",
+              "label": "Outbound"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Who follows up with this lead."
+        },
+        {
+          "key": "nextFollowUp",
+          "label": "Next follow-up",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "value",
+          "label": "Expected value",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "type": "tags"
+        },
+        {
+          "key": "doNotContact",
+          "label": "Do not contact",
+          "type": "boolean",
+          "filter": true,
+          "help": "Left out of broadcasts."
+        },
+        {
+          "key": "score",
+          "label": "Quality score",
+          "type": "number",
+          "list": true,
+          "help": "Worked out from the lead quality evidence; changes on the lead page."
+        },
+        {
+          "key": "classification",
+          "label": "Quality band",
+          "type": "text"
+        },
+        {
+          "key": "qualification",
+          "label": "Qualification",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "qualified",
+              "label": "Qualified"
+            },
+            {
+              "value": "not-qualified",
+              "label": "Not qualified"
+            },
+            {
+              "value": "pending-verification",
+              "label": "Pending verification"
+            }
+          ]
+        },
+        {
+          "key": "lostReason",
+          "label": "Lost reason",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "price",
+              "label": "Price"
+            },
+            {
+              "value": "competitor",
+              "label": "Competitor"
+            },
+            {
+              "value": "no-budget",
+              "label": "No budget"
+            },
+            {
+              "value": "no-response",
+              "label": "No response"
+            },
+            {
+              "value": "not-a-fit",
+              "label": "Not a fit"
+            },
+            {
+              "value": "timing",
+              "label": "Timing"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "customFields",
+          "label": "Custom fields",
+          "type": "longtext",
+          "help": "Values of the custom fields (Settings › Custom fields), edited on the lead page."
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext",
+          "search": true
+        }
       ]
     },
     {
@@ -30,18 +339,129 @@
       "description": "Sales opportunities moving through the pipeline to won or lost.",
       "titleField": "name",
       "boardField": "stage",
-      "defaultSort": { "field": "expectedClose", "dir": "asc" },
+      "defaultSort": {
+        "field": "expectedClose",
+        "dir": "asc"
+      },
       "fields": [
-        { "key": "name", "label": "Deal", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "company", "label": "Company", "type": "text", "required": true, "list": true, "search": true, "help": "Billing name; Finance and Legal use it when the deal is won." },
-        { "key": "contact", "label": "Contact", "type": "text", "search": true },
-        { "key": "value", "label": "Value", "type": "currency", "currency": "INR", "required": true, "list": true },
-        { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "discovery", "list": true, "filter": true, "options": [{ "value": "discovery", "label": "Discovery" }, { "value": "proposal", "label": "Proposal" }, { "value": "negotiation", "label": "Negotiation" }, { "value": "won", "label": "Won" }, { "value": "lost", "label": "Lost" }] },
-        { "key": "probability", "label": "Probability %", "type": "number", "help": "Chance of winning, 0–100." },
-        { "key": "expectedClose", "label": "Expected close", "type": "date", "list": true },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "lostReason", "label": "Lost reason", "type": "select", "filter": true, "options": [{ "value": "price", "label": "Price" }, { "value": "competitor", "label": "Competitor" }, { "value": "no-budget", "label": "No budget" }, { "value": "no-decision", "label": "No decision" }, { "value": "timing", "label": "Timing" }, { "value": "other", "label": "Other" }] },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        {
+          "key": "name",
+          "label": "Deal",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Billing name; Finance and Legal use it when the deal is won."
+        },
+        {
+          "key": "contact",
+          "label": "Contact",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "stage",
+          "label": "Stage",
+          "type": "select",
+          "required": true,
+          "defaultValue": "discovery",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "discovery",
+              "label": "Discovery"
+            },
+            {
+              "value": "proposal",
+              "label": "Proposal"
+            },
+            {
+              "value": "negotiation",
+              "label": "Negotiation"
+            },
+            {
+              "value": "won",
+              "label": "Won"
+            },
+            {
+              "value": "lost",
+              "label": "Lost"
+            }
+          ]
+        },
+        {
+          "key": "probability",
+          "label": "Probability %",
+          "type": "number",
+          "help": "Chance of winning, 0–100."
+        },
+        {
+          "key": "expectedClose",
+          "label": "Expected close",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "lostReason",
+          "label": "Lost reason",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "price",
+              "label": "Price"
+            },
+            {
+              "value": "competitor",
+              "label": "Competitor"
+            },
+            {
+              "value": "no-budget",
+              "label": "No budget"
+            },
+            {
+              "value": "no-decision",
+              "label": "No decision"
+            },
+            {
+              "value": "timing",
+              "label": "Timing"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
       ]
     },
     {
@@ -50,19 +470,102 @@
       "singular": "Contact",
       "description": "Everyone you sell to or work with at customer companies.",
       "titleField": "name",
-      "unique": [["email"]],
-      "defaultSort": { "field": "name", "dir": "asc" },
+      "unique": [
+        [
+          "email"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
       "fields": [
-        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
-        { "key": "jobTitle", "label": "Job title", "type": "text", "list": true },
-        { "key": "email", "label": "Email", "type": "email", "list": true, "search": true },
-        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
-        { "key": "city", "label": "City", "type": "text", "list": true },
-        { "key": "type", "label": "Type", "type": "select", "defaultValue": "prospect", "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "prospect", "label": "Prospect" }, { "value": "partner", "label": "Partner" }, { "value": "vendor", "label": "Vendor" }, { "value": "other", "label": "Other" }] },
-        { "key": "lastContacted", "label": "Last contacted", "type": "date", "list": true },
-        { "key": "tags", "label": "Tags", "type": "tags" },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "jobTitle",
+          "label": "Job title",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "search": true
+        },
+        {
+          "key": "city",
+          "label": "City",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "type",
+          "label": "Type",
+          "type": "select",
+          "defaultValue": "prospect",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "customer",
+              "label": "Customer"
+            },
+            {
+              "value": "prospect",
+              "label": "Prospect"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "vendor",
+              "label": "Vendor"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "lastContacted",
+          "label": "Last contacted",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "type": "tags"
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
       ]
     },
     {
@@ -72,43 +575,1289 @@
       "description": "Click-to-call: set a call to Queued and your phone rings first, then the contact. Placed through Integrations.",
       "titleField": "contact",
       "boardField": "status",
-      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
       "fields": [
-        { "key": "contact", "label": "Contact", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "phone", "label": "Contact phone", "type": "phone", "required": true, "list": true, "search": true },
-        { "key": "agentPhone", "label": "Your phone", "type": "phone", "required": true, "help": "Rings first; the contact is connected once you answer." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "initiated", "label": "Ringing" }, { "value": "completed", "label": "Completed" }, { "value": "failed", "label": "Failed" }] },
-        { "key": "sentAt", "label": "Placed at", "type": "datetime", "list": true },
-        { "key": "error", "label": "Error", "type": "text", "help": "Why the provider could not place the call." },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        {
+          "key": "contact",
+          "label": "Contact",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Contact phone",
+          "type": "phone",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "lead",
+          "label": "Lead",
+          "type": "ref",
+          "module": "leads",
+          "filter": true
+        },
+        {
+          "key": "script",
+          "label": "Call script",
+          "type": "ref",
+          "module": "call-scripts"
+        },
+        {
+          "key": "agentPhone",
+          "label": "Your phone",
+          "type": "phone",
+          "required": true,
+          "help": "Rings first; the contact is connected once you answer."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "initiated",
+              "label": "Ringing"
+            },
+            {
+              "value": "completed",
+              "label": "Completed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "sentAt",
+          "label": "Placed at",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text",
+          "help": "Why the provider could not place the call."
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "reminders",
+      "name": "Reminders",
+      "singular": "Reminder",
+      "description": "Dated to-dos, on a lead or on their own.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "dueAt",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "dueAt",
+          "label": "Due",
+          "type": "datetime",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "lead",
+          "label": "Lead",
+          "type": "ref",
+          "module": "leads",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "pending",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "done",
+              "label": "Done"
+            }
+          ]
+        },
+        {
+          "key": "assignedTo",
+          "label": "Assigned to",
+          "type": "email",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "email-templates",
+      "name": "Email templates",
+      "singular": "Email template",
+      "description": "Outreach emails with lead variables such as {{ name }} and {{ company }}. Preview them under Settings › Email.",
+      "titleField": "name",
+      "unique": [
+        [
+          "slug"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "slug",
+          "label": "Slug",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "patternMessage": "Use lowercase letters, digits and dashes, e.g. welcome-email.",
+          "help": "Stable code for the template."
+        },
+        {
+          "key": "audience",
+          "label": "For",
+          "type": "select",
+          "defaultValue": "any",
+          "filter": true,
+          "list": true,
+          "options": [
+            {
+              "value": "any",
+              "label": "Any lead type"
+            },
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "body",
+          "label": "Body",
+          "type": "longtext",
+          "required": true,
+          "help": "Plain text or simple HTML. Variables: {{ name }}, {{ first_name }}, {{ company }}, {{ city }}, {{ stage }}, {{ owner }}, {{ custom.<key> }}."
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "text"
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    },
+    {
+      "id": "call-scripts",
+      "name": "Call scripts",
+      "singular": "Call script",
+      "description": "What to say on a call: the pitch, questions and answers to objections. Shown on the lead page for its type.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "A short label, e.g. \"First call pitch\"."
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "text",
+          "search": true,
+          "help": "What this script is for."
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "type": "select",
+          "required": true,
+          "defaultValue": "auto",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "auto",
+              "label": "Auto-detect"
+            },
+            {
+              "value": "en-in",
+              "label": "English (India)"
+            },
+            {
+              "value": "hi-in",
+              "label": "Hindi"
+            },
+            {
+              "value": "bn-in",
+              "label": "Bengali"
+            },
+            {
+              "value": "ta-in",
+              "label": "Tamil"
+            },
+            {
+              "value": "te-in",
+              "label": "Telugu"
+            },
+            {
+              "value": "mr-in",
+              "label": "Marathi"
+            }
+          ]
+        },
+        {
+          "key": "audience",
+          "label": "For",
+          "type": "select",
+          "defaultValue": "any",
+          "filter": true,
+          "list": true,
+          "options": [
+            {
+              "value": "any",
+              "label": "Any lead type"
+            },
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "script",
+          "label": "Script",
+          "type": "longtext",
+          "required": true,
+          "search": true,
+          "help": "What to say on the call (10 to 5000 characters)."
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    },
+    {
+      "id": "broadcasts",
+      "name": "Broadcasts",
+      "singular": "Broadcast",
+      "description": "One message to many leads. Queue it on the Broadcasts page; each lead gets its own broadcast message.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Only your team sees it."
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "defaultValue": "email",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            }
+          ]
+        },
+        {
+          "key": "template",
+          "label": "Email template",
+          "type": "ref",
+          "module": "email-templates"
+        },
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text"
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "type": "longtext",
+          "help": "Variables such as {{ first_name }} are filled per lead."
+        },
+        {
+          "key": "audienceType",
+          "label": "Lead type",
+          "type": "select",
+          "defaultValue": "any",
+          "filter": true,
+          "list": true,
+          "options": [
+            {
+              "value": "any",
+              "label": "Any lead type"
+            },
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "audienceStage",
+          "label": "Stage",
+          "type": "text",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
+          "patternMessage": "Use a stage key, e.g. qualified.",
+          "help": "Only leads in this stage (blank: every stage)."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "total",
+          "label": "Recipients",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "skipped",
+          "label": "Left out",
+          "type": "number"
+        },
+        {
+          "key": "queuedAt",
+          "label": "Queued at",
+          "type": "datetime",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "broadcast-messages",
+      "name": "Broadcast messages",
+      "singular": "Broadcast message",
+      "description": "One per lead a broadcast went to, with whether it was sent.",
+      "titleField": "recipient", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "recipient",
+          "label": "To",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "broadcast",
+          "label": "Broadcast",
+          "type": "ref",
+          "module": "broadcasts",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "lead",
+          "label": "Lead",
+          "type": "ref",
+          "module": "leads",
+          "filter": true
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "defaultValue": "email",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            }
+          ]
+        },
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text"
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext"
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "read",
+              "label": "Read"
+            },
+            {
+              "value": "skipped",
+              "label": "Skipped"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent at",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "lead-research",
+      "name": "Lead research",
+      "singular": "Candidate",
+      "description": "Possible leads found by research, checked for duplicates before they join the CRM.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "leadType",
+          "label": "Lead type",
+          "type": "select",
+          "options": [
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "required": true,
+          "defaultValue": "business",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "search": true
+        },
+        {
+          "key": "website",
+          "label": "Website",
+          "type": "url"
+        },
+        {
+          "key": "socialProfile",
+          "label": "Social profile",
+          "type": "url"
+        },
+        {
+          "key": "city",
+          "label": "City",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "sourceUrl",
+          "label": "Found on",
+          "type": "url",
+          "help": "The public page where this lead was found."
+        },
+        {
+          "key": "findings",
+          "label": "Findings",
+          "type": "longtext",
+          "search": true,
+          "help": "What the research found: what they do, why they fit."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "new",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "new",
+              "label": "New"
+            },
+            {
+              "value": "added",
+              "label": "Added"
+            },
+            {
+              "value": "rejected",
+              "label": "Rejected"
+            },
+            {
+              "value": "duplicate",
+              "label": "Duplicate"
+            }
+          ]
+        },
+        {
+          "key": "lead",
+          "label": "Lead",
+          "type": "ref",
+          "module": "leads"
+        },
+        {
+          "key": "decisionNote",
+          "label": "Decision note",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "email-checks",
+      "name": "Email checks",
+      "singular": "Email check",
+      "description": "Every email address checked with the email verifier; the newest result per address counts.",
+      "titleField": "email", "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "unknown",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "valid",
+              "label": "Valid"
+            },
+            {
+              "value": "risky",
+              "label": "Risky"
+            },
+            {
+              "value": "invalid",
+              "label": "Invalid"
+            },
+            {
+              "value": "unknown",
+              "label": "Unknown"
+            }
+          ]
+        },
+        {
+          "key": "validFormat",
+          "label": "Valid format",
+          "type": "boolean"
+        },
+        {
+          "key": "hasMailServer",
+          "label": "Domain accepts mail",
+          "type": "boolean"
+        },
+        {
+          "key": "disposable",
+          "label": "Disposable address",
+          "type": "boolean"
+        },
+        {
+          "key": "roleAccount",
+          "label": "Role address",
+          "type": "boolean"
+        },
+        {
+          "key": "suggestion",
+          "label": "Did you mean",
+          "type": "email"
+        },
+        {
+          "key": "origin",
+          "label": "Source",
+          "type": "select",
+          "required": true,
+          "defaultValue": "single",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "single",
+              "label": "Single"
+            },
+            {
+              "value": "bulk",
+              "label": "Bulk CSV"
+            }
+          ]
+        },
+        {
+          "key": "lead",
+          "label": "Lead",
+          "type": "ref",
+          "module": "leads"
+        }
       ]
     }
   ],
   "kpis": [
-    { "id": "open-leads", "label": "Open leads", "module": "leads", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["converted", "lost"] }], "format": "number", "hint": "Leads not yet converted or lost", "featured": true },
-    { "id": "follow-ups-due", "label": "Follow-ups due", "module": "leads", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["converted", "lost"] }, { "field": "nextFollowUp", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open leads with a follow-up today or earlier" },
-    { "id": "pipeline", "label": "Open pipeline", "module": "deals", "kind": "sum", "field": "value", "where": [{ "field": "stage", "op": "nin", "value": ["won", "lost"] }], "format": "currency", "hint": "Value of deals not yet won or lost", "featured": true },
-    { "id": "won", "label": "Won value", "module": "deals", "kind": "sum", "field": "value", "where": [{ "field": "stage", "op": "eq", "value": "won" }], "format": "currency", "hint": "Value of won deals" },
-    { "id": "win-rate", "label": "Win rate", "module": "deals", "kind": "ratio", "where": [{ "field": "stage", "op": "eq", "value": "won" }], "of": [{ "field": "stage", "op": "in", "value": ["won", "lost"] }], "format": "percent", "hint": "Won ÷ (won + lost)", "featured": true },
-    { "id": "closing-overdue", "label": "Deals past close date", "module": "deals", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["won", "lost"] }, { "field": "expectedClose", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open deals expected to close today or earlier" }
+    {
+      "id": "open-leads",
+      "label": "Open leads",
+      "module": "leads",
+      "kind": "count",
+      "where": [
+        {
+          "field": "stage",
+          "op": "nin",
+          "value": [
+            "converted",
+            "lost"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Leads not yet converted or lost",
+      "featured": true
+    },
+    {
+      "id": "follow-ups-due",
+      "label": "Follow-ups due",
+      "module": "leads",
+      "kind": "count",
+      "where": [
+        {
+          "field": "stage",
+          "op": "nin",
+          "value": [
+            "converted",
+            "lost"
+          ]
+        },
+        {
+          "field": "nextFollowUp",
+          "op": "lte",
+          "value": "$today"
+        }
+      ],
+      "format": "number",
+      "hint": "Open leads with a follow-up today or earlier"
+    },
+    {
+      "id": "pipeline",
+      "label": "Open pipeline",
+      "module": "deals",
+      "kind": "sum",
+      "field": "value",
+      "where": [
+        {
+          "field": "stage",
+          "op": "nin",
+          "value": [
+            "won",
+            "lost"
+          ]
+        }
+      ],
+      "format": "currency",
+      "hint": "Value of deals not yet won or lost",
+      "featured": true
+    },
+    {
+      "id": "won",
+      "label": "Won value",
+      "module": "deals",
+      "kind": "sum",
+      "field": "value",
+      "where": [
+        {
+          "field": "stage",
+          "op": "eq",
+          "value": "won"
+        }
+      ],
+      "format": "currency",
+      "hint": "Value of won deals"
+    },
+    {
+      "id": "win-rate",
+      "label": "Win rate",
+      "module": "deals",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "stage",
+          "op": "eq",
+          "value": "won"
+        }
+      ],
+      "of": [
+        {
+          "field": "stage",
+          "op": "in",
+          "value": [
+            "won",
+            "lost"
+          ]
+        }
+      ],
+      "format": "percent",
+      "hint": "Won ÷ (won + lost)",
+      "featured": true
+    },
+    {
+      "id": "closing-overdue",
+      "label": "Deals past close date",
+      "module": "deals",
+      "kind": "count",
+      "where": [
+        {
+          "field": "stage",
+          "op": "nin",
+          "value": [
+            "won",
+            "lost"
+          ]
+        },
+        {
+          "field": "expectedClose",
+          "op": "lte",
+          "value": "$today"
+        }
+      ],
+      "format": "number",
+      "hint": "Open deals expected to close today or earlier"
+    },
+    {
+      "id": "qualified-leads",
+      "label": "Qualified leads",
+      "module": "leads",
+      "kind": "count",
+      "where": [
+        {
+          "field": "qualification",
+          "op": "eq",
+          "value": "qualified"
+        }
+      ],
+      "format": "number",
+      "hint": "Leads whose quality evidence qualifies them"
+    },
+    {
+      "id": "reminders-due",
+      "label": "Reminders pending",
+      "module": "reminders",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "pending"
+        }
+      ],
+      "format": "number",
+      "hint": "Reminders not yet done"
+    }
   ],
   "widgets": [
-    { "id": "value-by-stage", "title": "Pipeline by stage", "module": "deals", "kind": "group", "field": "stage", "sumField": "value", "chart": "bar", "description": "Deal value in each stage.", "featured": true },
-    { "id": "leads-by-source", "title": "Leads by source", "module": "leads", "kind": "group", "field": "leadSource", "chart": "doughnut", "description": "Where leads come from." },
-    { "id": "new-leads", "title": "New leads per day", "module": "leads", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Leads added each day." },
-    { "id": "closing", "title": "Expected closings", "module": "deals", "kind": "trend", "field": "expectedClose", "chart": "bar", "description": "Deals expected to close each day." }
+    {
+      "id": "value-by-stage",
+      "title": "Pipeline by stage",
+      "module": "deals",
+      "kind": "group",
+      "field": "stage",
+      "sumField": "value",
+      "chart": "bar",
+      "description": "Deal value in each stage.",
+      "featured": true
+    },
+    {
+      "id": "leads-by-source",
+      "title": "Leads by source",
+      "module": "leads",
+      "kind": "group",
+      "field": "leadSource",
+      "chart": "doughnut",
+      "description": "Where leads come from."
+    },
+    {
+      "id": "new-leads",
+      "title": "New leads per day",
+      "module": "leads",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "Leads added each day."
+    },
+    {
+      "id": "closing",
+      "title": "Expected closings",
+      "module": "deals",
+      "kind": "trend",
+      "field": "expectedClose",
+      "chart": "bar",
+      "description": "Deals expected to close each day."
+    },
+    {
+      "id": "leads-by-type",
+      "title": "Leads by type",
+      "module": "leads",
+      "kind": "group",
+      "field": "leadType",
+      "chart": "doughnut",
+      "description": "How many leads of each type."
+    },
+    {
+      "id": "leads-by-qualification",
+      "title": "Lead qualification",
+      "module": "leads",
+      "kind": "group",
+      "field": "qualification",
+      "chart": "bar",
+      "description": "Qualified, not qualified and still being verified."
+    }
   ],
   "sections": [
-    { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "leads", "label": "Leads", "kind": "module", "module": "leads" },
-    { "id": "deals", "label": "Deals", "kind": "module", "module": "deals" },
-    { "id": "contacts", "label": "Contacts", "kind": "module", "module": "contacts" },
-    { "id": "calls", "label": "Calls", "kind": "module", "module": "calls" }
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "leads",
+      "label": "Leads",
+      "kind": "module",
+      "module": "leads",
+      "group": "Leads"
+    },
+    {
+      "id": "pipeline",
+      "label": "Pipeline",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "leads-dashboard",
+      "label": "Leads dashboard",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "funnel",
+      "label": "Leads funnel",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "quality",
+      "label": "Lead quality",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "research",
+      "label": "Lead research",
+      "kind": "custom",
+      "module": "lead-research",
+      "group": "Leads"
+    },
+    {
+      "id": "reminders",
+      "label": "Reminders",
+      "kind": "custom",
+      "module": "reminders",
+      "group": "Leads"
+    },
+    {
+      "id": "deals",
+      "label": "Deals",
+      "kind": "module",
+      "module": "deals",
+      "group": "Sales"
+    },
+    {
+      "id": "contacts",
+      "label": "Contacts",
+      "kind": "module",
+      "module": "contacts",
+      "group": "Sales"
+    },
+    {
+      "id": "calls",
+      "label": "Calls",
+      "kind": "module",
+      "module": "calls",
+      "group": "Sales"
+    },
+    {
+      "id": "call-scripts",
+      "label": "Call scripts",
+      "kind": "module",
+      "module": "call-scripts",
+      "group": "Sales"
+    },
+    {
+      "id": "email-templates",
+      "label": "Email templates",
+      "kind": "module",
+      "module": "email-templates",
+      "group": "Outreach"
+    },
+    {
+      "id": "broadcasts",
+      "label": "Broadcasts",
+      "kind": "custom",
+      "module": "broadcasts",
+      "group": "Outreach"
+    },
+    {
+      "id": "broadcast-messages",
+      "label": "Broadcast messages",
+      "kind": "module",
+      "module": "broadcast-messages",
+      "group": "Outreach"
+    },
+    {
+      "id": "email-verifier",
+      "label": "Email verifier",
+      "kind": "custom",
+      "module": "email-checks",
+      "group": "Tools"
+    },
+    {
+      "id": "move-leads",
+      "label": "Move leads",
+      "kind": "custom",
+      "group": "Tools"
+    },
+    {
+      "id": "import",
+      "label": "Import leads",
+      "kind": "custom",
+      "group": "Tools"
+    },
+    {
+      "id": "lead-stages",
+      "label": "Lead stages",
+      "kind": "custom",
+      "group": "Settings"
+    },
+    {
+      "id": "custom-fields",
+      "label": "Custom fields",
+      "kind": "custom",
+      "group": "Settings"
+    },
+    {
+      "id": "quality-settings",
+      "label": "Lead quality score",
+      "kind": "custom",
+      "group": "Settings"
+    },
+    {
+      "id": "email-settings",
+      "label": "Email",
+      "kind": "custom",
+      "group": "Settings"
+    }
   ],
   "reactions": [
     {
       "on": "website.submissions.created",
-      "when": [{ "field": "formType", "op": "in", "value": ["contact", "demo", "quote"] }],
+      "when": [
+        {
+          "field": "formType",
+          "op": "in",
+          "value": [
+            "contact",
+            "demo",
+            "quote"
+          ]
+        }
+      ],
       "action": "create",
       "module": "leads",
       "set": {
@@ -123,17 +1872,67 @@
     },
     {
       "on": "integrations.deliveries.created",
-      "when": [{ "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "initiated",
+            "completed",
+            "failed"
+          ]
+        }
+      ],
       "action": "update",
       "module": "calls",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt"
+      }
     },
     {
       "on": "integrations.deliveries.updated",
-      "when": [{ "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "initiated",
+            "completed",
+            "failed"
+          ]
+        }
+      ],
       "action": "update",
       "module": "calls",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt"
+      }
+    },
+    {
+      "on": "communications.messages.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "broadcast-messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt"
+      }
     }
   ]
 }

@@ -1,0 +1,21 @@
+import type { CustomSections } from '@dashapp/platform-ui';
+import { BankRequests } from './bank/BankRequests.tsx';
+import { Desk } from './desk/Desk.tsx';
+import { Balances } from './leave/Balances.tsx';
+import { LeaveRequests } from './leave/LeaveRequests.tsx';
+import { OrgChart } from './org/OrgChart.tsx';
+import { Payroll } from './payroll/Payroll.tsx';
+import { People } from './people/People.tsx';
+import { Settings } from './settings/Settings.tsx';
+
+/** Pages for the `custom` sections in portal.json. */
+export const custom: CustomSections = {
+  desk: Desk,
+  people: People,
+  'org-chart': OrgChart,
+  leave: LeaveRequests,
+  'leave-balances': Balances,
+  payroll: Payroll,
+  'bank-requests': BankRequests,
+  settings: Settings,
+};

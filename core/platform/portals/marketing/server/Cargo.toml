@@ -3,7 +3,24 @@ name = "portal-marketing"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "dashapp.cloud Marketing portal: Campaigns, the content calendar and marketing channels."
+description = "dashapp.cloud Marketing portal: campaigns, audiences and contacts, outreach sequences, short links, coupons, social publishing and inbox, studio and analytics."
 
 [dependencies]
+axum = "0.8.9"
+futures = "0.3.34"
+hex = "0.4.3"
+hmac = "0.13.0"
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 portal-engine = { path = "../../../engine" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }
+tracing = "0.1.44"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+portal-engine = { path = "../../../engine", features = ["testing"] }
+tower = { version = "0.5.3", features = ["util"] }

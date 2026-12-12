@@ -1,46 +1,204 @@
 {
   "id": "legal",
   "name": "Legal",
-  "description": "Contracts, policies and the statutory compliance calendar, with nothing slipping past its date.",
+  "description": "Documents and contracts with versions and signatures, policies and who accepted them, grievances, appeals and the compliance calendar.",
   "modules": [
+    {
+      "id": "documents",
+      "name": "Documents",
+      "singular": "Document",
+      "description": "Legal documents with their wording, every earlier version and their signatures.",
+      "titleField": "title", "writes": "extension",
+      "unique": [["documentNo"]],
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "documentNo", "label": "Document ID", "type": "text", "list": true, "search": true, "help": "Given when the document is created (DOC-000001). Never changes and is never reused." },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "business", "label": "Business and company" }, { "value": "website", "label": "Website and app" }, { "value": "employment", "label": "Employment and HR" }, { "value": "finance", "label": "Finance and investment" }, { "value": "ip", "label": "Intellectual property" }, { "value": "community", "label": "Community and partners" }, { "value": "compliance", "label": "Compliance and governance" }, { "value": "internal", "label": "Minutes and internal" }, { "value": "other", "label": "Other" }] },
+        { "key": "documentType", "label": "Document type", "type": "text", "list": true, "search": true },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true },
+        { "key": "content", "label": "Content", "type": "longtext" },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true, "help": "Off hides the document without deleting it, even once it is signed." },
+        { "key": "signingStatus", "label": "Signing", "type": "select", "defaultValue": "unsigned", "list": true, "filter": true, "options": [{ "value": "unsigned", "label": "Unsigned" }, { "value": "signed", "label": "Signed" }] },
+        { "key": "signedAt", "label": "Signed at", "type": "datetime" },
+        { "key": "signatories", "label": "Signatories", "type": "longtext", "help": "Kept by the signing workflow." },
+        { "key": "signatures", "label": "Signature images", "type": "file", "multiple": true, "accept": ["image/png", "image/jpeg", "image/webp"], "maxSizeMb": 5 },
+        { "key": "versionCount", "label": "Versions", "type": "number", "list": true },
+        { "key": "attachment", "label": "Final copy", "type": "file", "accept": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "image/*"], "maxSizeMb": 25 }
+      ]
+    },
+    {
+      "id": "document-versions",
+      "name": "Document versions",
+      "singular": "Document version",
+      "description": "The wording of a document as it was before each edit.",
+      "titleField": "title", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [{ "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true }, { "key": "document", "label": "Document", "type": "ref", "module": "documents", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "category", "label": "Category", "type": "select", "options": [{ "value": "business", "label": "Business and company" }, { "value": "website", "label": "Website and app" }, { "value": "employment", "label": "Employment and HR" }, { "value": "finance", "label": "Finance and investment" }, { "value": "ip", "label": "Intellectual property" }, { "value": "community", "label": "Community and partners" }, { "value": "compliance", "label": "Compliance and governance" }, { "value": "internal", "label": "Minutes and internal" }, { "value": "other", "label": "Other" }] }, { "key": "documentType", "label": "Document type", "type": "text", "list": true }, { "key": "description", "label": "Description", "type": "longtext" }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "editedBy", "label": "Replaced by", "type": "email", "list": true }]
+    },
     {
       "id": "contracts",
       "name": "Contracts",
       "singular": "Contract",
-      "description": "Agreements with customers, vendors, partners and staff.",
-      "titleField": "title",
+      "description": "Agreements with customers, vendors, partners and staff, signed and locked in place.",
+      "titleField": "title", "writes": "extension",
       "boardField": "status",
+      "unique": [["contractNo"]],
       "defaultSort": { "field": "endDate", "dir": "asc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "counterparty", "label": "Counterparty", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "contractNo", "label": "Contract ID", "type": "text", "list": true, "search": true, "help": "Given when the contract is created (CTR-000001). Never changes and is never reused." },
+        { "key": "counterparty", "label": "Counterparty", "type": "text", "list": true, "search": true, "help": "Who the contract is with." },
         { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "vendor", "label": "Vendor" }, { "value": "nda", "label": "NDA" }, { "value": "employment", "label": "Employment" }, { "value": "partnership", "label": "Partnership" }, { "value": "lease", "label": "Lease" }, { "value": "other", "label": "Other" }] },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "sent-for-signature", "label": "Sent for signature" }, { "value": "signed", "label": "Signed" }, { "value": "expired", "label": "Expired" }, { "value": "terminated", "label": "Terminated" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "sent-for-signature", "label": "Sent for signature" }, { "value": "active", "label": "Active" }, { "value": "expired", "label": "Expired" }, { "value": "terminated", "label": "Terminated" }, { "value": "archived", "label": "Archived" }] },
+        { "key": "signingStatus", "label": "Signing", "type": "select", "defaultValue": "unsigned", "list": true, "filter": true, "options": [{ "value": "unsigned", "label": "Unsigned" }, { "value": "signed", "label": "Signed" }] },
         { "key": "value", "label": "Value", "type": "currency", "currency": "INR", "list": true },
-        { "key": "startDate", "label": "Start", "type": "date", "list": true },
-        { "key": "endDate", "label": "End", "type": "date", "list": true, "help": "Renewal or expiry date." },
+        { "key": "startDate", "label": "Effective from", "type": "date", "list": true },
+        { "key": "endDate", "label": "Effective to", "type": "date", "list": true, "help": "Renewal or expiry date." },
         { "key": "autoRenews", "label": "Auto-renews", "type": "boolean", "defaultValue": false, "filter": true },
         { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "documentUrl", "label": "Document", "type": "url" }
+        { "key": "description", "label": "Description", "type": "longtext", "search": true },
+        { "key": "content", "label": "Contract text", "type": "longtext" },
+        { "key": "signedAt", "label": "Signed at", "type": "datetime" },
+        { "key": "signatories", "label": "Signatories", "type": "longtext", "help": "Kept by the signing workflow." },
+        { "key": "signatures", "label": "Signature images", "type": "file", "multiple": true, "accept": ["image/png", "image/jpeg", "image/webp"], "maxSizeMb": 5 },
+        { "key": "attachment", "label": "Signed copy", "type": "file", "accept": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "image/*"], "maxSizeMb": 25 },
+        { "key": "documentUrl", "label": "Document link", "type": "url" }
       ]
     },
     {
       "id": "policies",
       "name": "Policies",
       "singular": "Policy",
-      "description": "Public and legal policies: privacy, terms, refunds and more.",
-      "titleField": "title",
+      "description": "Public and legal policies and consent forms, with every wording they have had.",
+      "titleField": "title", "writes": "extension",
       "boardField": "status",
-      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "unique": [["slug"], ["policyNo"]],
+      "defaultSort": { "field": "sortOrder", "dir": "asc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "refunds", "label": "Refunds" }, { "value": "cookies", "label": "Cookies" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "other", "label": "Other" }] },
-        { "key": "revision", "label": "Version", "type": "text", "list": true },
+        { "key": "policyNo", "label": "Policy ID", "type": "text", "list": true, "search": true, "help": "Given when the policy is created (POL-000001)." },
+        { "key": "slug", "label": "Slug", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "patternMessage": "Use lowercase letters, numbers and dashes (e.g. privacy-policy)." },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "cookies", "label": "Cookies" }, { "value": "acceptable-use", "label": "Acceptable use" }, { "value": "payments", "label": "Payments and billing" }, { "value": "refunds", "label": "Refunds and cancellations" }, { "value": "community", "label": "Community and safety" }, { "value": "partners", "label": "Partners and sellers" }, { "value": "data", "label": "Data and operations" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "consent", "label": "Consent form" }, { "value": "other", "label": "Other" }] },
+        { "key": "policyType", "label": "Policy type", "type": "text", "search": true },
+        { "key": "revision", "label": "Version label", "type": "text" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "published", "label": "Published" }, { "value": "retired", "label": "Retired" }] },
+        { "key": "requiresAcceptance", "label": "Must be accepted", "type": "boolean", "defaultValue": true, "list": true, "filter": true, "help": "People must accept it (at sign-up or before they continue)." },
+        { "key": "sortOrder", "label": "Sort order", "type": "number", "defaultValue": 0 },
         { "key": "effectiveDate", "label": "Effective from", "type": "date", "list": true },
         { "key": "nextReview", "label": "Next review", "type": "date", "list": true },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "url", "label": "Published at", "type": "url" }
+        { "key": "owner", "label": "Owner", "type": "text", "search": true },
+        { "key": "url", "label": "Published at", "type": "url" },
+        { "key": "content", "label": "Content", "type": "longtext" },
+        { "key": "contentHash", "label": "Wording fingerprint", "type": "text", "help": "SHA-256 of the content: what every acceptance records." },
+        { "key": "versionCount", "label": "Wordings", "type": "number", "list": true },
+        { "key": "editedBy", "label": "Wording by", "type": "email" },
+        { "key": "lastNotifiedAt", "label": "Last change notice", "type": "datetime" },
+        { "key": "lastNotifiedCount", "label": "People told", "type": "number" },
+        { "key": "lastNotifiedHash", "label": "Notice about wording", "type": "text" }
+      ]
+    },
+    {
+      "id": "policy-versions",
+      "name": "Policy versions",
+      "singular": "Policy version",
+      "description": "Every earlier wording of a policy, with the fingerprint acceptances record.",
+      "titleField": "title", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [{ "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true }, { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "slug", "label": "Slug", "type": "text" }, { "key": "category", "label": "Category", "type": "select", "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "cookies", "label": "Cookies" }, { "value": "acceptable-use", "label": "Acceptable use" }, { "value": "payments", "label": "Payments and billing" }, { "value": "refunds", "label": "Refunds and cancellations" }, { "value": "community", "label": "Community and safety" }, { "value": "partners", "label": "Partners and sellers" }, { "value": "data", "label": "Data and operations" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "consent", "label": "Consent form" }, { "value": "other", "label": "Other" }] }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "contentHash", "label": "Wording fingerprint", "type": "text", "list": true, "search": true }, { "key": "editedBy", "label": "Wording by", "type": "email", "list": true }]
+    },
+    {
+      "id": "acceptances",
+      "name": "Acceptances",
+      "singular": "Acceptance",
+      "description": "Who accepted which wording of which policy, when, how and where. Never edited.",
+      "titleField": "email", "writes": "extension",
+      "unique": [["email", "policy", "contentHash"]],
+      "defaultSort": { "field": "acceptedAt", "dir": "desc" },
+      "fields": [
+        { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "list": true, "search": true },
+        { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "list": true, "filter": true },
+        { "key": "policyNo", "label": "Policy ID", "type": "text", "search": true },
+        { "key": "policyTitle", "label": "Policy title", "type": "text", "list": true, "search": true, "help": "Copied when accepted, so the row still reads if the policy is deleted." },
+        { "key": "policySlug", "label": "Policy slug", "type": "text", "search": true },
+        { "key": "contentHash", "label": "Wording fingerprint", "type": "text", "search": true },
+        { "key": "policyUpdatedAt", "label": "Wording dated", "type": "datetime" },
+        { "key": "method", "label": "How", "type": "select", "required": true, "defaultValue": "account", "list": true, "filter": true, "options": [{ "value": "signup", "label": "Sign-up form" }, { "value": "social-signup", "label": "Social sign-up" }, { "value": "account", "label": "From the account" }, { "value": "consent", "label": "Consent form" }, { "value": "manual", "label": "Recorded by staff" }] },
+        { "key": "surface", "label": "Where", "type": "select", "defaultValue": "unknown", "list": true, "filter": true, "options": [{ "value": "mobile-web", "label": "Mobile web" }, { "value": "app", "label": "App" }, { "value": "portal", "label": "Portal" }, { "value": "website", "label": "Website" }, { "value": "unknown", "label": "Unknown" }] },
+        { "key": "signedName", "label": "Signed as", "type": "text", "help": "The name typed when a consent form was signed." },
+        { "key": "organization", "label": "For organization", "type": "text", "search": true },
+        { "key": "acceptedAt", "label": "Accepted at", "type": "datetime", "required": true, "list": true }
+      ]
+    },
+    {
+      "id": "notices",
+      "name": "Change notices",
+      "singular": "Change notice",
+      "description": "One email per person telling them a policy they accepted has changed, for the Communications portal to send.",
+      "titleField": "email", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [{ "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true }, { "key": "name", "label": "Name", "type": "text", "list": true }, { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "list": true, "filter": true }, { "key": "policyTitle", "label": "Policy title", "type": "text", "list": true, "search": true }, { "key": "summary", "label": "What changed", "type": "longtext" }, { "key": "policyUrl", "label": "Policy link", "type": "url" }, { "key": "contentHash", "label": "Wording fingerprint", "type": "text" }, { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Failed" }] }, { "key": "sentAt", "label": "Sent at", "type": "datetime" }, { "key": "error", "label": "Error", "type": "text" }]
+    },
+    {
+      "id": "grievances",
+      "name": "Grievances",
+      "singular": "Grievance",
+      "description": "Grievances raised with the organization, each with its own reference number.",
+      "titleField": "subject", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "subject", "label": "Subject", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "grievanceNo", "label": "Grievance ID", "type": "text", "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "address", "label": "Address", "type": "longtext" },
+        { "key": "supportTicketRef", "label": "Support ticket", "type": "text", "list": true, "search": true, "help": "The support ticket this grievance escalates. Blank means support was never contacted." },
+        { "key": "description", "label": "What they told us", "type": "longtext", "required": true, "search": true },
+        { "key": "raisedVia", "label": "Raised via", "type": "select", "defaultValue": "portal", "list": true, "filter": true, "options": [{ "value": "app", "label": "App" }, { "value": "website", "label": "Website" }, { "value": "portal", "label": "Portal" }, { "value": "email", "label": "Email" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "received", "list": true, "filter": true, "options": [{ "value": "received", "label": "Received" }, { "value": "in-review", "label": "In review" }, { "value": "resolved", "label": "Resolved" }, { "value": "rejected", "label": "Rejected" }] },
+        { "key": "resolution", "label": "Resolution note", "type": "longtext", "help": "Internal: what was done about this grievance." },
+        { "key": "resolvedAt", "label": "Closed", "type": "datetime", "list": true },
+        { "key": "handledBy", "label": "Handled by", "type": "email", "list": true }
+      ]
+    },
+    {
+      "id": "grievance-officer",
+      "name": "Grievance officer",
+      "singular": "Grievance officer",
+      "description": "The Grievance Officer the organization publishes in its app, on its website and in every acknowledgement.",
+      "titleField": "name", "writes": "extension",
+      "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [{ "key": "name", "label": "Name", "type": "text", "required": true, "list": true }, { "key": "email", "label": "Email", "type": "email", "required": true, "list": true }, { "key": "phone", "label": "Phone", "type": "phone", "required": true, "list": true }, { "key": "address", "label": "Address", "type": "longtext" }]
+    },
+    {
+      "id": "appeals",
+      "name": "Appeals",
+      "singular": "Appeal",
+      "description": "People appealing a deduction, penalty or decision on their account. Accept to lift it or deny to keep it.",
+      "titleField": "subject", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "subject", "label": "Appealed", "type": "text", "required": true, "list": true, "search": true, "help": "What was decided against them, in a line." },
+        { "key": "appealNo", "label": "Appeal ID", "type": "text", "list": true, "search": true },
+        { "key": "account", "label": "Account", "type": "text", "list": true, "search": true },
+        { "key": "accountType", "label": "Account type", "type": "select", "defaultValue": "customer", "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "partner", "label": "Partner" }, { "value": "vendor", "label": "Vendor" }, { "value": "employee", "label": "Employee" }, { "value": "other", "label": "Other" }] },
+        { "key": "appellantName", "label": "Appealed by", "type": "text", "list": true, "search": true },
+        { "key": "appellantEmail", "label": "Their email", "type": "email", "required": true, "search": true },
+        { "key": "action", "label": "Decision appealed", "type": "select", "defaultValue": "deduction", "list": true, "filter": true, "options": [{ "value": "deduction", "label": "Points deduction" }, { "value": "penalty", "label": "Penalty or fee" }, { "value": "suspension", "label": "Suspension" }, { "value": "removal", "label": "Content removal" }, { "value": "refusal", "label": "Refusal" }, { "value": "other", "label": "Other" }] },
+        { "key": "points", "label": "Points", "type": "number", "list": true, "help": "The deduction as it stood when appealed (negative)." },
+        { "key": "remark", "label": "Deducted for", "type": "text", "search": true },
+        { "key": "actionDate", "label": "Decided on", "type": "date" },
+        { "key": "reason", "label": "Appeal reason", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "wont-happen-again", "label": "It won’t happen again" }, { "value": "incorrect", "label": "This is a mistake" }, { "value": "other", "label": "Something else" }] },
+        { "key": "message", "label": "What they said", "type": "longtext", "required": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "accepted", "label": "Accepted" }, { "value": "denied", "label": "Denied" }] },
+        { "key": "decisionNote", "label": "Note to them", "type": "longtext" },
+        { "key": "decidedBy", "label": "Decided by", "type": "email", "list": true },
+        { "key": "decidedAt", "label": "Decided at", "type": "datetime", "list": true }
       ]
     },
     {
@@ -66,36 +224,40 @@
   ],
   "kpis": [
     { "id": "compliance-overdue", "label": "Compliance overdue", "module": "compliance", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["pending", "in-progress"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open compliance tasks due today or earlier", "featured": true },
-    { "id": "awaiting-signature", "label": "Awaiting signature", "module": "contracts", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["in-review", "sent-for-signature"] }], "format": "number", "hint": "Contracts in review or out for signature", "featured": true },
-    { "id": "contract-value", "label": "Signed contract value", "module": "contracts", "kind": "sum", "field": "value", "where": [{ "field": "status", "op": "eq", "value": "signed" }], "format": "currency", "hint": "Value of signed contracts" },
-    { "id": "ending", "label": "Contracts at end date", "module": "contracts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "signed" }, { "field": "endDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Signed contracts whose end date is today or earlier" },
-    { "id": "policies-due", "label": "Policies due for review", "module": "policies", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }, { "field": "nextReview", "op": "lte", "value": "$today" }], "format": "number", "hint": "Published policies to review" }
+    { "id": "open-grievances", "label": "Open grievances", "module": "grievances", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["received", "in-review"] }], "format": "number", "hint": "Grievances received or in review", "featured": true },
+    { "id": "pending-appeals", "label": "Appeals to decide", "module": "appeals", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Appeals nobody has accepted or denied yet", "featured": true },
+    { "id": "awaiting-signature", "label": "Awaiting signature", "module": "contracts", "kind": "count", "where": [{ "field": "signingStatus", "op": "eq", "value": "unsigned" }, { "field": "status", "op": "in", "value": ["in-review", "sent-for-signature"] }], "format": "number", "hint": "Unsigned contracts in review or out for signature", "featured": true },
+    { "id": "contract-value", "label": "Active contract value", "module": "contracts", "kind": "sum", "field": "value", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "currency", "hint": "Value of contracts in force" },
+    { "id": "ending", "label": "Contracts at end date", "module": "contracts", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }, { "field": "endDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Active contracts whose end date is today or earlier" },
+    { "id": "documents", "label": "Active documents", "module": "documents", "kind": "count", "where": [{ "field": "active", "op": "eq", "value": true }], "format": "number", "hint": "Documents not taken down" },
+    { "id": "policies-due", "label": "Policies due for review", "module": "policies", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "published" }, { "field": "nextReview", "op": "lte", "value": "$today" }], "format": "number", "hint": "Published policies to review" },
+    { "id": "acceptances", "label": "Acceptances recorded", "module": "acceptances", "kind": "count", "format": "number", "hint": "Every policy wording someone accepted" },
+    { "id": "appeals-accepted", "label": "Appeals accepted", "module": "appeals", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "accepted" }], "of": [{ "field": "status", "op": "in", "value": ["accepted", "denied"] }], "format": "percent", "hint": "Share of decided appeals that were accepted" }
   ],
   "widgets": [
     { "id": "contracts-by-status", "title": "Contracts by status", "module": "contracts", "kind": "group", "field": "status", "chart": "bar", "description": "Where every contract stands.", "featured": true },
+    { "id": "documents-by-category", "title": "Documents by category", "module": "documents", "kind": "group", "field": "category", "chart": "doughnut", "description": "What kinds of documents are kept.", "featured": true },
+    { "id": "policies-by-category", "title": "Policies by category", "module": "policies", "kind": "group", "field": "category", "chart": "bar", "description": "Policies of each kind." },
+    { "id": "grievances-by-status", "title": "Grievances by status", "module": "grievances", "kind": "group", "field": "status", "chart": "bar", "description": "How the grievance queue is doing." },
+    { "id": "appeals-by-status", "title": "Appeals by status", "module": "appeals", "kind": "group", "field": "status", "chart": "doughnut", "description": "Appeals pending, accepted and denied." },
+    { "id": "acceptances-daily", "title": "Acceptances per day", "module": "acceptances", "kind": "trend", "field": "acceptedAt", "chart": "line", "description": "Policy acceptances recorded each day." },
     { "id": "compliance-by-regulation", "title": "Compliance by regulation", "module": "compliance", "kind": "group", "field": "regulation", "chart": "doughnut", "description": "Tasks under each law." },
     { "id": "compliance-due", "title": "Compliance due dates", "module": "compliance", "kind": "trend", "field": "dueDate", "chart": "bar", "description": "Compliance tasks due each day." }
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "contracts", "label": "Contracts", "kind": "module", "module": "contracts" },
-    { "id": "policies", "label": "Policies", "kind": "module", "module": "policies" },
-    { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance" }
+    { "id": "documents", "label": "Documents", "kind": "custom", "module": "documents", "group": "Documents" },
+    { "id": "contracts", "label": "Contracts", "kind": "custom", "module": "contracts", "group": "Documents" },
+    { "id": "document-history", "label": "Version history", "kind": "module", "module": "document-versions", "group": "Documents" },
+    { "id": "policies", "label": "Policies", "kind": "custom", "module": "policies", "group": "Policies" },
+    { "id": "consents", "label": "Consents", "kind": "custom", "module": "policies", "group": "Policies" },
+    { "id": "acceptance-log", "label": "Acceptance log", "kind": "custom", "module": "acceptances", "group": "Policies" },
+    { "id": "policy-history", "label": "Wording history", "kind": "module", "module": "policy-versions", "group": "Policies" },
+    { "id": "notices", "label": "Change notices", "kind": "module", "module": "notices", "group": "Policies" },
+    { "id": "grievances", "label": "Grievance tickets", "kind": "custom", "module": "grievances", "group": "Grievances" },
+    { "id": "grievance-officer", "label": "Grievance officer", "kind": "custom", "module": "grievance-officer", "group": "Grievances" },
+    { "id": "appeals", "label": "Appeals", "kind": "custom", "module": "appeals", "group": "Grievances" },
+    { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance", "group": "Compliance" }
   ],
-  "reactions": [
-    {
-      "on": "crm.deals.updated",
-      "when": [{ "field": "stage", "op": "changed" }, { "field": "stage", "op": "eq", "value": "won" }],
-      "action": "create",
-      "module": "contracts",
-      "set": {
-        "title": "$title",
-        "counterparty": "$values.company",
-        "type": "customer",
-        "status": "draft",
-        "value": "$values.value",
-        "owner": "$actor"
-      }
-    }
-  ]
+  "reactions": [{"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"notices","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}}, { "on": "crm.deals.updated", "when": [{ "field": "stage", "op": "changed" }, { "field": "stage", "op": "eq", "value": "won" }], "action": "create", "module": "contracts", "set": { "title": "$title", "counterparty": "$values.company", "type": "customer", "status": "draft", "value": "$values.value", "owner": "$actor" } }]
 }

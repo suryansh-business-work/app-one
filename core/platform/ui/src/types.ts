@@ -54,6 +54,10 @@ export type Module = {
   unique?: string[][];
   defaultSort: Sort;
   fields: Field[];
+  /** An email field naming whose record it is: organization members see only their own. */
+  owner?: string;
+  /** `extension`: only the portal's own actions change these records; the generic screens show them read-only. */
+  writes?: 'api' | 'extension';
 };
 
 export type ValueFormat = 'number' | 'currency' | 'percent';
@@ -86,7 +90,8 @@ export type Widget = {
 };
 
 export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
-export type Section = { id: string; label: string; kind: SectionKind; module?: string };
+/** `group`: the navigation heading the section sits under. */
+export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string };
 
 export type PortalDefinition = {
   id: string;

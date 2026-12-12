@@ -1,0 +1,59 @@
+import { check } from '@dashapp/platform-ui';
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import type { Insights } from './api.ts';
+import { agent, API, M, page, settings } from './fixtures.ts';
+import { LearningInsights, windowSchema } from './LearningInsights.tsx';
+
+const zero = { views: 0, plays: 0, likes: 0, comments: 0, saves: 0, shares: 0, downloads: 0, helpful: 0, notHelpful: 0 };
+const insights: Insights = {
+  ...zero, views: 12, plays: 9, likes: 3, helpful: 3, notHelpful: 1,
+  from: '2026-12-01', to: '2026-12-02', published: 1, total: 2, uniqueViewers: 4, completedViews: 6, completionRate: 50, helpfulRate: 75,
+  daily: [{ ...zero, date: '2026-12-01', views: 5 }, { ...zero, date: '2026-12-02', views: 7 }],
+  top: [{ ...zero, id: 'l1', title: 'Getting started', status: 'published', views: 12, plays: 9 }],
+  byTopic: [{ key: 'tp1', label: 'Basics', views: 12, plays: 9 }],
+  byLanguage: [{ key: 'en', label: 'English', views: 12, plays: 9 }],
+};
+const render = () => renderPage(<LearningInsights title="Insights" />, { session: agent });
+
+describe('Learning insights', () => {
+  it('checks the window like the server', () => {
+    expect(check(windowSchema, { from: '', to: '2026-12-01' }).errors.from).toBe('Pick the first and last day');
+    expect(check(windowSchema, { from: '2026-12-02', to: '2026-12-01' }).errors.to).toBe('The window ends before it starts.');
+    expect(check(windowSchema, { from: '2025-01-01', to: '2026-12-01' }).errors.to).toBe('Pick at most 366 days.');
+    expect(check(windowSchema, { from: '2026-01-01', to: '2026-12-31' }).ok).toBe(true);
+  });
+
+  it('shows the figures for the last 30 days', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: settings, [`GET ${M('learnings')}`]: page([]), [`GET ${API}/insights`]: insights });
+    render();
+    expect(await screen.findByText('Getting started')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'By topic' })).toHaveTextContent('Basics');
+    const call = api.to(`GET ${API}/insights`)[0];
+    expect(call?.query.get('from')).toBeTruthy();
+    expect(call?.query.has('learning')).toBe(false);
+  });
+
+  it('keeps a wrong window from loading', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: settings, [`GET ${M('learnings')}`]: page([]), [`GET ${API}/insights`]: insights });
+    render();
+    await screen.findByText('Getting started');
+    const from = screen.getByLabelText('From');
+    await userEvent.clear(from);
+    await userEvent.type(from, '2099-01-01');
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(await screen.findByText('The window ends before it starts.')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/insights`)).toHaveLength(1);
+  });
+
+  it('says when insights are switched off', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: { ...settings, learning: { ...settings.learning, insights: false } }, [`GET ${M('learnings')}`]: page([]) });
+    render();
+    expect(await screen.findByText('Insights are switched off on the Settings page.')).toBeInTheDocument();
+    expect(api.to(`GET ${API}/insights`).length).toBeLessThanOrEqual(1);
+  });
+});

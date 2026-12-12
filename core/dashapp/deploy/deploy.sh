@@ -118,6 +118,10 @@ done
 if ! grep -q '^INTEGRATIONS_KEY=' platform/integrations.env; then
   printf 'INTEGRATIONS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/integrations.env
 fi
+# HR seals bank account numbers with AES-256-GCM. Losing this key makes the sealed numbers unreadable.
+if ! grep -q '^HR_SEAL_KEY=' platform/hr.env; then
+  printf 'HR_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/hr.env
+fi
 if ! grep -q '^PORTAL_AMQP_PASSWORD=' portal.env; then
   ap=$(rand 40)
   cat >> portal.env <<ENV

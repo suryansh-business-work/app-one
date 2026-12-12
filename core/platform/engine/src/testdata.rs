@@ -53,3 +53,20 @@ pub const LINKED: &str = r#"{
                    { "id": "teams", "label": "Teams", "kind": "module", "module": "teams" },
                    { "id": "employees", "label": "Employees", "kind": "module", "module": "employees" }]
     }"#;
+
+/// A module whose records belong to one person each (`owner`), in a catalog portal (employee).
+pub const OWNED: &str = r#"{
+      "id": "employee", "name": "Employee", "description": "Self-service.",
+      "modules": [{
+        "id": "claims", "name": "Claims", "singular": "Claim", "description": "Money to pay back.",
+        "titleField": "title", "owner": "employee", "defaultSort": { "field": "createdAt", "dir": "desc" },
+        "fields": [
+          { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+          { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true },
+          { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR" }
+        ]
+      }],
+      "kpis": [{ "id": "claimed", "label": "Claimed", "module": "claims", "kind": "sum", "field": "amount", "format": "currency", "hint": "All claims", "featured": true }],
+      "widgets": [],
+      "sections": [{ "id": "overview", "label": "Overview", "kind": "overview" }, { "id": "claims", "label": "Claims", "kind": "module", "module": "claims", "group": "Money" }]
+    }"#;

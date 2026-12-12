@@ -1,0 +1,20 @@
+import type { CustomSections } from '@dashapp/platform-ui';
+import { AcceptanceLog } from './AcceptanceLog.tsx';
+import { Appeals } from './Appeals.tsx';
+import { Contracts } from './Contracts.tsx';
+import { Documents } from './Documents.tsx';
+import { GrievanceOfficer } from './GrievanceOfficer.tsx';
+import { Grievances } from './Grievances.tsx';
+import { Consents, Policies } from './Policies.tsx';
+
+/** Pages for the `custom` sections in portal.json. */
+export const custom: CustomSections = {
+  documents: Documents,
+  contracts: Contracts,
+  policies: Policies,
+  consents: Consents,
+  'acceptance-log': AcceptanceLog,
+  grievances: Grievances,
+  'grievance-officer': GrievanceOfficer,
+  appeals: Appeals,
+};

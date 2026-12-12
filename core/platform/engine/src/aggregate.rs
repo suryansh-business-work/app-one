@@ -96,8 +96,23 @@ pub fn compile(filters: &[Filter], today: &str) -> ApiResult<Vec<Document>> {
         .collect()
 }
 
-fn matcher(org: &str, filters: &[Filter], today: &str) -> ApiResult<Document> {
-    let mut and = vec![doc! { "orgId": org, "deletedAt": Bson::Null }];
+/// Live records of `module` in `org`; only the viewer's own when `viewer` is set and the module has an owner.
+fn scope(org: &str, module: &Module, viewer: Option<&str>) -> Document {
+    let mut d = doc! { "orgId": org, "deletedAt": Bson::Null };
+    if let (Some(field), Some(email)) = (&module.owner, viewer) {
+        d.insert(format!("values.{field}"), email);
+    }
+    d
+}
+
+fn matcher(
+    org: &str,
+    module: &Module,
+    viewer: Option<&str>,
+    filters: &[Filter],
+    today: &str,
+) -> ApiResult<Document> {
+    let mut and = vec![scope(org, module, viewer)];
     and.extend(compile(filters, today)?);
     Ok(doc! { "$and": and })
 }
@@ -119,27 +134,36 @@ fn currency_of(module: &Module, field: Option<&str>) -> Option<String> {
         .and_then(|f| f.currency.clone())
 }
 
-pub async fn kpi(records: &Records, org: &str, k: &Kpi, today: &str) -> ApiResult<KpiValue> {
+/// One KPI. `viewer`: the email a member's view is limited to (owned modules only), or None.
+pub async fn kpi(
+    records: &Records,
+    org: &str,
+    k: &Kpi,
+    today: &str,
+    viewer: Option<&str>,
+) -> ApiResult<KpiValue> {
     let module = records.module(&k.module)?;
     let coll = records.coll(&k.module);
     #[allow(clippy::cast_precision_loss)]
     let value = match k.kind {
         KpiKind::Count => Some(
-            coll.count_documents(matcher(org, &k.filters, today)?)
+            coll.count_documents(matcher(org, module, viewer, &k.filters, today)?)
                 .await? as f64,
         ),
         KpiKind::Ratio => {
             let part = coll
-                .count_documents(matcher(org, &k.filters, today)?)
+                .count_documents(matcher(org, module, viewer, &k.filters, today)?)
                 .await?;
-            let whole = coll.count_documents(matcher(org, &k.of, today)?).await?;
+            let whole = coll
+                .count_documents(matcher(org, module, viewer, &k.of, today)?)
+                .await?;
             (whole > 0).then(|| part as f64 / whole as f64)
         }
         KpiKind::Sum => {
             let field = k.field.as_deref().unwrap_or_default();
             let row = coll
                 .aggregate(vec![
-                    doc! { "$match": matcher(org, &k.filters, today)? },
+                    doc! { "$match": matcher(org, module, viewer, &k.filters, today)? },
                     doc! { "$group": { "_id": Bson::Null, "total": { "$sum": { "$ifNull": [format!("$values.{field}"), 0] } } } },
                 ])
                 .await?
@@ -168,6 +192,7 @@ pub async fn chart(
     w: &Widget,
     tz: &str,
     today: &str,
+    viewer: Option<&str>,
 ) -> ApiResult<ChartSpec> {
     let module = records.module(&w.module)?;
     let field = module.field(&w.field);
@@ -175,7 +200,7 @@ pub async fn chart(
         Some(s) => doc! { "$sum": { "$ifNull": [format!("$values.{s}"), 0] } }.into(),
         None => doc! { "$sum": 1 }.into(),
     };
-    let base = doc! { "orgId": org, "deletedAt": Bson::Null };
+    let base = scope(org, module, viewer);
     let path = format!("$values.{}", w.field);
     let (labels, keys, axis, pipeline): (Vec<String>, Vec<Bson>, &str, Vec<Document>) = match w.kind
     {
@@ -337,7 +362,13 @@ fn group_by_title(
 }
 
 /// Every KPI and chart of the portal, featured first.
-pub async fn summary(records: &Records, org: &str, tz: &str, today: &str) -> ApiResult<Value> {
+pub async fn summary(
+    records: &Records,
+    org: &str,
+    tz: &str,
+    today: &str,
+    viewer: Option<&str>,
+) -> ApiResult<Value> {
     if !valid_tz(tz) {
         return Err(ApiError::bad_request("Unknown time zone."));
     }
@@ -351,11 +382,11 @@ pub async fn summary(records: &Records, org: &str, tz: &str, today: &str) -> Api
     widgets.sort_by_key(|w| !w.featured);
     let mut kv = Vec::new();
     for k in kpis {
-        kv.push(kpi(records, org, k, today).await?);
+        kv.push(kpi(records, org, k, today, viewer).await?);
     }
     let mut charts = Vec::new();
     for w in widgets {
-        charts.push(chart(records, org, w, tz, today).await?);
+        charts.push(chart(records, org, w, tz, today, viewer).await?);
     }
     Ok(serde_json::json!({ "kpis": kv, "charts": charts }))
 }

@@ -142,9 +142,31 @@ pub struct Module {
     pub unique: Vec<Vec<String>>,
     pub default_sort: Sort,
     pub fields: Vec<Field>,
+    /// An `email` field naming whose record it is. Organization members (not owners, admins or platform admins)
+    /// see and change only their own records; creating one as a member puts their own email in it.
+    pub owner: Option<String>,
+    /// Who may write the module's records. `extension`: only the portal's own extension routes and reactions
+    /// (they call `Records` directly); the generic module API and the MCP write tools answer 403.
+    #[serde(default)]
+    pub writes: Writes,
+}
+
+/// Who writes a module's records (`"writes"` in the definition; default `api`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Writes {
+    /// The generic module API, MCP, the extension and reactions.
+    #[default]
+    Api,
+    /// Only the extension and reactions: the records follow rules the generic API does not know.
+    Extension,
 }
 
 impl Module {
+    /// May the generic module API and MCP create, change, delete or restore records of this module?
+    pub fn generic_writes(&self) -> bool {
+        self.writes == Writes::Api
+    }
     pub fn field(&self, key: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.key == key)
     }
@@ -250,7 +272,10 @@ pub struct Section {
     pub id: String,
     pub label: String,
     pub kind: SectionKind,
+    /// `module` sections: the module listed. `custom` sections: the module the page works on, if any.
     pub module: Option<String>,
+    /// A heading the navigation puts this section under (sections of one group sit together).
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -366,8 +391,8 @@ impl PortalDef {
         if !slug_ok(&self.id) {
             p.push("id must be lowercase-kebab".into());
         }
-        if self.modules.is_empty() || self.modules.len() > 4 {
-            p.push("use 1 to 4 modules".into());
+        if self.modules.is_empty() || self.modules.len() > MAX_MODULES {
+            p.push(format!("use 1 to {MAX_MODULES} modules"));
         }
         for m in &mut self.modules {
             check_module(m, p);
@@ -447,8 +472,12 @@ impl PortalDef {
             p.push("the first section must be the overview".into());
         }
         for s in &self.sections {
-            if s.kind == SectionKind::Module
-                && s.module.as_deref().and_then(|m| self.module(m)).is_none()
+            let points_nowhere = s
+                .module
+                .as_deref()
+                .is_some_and(|m| self.module(m).is_none());
+            if (s.kind == SectionKind::Module && s.module.is_none())
+                || (matches!(s.kind, SectionKind::Module | SectionKind::Custom) && points_nowhere)
             {
                 p.push(format!("section {}: unknown module", s.id));
             }
@@ -480,9 +509,24 @@ impl PortalDef {
     }
 }
 
+/// The most modules one portal holds.
+pub const MAX_MODULES: usize = 20;
+/// The most fields one module holds.
+pub const MAX_FIELDS: usize = 32;
+
 fn check_module(m: &mut Module, p: &mut Vec<String>) {
     if !slug_ok(&m.id) {
         p.push(format!("module {}: id must be lowercase-kebab", m.id));
+    }
+    if m.fields.len() < 2 || m.fields.len() > MAX_FIELDS {
+        p.push(format!("{}: use 2 to {MAX_FIELDS} fields", m.id));
+    }
+    if let Some(o) = &m.owner
+        && !m
+            .field(o)
+            .is_some_and(|f| f.kind == FieldType::Email && f.required)
+    {
+        p.push(format!("{}: owner must be a required email field", m.id));
     }
     for f in &mut m.fields {
         if !key_ok(&f.key) {
@@ -633,6 +677,62 @@ mod tests {
         let err = PortalDef::parse(&SAMPLE.replace(r#""key": "code""#, r#""key": "version""#))
             .unwrap_err();
         assert!(err.contains("bad field key"));
+    }
+
+    #[test]
+    fn checks_owners_groups_and_limits() {
+        let def = PortalDef::parse(crate::testdata::OWNED).unwrap();
+        assert_eq!(def.modules[0].owner.as_deref(), Some("employee"));
+        assert_eq!(def.sections[1].group.as_deref(), Some("Money"));
+        let err = PortalDef::parse(
+            &crate::testdata::OWNED.replace(r#""owner": "employee""#, r#""owner": "title""#),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("owner must be a required email field"),
+            "{err}"
+        );
+        let err = PortalDef::parse(&crate::testdata::OWNED.replace(
+            r#""kind": "module", "module": "claims""#,
+            r#""kind": "custom", "module": "nope""#,
+        ))
+        .unwrap_err();
+        assert!(err.contains("unknown module"), "{err}");
+        let one = r#"{ "key": "f", "label": "F", "type": "text" }"#;
+        let many = vec![one; MAX_FIELDS]
+            .join(",")
+            .replace(r#""key": "f""#, r#""key": "fx""#);
+        let err = PortalDef::parse(&SAMPLE.replace(
+            r#"{ "key": "value", "label": "Value", "type": "currency", "currency": "INR" },"#,
+            &format!("{many},"),
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains(&format!("use 2 to {MAX_FIELDS} fields")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn reads_who_writes_a_module() {
+        let def = PortalDef::parse(SAMPLE).unwrap();
+        assert!(def.module("deals").unwrap().generic_writes());
+        let locked = SAMPLE.replacen(
+            r#""titleField": "name""#,
+            r#""titleField": "name", "writes": "extension""#,
+            1,
+        );
+        let def = PortalDef::parse(&locked).unwrap();
+        assert_eq!(def.modules[0].writes, Writes::Extension);
+        assert!(!def.modules[0].generic_writes());
+        assert!(
+            PortalDef::parse(&SAMPLE.replacen(
+                r#""titleField": "name""#,
+                r#""titleField": "name", "writes": "nobody""#,
+                1
+            ))
+            .is_err()
+        );
     }
 
     #[test]

@@ -2530,55 +2530,111 @@ dependencies = [
 name = "portal-admin"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "hickory-resolver",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-normalization",
+ "url",
+ "uuid",
 ]
 
 [[package]]
 name = "portal-ai"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "mongodb",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-analytics"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "hex",
+ "http-body-util",
+ "mongodb",
  "portal-engine",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
 name = "portal-communications"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "mongodb",
  "portal-engine",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-crm"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]
 name = "portal-developers"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "hex",
+ "http-body-util",
+ "mongodb",
  "portal-engine",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
 ]
 
 [[package]]
 name = "portal-employee"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-engine"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "axum",
  "base64 0.23.1",
  "futures",
@@ -2586,6 +2642,7 @@ dependencies = [
  "jsonwebtoken",
  "lapin",
  "mongodb",
+ "rand 0.10.5",
  "regex",
  "rmcp",
  "schemars",
@@ -2607,21 +2664,33 @@ dependencies = [
 name = "portal-finance"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "portal-engine",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-hr"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "portal-integrations"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "axum",
  "base64 0.23.1",
  "futures",
@@ -2631,7 +2700,6 @@ dependencies = [
  "mongodb",
  "percent-encoding",
  "portal-engine",
- "rand 0.10.5",
  "reqwest",
  "serde",
  "serde_json",
@@ -2646,42 +2714,93 @@ dependencies = [
 name = "portal-legal"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "hex",
+ "mongodb",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-logs"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-marketing"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "hex",
+ "hmac 0.13.0",
+ "http-body-util",
+ "mongodb",
  "portal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
 name = "portal-support"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "mongodb",
  "portal-engine",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
 name = "portal-tech"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "hex",
+ "mongodb",
  "portal-engine",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
 name = "portal-website"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

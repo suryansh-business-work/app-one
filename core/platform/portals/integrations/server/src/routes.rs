@@ -362,6 +362,9 @@ async fn send_test(
             };
             let ch = match provider.category {
                 Category::Email => "email",
+                Category::Sms if crate::dispatch::DEDICATED.contains(&provider.id.as_str()) => {
+                    "otp"
+                }
                 Category::Sms => "sms",
                 _ => "whatsapp",
             };
@@ -394,6 +397,17 @@ async fn send_test(
                 link: opt(&b.link),
             },
             provider.name.clone(),
+        ),
+        Category::Chat => (
+            "slack",
+            Outbound::Message {
+                to: b.to.clone(),
+                subject: String::new(),
+                body: b.body.clone(),
+                template: None,
+                params: vec![],
+            },
+            b.to.clone(),
         ),
         Category::Maps => {
             return Err(ApiError::bad_request(

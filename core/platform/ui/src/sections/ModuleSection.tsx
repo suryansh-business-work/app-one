@@ -19,8 +19,12 @@ import { SectionHeader } from './SectionHeader.tsx';
 
 type Notice = { message: string; undo?: PortalRecord };
 
-/** A module's records: search, filters, sort, table or board, create, edit, delete with undo, and restore. */
-export function ModuleSection({ module, title }: Readonly<{ module: Module; title: string }>) {
+/**
+ * A module's records: search, filters, sort, table or board, create, edit, delete with undo, and restore.
+ * `createUrl`: for a module written by its extension (`writes: 'extension'`), the extension's route that takes a new
+ * record; its records stay read-only here, but "New" works through that route.
+ */
+export function ModuleSection({ module, title, createUrl }: Readonly<{ module: Module; title: string; createUrl?: string }>) {
   const { org, session } = usePortal();
   const base = moduleApi(org.slug, module.id);
   const [view, setView] = useState<ModuleView>('table');
@@ -40,6 +44,7 @@ export function ModuleSection({ module, title }: Readonly<{ module: Module; titl
   const active = board ? columns : table;
   const reload = active.reload;
   const firstPage = () => setPaging((current) => ({ ...current, page: 1 }));
+  const writable = module.writes !== 'extension';
   const name = (record: PortalRecord) => recordTitle(module.titleField, record, module.singular);
 
   const run = async (action: () => Promise<unknown>) => {
@@ -74,7 +79,7 @@ export function ModuleSection({ module, title }: Readonly<{ module: Module; titl
         query={query} onQuery={(value) => { setQuery(value); firstPage(); }}
         filters={filters} onFilter={(key, value) => { setFilters((current) => ({ ...current, [key]: value })); firstPage(); }}
         deleted={deleted} onDeleted={(value) => { setDeleted(value); firstPage(); }}
-        view={view} onView={setView} onCreate={() => setEditing('new')}
+        view={view} onView={setView} onCreate={writable || createUrl ? () => setEditing('new') : undefined}
       />
       {problem && (
         <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>Reload</Button> : undefined}>
@@ -89,13 +94,13 @@ export function ModuleSection({ module, title }: Readonly<{ module: Module; titl
           module={module} page={table.data} apps={session.apps} deleted={deleted}
           sort={sort} onSort={(next) => { setSort(next); firstPage(); }}
           onPage={(page, pageSize) => setPaging({ page, pageSize })}
-          onOpen={setEditing} onDelete={(record) => void remove(record)} onRestore={(record) => void restore(record)}
+          onOpen={setEditing} onDelete={writable ? (record) => void remove(record) : undefined} onRestore={writable ? (record) => void restore(record) : undefined}
         />
       )}
-      {board && columns.data && <RecordBoard module={module} columns={columns.data.columns} apps={session.apps} onOpen={setEditing} onMove={(record, value) => void move(record, value)} />}
+      {board && columns.data && <RecordBoard module={module} columns={columns.data.columns} apps={session.apps} onOpen={setEditing} onMove={writable ? (record, value) => void move(record, value) : undefined} />}
       {editing && (
         <RecordDialog
-          org={org.slug} module={module} record={editing === 'new' ? null : editing} apps={session.apps}
+          org={org.slug} module={module} record={editing === 'new' ? null : editing} apps={session.apps} createUrl={createUrl}
           onClose={() => setEditing(null)}
           onSaved={(saved) => { setEditing(null); setNotice({ message: `Saved “${name(saved)}”.` }); reload(); }}
         />

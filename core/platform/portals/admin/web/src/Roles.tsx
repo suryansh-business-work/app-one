@@ -1,0 +1,255 @@
+/**
+ * Roles and permissions: the organization's roles, each with a level per portal (no access, view, edit, manage).
+ * Pick a role on the left, set its levels in the matrix, save. System roles keep their names and cannot be deleted.
+ */
+import { Card, check, FormDialog, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import List from '@mui/material/List';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemText from '@mui/material/ListItemText';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useMemo, useState } from 'react';
+import { allPath, bool, createRole, deleteRole, LEVELS, matrixOf, savePermissions, str, updateRole, type Level, type Matrix, type Page } from './api.ts';
+import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
+import { keyOf, roleSchema } from './schemas.ts';
+
+const same = (a: Matrix, b: Matrix) => {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((k) => (a[k] ?? 'none') === (b[k] ?? 'none'));
+};
+
+export function Roles({ title }: Readonly<{ title: string }>) {
+  const { org, session } = usePortal();
+  const manager = useManager();
+  const roles = useApi<Page>(allPath(org.slug, 'roles', 'name'));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [edits, setEdits] = useState<{ id: string; matrix: Matrix } | null>(null);
+  const [fresh, setFresh] = useState<PortalRecord | null>(null);
+  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<PortalRecord | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const items = useMemo(() => roles.data?.items ?? [], [roles.data]);
+  const listed = items.find((r) => r.id === selected) ?? items[0] ?? null;
+  // The record a save answered with, until the list catches up.
+  const role = listed && fresh && fresh.id === listed.id && fresh.version > listed.version ? fresh : listed;
+  const stored = useMemo(() => (role ? matrixOf(role) : {}), [role]);
+  const draft = edits && edits.id === role?.id ? edits.matrix : stored;
+
+  if (roles.loading && !roles.data) return <Loading />;
+  if (roles.error && !roles.data) return <Problem error={roles.error} retry={roles.reload} />;
+
+  const set = (portal: string, level: Level) => {
+    if (!role) return;
+    setSaved(false);
+    const next = { ...draft };
+    if (level === 'none') delete next[portal];
+    else next[portal] = level;
+    setEdits({ id: role.id, matrix: next });
+  };
+  const save = async () => {
+    if (!role) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      setFresh(await savePermissions(org.slug, role, draft));
+      setEdits(null);
+      setSaved(true);
+      roles.reload();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Saving failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dirty = !same(draft, stored);
+
+  return (
+    <Stack spacing={2}>
+      <SectionHeader
+        title={title}
+        description="What each role may do in every portal. Members get roles in the super-admin; the levels here decide what those roles open."
+        actions={manager && <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New role</Button>}
+      />
+      {!manager && <ReadOnly />}
+      {items.length === 0 ? (
+        <Card><Empty>No roles yet. Add one to give a group of members the same access.</Empty></Card>
+      ) : (
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: 'flex-start' }}>
+          <Card title="Roles">
+            <List dense aria-label="Roles" sx={{ minWidth: 220 }}>
+              {items.map((r) => (
+                <ListItemButton key={r.id} selected={r.id === role?.id} onClick={() => setSelected(r.id)}>
+                  <ListItemText
+                    primary={str(r.values.name)}
+                    secondary={`${num(r.values.permissionCount)} ${num(r.values.permissionCount) === 1 ? 'portal' : 'portals'}${r.values.status === 'archived' ? ' · archived' : ''}`}
+                  />
+                </ListItemButton>
+              ))}
+            </List>
+          </Card>
+          {role && (
+            <Stack spacing={2} sx={{ flex: 1, width: '100%' }}>
+              <Card
+                title={str(role.values.name)}
+                action={manager && (
+                  <Stack direction="row" spacing={1}>
+                    <Button size="small" color="inherit" onClick={() => setEditing(role)}>Edit details</Button>
+                    {!bool(role.values.system) && <Button size="small" color="error" onClick={() => setDeleting(role)}>Delete</Button>}
+                  </Stack>
+                )}
+              >
+                <Stack direction="row" spacing={1} sx={{ mb: 1, alignItems: 'center' }}>
+                  <Typography variant="body2" color="text.secondary">Key: {str(role.values.key)}</Typography>
+                  {bool(role.values.system) && <StatusChip label="System" tone="info" />}
+                  {role.values.status === 'archived' && <StatusChip label="Archived" />}
+                </Stack>
+                {str(role.values.description) && <Typography variant="body2">{str(role.values.description)}</Typography>}
+              </Card>
+              <Card
+                title="Permissions"
+                action={manager && <Button variant="contained" color="inherit" size="small" disabled={!dirty || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save permissions'}</Button>}
+              >
+                {problem && <Alert severity="error" sx={{ mb: 1 }}>{problem}</Alert>}
+                {saved && !dirty && <Alert severity="success" sx={{ mb: 1 }}>Permissions saved.</Alert>}
+                <Table size="small" aria-label="Permission matrix">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Portal</TableCell>
+                      {LEVELS.map((l) => <TableCell key={l.value} align="center" title={l.hint}>{l.label}</TableCell>)}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {session.apps.map((app) => {
+                      const current = draft[app.id] ?? 'none';
+                      return (
+                        <TableRow key={app.id}>
+                          <TableCell>{app.name}</TableCell>
+                          {LEVELS.map((l) => (
+                            <TableCell key={l.value} align="center">
+                              <input
+                                type="radio"
+                                name={`level-${app.id}`}
+                                aria-label={`${app.name}: ${l.label}`}
+                                checked={current === l.value}
+                                disabled={!manager}
+                                onChange={() => set(app.id, l.value)}
+                              />
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Card>
+            </Stack>
+          )}
+        </Stack>
+      )}
+      {editing && (
+        <RoleDialog
+          role={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onDone={(r) => {
+            setEditing(null);
+            setSelected(r.id);
+            roles.reload();
+          }}
+        />
+      )}
+      {deleting && (
+        <FormDialog
+          title="Delete role"
+          description={`Delete “${str(deleting.values.name)}”? Members who hold it lose what it gives them. You can restore it from the deleted records.`}
+          submitLabel="Delete"
+          busyLabel="Deleting…"
+          danger
+          onClose={() => setDeleting(null)}
+          onSubmit={async () => {
+            await deleteRole(org.slug, deleting);
+            setDeleting(null);
+            setSelected(null);
+            roles.reload();
+          }}
+        >
+          <span />
+        </FormDialog>
+      )}
+    </Stack>
+  );
+}
+
+const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+
+type Draft = { name: string; key: string; description: string; status: string };
+
+export function RoleDialog({ role, onClose, onDone }: Readonly<{ role: PortalRecord | null; onClose: () => void; onDone: (r: PortalRecord) => void }>) {
+  const { org } = usePortal();
+  const [draft, setDraft] = useState<Draft>({
+    name: str(role?.values.name),
+    key: str(role?.values.key),
+    description: str(role?.values.description),
+    status: str(role?.values.status) || 'active',
+  });
+  const [keyTouched, setKeyTouched] = useState(Boolean(role));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const system = bool(role?.values.system);
+
+  return (
+    <FormDialog
+      title={role ? 'Edit role' : 'New role'}
+      submitLabel={role ? 'Save' : 'Add role'}
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(roleSchema, draft);
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        const values = { ...checked.value, status: draft.status };
+        const saved = role ? await updateRole(org.slug, role, values) : await createRole(org.slug, values);
+        onDone(saved);
+      }}
+    >
+      <TextField
+        label="Name"
+        value={draft.name}
+        disabled={system}
+        onChange={text((name) => setDraft((d) => ({ ...d, name, key: keyTouched ? d.key : keyOf(name) })))}
+        error={Boolean(errors.name)}
+        helperText={errors.name}
+        size="small"
+        fullWidth
+      />
+      <TextField
+        label="Key"
+        value={draft.key}
+        disabled={Boolean(role)}
+        onChange={text((key) => {
+          setKeyTouched(true);
+          setDraft((d) => ({ ...d, key }));
+        })}
+        error={Boolean(errors.key)}
+        helperText={errors.key ?? 'How other portals refer to the role; it cannot change later.'}
+        size="small"
+        fullWidth
+      />
+      <TextField label="Description" value={draft.description} onChange={text((description) => setDraft((d) => ({ ...d, description })))} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
+      <TextField select label="Status" value={draft.status} onChange={text((status) => setDraft((d) => ({ ...d, status })))} size="small" fullWidth disabled={system}>
+        <MenuItem value="active">Active</MenuItem>
+        <MenuItem value="archived">Archived</MenuItem>
+      </TextField>
+    </FormDialog>
+  );
+}

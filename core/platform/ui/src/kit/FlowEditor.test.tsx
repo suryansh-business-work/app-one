@@ -1,0 +1,122 @@
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { renderPage } from '../testing.tsx';
+import {
+  addFlowNode, configureFlowNode, connectFlow, FlowEditor, moveFlowNode, removeFlowNode,
+  type FlowExit, type FlowGraph, type FlowKind, type FlowNode,
+} from './FlowEditor.tsx';
+
+const kinds: FlowKind[] = [
+  { kind: 'start', label: 'Start', single: true },
+  { kind: 'send', label: 'Send', description: 'Sends a message' },
+  { kind: 'check', label: 'Check' },
+];
+const exitsOf = (n: FlowNode): FlowExit[] =>
+  n.kind === 'check' ? [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] : n.kind === 'stop' ? [] : [{ id: 'next', label: 'Next' }];
+
+const graph: FlowGraph = {
+  nodes: [
+    { id: 's', kind: 'start', x: 20, y: 20 },
+    { id: 'c', kind: 'check', x: 20, y: 140 },
+    { id: 'm', kind: 'send', x: 20, y: 260, config: { text: 'Hello' } },
+  ],
+  edges: [{ from: 's', exit: 'next', to: 'c' }, { from: 'c', exit: 'yes', to: 'm' }],
+};
+
+describe('flow graph helpers', () => {
+  it('adds steps with fresh ids below the rest or under the selected one', () => {
+    const a = addFlowNode(graph, 'send');
+    expect(a.id).toBe('send-4');
+    expect(a.graph.nodes.at(-1)).toMatchObject({ x: 20, y: 364 });
+    const b = addFlowNode(graph, 'send', 's');
+    expect(b.graph.nodes.at(-1)).toMatchObject({ x: 20, y: 124 });
+    expect(addFlowNode({ nodes: [], edges: [] }, 'start').graph.nodes[0]).toMatchObject({ id: 'start-1', y: 20 });
+  });
+
+  it('keeps one arrow per exit, never to itself, and drops arrows of removed steps', () => {
+    expect(connectFlow(graph, 'c', 'yes', 's').edges).toContainEqual({ from: 'c', exit: 'yes', to: 's' });
+    expect(connectFlow(graph, 'c', 'yes', 's').edges.filter((e) => e.from === 'c')).toHaveLength(1);
+    expect(connectFlow(graph, 'c', 'yes', null).edges).toEqual([{ from: 's', exit: 'next', to: 'c' }]);
+    expect(connectFlow(graph, 'c', 'no', 'c').edges).toHaveLength(2);
+    expect(removeFlowNode(graph, 'c')).toEqual({ nodes: [graph.nodes[0], graph.nodes[2]], edges: [] });
+  });
+
+  it('snaps moves to the grid and keeps steps on the canvas', () => {
+    expect(moveFlowNode(graph, 'm', 33, -15).nodes[2]).toMatchObject({ x: 30, y: 0 });
+    expect(configureFlowNode(graph, 'm', { text: 'Hi' }).nodes[2]?.config).toEqual({ text: 'Hi' });
+  });
+});
+
+function Harness({ onChange, start = graph }: Readonly<{ onChange?: (g: FlowGraph) => void; start?: FlowGraph }>) {
+  const [g, setG] = useState(start);
+  const [selected, setSelected] = useState<string | null>(null);
+  return (
+    <FlowEditor
+      graph={g}
+      kinds={kinds}
+      exitsOf={exitsOf}
+      selected={selected}
+      onSelect={setSelected}
+      summaryOf={(n) => (typeof n.config?.text === 'string' ? n.config.text : '')}
+      issues={[{ node: 'c', message: 'Pick an operator' }, { node: null, message: 'The flow is not on yet' }]}
+      inspector={(n, update) => (
+        <input aria-label="Text" value={String(n.config?.text ?? '')} onChange={(e) => update({ ...n.config, text: e.target.value })} />
+      )}
+      onChange={(next) => { setG(next); onChange?.(next); }}
+    />
+  );
+}
+
+describe('FlowEditor', () => {
+  it('shows the steps, their problems and the flow-wide ones', () => {
+    renderPage(<Harness />);
+    expect(screen.getByRole('button', { name: 'Check c, 1 problem' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send m' })).toHaveTextContent('Hello');
+    expect(screen.getByText('The flow is not on yet')).toBeInTheDocument();
+    // A flow has one start: the palette offers no second one.
+    expect(within(screen.getByRole('toolbar', { name: 'Add a step' })).getByRole('button', { name: 'Start' })).toBeDisabled();
+  });
+
+  it('adds a step from the palette and selects it', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    await userEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Send' }));
+    expect(onChange.mock.lastCall?.[0].nodes).toHaveLength(4);
+    expect(within(screen.getByRole('region', { name: 'Step settings' })).getByText('Sends a message')).toBeInTheDocument();
+  });
+
+  it('edits the selected step, its exits and deletes it', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Check c, 1 problem' }));
+    const panel = screen.getByRole('region', { name: 'Step settings' });
+    expect(within(panel).getByText('Pick an operator')).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole('combobox', { name: /Then \(No\)/ }));
+    await userEvent.click(screen.getByRole('option', { name: 'Send · Hello' }));
+    expect(onChange.mock.lastCall?.[0].edges).toContainEqual({ from: 'c', exit: 'no', to: 'm' });
+    await userEvent.click(within(panel).getByRole('button', { name: 'Delete step' }));
+    expect(onChange.mock.lastCall?.[0].nodes.map((n: FlowNode) => n.id)).toEqual(['s', 'm']);
+    expect(screen.getByText('Select a step to see its settings and where it leads.')).toBeInTheDocument();
+  });
+
+  it('fills in settings through the inspector and moves steps with the keyboard', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    const card = screen.getByRole('button', { name: 'Send m' });
+    card.focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.type(screen.getByLabelText('Text'), '!');
+    expect(onChange.mock.lastCall?.[0].nodes[2].config).toEqual({ text: 'Hello!' });
+    screen.getByRole('button', { name: 'Send m' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(onChange.mock.lastCall?.[0].nodes[2]).toMatchObject({ x: 30, y: 260 });
+  });
+
+  it('is read only without onChange', () => {
+    renderPage(<FlowEditor graph={{ nodes: [], edges: [] }} kinds={kinds} exitsOf={exitsOf} />);
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
+    expect(screen.getByText('This flow has no steps yet.')).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,191 @@
+/**
+ * Contracts: who each one is with, its type and status, value and term, and its wording. A contract is viewed,
+ * edited until it is signed, signed (a signed draft comes into force) and archived.
+ */
+import { Card, check, FormDialog, formatDate, formatDateTime, formatMoney, KeyValues, LogView, StatusChip, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { api, isSigned, jsonList, num, str, type Signatory } from './api.ts';
+import { Confirm, Empty, OptionField, toneOf, useLabel, useModule } from './common.tsx';
+import { contractSchema } from './schemas.ts';
+import { SignDialog } from './SignDialog.tsx';
+
+export const LOCKED = 'This contract is signed and can no longer be edited.';
+
+export function Contracts({ title }: Readonly<{ title: string }>) {
+  const module = useModule('contracts');
+  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [open, setOpen] = useState<PortalRecord | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const refresh = () => setReloadKey((k) => k + 1);
+
+  return (
+    <Stack spacing={2}>
+      <Typography variant="h1">{title}</Typography>
+      <LogView
+        module={module}
+        tabs={{ field: 'status', all: 'All contracts' }}
+        filters={['type', 'signingStatus']}
+        columns={['title', 'contractNo', 'counterparty', 'type', 'status', 'value', 'endDate']}
+        tone={toneOf}
+        reloadKey={reloadKey}
+        onOpen={setOpen}
+        empty="No contracts yet."
+        actions={<Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New contract</Button>}
+      />
+      {editing && (
+        <ContractForm
+          contract={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={(c) => { setEditing(null); refresh(); setOpen(c); }}
+        />
+      )}
+      {open && <ContractView key={open.id} contract={open} onClose={() => setOpen(null)} onChanged={(c) => { refresh(); setOpen(c); }} />}
+    </Stack>
+  );
+}
+
+type Draft = {
+  title: string; counterparty: string; type: string; status: string; value: string; startDate: string; endDate: string;
+  autoRenews: boolean; owner: string; description: string; content: string; documentUrl: string;
+};
+
+const draftOf = (c: PortalRecord | null, owner: string): Draft => ({
+  title: str(c?.values.title),
+  counterparty: str(c?.values.counterparty),
+  type: str(c?.values.type) || 'other',
+  status: str(c?.values.status) || 'draft',
+  value: num(c?.values.value)?.toString() ?? '',
+  startDate: str(c?.values.startDate),
+  endDate: str(c?.values.endDate),
+  autoRenews: c?.values.autoRenews === true,
+  owner: c ? str(c.values.owner) : owner,
+  description: str(c?.values.description),
+  content: str(c?.values.content),
+  documentUrl: str(c?.values.documentUrl),
+});
+
+export function ContractForm({ contract, onClose, onSaved }: Readonly<{ contract: PortalRecord | null; onClose: () => void; onSaved: (c: PortalRecord) => void }>) {
+  const { org, session } = usePortal();
+  const [draft, setDraft] = useState<Draft>(() => draftOf(contract, session.user.email));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
+  const text = (key: keyof Draft, label: string, extra: object = {}) => (
+    <TextField label={label} value={draft[key] as string} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
+  );
+  const day = { type: 'date', slotProps: { inputLabel: { shrink: true } } };
+
+  return (
+    <FormDialog
+      title={contract ? 'Edit contract' : 'New contract'}
+      submitLabel={contract ? 'Save' : 'Create contract'}
+      maxWidth="md"
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(contractSchema, draft);
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        const v = checked.value;
+        const body = { ...v, value: v.value ? Number(v.value) : null, version: contract?.version };
+        onSaved(contract ? await api.editContract(org.slug, contract.id, body) : await api.createContract(org.slug, body));
+      }}
+    >
+      {text('title', 'Title')}
+      {text('counterparty', 'Counterparty', { helperText: errors.counterparty ?? 'Who the contract is with' })}
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+        <OptionField module="contracts" field="type" value={draft.type} onChange={(v) => setDraft((d) => ({ ...d, type: v }))} error={errors.type} />
+        <OptionField module="contracts" field="status" value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} error={errors.status} />
+      </Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+        {text('value', 'Value (₹)', { type: 'number' })}
+        {text('startDate', 'Effective from', day)}
+        {text('endDate', 'Effective to', day)}
+      </Stack>
+      <FormControlLabel control={<Switch checked={draft.autoRenews} onChange={(e) => setDraft((d) => ({ ...d, autoRenews: e.target.checked }))} />} label="Renews automatically" />
+      {text('owner', 'Owner')}
+      {text('documentUrl', 'Document link')}
+      {text('description', 'Description', { multiline: true, minRows: 2 })}
+      {text('content', 'Content', { multiline: true, minRows: 6 })}
+    </FormDialog>
+  );
+}
+
+type Dialog = 'edit' | 'sign' | 'archive' | null;
+
+export function ContractView({ contract, onClose, onChanged }: Readonly<{ contract: PortalRecord; onClose: () => void; onChanged: (c: PortalRecord) => void }>) {
+  const { org } = usePortal();
+  const [c, setC] = useState(contract);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const type = useLabel('contracts', 'type');
+  const status = useLabel('contracts', 'status');
+  const signed = isSigned(c);
+  const archived = c.values.status === 'archived';
+  const changed = (next: PortalRecord) => { setC(next); setDialog(null); onChanged(next); };
+  const signatories = jsonList<Signatory>(c.values.signatories);
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="contract-title">
+      <DialogTitle id="contract-title">{str(c.values.title)}</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Stack direction="row" spacing={1}>
+            <StatusChip label={status(c.values.status)} tone={toneOf('status', str(c.values.status))} />
+            <StatusChip label={signed ? 'Signed' : 'Unsigned'} tone={signed ? 'good' : 'warn'} />
+          </Stack>
+          {signed && <Alert severity="info">{LOCKED}</Alert>}
+          <KeyValues
+            items={[
+              ['Number', str(c.values.contractNo) || '—'],
+              ['Counterparty', str(c.values.counterparty) || '—'],
+              ['Type', type(c.values.type) || '—'],
+              ['Value', formatMoney(num(c.values.value))],
+              ['Effective from', str(c.values.startDate) ? formatDate(str(c.values.startDate)) : '—'],
+              ['Effective to', str(c.values.endDate) ? formatDate(str(c.values.endDate)) : '—'],
+              ['Renews automatically', c.values.autoRenews ? 'Yes' : 'No'],
+              ['Owner', str(c.values.owner) || '—'],
+              ['Signed', c.values.signedAt ? formatDateTime(str(c.values.signedAt)) : '—'],
+            ]}
+          />
+          {str(c.values.documentUrl) && <a href={str(c.values.documentUrl)} target="_blank" rel="noreferrer">Open the document</a>}
+          {str(c.values.description) && <Typography variant="body2" color="text.secondary">{str(c.values.description)}</Typography>}
+          <Card title="Content">
+            <Box sx={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{str(c.values.content) || <Empty>No content yet.</Empty>}</Box>
+          </Card>
+          {signatories.length > 0 && (
+            <Stack spacing={0.5}>
+              <Typography variant="subtitle2">Signatures</Typography>
+              {signatories.map((s) => (
+                <Typography key={s.email} variant="body2">{s.fullName} ({s.designation}) — {s.signedAt ? formatDateTime(s.signedAt) : 'not signed yet'}</Typography>
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button color="inherit" disabled={archived} onClick={() => setDialog('archive')} sx={{ mr: 'auto' }}>Archive</Button>
+        <Button color="inherit" disabled={signed} onClick={() => setDialog('edit')}>Edit</Button>
+        <Button variant="contained" color="inherit" disabled={signed || archived} onClick={() => setDialog('sign')}>Sign</Button>
+        <Button color="inherit" onClick={onClose}>Close</Button>
+      </DialogActions>
+      {dialog === 'edit' && <ContractForm contract={c} onClose={() => setDialog(null)} onSaved={changed} />}
+      {dialog === 'sign' && <SignDialog module="contracts" record={c} onClose={() => setDialog(null)} onSigned={changed} />}
+      {dialog === 'archive' && (
+        <Confirm title="Archive contract?" confirmLabel="Archive" onClose={() => setDialog(null)} onConfirm={async () => changed(await api.archiveContract(org.slug, c.id, c.version))}>
+          “{str(c.values.title)}” stays on record with its signatures but is no longer in force.
+        </Confirm>
+      )}
+    </Dialog>
+  );
+}

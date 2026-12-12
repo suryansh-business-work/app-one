@@ -19,6 +19,8 @@ import { SourceChip } from './SourceChip.tsx';
 type Props = Readonly<{
   org: string; module: Module; record: PortalRecord | null; apps: readonly SessionApp[];
   onSaved: (record: PortalRecord) => void; onClose: () => void;
+  /** For a module written by its extension: the extension's route that takes a new record (`POST { values }`). */
+  createUrl?: string;
 }>;
 
 /** The newer record a 409 answer carries, if any. */
@@ -29,7 +31,7 @@ function conflictRecord(error: unknown): PortalRecord | null {
 }
 
 /** Create or edit a record. The form is built from the module's fields and checked before it is sent. */
-export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Props) {
+export function RecordDialog({ org, module, record, apps, onSaved, onClose, createUrl }: Props) {
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [base, setBase] = useState(record);
   const [form, setForm] = useState<FormValues>(() => initialFormValues(module.fields, record));
@@ -39,6 +41,7 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const noun = module.singular.toLowerCase();
+  const readOnly = module.writes === 'extension' && !(record === null && createUrl);
 
   const change = (key: string, value: FormValue) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -61,6 +64,7 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (readOnly) return;
     setStatus(null);
     const { values, errors: found } = validateForm(module.fields, form);
     setErrors(found);
@@ -69,7 +73,7 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
     try {
       const saved = base
         ? await request<PortalRecord>(recordApi(org, module.id, base.id), { method: 'PUT', body: { values, version: base.version } })
-        : await request<PortalRecord>(moduleApi(org, module.id), { method: 'POST', body: { values } });
+        : await request<PortalRecord>(createUrl ?? moduleApi(org, module.id), { method: 'POST', body: { values } });
       onSaved(saved);
     } catch (error) {
       const current = conflictRecord(error);
@@ -87,7 +91,7 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
     <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="md" fullScreen={fullScreen} aria-labelledby="record-dialog-title">
       <form onSubmit={(event) => void save(event)} noValidate>
         <DialogTitle id="record-dialog-title">
-          {base ? `Edit ${noun}` : `New ${noun}`}
+          {readOnly ? module.singular : base ? `Edit ${noun}` : `New ${noun}`}
           {base && <SourceChip source={base.source} apps={apps} />}
         </DialogTitle>
         <DialogContent dividers>
@@ -96,7 +100,8 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
               Someone else changed this record. Reload to see their version (your changes here will be lost).
             </Alert>
           )}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5, alignItems: 'start', pt: 0.5 }}>
+          {readOnly && <Alert severity="info" sx={{ mb: 1.5 }}>These records change only through this portal&apos;s own actions.</Alert>}
+          <Box component="fieldset" disabled={readOnly} sx={{ border: 0, m: 0, p: 0, minWidth: 0, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5, alignItems: 'start', pt: 0.5 }}>
             {module.fields.map((field) => (
               <Box key={field.key} sx={{ gridColumn: field.type === 'longtext' || field.type === 'file' ? '1 / -1' : undefined, minWidth: 0 }}>
                 <FieldInput
@@ -114,8 +119,8 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose }: Pr
           )}
         </DialogContent>
         <DialogActions>
-          <Button color="inherit" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" variant="contained" color="inherit" disabled={saving || (!!base && !dirty)}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button color="inherit" onClick={onClose} disabled={saving}>{readOnly ? 'Close' : 'Cancel'}</Button>
+          {!readOnly && <Button type="submit" variant="contained" color="inherit" disabled={saving || (!!base && !dirty)}>{saving ? 'Saving…' : 'Save'}</Button>}
         </DialogActions>
       </form>
     </Dialog>

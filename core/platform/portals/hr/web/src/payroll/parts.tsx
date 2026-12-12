@@ -1,0 +1,44 @@
+/** Small pieces of the payroll pages: a salary's issue chips and a list of amounts with its total. */
+import { StatusChip, formatMoney } from '@dashapp/platform-ui';
+import Box from '@mui/material/Box';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
+import type { Rec } from '../api.ts';
+import { BLOCKING, ISSUE, label } from '../labels.ts';
+
+export const issuesOf = (line: Rec): string[] => (Array.isArray(line.values.issues) ? (line.values.issues as string[]) : []);
+/** Salaries that stop approval: a blocking issue on a salary that is not held. */
+export const blockingLines = (lines: Rec[]) => lines.filter((l) => l.values.held !== true && issuesOf(l).some((i) => BLOCKING.has(i)));
+
+export function IssueChips({ line }: Readonly<{ line: Rec }>) {
+  const issues = issuesOf(line);
+  if (!issues.length && line.values.held !== true) return null;
+  return (
+    <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
+      {line.values.held === true && <StatusChip label="On hold" tone="warn" />}
+      {issues.map((i) => <StatusChip key={i} label={label(ISSUE, i)} tone={BLOCKING.has(i) ? 'bad' : 'warn'} />)}
+    </Stack>
+  );
+}
+
+export function Amounts({ title, items, total }: Readonly<{ title: string; items: Array<{ label: string; amount: number; note?: string }>; total?: [string, number] }>) {
+  if (!items.length && !total) return null;
+  return (
+    <Box>
+      <Typography variant="subtitle2">{title}</Typography>
+      {items.map((i, index) => (
+        <Stack key={index} direction="row" sx={{ justifyContent: 'space-between' }}>
+          <Typography variant="body2">{i.label}{i.note ? <Typography component="span" variant="caption" color="text.secondary"> · {i.note}</Typography> : null}</Typography>
+          <Typography variant="body2">{formatMoney(i.amount)}</Typography>
+        </Stack>
+      ))}
+      {total && (
+        <Stack direction="row" sx={{ justifyContent: 'space-between', fontWeight: 600 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>{total[0]}</Typography>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatMoney(total[1])}</Typography>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+

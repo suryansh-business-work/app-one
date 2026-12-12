@@ -1,8 +1,720 @@
 {
   "id": "logs",
   "name": "Logs",
-  "description": "An audit trail of every change in every portal, and alert rules for the events that matter.",
+  "description": "An audit trail of every change in every portal, the apps telemetry and errors, blocked requests, message and payment logs, and alert rules.",
   "modules": [
+    {
+      "id": "telemetry",
+      "name": "Telemetry logs",
+      "singular": "Telemetry log",
+      "description": "Logs the organization apps send: the level, the error and stack, and the person, device and build behind each one.",
+      "titleField": "summary", "writes": "extension",
+      "boardField": "level",
+      "unique": [
+        [
+          "logId"
+        ]
+      ],
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Page and component, or the error message."
+        },
+        {
+          "key": "level",
+          "label": "Level",
+          "type": "select",
+          "required": true,
+          "defaultValue": "error",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "error",
+              "label": "Error"
+            },
+            {
+              "value": "warn",
+              "label": "Warning"
+            },
+            {
+              "value": "info",
+              "label": "Info"
+            },
+            {
+              "value": "debug",
+              "label": "Debug"
+            }
+          ]
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "select",
+          "required": true,
+          "defaultValue": "production",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "production",
+              "label": "Production"
+            },
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "development",
+              "label": "Development"
+            }
+          ]
+        },
+        {
+          "key": "platform",
+          "label": "Platform",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "web",
+              "label": "Web"
+            },
+            {
+              "value": "android",
+              "label": "Android"
+            },
+            {
+              "value": "ios",
+              "label": "iOS"
+            },
+            {
+              "value": "desktop",
+              "label": "Desktop"
+            },
+            {
+              "value": "server",
+              "label": "Server"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "page",
+          "label": "Page",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "component",
+          "label": "Component",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "url",
+          "label": "URL",
+          "type": "url"
+        },
+        {
+          "key": "host",
+          "label": "Host",
+          "type": "text"
+        },
+        {
+          "key": "errorName",
+          "label": "Error",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "stack",
+          "label": "Stack trace",
+          "type": "longtext"
+        },
+        {
+          "key": "data",
+          "label": "Structured data",
+          "type": "longtext",
+          "help": "JSON the app attached, such as the failing operation and its error code."
+        },
+        {
+          "key": "userEmail",
+          "label": "Signed-in person",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "userName",
+          "label": "Name",
+          "type": "text"
+        },
+        {
+          "key": "deviceId",
+          "label": "Device id",
+          "type": "text"
+        },
+        {
+          "key": "sessionId",
+          "label": "Session",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "ip",
+          "label": "IP address",
+          "type": "text"
+        },
+        {
+          "key": "userAgent",
+          "label": "User agent",
+          "type": "text"
+        },
+        {
+          "key": "appVersion",
+          "label": "App version",
+          "type": "text"
+        },
+        {
+          "key": "device",
+          "label": "Device",
+          "type": "text"
+        },
+        {
+          "key": "os",
+          "label": "Operating system",
+          "type": "text"
+        },
+        {
+          "key": "locale",
+          "label": "Locale",
+          "type": "text"
+        },
+        {
+          "key": "timezone",
+          "label": "Time zone",
+          "type": "text"
+        },
+        {
+          "key": "network",
+          "label": "Network",
+          "type": "text"
+        },
+        {
+          "key": "logId",
+          "label": "Log id",
+          "type": "text",
+          "search": true,
+          "help": "The id the app gave the log. An import skips ids already stored."
+        },
+        {
+          "key": "occurredAt",
+          "label": "When",
+          "type": "datetime",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "blocked-requests",
+      "name": "Blocked requests",
+      "singular": "Blocked request",
+      "description": "Requests a rate limit refused, and the ones a monitoring rule would have refused.",
+      "titleField": "summary",
+      "boardField": "mode",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "type": "select",
+          "required": true,
+          "defaultValue": "enforce",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "enforce",
+              "label": "Enforced"
+            },
+            {
+              "value": "monitor",
+              "label": "Monitor only"
+            }
+          ],
+          "help": "Monitor rules only record what they would have refused."
+        },
+        {
+          "key": "rule",
+          "label": "Rule",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "limitKey",
+          "label": "Who",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "The IP address, person or API key the limit counts."
+        },
+        {
+          "key": "surface",
+          "label": "System",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "api",
+              "label": "API"
+            },
+            {
+              "value": "web",
+              "label": "Web"
+            },
+            {
+              "value": "login",
+              "label": "Sign-in"
+            },
+            {
+              "value": "mcp",
+              "label": "MCP"
+            },
+            {
+              "value": "webhook",
+              "label": "Webhook"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "operation",
+          "label": "What",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "count",
+          "label": "Requests",
+          "type": "number",
+          "list": true,
+          "help": "Requests counted in the window."
+        },
+        {
+          "key": "limit",
+          "label": "Limit",
+          "type": "number"
+        },
+        {
+          "key": "retryAfter",
+          "label": "Retry after (s)",
+          "type": "number"
+        },
+        {
+          "key": "ip",
+          "label": "IP address",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "userEmail",
+          "label": "Person",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "occurredAt",
+          "label": "When",
+          "type": "datetime",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "message-logs",
+      "name": "Message logs",
+      "singular": "Message log",
+      "description": "Every email, SMS, OTP and WhatsApp message sent for the organization, and what became of it.",
+      "titleField": "summary", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "defaultValue": "email",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "otp",
+              "label": "OTP"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "sent",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "read",
+              "label": "Read"
+            },
+            {
+              "value": "bounced",
+              "label": "Bounced"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "recipient",
+          "label": "To",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "purpose",
+          "label": "Purpose",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "transactional",
+              "label": "Transactional"
+            },
+            {
+              "value": "otp",
+              "label": "One-time code"
+            },
+            {
+              "value": "marketing",
+              "label": "Marketing"
+            },
+            {
+              "value": "alert",
+              "label": "Alert"
+            },
+            {
+              "value": "test",
+              "label": "Test"
+            }
+          ]
+        },
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "template",
+          "label": "Template",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "text"
+        },
+        {
+          "key": "reference",
+          "label": "Provider reference",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "requestedBy",
+          "label": "Sent by",
+          "type": "text",
+          "search": true,
+          "help": "The portal or person that asked for the message."
+        },
+        {
+          "key": "content",
+          "label": "Content",
+          "type": "longtext"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent at",
+          "type": "datetime",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "payment-logs",
+      "name": "Payment logs",
+      "singular": "Payment log",
+      "description": "Payments taken, failed and refunded, with the gateway reference of each.",
+      "titleField": "summary", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "captured",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "created",
+              "label": "Created"
+            },
+            {
+              "value": "authorized",
+              "label": "Authorized"
+            },
+            {
+              "value": "captured",
+              "label": "Captured"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "refunded",
+              "label": "Refunded"
+            },
+            {
+              "value": "partially-refunded",
+              "label": "Partly refunded"
+            },
+            {
+              "value": "disputed",
+              "label": "Disputed"
+            }
+          ]
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "method",
+          "label": "Method",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "card",
+              "label": "Card"
+            },
+            {
+              "value": "upi",
+              "label": "UPI"
+            },
+            {
+              "value": "netbanking",
+              "label": "Net banking"
+            },
+            {
+              "value": "wallet",
+              "label": "Wallet"
+            },
+            {
+              "value": "bank-transfer",
+              "label": "Bank transfer"
+            },
+            {
+              "value": "cash",
+              "label": "Cash"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "gateway",
+          "label": "Gateway",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "search": true,
+          "help": "The payment or order id at the gateway."
+        },
+        {
+          "key": "invoice",
+          "label": "Invoice",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "payerName",
+          "label": "Payer",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "payerEmail",
+          "label": "Payer email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "fee",
+          "label": "Gateway fee",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "refundedAmount",
+          "label": "Refunded",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "errorCode",
+          "label": "Error code",
+          "type": "text"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        },
+        {
+          "key": "occurredAt",
+          "label": "When",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
     {
       "id": "alert-rules",
       "name": "Alert rules",
@@ -10,34 +722,551 @@
       "description": "Who is told, and how, when matching events happen in any portal.",
       "titleField": "name",
       "boardField": "severity",
-      "unique": [["name"]],
-      "defaultSort": { "field": "name", "dir": "asc" },
+      "unique": [
+        [
+          "name"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
       "fields": [
-        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "pattern", "label": "Event pattern", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z#*][a-z0-9.*#-]*$", "patternMessage": "Use a routing pattern such as crm.deals.* or finance.#", "help": "<portal>.<module>.<action>; * matches one word, # any number." },
-        { "key": "severity", "label": "Severity", "type": "select", "required": true, "defaultValue": "info", "list": true, "filter": true, "options": [{ "value": "info", "label": "Info" }, { "value": "warning", "label": "Warning" }, { "value": "critical", "label": "Critical" }] },
-        { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "slack", "label": "Slack" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "webhook", "label": "Webhook" }] },
-        { "key": "recipient", "label": "Send to", "type": "text", "list": true, "search": true, "help": "Email, phone, Slack channel or webhook URL." },
-        { "key": "enabled", "label": "Enabled", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "pattern",
+          "label": "Event pattern",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[a-z#*][a-z0-9.*#-]*$",
+          "patternMessage": "Use a routing pattern such as crm.deals.* or finance.#",
+          "help": "<portal>.<module>.<action>; * matches one word, # any number."
+        },
+        {
+          "key": "severity",
+          "label": "Severity",
+          "type": "select",
+          "required": true,
+          "defaultValue": "info",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "info",
+              "label": "Info"
+            },
+            {
+              "value": "warning",
+              "label": "Warning"
+            },
+            {
+              "value": "critical",
+              "label": "Critical"
+            }
+          ]
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "defaultValue": "email",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "slack",
+              "label": "Slack"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            },
+            {
+              "value": "webhook",
+              "label": "Webhook"
+            }
+          ]
+        },
+        {
+          "key": "recipient",
+          "label": "Send to",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Email, phone, Slack channel or webhook URL."
+        },
+        {
+          "key": "enabled",
+          "label": "Enabled",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
       ]
     }
   ],
   "kpis": [
-    { "id": "rules", "label": "Alert rules", "module": "alert-rules", "kind": "count", "format": "number", "hint": "All alert rules" },
-    { "id": "enabled", "label": "Enabled rules", "module": "alert-rules", "kind": "count", "where": [{ "field": "enabled", "op": "eq", "value": true }], "format": "number", "hint": "Rules that are switched on", "featured": true },
-    { "id": "critical", "label": "Critical alerts", "module": "alert-rules", "kind": "count", "where": [{ "field": "enabled", "op": "eq", "value": true }, { "field": "severity", "op": "eq", "value": "critical" }], "format": "number", "hint": "Enabled rules marked critical", "featured": true }
+    {
+      "id": "errors",
+      "label": "Errors logged",
+      "module": "telemetry",
+      "kind": "count",
+      "where": [
+        {
+          "field": "level",
+          "op": "eq",
+          "value": "error"
+        }
+      ],
+      "format": "number",
+      "hint": "Error-level telemetry logs",
+      "featured": true
+    },
+    {
+      "id": "production-errors",
+      "label": "Production errors",
+      "module": "telemetry",
+      "kind": "count",
+      "where": [
+        {
+          "field": "level",
+          "op": "eq",
+          "value": "error"
+        },
+        {
+          "field": "environment",
+          "op": "eq",
+          "value": "production"
+        }
+      ],
+      "format": "number",
+      "hint": "Errors people met in production"
+    },
+    {
+      "id": "delivery-rate",
+      "label": "Message delivery rate",
+      "module": "message-logs",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "delivered",
+            "read"
+          ]
+        }
+      ],
+      "of": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "bounced",
+            "failed"
+          ]
+        }
+      ],
+      "format": "percent",
+      "hint": "Delivered or read ÷ messages sent",
+      "featured": true
+    },
+    {
+      "id": "failed-messages",
+      "label": "Failed messages",
+      "module": "message-logs",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "failed",
+            "bounced"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Messages that failed or bounced"
+    },
+    {
+      "id": "failed-payments",
+      "label": "Failed payments",
+      "module": "payment-logs",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "failed"
+        }
+      ],
+      "format": "number",
+      "hint": "Payments the gateway refused",
+      "featured": true
+    },
+    {
+      "id": "captured",
+      "label": "Payments captured",
+      "module": "payment-logs",
+      "kind": "sum",
+      "field": "amount",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "captured"
+        }
+      ],
+      "format": "currency",
+      "hint": "Money taken in logged payments"
+    },
+    {
+      "id": "blocked",
+      "label": "Requests refused",
+      "module": "blocked-requests",
+      "kind": "count",
+      "where": [
+        {
+          "field": "mode",
+          "op": "eq",
+          "value": "enforce"
+        }
+      ],
+      "format": "number",
+      "hint": "Requests a rate limit refused",
+      "featured": true
+    },
+    {
+      "id": "rules",
+      "label": "Alert rules",
+      "module": "alert-rules",
+      "kind": "count",
+      "format": "number",
+      "hint": "All alert rules",
+      "featured": false
+    },
+    {
+      "id": "enabled",
+      "label": "Enabled rules",
+      "module": "alert-rules",
+      "kind": "count",
+      "where": [
+        {
+          "field": "enabled",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "format": "number",
+      "hint": "Rules that are switched on",
+      "featured": false
+    },
+    {
+      "id": "critical",
+      "label": "Critical alerts",
+      "module": "alert-rules",
+      "kind": "count",
+      "where": [
+        {
+          "field": "enabled",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "field": "severity",
+          "op": "eq",
+          "value": "critical"
+        }
+      ],
+      "format": "number",
+      "hint": "Enabled rules marked critical",
+      "featured": false
+    }
   ],
   "widgets": [
-    { "id": "by-severity", "title": "Rules by severity", "module": "alert-rules", "kind": "group", "field": "severity", "chart": "doughnut", "description": "How alert rules are graded.", "featured": true },
-    { "id": "by-channel", "title": "Rules by channel", "module": "alert-rules", "kind": "group", "field": "channel", "chart": "bar", "description": "Where alerts are delivered." },
-    { "id": "rules-added", "title": "Rules added", "module": "alert-rules", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Alert rules added each day." }
+    {
+      "id": "logs-by-level",
+      "title": "Telemetry by level",
+      "module": "telemetry",
+      "kind": "group",
+      "field": "level",
+      "chart": "doughnut",
+      "description": "Errors, warnings, info and debug logs.",
+      "featured": true
+    },
+    {
+      "id": "logs-per-day",
+      "title": "Telemetry logs",
+      "module": "telemetry",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "Logs received each day.",
+      "featured": true
+    },
+    {
+      "id": "messages-by-channel",
+      "title": "Messages by channel",
+      "module": "message-logs",
+      "kind": "group",
+      "field": "channel",
+      "chart": "bar",
+      "description": "Email, SMS, OTP and WhatsApp messages."
+    },
+    {
+      "id": "messages-by-status",
+      "title": "Messages by status",
+      "module": "message-logs",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "What became of the messages sent."
+    },
+    {
+      "id": "payments-by-status",
+      "title": "Payments by status",
+      "module": "payment-logs",
+      "kind": "group",
+      "field": "status",
+      "chart": "bar",
+      "description": "Captured, failed and refunded payments."
+    },
+    {
+      "id": "blocked-by-system",
+      "title": "Blocked requests by system",
+      "module": "blocked-requests",
+      "kind": "group",
+      "field": "surface",
+      "chart": "bar",
+      "description": "Where rate limits refuse requests."
+    },
+    {
+      "id": "by-severity",
+      "title": "Rules by severity",
+      "module": "alert-rules",
+      "kind": "group",
+      "field": "severity",
+      "chart": "doughnut",
+      "description": "How alert rules are graded.",
+      "featured": false
+    },
+    {
+      "id": "by-channel",
+      "title": "Rules by channel",
+      "module": "alert-rules",
+      "kind": "group",
+      "field": "channel",
+      "chart": "bar",
+      "description": "Where alerts are delivered.",
+      "featured": false
+    },
+    {
+      "id": "rules-added",
+      "title": "Rules added",
+      "module": "alert-rules",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "Alert rules added each day.",
+      "featured": false
+    }
   ],
   "sections": [
-    { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "events", "label": "Events", "kind": "events" },
-    { "id": "alert-rules", "label": "Alert rules", "kind": "module", "module": "alert-rules" }
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "explorer",
+      "label": "Logs explorer",
+      "kind": "custom",
+      "module": "telemetry",
+      "group": "Telemetry"
+    },
+    {
+      "id": "error-logs",
+      "label": "Error logs",
+      "kind": "custom",
+      "group": "Telemetry"
+    },
+    {
+      "id": "monitoring",
+      "label": "Monitoring",
+      "kind": "custom",
+      "group": "Telemetry"
+    },
+    {
+      "id": "blocked-requests",
+      "label": "Blocked requests",
+      "kind": "module",
+      "module": "blocked-requests",
+      "group": "Traffic"
+    },
+    {
+      "id": "message-logs",
+      "label": "Message logs",
+      "kind": "custom",
+      "module": "message-logs",
+      "group": "Messages and payments"
+    },
+    {
+      "id": "payment-logs",
+      "label": "Payment logs",
+      "kind": "custom",
+      "module": "payment-logs",
+      "group": "Messages and payments"
+    },
+    {
+      "id": "events",
+      "label": "Events",
+      "kind": "events",
+      "group": "Audit"
+    },
+    {
+      "id": "alert-rules",
+      "label": "Alert rules",
+      "kind": "module",
+      "module": "alert-rules",
+      "group": "Audit"
+    }
   ],
-  "subscribe": ["#"],
-  "store": "audit"
+  "subscribe": [
+    "#"
+  ],
+  "store": "audit",
+  "reactions": [
+    {
+      "on": "integrations.deliveries.created",
+      "when": [
+        {
+          "field": "channel",
+          "op": "in",
+          "value": [
+            "email",
+            "sms",
+            "whatsapp"
+          ]
+        },
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "create",
+      "module": "message-logs",
+      "set": {
+        "summary": "$title",
+        "channel": "$values.channel",
+        "status": "$values.status",
+        "recipient": "$values.recipient",
+        "provider": "$values.provider",
+        "connection": "$values.connection",
+        "reference": "$values.reference",
+        "requestedBy": "$values.requestedBy",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt"
+      }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "changed"
+        },
+        {
+          "field": "channel",
+          "op": "in",
+          "value": [
+            "email",
+            "sms",
+            "whatsapp"
+          ]
+        },
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "create",
+      "module": "message-logs",
+      "set": {
+        "summary": "$title",
+        "channel": "$values.channel",
+        "status": "$values.status",
+        "recipient": "$values.recipient",
+        "provider": "$values.provider",
+        "connection": "$values.connection",
+        "reference": "$values.reference",
+        "requestedBy": "$values.requestedBy",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt"
+      }
+    },
+    {
+      "on": "finance.invoices.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "changed"
+        },
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "paid"
+        }
+      ],
+      "action": "create",
+      "module": "payment-logs",
+      "set": {
+        "summary": "$title",
+        "status": "captured",
+        "amount": "$values.amount",
+        "invoice": "$values.number",
+        "reference": "$values.reference",
+        "payerName": "$values.customer"
+      }
+    }
+  ]
 }

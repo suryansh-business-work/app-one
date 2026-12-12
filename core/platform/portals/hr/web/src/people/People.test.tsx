@@ -1,0 +1,161 @@
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { Profile } from '../api.ts';
+import { HR, M, admin, asha, member, page, ravi, settings } from '../fixtures.ts';
+import { People } from './People.tsx';
+
+const profile = (employee = asha): Profile => ({
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [],
+});
+const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
+const setDate = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+const next = () => userEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+describe('People', () => {
+  it('lists employees with their job and status, and opens a profile', async () => {
+    mockApi({ [`GET ${M('employees')}`]: page([asha, ravi]), [`GET ${HR}/employees/e2/profile`]: profile(ravi) });
+    open();
+    const row = (await screen.findByText('Ravi Kumar')).closest('tr')!;
+    expect(within(row).getByText('EMP-0002 · ravi@acme.com')).toBeInTheDocument();
+    expect(within(row).getByText('Sales lead')).toBeInTheDocument();
+    expect(within(row).getByText('Active')).toBeInTheDocument();
+    await userEvent.click(row);
+    expect(await screen.findByRole('button', { name: 'All employees' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Ravi Kumar' })).toBeInTheDocument();
+  });
+
+  it('searches and filters by status', async () => {
+    const api = mockApi({ [`GET ${M('employees')}`]: page([]) });
+    open();
+    expect(await screen.findByText('No employees yet. Add the first one.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Search by name, code, title or department'), 'asha');
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'On notice' }));
+    await vi.waitFor(() => {
+      const last = api.to(`GET ${M('employees')}`).at(-1)!.query;
+      expect([last.get('q'), last.get('f.status')]).toEqual(['asha', 'on-notice']);
+    });
+    expect(await screen.findByText('No employee matches.')).toBeInTheDocument();
+  });
+
+  it('shows load errors', async () => {
+    mockApi({ [`GET ${M('employees')}`]: { status: 500, body: { error: 'Employees are unavailable' } } });
+    open();
+    expect(await screen.findByText('Employees are unavailable')).toBeInTheDocument();
+  });
+
+  it('is not for members', () => {
+    const api = mockApi({});
+    renderPage(<People title="People" />, member);
+    expect(screen.getByText(/Only HR managers can open this/)).toBeInTheDocument();
+    expect(api.calls).toHaveLength(0);
+  });
+});
+
+describe('Hiring', () => {
+  const routes = () => ({
+    [`GET ${M('employees')}`]: page([ravi]),
+    [`GET ${HR}/settings`]: { settings },
+    [`POST ${HR}/hire`]: { status: 201, body: { employee: asha } },
+    [`GET ${HR}/employees/e1/profile`]: profile(),
+  });
+
+  it('checks each step before moving on', async () => {
+    mockApi(routes());
+    open('/o/acme?hire=1');
+    expect(await screen.findByText('Leave empty to use the next code, EMP-0003.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Employee code'), 'EMP 9');
+    await userEvent.type(screen.getByLabelText('Phone'), '12');
+    await next();
+    expect(screen.getByText('Use letters, digits and dashes')).toBeInTheDocument();
+    expect(screen.getByText('This field is required')).toBeInTheDocument();
+    expect(screen.getByText('Enter 6 to 15 digits')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Employee code'));
+    await userEvent.clear(screen.getByLabelText('Phone'));
+    await userEvent.type(screen.getByLabelText(/^Name/), 'Asha Rao');
+    await next();
+
+    await userEvent.type(await screen.findByLabelText(/Work email/), 'not-an-email');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
+    setDate(screen.getByLabelText('Probation ends'), '2026-11-01');
+    await next();
+    expect(screen.getByText('Enter a valid email address')).toBeInTheDocument();
+    expect(screen.getByText('This field is required')).toBeInTheDocument();
+    expect(screen.getByText('Probation must end on or after the joining date')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
+  });
+
+  it('hires with exactly the details entered and opens the new profile', async () => {
+    const api = mockApi(routes());
+    open('/o/acme?hire=1');
+    await userEvent.type(await screen.findByLabelText(/^Name/), 'Asha Rao');
+    await userEvent.type(screen.getByLabelText('Personal email'), 'Asha@Mail.com');
+    await next();
+    await userEvent.type(await screen.findByLabelText(/Work email/), 'asha@acme.com');
+    await userEvent.type(screen.getByLabelText(/Job title/), 'Engineer');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
+    await userEvent.click(screen.getByLabelText('Reports to'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Ravi Kumar' }));
+    await next();
+
+    setDate(await screen.findByLabelText(/Effective from/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply salary template' }));
+    await next();
+    expect(screen.getAllByText('Enter an amount from 0 to 100000000')).toHaveLength(2);
+    const amounts = screen.getAllByLabelText('Monthly amount');
+    await userEvent.type(amounts[0]!, '50000');
+    await userEvent.type(amounts[1]!, '20000');
+    await next();
+    expect(screen.getByText('Pay cannot start before the joining date')).toBeInTheDocument();
+    setDate(screen.getByLabelText(/Effective from/), '2026-12-01');
+    await next();
+
+    await userEvent.type(await screen.findByLabelText('IFSC'), 'hdfc0001234');
+    await next();
+    expect(screen.getByText('Enter the name on the account')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('IFSC'));
+    await next();
+
+    expect(await screen.findByText('Check the details, then hire.')).toBeInTheDocument();
+    expect(screen.getByText('Ravi Kumar')).toBeInTheDocument();
+    expect(screen.getByText(/70,000.*gross a month, from 2026-12-01/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Hire employee' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/hire`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/hire`)[0]!.body).toEqual({
+      name: 'Asha Rao', personalEmail: 'asha@mail.com', email: 'asha@acme.com', jobTitle: 'Engineer', managerId: 'e2', employmentType: 'full-time',
+      joinDate: '2026-12-01', noticePeriodDays: 30,
+      compensation: {
+        effectiveFrom: '2026-12-01', reason: 'hire', currency: 'INR',
+        lines: [{ label: 'Basic', kind: 'earning', amount: 50000 }, { label: 'HRA', kind: 'earning', amount: 20000 }],
+      },
+    });
+    expect(await screen.findByRole('heading', { name: 'Asha Rao' })).toBeInTheDocument();
+  });
+
+  it('hires without pay, and shows what the server refuses', async () => {
+    const api = mockApi({ ...routes(), [`POST ${HR}/hire`]: { status: 409, body: { error: 'Someone already uses this work email' } } });
+    open('/o/acme?hire=1');
+    await userEvent.type(await screen.findByLabelText(/^Name/), 'Asha Rao');
+    await next();
+    await userEvent.type(await screen.findByLabelText(/Work email/), 'asha@acme.com');
+    await userEvent.type(screen.getByLabelText(/Job title/), 'Engineer');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
+    await next();
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Add pay now' }));
+    await next();
+    await next();
+    expect(await screen.findByText('No pay yet')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Hire employee' }));
+    expect(await screen.findByText('Someone already uses this work email')).toBeInTheDocument();
+    expect(api.to(`POST ${HR}/hire`)[0]!.body).not.toHaveProperty('compensation');
+  });
+
+  it('cancels back to the list', async () => {
+    mockApi(routes());
+    open('/o/acme?hire=1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Add employee' })).toBeInTheDocument();
+  });
+});

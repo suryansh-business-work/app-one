@@ -7,7 +7,7 @@ use crate::def::{Action, CondOp, Field, FieldType, Module, PortalDef, Reaction};
 use crate::events::{self, Envelope};
 use crate::files;
 use crate::reactions;
-use crate::records::Actor;
+use crate::records::{Actor, Outcome};
 use crate::values::normalize_value;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -156,6 +156,13 @@ fn text_value(f: &Field, n: usize) -> String {
         format!("27AAPFU0939F1Z{}", n % 10),
         format!("ITEM{n}"),
         format!("x{n}"),
+        // Capital letters only (code prefixes, currency codes).
+        format!("AB{}", char::from(b'A' + u8::try_from(n % 26).unwrap_or(0))),
+        // Digits (bank accounts, UAN), an IFSC, a PAN and a month key.
+        format!("{:012}", 100_000_000_000 + n),
+        format!("HDFC0{:06}", n),
+        format!("ABCDE{:04}F", 1000 + n % 9000),
+        format!("{}-{:02}", 2000 + n / 12, 1 + n % 12),
     ];
     typed
         .into_iter()
@@ -248,9 +255,124 @@ fn creation_order(def: &PortalDef) -> Vec<&Module> {
     order
 }
 
-async fn post(h: &Harness, path: &str, values: &Map<String, Value>) -> (StatusCode, Value) {
-    h.call(Method::POST, path, Some(json!({ "values": values })), None)
-        .await
+async fn post(
+    h: &Harness,
+    m: &Module,
+    path: &str,
+    values: &Map<String, Value>,
+) -> (StatusCode, Value) {
+    write(
+        h,
+        m,
+        Method::POST,
+        path,
+        Some(json!({ "values": values })),
+        None,
+    )
+    .await
+}
+
+/// A write the way the module takes it: through the generic API, or, for a module whose writes go through its
+/// portal's extension (`"writes": "extension"`), through `Records` as the extension does, after checking that the
+/// generic API refuses it with 403.
+async fn write(
+    h: &Harness,
+    m: &Module,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    cookie: Option<&str>,
+) -> (StatusCode, Value) {
+    if m.generic_writes() {
+        return h.call(method, path, body, cookie).await;
+    }
+    let (s, err) = h.call(method.clone(), path, body.clone(), cookie).await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "{}/{}: generic {method} {path} must be refused: {err}",
+        h.records.def.id,
+        m.id
+    );
+    assert!(
+        err["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("own actions")),
+        "{err}"
+    );
+    direct(h, m, &method, path, body).await
+}
+
+/// What the extension does for a generic write: `Records` called directly, answered like the API would.
+async fn direct(
+    h: &Harness,
+    m: &Module,
+    method: &Method,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let actor = Actor::person(ACTOR);
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let rest = path
+        .strip_prefix(&format!("/api/o/{ORG}/m/{}", m.id))
+        .unwrap_or_else(|| panic!("{path} is no record path of {}", m.id));
+    let restore = rest.ends_with("/restore");
+    let id = rest.trim_end_matches("/restore").trim_start_matches('/');
+    let values = body
+        .as_ref()
+        .and_then(|b| b["values"].as_object().cloned())
+        .unwrap_or_default();
+    let version = body
+        .as_ref()
+        .and_then(|b| b["version"].as_i64())
+        .or_else(|| query.strip_prefix("version=").and_then(|v| v.parse().ok()));
+    let records = &h.records;
+    let answer = |o: Outcome, ok: StatusCode| match o {
+        Outcome::Done(v) => (ok, v.json()),
+        Outcome::NotFound => (StatusCode::NOT_FOUND, json!({ "error": "not found" })),
+        Outcome::Conflict(c) => (StatusCode::CONFLICT, json!({ "current": c.json() })),
+    };
+    let failed = |e: crate::error::ApiError| {
+        let mut body = json!({ "error": e.message });
+        if let Some((k, v)) = e.extra {
+            body[k] = v;
+        }
+        (e.status, body)
+    };
+    match (method.clone(), id.is_empty()) {
+        (Method::POST, true) => match records.create(ORG, &m.id, &values, None, &actor).await {
+            Ok(v) => (StatusCode::CREATED, v.json()),
+            Err(e) => failed(e),
+        },
+        (Method::POST, false) if restore => {
+            match records
+                .set_deleted(ORG, &m.id, id, false, None, &actor)
+                .await
+            {
+                Ok(o) => answer(o, StatusCode::OK),
+                Err(e) => failed(e),
+            }
+        }
+        (Method::PUT, false) => {
+            match records
+                .update(ORG, &m.id, id, &values, version.unwrap(), &actor)
+                .await
+            {
+                Ok(o) => answer(o, StatusCode::OK),
+                Err(e) => failed(e),
+            }
+        }
+        (Method::DELETE, false) => {
+            match records
+                .set_deleted(ORG, &m.id, id, true, version, &actor)
+                .await
+            {
+                Ok(o) => answer(o, StatusCode::NO_CONTENT),
+                Err(e) => failed(e),
+            }
+        }
+        _ => panic!("no direct write for {method} {path}"),
+    }
 }
 
 /// Create, get, list (search, filters), board, update (current and stale version), required, pattern, link and
@@ -261,9 +383,9 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     let field_of = |k: &str| m.field(k).unwrap();
 
     let a_values = values(m, 1, ctx);
-    let (s, a) = post(h, &base, &a_values).await;
+    let (s, a) = post(h, m, &base, &a_values).await;
     assert_eq!(s, StatusCode::CREATED, "{at}: create: {a}");
-    let (s, b) = post(h, &base, &values(m, 2, ctx)).await;
+    let (s, b) = post(h, m, &base, &values(m, 2, ctx)).await;
     assert_eq!(s, StatusCode::CREATED, "{at}: create a second: {b}");
     let a_id = a["id"].as_str().unwrap().to_owned();
     let path = format!("{base}/{a_id}");
@@ -377,24 +499,26 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
 
     // Update with the current version, then with a stale one.
     let new_values = values(m, 4, ctx);
-    let (s, up) = h
-        .call(
-            Method::PUT,
-            &path,
-            Some(json!({ "values": new_values, "version": 1 })),
-            None,
-        )
-        .await;
+    let (s, up) = write(
+        h,
+        m,
+        Method::PUT,
+        &path,
+        Some(json!({ "values": new_values, "version": 1 })),
+        None,
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{at}: update: {up}");
     assert_eq!(up["version"], 2, "{at}");
-    let (s, stale) = h
-        .call(
-            Method::PUT,
-            &path,
-            Some(json!({ "values": a_values, "version": 1 })),
-            None,
-        )
-        .await;
+    let (s, stale) = write(
+        h,
+        m,
+        Method::PUT,
+        &path,
+        Some(json!({ "values": a_values, "version": 1 })),
+        None,
+    )
+    .await;
     assert_eq!(s, StatusCode::CONFLICT, "{at}: stale update: {stale}");
     assert_eq!(stale["current"]["version"], 2, "{at}");
 
@@ -404,7 +528,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     for f in &required {
         empty.insert(f.key.clone(), Value::Null);
     }
-    let (s, err) = post(h, &base, &empty).await;
+    let (s, err) = post(h, m, &base, &empty).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{at}: required: {err}");
     for f in &required {
         assert!(
@@ -420,7 +544,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
             .unwrap();
         let mut v = values(m, 5, ctx);
         v.insert(f.key.clone(), json!(bad));
-        let (s, err) = post(h, &base, &v).await;
+        let (s, err) = post(h, m, &base, &v).await;
         assert_eq!(
             s,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -432,7 +556,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     for f in m.fields.iter().filter(|f| f.kind == FieldType::Ref) {
         let mut v = values(m, 6, ctx);
         v.insert(f.key.clone(), json!("no-such-record"));
-        let (s, err) = post(h, &base, &v).await;
+        let (s, err) = post(h, m, &base, &v).await;
         assert_eq!(
             s,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -444,7 +568,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     for f in m.fields.iter().filter(|f| f.kind == FieldType::File) {
         let mut v = values(m, 6, ctx);
         v.insert(f.key.clone(), json!("no-such-file"));
-        let (s, err) = post(h, &base, &v).await;
+        let (s, err) = post(h, m, &base, &v).await;
         assert_eq!(
             s,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -462,7 +586,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
                 None => dup.remove(k),
             };
         }
-        let (s, err) = post(h, &base, &dup).await;
+        let (s, err) = post(h, m, &base, &dup).await;
         assert_eq!(
             s,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -479,9 +603,15 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     }
 
     // Delete (soft), list deleted, restore.
-    let (s, _) = h
-        .call(Method::DELETE, &format!("{path}?version=2"), None, None)
-        .await;
+    let (s, _) = write(
+        h,
+        m,
+        Method::DELETE,
+        &format!("{path}?version=2"),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(s, StatusCode::NO_CONTENT, "{at}: delete");
     assert!(
         !ids(&h.get(&format!("{base}?pageSize=100")).await.1).contains(&a_id),
@@ -490,9 +620,7 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     let (s, deleted) = h.get(&format!("{base}?deleted=1&pageSize=100")).await;
     assert_eq!(s, StatusCode::OK, "{at}: deleted list");
     assert_eq!(ids(&deleted), vec![a_id.clone()], "{at}: deleted list");
-    let (s, back) = h
-        .call(Method::POST, &format!("{path}/restore"), None, None)
-        .await;
+    let (s, back) = write(h, m, Method::POST, &format!("{path}/restore"), None, None).await;
     assert_eq!(s, StatusCode::OK, "{at}: restore: {back}");
     assert_eq!(back["deletedAt"], Value::Null, "{at}");
     assert_eq!(back["version"], 4, "{at}");
@@ -676,8 +804,13 @@ async fn every_module_and_reaction_of_every_portal_works() {
         }
         // A first record in every module, linked records first.
         for m in creation_order(&def) {
-            let (s, seed) =
-                post(&h, &format!("/api/o/{ORG}/m/{}", m.id), &values(m, 0, &ctx)).await;
+            let (s, seed) = post(
+                &h,
+                m,
+                &format!("/api/o/{ORG}/m/{}", m.id),
+                &values(m, 0, &ctx),
+            )
+            .await;
             assert_eq!(s, StatusCode::CREATED, "{file}: seed {}: {seed}", m.id);
             let title = seed["values"][&m.title_field].as_str().unwrap().to_owned();
             ctx.seeds.insert(
@@ -1077,5 +1210,69 @@ async fn links_and_files_work_end_to_end() {
     );
     let (s, _, _) = download(&h, &file_path("acme", &fresh), Some(&asha)).await;
     assert_eq!(s, StatusCode::OK);
+    h.drop().await;
+}
+
+/// A file on a record of an owned module is as private as the record: its owner, the organization's owners and
+/// admins, and platform admins download it; other members do not. Files on shared records stay open to members.
+#[tokio::test]
+async fn files_of_owned_records_reach_only_their_owner_and_admins() {
+    let def = crate::testdata::OWNED.replace(
+        r#"{ "key": "amount", "label": "Amount", "type": "currency", "currency": "INR" }"#,
+        r#"{ "key": "amount", "label": "Amount", "type": "currency", "currency": "INR" },
+          { "key": "receipt", "label": "Receipt", "type": "file" }"#,
+    );
+    let h = Harness::new(&def, true, false).await;
+    h.send(org_event("acme", 1, "Acme")).await;
+    for (email, role) in [
+        ("asha@acme.com", "member"),
+        ("ravi@acme.com", "member"),
+        ("boss@acme.com", "admin"),
+    ] {
+        h.send(member_event("acme", email, role, &["employee"], 1))
+            .await;
+    }
+    let (asha, ravi, boss, root) = (
+        sso("asha@acme.com", false),
+        sso("ravi@acme.com", false),
+        sso("boss@acme.com", false),
+        sso("root@dashapp.cloud", true),
+    );
+    let (s, receipt) = upload(&h, "acme", "", "doc.pdf", PDF, Some(&asha), true).await;
+    assert_eq!(s, StatusCode::CREATED, "{receipt}");
+    let path = file_path("acme", &receipt);
+    // Not attached yet: any member of the organization may read it, as before.
+    assert_eq!(download(&h, &path, Some(&ravi)).await.0, StatusCode::OK);
+    let (s, claim) = add(
+        &h,
+        &asha,
+        "claims",
+        json!({ "title": "Taxi", "employee": "asha@acme.com", "receipt": receipt["id"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{claim}");
+    for (who, want) in [
+        (&asha, StatusCode::OK),
+        (&ravi, StatusCode::NOT_FOUND),
+        (&boss, StatusCode::OK),
+        (&root, StatusCode::OK),
+    ] {
+        assert_eq!(download(&h, &path, Some(who)).await.0, want);
+    }
+    // Deleting the claim keeps the file private.
+    let (s, _) = as_user(
+        &h,
+        &asha,
+        Method::DELETE,
+        &format!("/api/o/acme/m/claims/{}", claim["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(
+        download(&h, &path, Some(&ravi)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(download(&h, &path, Some(&asha)).await.0, StatusCode::OK);
     h.drop().await;
 }

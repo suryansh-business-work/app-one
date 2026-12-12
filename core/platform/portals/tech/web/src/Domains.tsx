@@ -1,0 +1,188 @@
+/**
+ * Domains and hosts: which hosts production answers for that staging does not (and syncing staging to match), where
+ * each host's traffic goes, and when registrations and certificates run out.
+ */
+import { Card, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import { useState } from 'react';
+import { expiryPath, routesPath, stagingPath, syncStaging, type Expiry, type ExpiryRow, type Pair, type Route, type Staging } from './api.ts';
+import { EmbeddedModule, Empty, Loading, message, Problem, Status } from './common.tsx';
+
+export function StagingHosts({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const [domain, setDomain] = useState('');
+  const data = useApi<Staging>(stagingPath(org.slug, domain));
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  if (data.loading && !data.data) return <Loading />;
+  if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
+  const domains = data.data?.domains ?? [];
+  const c = domain ? data.data?.compare : null;
+
+  const sync = async (p: Pair) => {
+    setBusy(p.id);
+    try {
+      const r = await syncStaging(org.slug, { domain, type: p.type, name: p.name });
+      setNotice({ tone: 'success', text: `${p.stagingHost} now matches production (${r.updated} changed, ${r.created} added, ${r.removed} removed).` });
+    } catch (e) {
+      setNotice({ tone: 'error', text: message(e) });
+    } finally {
+      setBusy(null);
+    }
+    data.reload();
+  };
+
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Staging sits one label deeper than production: app is answered by app and its staging copy by staging.app. Syncing copies production onto staging, never the other way." />
+      <TextField select label="Domain" value={domain} onChange={(e) => setDomain(e.target.value)} size="small" sx={{ maxWidth: 360 }}>
+        <MenuItem value="">Pick a domain</MenuItem>
+        {domains.map((d) => <MenuItem key={d.id} value={d.id}>{d.domain}</MenuItem>)}
+      </TextField>
+      {domains.length === 0 && <Empty>Add a domain and its DNS records first.</Empty>}
+      {notice && <Alert severity={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Alert>}
+      {c && (
+        <>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
+            <Stat label="In sync" value={c.matched} />
+            <Stat label="No staging" value={c.missingStaging} />
+            <Stat label="No production" value={c.missingProduction} />
+            <Stat label="Values differ" value={c.differs} />
+          </Box>
+          {c.inSync && <Alert severity="success">Staging matches production for every {c.pairedTypes.join(', ')} host.</Alert>}
+          <Card title="Hosts">
+            {c.pairs.length === 0 ? <Empty>This domain has no {c.pairedTypes.join(', ')} records.</Empty> : (
+              <Table size="small" aria-label="Hosts">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Type</TableCell>
+                    <TableCell>Production</TableCell>
+                    <TableCell>Staging</TableCell>
+                    <TableCell>State</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {c.pairs.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell>{p.type}</TableCell>
+                      <TableCell>{p.host}<Box component="div" sx={{ color: 'text.secondary', fontSize: 12 }}>{p.productionValues.join(', ') || '—'}</Box></TableCell>
+                      <TableCell>{p.stagingHost}<Box component="div" sx={{ color: 'text.secondary', fontSize: 12 }}>{p.stagingValues.join(', ') || '—'}</Box></TableCell>
+                      <TableCell><Status value={p.state} /></TableCell>
+                      <TableCell align="right">
+                        {p.state !== 'matched' && p.fixable && (
+                          <Button size="small" color="inherit" disabled={busy !== null} onClick={() => void sync(p)}>Sync staging</Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+        </>
+      )}
+    </Stack>
+  );
+}
+
+/** Domain and location on the left, the address it goes to on the right, grouped by domain. */
+export function PortMapping({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const data = useApi<{ routes: Route[] }>(routesPath(org.slug));
+  if (data.loading && !data.data) return <Loading />;
+  if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
+  const routes = data.data?.routes ?? [];
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Every DNS record with a proxy target: the host people open and the address the web server sends it to." />
+      <Card>
+        {routes.length === 0 ? <Empty>No DNS record has a proxy target yet.</Empty> : (
+          <Table size="small" aria-label="Port mapping">
+            <TableHead>
+              <TableRow>
+                <TableCell>Domain</TableCell>
+                <TableCell>Location</TableCell>
+                <TableCell>Goes to</TableCell>
+                <TableCell>Port</TableCell>
+                <TableCell>TLS</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {routes.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell>{r.domain}</TableCell>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.location}</TableCell>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.target}</TableCell>
+                  <TableCell>{r.port ?? '—'}</TableCell>
+                  <TableCell>{r.tls ? <StatusChip label="TLS" tone="good" /> : <StatusChip label="Plain" />}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+    </Stack>
+  );
+}
+
+const daysText = (r: ExpiryRow) =>
+  r.daysLeft === null ? 'No date' : r.daysLeft < 0 ? `Expired ${-r.daysLeft} days ago` : r.daysLeft === 0 ? 'Expires today' : `${r.daysLeft} days left`;
+
+function ExpiryTable({ rows, label }: Readonly<{ rows: ExpiryRow[]; label: string }>) {
+  if (rows.length === 0) return <Empty>Nothing to track yet.</Empty>;
+  return (
+    <Table size="small" aria-label={label}>
+      <TableHead>
+        <TableRow>
+          <TableCell>Name</TableCell>
+          <TableCell>Expires on</TableCell>
+          <TableCell>Left</TableCell>
+          <TableCell>State</TableCell>
+          <TableCell>Auto-renew</TableCell>
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {rows.map((r) => (
+          <TableRow key={r.id}>
+            <TableCell>{r.name}</TableCell>
+            <TableCell>{r.expiresOn ?? '—'}</TableCell>
+            <TableCell>{daysText(r)}</TableCell>
+            <TableCell><Status value={r.level} /></TableCell>
+            <TableCell>{r.renewWarning ? <StatusChip label="Off: renew by hand" tone="bad" /> : r.autoRenew ? 'On' : 'Off'}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** Certificates and domain registrations by days left, then the certificate records themselves. */
+export function Certificates({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const data = useApi<Expiry>(expiryPath(org.slug));
+  if (data.loading && !data.data) return <Loading />;
+  if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
+  const e = data.data!;
+  const urgent = [...e.certificates, ...e.domains].filter((r) => r.level === 'expired' || r.level === 'critical').length;
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Certificates need renewing inside 30 days and urgently inside 14; domains inside 90 and 30." />
+      {urgent > 0 && <Alert severity="error">{urgent === 1 ? '1 certificate or domain needs' : `${urgent} certificates or domains need`} renewing now.</Alert>}
+      <Card title="Certificates"><ExpiryTable rows={e.certificates} label="Certificates" /></Card>
+      <Card title="Domain registrations"><ExpiryTable rows={e.domains} label="Domains" /></Card>
+      <EmbeddedModule module="ssl-certificates" />
+    </Stack>
+  );
+}

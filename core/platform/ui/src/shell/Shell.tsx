@@ -5,9 +5,10 @@ import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
+import ListSubheader from '@mui/material/ListSubheader';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { canManage, sectionPath } from '../context.ts';
 import { theme, tokens } from '../theme.ts';
@@ -56,16 +57,24 @@ type NavProps = Readonly<{ sections: Section[]; org: string; active: string; onN
 function NavList({ sections, org, active, onNavigate }: NavProps) {
   return (
     <List component="nav" aria-label="Sections" sx={{ px: 1, py: 1 }}>
-      {sections.map((section) => {
+      {sections.map((section, index) => {
         const selected = section.id === active;
+        const heading = section.group && section.group !== sections[index - 1]?.group ? section.group : null;
         return (
-          <ListItemButton
-            key={section.id} component={RouterLink} to={sectionPath(org, section.id)} selected={selected} onClick={onNavigate}
-            aria-current={selected ? 'page' : undefined}
-            sx={{ borderRadius: 1, mb: 0.25, py: 0.25, '&.Mui-selected': { bgcolor: tokens.accentSoft, color: tokens.accentText, '&:hover': { bgcolor: tokens.accentSoft } } }}
-          >
-            <ListItemText primary={section.label} slotProps={{ primary: { noWrap: true, sx: { fontWeight: selected ? 600 : 500, fontSize: '0.8125rem' } } }} />
-          </ListItemButton>
+          <Fragment key={section.id}>
+            {heading && (
+              <ListSubheader disableSticky sx={{ bgcolor: 'transparent', lineHeight: 2, mt: 1, px: 1, fontSize: '0.6875rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'text.secondary' }}>
+                {heading}
+              </ListSubheader>
+            )}
+            <ListItemButton
+              component={RouterLink} to={sectionPath(org, section.id)} selected={selected} onClick={onNavigate}
+              aria-current={selected ? 'page' : undefined}
+              sx={{ borderRadius: 1, mb: 0.25, py: 0.25, '&.Mui-selected': { bgcolor: tokens.accentSoft, color: tokens.accentText, '&:hover': { bgcolor: tokens.accentSoft } } }}
+            >
+              <ListItemText primary={section.label} slotProps={{ primary: { noWrap: true, sx: { fontWeight: selected ? 600 : 500, fontSize: '0.8125rem' } } }} />
+            </ListItemButton>
+          </Fragment>
         );
       })}
     </List>

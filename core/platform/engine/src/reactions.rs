@@ -25,7 +25,8 @@ pub fn matches(when: &[Condition], data: &Value) -> bool {
     })
 }
 
-/// The values a reaction sets, with `$title`, `$actor`, `$id` and `$values.<key>` filled in from the event.
+/// The values a reaction sets, with `$title`, `$actor`, `$id`, `$values.<key>` and `$file.<key>` (the address of
+/// the first file of a file field, on the portal that sent the event) filled in from the event.
 pub fn resolve(set: &Map<String, Value>, ev: &Envelope) -> Map<String, Value> {
     set.iter()
         .map(|(k, v)| {
@@ -39,11 +40,32 @@ pub fn resolve(set: &Map<String, Value>, ev: &Envelope) -> Map<String, Value> {
                     .and_then(|vals| vals.get(&s[8..]))
                     .cloned()
                     .unwrap_or(Value::Null),
+                Some(s) if s.starts_with("$file.") => file_link(ev, &s[6..]),
                 _ => v.clone(),
             };
             (k.clone(), value)
         })
         .collect()
+}
+
+/// Where the first file of the event's file field `key` opens: `<source portal>/api/o/<org>/files/<id>`.
+fn file_link(ev: &Envelope, key: &str) -> Value {
+    let value = ev.data.get("values").and_then(|v| v.get(key));
+    let first = match value {
+        Some(Value::Array(list)) => list.first(),
+        other => other,
+    };
+    first
+        .and_then(|f| f.get("id"))
+        .and_then(Value::as_str)
+        .filter(|id| crate::values::is_id(id))
+        .map_or(Value::Null, |id| {
+            Value::String(format!(
+                "{}/api/o/{}/files/{id}",
+                crate::config::portal_url(&ev.source),
+                ev.org_id
+            ))
+        })
 }
 
 /// `<portal>.<module>:<id>` of the event's record.
@@ -171,5 +193,20 @@ mod tests {
             json!({ "client": "Acme", "amount": 5000, "status": "draft", "reference": "Big deal", "by": "asha@acme.com", "ref": "d1", "gone": null })
         );
         assert_eq!(source_ref(&ev()).unwrap(), "crm.deals:d1");
+    }
+
+    #[test]
+    fn links_files_of_the_sending_portal() {
+        let mut e = ev();
+        e.data["values"]["proof"] =
+            json!({ "id": "abc123", "name": "p.pdf", "mime": "application/pdf", "size": 9 });
+        e.data["values"]["many"] = json!([{ "id": "def456" }]);
+        let set =
+            json!({ "a": "$file.proof", "b": "$file.many", "c": "$file.stage", "d": "$file.nope" });
+        let out = resolve(set.as_object().unwrap(), &e);
+        let base = crate::config::portal_url("crm");
+        assert_eq!(out["a"], json!(format!("{base}/api/o/acme/files/abc123")));
+        assert_eq!(out["b"], json!(format!("{base}/api/o/acme/files/def456")));
+        assert!(out["c"].is_null() && out["d"].is_null());
     }
 }

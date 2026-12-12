@@ -26,6 +26,9 @@ const ACTIONS = ['created', 'updated', 'deleted'];
 const SECTION_KINDS = ['overview', 'module', 'members', 'events', 'activity', 'custom'];
 const NUMERIC = ['number', 'currency'];
 const CHOICE = ['select', 'multiselect'];
+// The engine's def::MAX_MODULES and def::MAX_FIELDS.
+const MAX_MODULES = 20;
+const MAX_FIELDS = 32;
 
 function checkValue(where, field, value) {
   if (value === null) return;
@@ -83,7 +86,7 @@ function checkModule(portal, module) {
   const where = `${portal.id}/${module.id}`;
   if (!SLUG.test(module.id)) fail(where, 'module id must be lowercase-kebab');
   for (const k of ['name', 'singular', 'description', 'titleField']) if (typeof module[k] !== 'string' || !module[k]) fail(where, `${k} is required`);
-  if (!Array.isArray(module.fields) || module.fields.length < 2 || module.fields.length > 14) fail(where, 'use 2 to 14 fields');
+  if (!Array.isArray(module.fields) || module.fields.length < 2 || module.fields.length > MAX_FIELDS) fail(where, `use 2 to ${MAX_FIELDS} fields`);
   const keys = new Set();
   for (const field of module.fields ?? []) {
     const fw = `${where}.${field.key}`;
@@ -119,6 +122,12 @@ function checkModule(portal, module) {
     else if (module.fields.find((f) => f.key === k).type === 'file') fail(where, `file field ${k} cannot be unique`);
   }
   if (!module.fields?.some((f) => f.list)) fail(where, 'mark at least one field as list (table column)');
+  if (module.owner !== undefined) {
+    const owner = module.fields?.find((f) => f.key === module.owner);
+    if (!owner || owner.type !== 'email' || !owner.required) fail(where, 'owner must be a required email field');
+  }
+  if (module.writes !== undefined && !['api', 'extension'].includes(module.writes)) fail(where, 'writes must be "api" or "extension"');
+  for (const k of Object.keys(module)) if (!['id', 'name', 'singular', 'description', 'titleField', 'boardField', 'unique', 'defaultSort', 'fields', 'owner', 'writes'].includes(k)) fail(where, `unknown property ${k}`);
 }
 
 export function checkPortal(portal, app) {
@@ -126,7 +135,7 @@ export function checkPortal(portal, app) {
   if (portal.id !== app.id) fail(where, `id must be "${app.id}"`);
   if (portal.name !== app.name) fail(where, `name must be "${app.name}" (catalog)`);
   if (!portal.description) fail(where, 'description is required');
-  if (!Array.isArray(portal.modules) || portal.modules.length < 1 || portal.modules.length > 4) fail(where, 'use 1 to 4 modules');
+  if (!Array.isArray(portal.modules) || portal.modules.length < 1 || portal.modules.length > MAX_MODULES) fail(where, `use 1 to ${MAX_MODULES} modules`);
   const ids = new Set();
   for (const m of portal.modules ?? []) {
     if (ids.has(m.id)) fail(where, `duplicate module ${m.id}`);
@@ -163,9 +172,13 @@ export function checkPortal(portal, app) {
   for (const s of sections) {
     if (!SECTION_KINDS.includes(s.kind)) fail(where, `section kind ${s.kind}`);
     if (s.kind === 'module' && !moduleOf(s.module)) fail(where, `section ${s.id} points at unknown module`);
+    if (s.kind === 'custom' && s.module !== undefined && !moduleOf(s.module)) fail(where, `section ${s.id} points at unknown module`);
+    if (!['module', 'custom'].includes(s.kind) && s.module !== undefined) fail(where, `section ${s.id}: only module and custom sections name a module`);
+    if (s.group !== undefined && (typeof s.group !== 'string' || !s.group.trim())) fail(where, `section ${s.id}: group must be a label`);
+    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
     if (!SLUG.test(s.id ?? '') || !s.label) fail(where, `section ${s.id} needs a kebab id and a label`);
   }
-  for (const m of portal.modules ?? []) if (!sections.some((s) => s.kind === 'module' && s.module === m.id)) fail(where, `module ${m.id} has no section`);
+  for (const m of portal.modules ?? []) if (!sections.some((s) => ['module', 'custom'].includes(s.kind) && s.module === m.id)) fail(where, `module ${m.id} has no section`);
   if (sections.some((s) => s.kind === 'events') !== (portal.store === 'audit')) fail(where, 'an events section goes with store "audit"');
   if (sections.some((s) => s.kind === 'activity') !== (portal.store === 'stats')) fail(where, 'an activity section goes with store "stats"');
   if (sections.some((s) => s.kind === 'members') && portal.id !== 'admin') fail(where, 'only the admin portal has a members section');
@@ -201,6 +214,12 @@ export function checkReactions(portals) {
         if (field.type === 'ref' || field.type === 'file') { fail(where, `cannot set the ref or file field ${key}`); continue; }
         if (typeof value === 'string' && value.startsWith('$')) {
           if (['$title', '$actor', '$id'].includes(value)) continue;
+          const file = /^\$file\.([a-zA-Z0-9]+)$/.exec(value);
+          if (file) {
+            if (src.fields.find((f) => f.key === file[1])?.type !== 'file') fail(where, `${value} is not a file field of ${r.on}`);
+            else if (field.type !== 'url') fail(where, `${key} takes ${value}, so it must be a url field`);
+            continue;
+          }
           const m = /^\$values\.([a-zA-Z0-9]+)$/.exec(value);
           const from = m && src.fields.find((f) => f.key === m[1]);
           if (!from) { fail(where, `${value} is not a field of ${r.on}`); continue; }

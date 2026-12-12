@@ -3,7 +3,14 @@ name = "portal-employee"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "dashapp.cloud Employee portal: Self-service for every employee: leave, expense claims and requests."
+description = "dashapp.cloud Employee portal: self-service for every employee: my record, leave, payslips, bank account, targets, expense claims and requests."
 
 [dependencies]
+axum = "0.8.9"
 portal-engine = { path = "../../../engine" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+portal-engine = { path = "../../../engine", features = ["testing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

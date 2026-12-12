@@ -1,7 +1,7 @@
 {
   "id": "tech",
   "name": "Tech",
-  "description": "Engineering issues, releases and incidents in one place.",
+  "description": "Engineering issues, releases and incidents, with feature flags, domains, rate limits, security and backups.",
   "modules": [
     {
       "id": "issues",
@@ -10,17 +10,96 @@
       "description": "Bugs, features and tasks for the engineering team.",
       "titleField": "title",
       "boardField": "status",
-      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
       "fields": [
-        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "type", "label": "Type", "type": "select", "required": true, "defaultValue": "task", "list": true, "filter": true, "options": [{ "value": "bug", "label": "Bug" }, { "value": "feature", "label": "Feature" }, { "value": "improvement", "label": "Improvement" }, { "value": "task", "label": "Task" }] },
-        { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "urgent", "label": "Urgent" }] },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "backlog", "list": true, "filter": true, "options": [{ "value": "backlog", "label": "Backlog" }, { "value": "to-do", "label": "To do" }, { "value": "in-progress", "label": "In progress" }, { "value": "in-review", "label": "In review" }, { "value": "done", "label": "Done" }] },
-        { "key": "assignee", "label": "Assignee", "type": "text", "list": true, "search": true },
-        { "key": "reportedBy", "label": "Reported by", "type": "text", "search": true },
-        { "key": "release", "label": "Release", "type": "text", "list": true },
-        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
-        { "key": "description", "label": "Description", "type": "longtext", "search": true }
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "type",
+          "label": "Type",
+          "type": "select",
+          "required": true,
+          "defaultValue": "task",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "bug", "label": "Bug" },
+            { "value": "feature", "label": "Feature" },
+            { "value": "improvement", "label": "Improvement" },
+            { "value": "task", "label": "Task" }
+          ]
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "select",
+          "required": true,
+          "defaultValue": "medium",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "low", "label": "Low" },
+            { "value": "medium", "label": "Medium" },
+            { "value": "high", "label": "High" },
+            { "value": "urgent", "label": "Urgent" }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "backlog",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "backlog", "label": "Backlog" },
+            { "value": "to-do", "label": "To do" },
+            { "value": "in-progress", "label": "In progress" },
+            { "value": "in-review", "label": "In review" },
+            { "value": "done", "label": "Done" }
+          ]
+        },
+        {
+          "key": "assignee",
+          "label": "Assignee",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "reportedBy",
+          "label": "Reported by",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "release",
+          "label": "Release",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "dueDate",
+          "label": "Due",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext",
+          "search": true
+        }
       ]
     },
     {
@@ -30,16 +109,81 @@
       "description": "Versions shipped to staging and production.",
       "titleField": "release",
       "boardField": "status",
-      "unique": [["release", "environment"]],
-      "defaultSort": { "field": "releaseDate", "dir": "desc" },
+      "unique": [
+        [
+          "release",
+          "environment"
+        ]
+      ],
+      "defaultSort": {
+        "field": "releaseDate",
+        "dir": "desc"
+      },
       "fields": [
-        { "key": "release", "label": "Version", "type": "text", "required": true, "list": true, "search": true, "pattern": "^v?\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z.-]+)?$", "patternMessage": "Use a version such as 1.4.0 or v2.0.1-rc.1." },
-        { "key": "name", "label": "Name", "type": "text", "list": true, "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "planned", "list": true, "filter": true, "options": [{ "value": "planned", "label": "Planned" }, { "value": "in-progress", "label": "In progress" }, { "value": "released", "label": "Released" }, { "value": "rolled-back", "label": "Rolled back" }] },
-        { "key": "environment", "label": "Environment", "type": "select", "required": true, "defaultValue": "production", "list": true, "filter": true, "options": [{ "value": "staging", "label": "Staging" }, { "value": "production", "label": "Production" }] },
-        { "key": "releaseDate", "label": "Release date", "type": "date", "list": true },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "notes", "label": "Release notes", "type": "longtext", "search": true }
+        {
+          "key": "release",
+          "label": "Version",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^v?\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z.-]+)?$",
+          "patternMessage": "Use a version such as 1.4.0 or v2.0.1-rc.1."
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "planned",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "planned", "label": "Planned" },
+            { "value": "in-progress", "label": "In progress" },
+            { "value": "released", "label": "Released" },
+            { "value": "rolled-back", "label": "Rolled back" }
+          ]
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "select",
+          "required": true,
+          "defaultValue": "production",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "staging", "label": "Staging" },
+            { "value": "production", "label": "Production" }
+          ]
+        },
+        {
+          "key": "releaseDate",
+          "label": "Release date",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "notes",
+          "label": "Release notes",
+          "type": "longtext",
+          "search": true
+        }
       ]
     },
     {
@@ -49,43 +193,1986 @@
       "description": "Outages and degradations, from first alert to post-mortem.",
       "titleField": "title",
       "boardField": "status",
-      "defaultSort": { "field": "startedAt", "dir": "desc" },
+      "defaultSort": {
+        "field": "startedAt",
+        "dir": "desc"
+      },
       "fields": [
-        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "severity", "label": "Severity", "type": "select", "required": true, "defaultValue": "sev3", "list": true, "filter": true, "options": [{ "value": "sev1", "label": "SEV1 – outage" }, { "value": "sev2", "label": "SEV2 – major" }, { "value": "sev3", "label": "SEV3 – minor" }, { "value": "sev4", "label": "SEV4 – cosmetic" }] },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "investigating", "list": true, "filter": true, "options": [{ "value": "investigating", "label": "Investigating" }, { "value": "identified", "label": "Identified" }, { "value": "monitoring", "label": "Monitoring" }, { "value": "resolved", "label": "Resolved" }] },
-        { "key": "service", "label": "Service", "type": "text", "list": true, "search": true },
-        { "key": "impact", "label": "Customer impact", "type": "longtext", "search": true, "help": "What users see; Communications drafts an announcement from it." },
-        { "key": "startedAt", "label": "Started", "type": "datetime", "list": true },
-        { "key": "resolvedAt", "label": "Resolved", "type": "datetime" },
-        { "key": "commander", "label": "Incident lead", "type": "text", "list": true, "search": true },
-        { "key": "postmortemUrl", "label": "Post-mortem", "type": "url" }
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "severity",
+          "label": "Severity",
+          "type": "select",
+          "required": true,
+          "defaultValue": "sev3",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "sev1", "label": "SEV1 – outage" },
+            { "value": "sev2", "label": "SEV2 – major" },
+            { "value": "sev3", "label": "SEV3 – minor" },
+            { "value": "sev4", "label": "SEV4 – cosmetic" }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "investigating",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "investigating", "label": "Investigating" },
+            { "value": "identified", "label": "Identified" },
+            { "value": "monitoring", "label": "Monitoring" },
+            { "value": "resolved", "label": "Resolved" }
+          ]
+        },
+        {
+          "key": "service",
+          "label": "Service",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "impact",
+          "label": "Customer impact",
+          "type": "longtext",
+          "search": true,
+          "help": "What users see; Communications drafts an announcement from it."
+        },
+        {
+          "key": "startedAt",
+          "label": "Started",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "resolvedAt",
+          "label": "Resolved",
+          "type": "datetime"
+        },
+        {
+          "key": "commander",
+          "label": "Incident lead",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "postmortemUrl",
+          "label": "Post-mortem",
+          "type": "url"
+        }
+      ]
+    },
+    {
+      "id": "feature-flags",
+      "name": "Feature flags",
+      "singular": "Feature flag",
+      "description": "Switches that turn features on for everyone, some people, a share of users or one environment.",
+      "titleField": "name", "writes": "extension",
+      "unique": [
+        [
+          "key"
+        ]
+      ],
+      "defaultSort": {
+        "field": "key",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "key",
+          "label": "Key",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[a-z0-9]+([-_][a-z0-9]+)*$",
+          "patternMessage": "Key may contain lowercase letters, digits, dashes and underscores",
+          "help": "What the code checks. It cannot change once the flag exists."
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "enabled",
+          "label": "On",
+          "type": "boolean",
+          "defaultValue": false,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "group",
+          "label": "Group",
+          "type": "ref",
+          "module": "feature-flags",
+          "list": true,
+          "filter": true,
+          "help": "A group flag switches every flag inside it off when it is off."
+        },
+        {
+          "key": "rolloutPercent",
+          "label": "Rollout %",
+          "type": "number",
+          "defaultValue": 100,
+          "list": true,
+          "help": "The share of signed-in people who get it. The same person always lands on the same side."
+        },
+        {
+          "key": "environments",
+          "label": "Environments",
+          "type": "multiselect",
+          "options": [
+            { "value": "development", "label": "Development" },
+            { "value": "staging", "label": "Staging" },
+            { "value": "production", "label": "Production" }
+          ],
+          "help": "Leave empty for every environment."
+        },
+        {
+          "key": "includeEmails",
+          "label": "Always on for",
+          "type": "longtext",
+          "help": "One email per line."
+        },
+        {
+          "key": "includeDomains",
+          "label": "Always on for domains",
+          "type": "tags",
+          "help": "Email domains such as example.com."
+        },
+        {
+          "key": "excludeEmails",
+          "label": "Always off for",
+          "type": "longtext",
+          "help": "One email per line. Wins over everything else."
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "removeBy",
+          "label": "Remove by",
+          "type": "date",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "domains",
+      "name": "Domains",
+      "singular": "Domain",
+      "description": "The domains the organization owns, where they are registered and when they expire.",
+      "titleField": "domain",
+      "unique": [
+        [
+          "domain"
+        ]
+      ],
+      "defaultSort": {
+        "field": "expiresOn",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "domain",
+          "label": "Domain",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
+          "patternMessage": "Use a domain such as example.com."
+        },
+        {
+          "key": "registrar",
+          "label": "Registrar",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "active", "label": "Active" },
+            { "value": "pending", "label": "Pending" },
+            { "value": "transferring", "label": "Transferring" },
+            { "value": "expired", "label": "Expired" }
+          ],
+          "required": true,
+          "defaultValue": "active",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "expiresOn",
+          "label": "Expires on",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "autoRenew",
+          "label": "Auto-renew",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "nameservers",
+          "label": "Nameservers",
+          "type": "longtext",
+          "help": "One per line."
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "dns-records",
+      "name": "DNS records",
+      "singular": "DNS record",
+      "description": "Every record of every domain. A record named staging.<host> is that host’s staging twin; a proxy target maps the host to a port.",
+      "titleField": "name",
+      "unique": [
+        [
+          "domain",
+          "type",
+          "name",
+          "value"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "domain",
+          "label": "Domain",
+          "type": "ref",
+          "module": "domains",
+          "required": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "type",
+          "label": "Type",
+          "type": "select",
+          "options": [
+            { "value": "a", "label": "A" },
+            { "value": "aaaa", "label": "AAAA" },
+            { "value": "cname", "label": "CNAME" },
+            { "value": "mx", "label": "MX" },
+            { "value": "txt", "label": "TXT" },
+            { "value": "ns", "label": "NS" },
+            { "value": "srv", "label": "SRV" },
+            { "value": "caa", "label": "CAA" }
+          ],
+          "required": true,
+          "defaultValue": "a",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^(@|\\*|(\\*\\.)?[a-z0-9_]([a-z0-9_-]*[a-z0-9])?(\\.[a-z0-9_]([a-z0-9_-]*[a-z0-9])?)*)$",
+          "patternMessage": "Use @ for the domain itself, or a name such as www or staging.api."
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "ttl",
+          "label": "TTL (seconds)",
+          "type": "number",
+          "defaultValue": 3600
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "number",
+          "help": "MX and SRV only."
+        },
+        {
+          "key": "proxied",
+          "label": "Proxied",
+          "type": "boolean",
+          "defaultValue": false,
+          "filter": true
+        },
+        {
+          "key": "service",
+          "label": "Service",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "proxyTarget",
+          "label": "Proxy target",
+          "type": "text",
+          "search": true,
+          "help": "Where the web server sends this host, such as http://127.0.0.1:3000."
+        },
+        {
+          "key": "proxyPath",
+          "label": "Proxy path",
+          "type": "text",
+          "help": "The location the target serves; / when empty."
+        },
+        {
+          "key": "tls",
+          "label": "TLS",
+          "type": "boolean",
+          "defaultValue": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "ssl-certificates",
+      "name": "SSL certificates",
+      "singular": "SSL certificate",
+      "description": "Certificates for each host, with who issued them and when they run out.",
+      "titleField": "hostname",
+      "defaultSort": {
+        "field": "expiresOn",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "hostname",
+          "label": "Hostname",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
+          "patternMessage": "Use a host such as app.example.com or *.example.com."
+        },
+        {
+          "key": "domain",
+          "label": "Domain",
+          "type": "ref",
+          "module": "domains",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "issuer",
+          "label": "Issuer",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "active", "label": "Active" },
+            { "value": "pending", "label": "Pending" },
+            { "value": "expired", "label": "Expired" },
+            { "value": "revoked", "label": "Revoked" }
+          ],
+          "required": true,
+          "defaultValue": "active",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "issuedOn",
+          "label": "Issued on",
+          "type": "date"
+        },
+        {
+          "key": "expiresOn",
+          "label": "Expires on",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "autoRenew",
+          "label": "Auto-renew",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "wildcard",
+          "label": "Wildcard",
+          "type": "boolean",
+          "defaultValue": false,
+          "filter": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "rate-limit-rules",
+      "name": "Rate-limit rules",
+      "singular": "Rate-limit rule",
+      "description": "How many requests each caller may make, per surface, app, operation or path.",
+      "titleField": "name", "writes": "extension",
+      "defaultSort": {
+        "field": "priority",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "enabled",
+          "label": "On",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "type": "select",
+          "options": [
+            { "value": "enforce", "label": "Enforce" },
+            { "value": "monitor", "label": "Monitor only" }
+          ],
+          "required": true,
+          "defaultValue": "enforce",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "number",
+          "defaultValue": 100,
+          "list": true,
+          "help": "Lower numbers are asked first."
+        },
+        {
+          "key": "surface",
+          "label": "Surface",
+          "type": "select",
+          "options": [
+            { "value": "all", "label": "All surfaces" },
+            { "value": "native", "label": "Native app" },
+            { "value": "mweb", "label": "Mobile web" },
+            { "value": "portal", "label": "Portal" },
+            { "value": "admin-portal", "label": "Admin portal" },
+            { "value": "website", "label": "Website" },
+            { "value": "api", "label": "Public API" },
+            { "value": "server", "label": "Server" },
+            { "value": "unknown", "label": "Unknown" }
+          ],
+          "required": true,
+          "defaultValue": "all",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "defaultValue": "*",
+          "search": true,
+          "help": "* for every app; a trailing * matches a prefix."
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "options": [
+            { "value": "all", "label": "All channels" },
+            { "value": "graphql", "label": "GraphQL" },
+            { "value": "rest", "label": "REST" },
+            { "value": "socket", "label": "Socket" }
+          ],
+          "required": true,
+          "defaultValue": "all",
+          "filter": true
+        },
+        {
+          "key": "audience",
+          "label": "Audience",
+          "type": "select",
+          "options": [
+            { "value": "all", "label": "Everyone" },
+            { "value": "anonymous", "label": "Signed out" },
+            { "value": "authenticated", "label": "Signed in" }
+          ],
+          "required": true,
+          "defaultValue": "all",
+          "filter": true
+        },
+        {
+          "key": "operations",
+          "label": "Operations",
+          "type": "longtext",
+          "help": "GraphQL operation names, one per line; * wildcards allowed."
+        },
+        {
+          "key": "operationType",
+          "label": "Operation type",
+          "type": "select",
+          "options": [
+            { "value": "all", "label": "All" },
+            { "value": "query", "label": "Query" },
+            { "value": "mutation", "label": "Mutation" },
+            { "value": "subscription", "label": "Subscription" }
+          ],
+          "defaultValue": "all"
+        },
+        {
+          "key": "paths",
+          "label": "Paths",
+          "type": "longtext",
+          "help": "REST paths, one per line; * wildcards allowed."
+        },
+        {
+          "key": "methods",
+          "label": "Methods",
+          "type": "multiselect",
+          "options": [
+            { "value": "get", "label": "GET" },
+            { "value": "post", "label": "POST" },
+            { "value": "put", "label": "PUT" },
+            { "value": "patch", "label": "PATCH" },
+            { "value": "delete", "label": "DELETE" },
+            { "value": "head", "label": "HEAD" },
+            { "value": "options", "label": "OPTIONS" }
+          ]
+        },
+        {
+          "key": "keyBy",
+          "label": "Count per",
+          "type": "select",
+          "options": [
+            { "value": "ip", "label": "IP address" },
+            { "value": "user", "label": "User" },
+            { "value": "device", "label": "Device" },
+            { "value": "ip-user", "label": "IP and user" },
+            { "value": "api-key", "label": "API key" },
+            { "value": "system", "label": "Calling system" },
+            { "value": "global", "label": "Everyone together" }
+          ],
+          "required": true,
+          "defaultValue": "ip",
+          "list": true
+        },
+        {
+          "key": "algorithm",
+          "label": "Algorithm",
+          "type": "select",
+          "options": [
+            { "value": "fixed-window", "label": "Fixed window" },
+            { "value": "sliding-window", "label": "Sliding window" },
+            { "value": "token-bucket", "label": "Token bucket" }
+          ],
+          "required": true,
+          "defaultValue": "sliding-window"
+        },
+        {
+          "key": "limit",
+          "label": "Requests",
+          "type": "number",
+          "required": true,
+          "defaultValue": 100,
+          "list": true
+        },
+        {
+          "key": "windowSeconds",
+          "label": "Window (seconds)",
+          "type": "number",
+          "required": true,
+          "defaultValue": 60,
+          "list": true
+        },
+        {
+          "key": "burst",
+          "label": "Burst",
+          "type": "number",
+          "defaultValue": 0,
+          "help": "Token bucket only: extra requests allowed at once."
+        },
+        {
+          "key": "blockSeconds",
+          "label": "Cool-off (seconds)",
+          "type": "number",
+          "defaultValue": 0,
+          "help": "How long a caller stays blocked after going over."
+        },
+        {
+          "key": "exemptRoles",
+          "label": "Exempt roles",
+          "type": "tags"
+        },
+        {
+          "key": "exemptIps",
+          "label": "Exempt addresses",
+          "type": "longtext",
+          "help": "One IP or CIDR range per line."
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "type": "longtext",
+          "help": "What a blocked caller is told."
+        },
+        {
+          "key": "notifyTeam",
+          "label": "Notify the team",
+          "type": "boolean",
+          "defaultValue": false
+        }
+      ]
+    },
+    {
+      "id": "blocked-clients",
+      "name": "Blocked clients",
+      "singular": "Blocked client",
+      "description": "Callers a rate-limit rule blocked, and when the block ends.",
+      "titleField": "client",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "blockedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "client",
+          "label": "Client",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "The address, user, device or key that went over."
+        },
+        {
+          "key": "keyBy",
+          "label": "Counted per",
+          "type": "select",
+          "options": [
+            { "value": "ip", "label": "IP address" },
+            { "value": "user", "label": "User" },
+            { "value": "device", "label": "Device" },
+            { "value": "ip-user", "label": "IP and user" },
+            { "value": "api-key", "label": "API key" },
+            { "value": "system", "label": "Calling system" },
+            { "value": "global", "label": "Everyone together" }
+          ],
+          "required": true,
+          "defaultValue": "ip",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "surface",
+          "label": "Surface",
+          "type": "select",
+          "options": [
+            { "value": "all", "label": "All surfaces" },
+            { "value": "native", "label": "Native app" },
+            { "value": "mweb", "label": "Mobile web" },
+            { "value": "portal", "label": "Portal" },
+            { "value": "admin-portal", "label": "Admin portal" },
+            { "value": "website", "label": "Website" },
+            { "value": "api", "label": "Public API" },
+            { "value": "server", "label": "Server" },
+            { "value": "unknown", "label": "Unknown" }
+          ],
+          "defaultValue": "unknown",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "rule",
+          "label": "Rule",
+          "type": "ref",
+          "module": "rate-limit-rules",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "hits",
+          "label": "Requests",
+          "type": "number"
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "blocked", "label": "Blocked" },
+            { "value": "lifted", "label": "Lifted" },
+            { "value": "expired", "label": "Expired" }
+          ],
+          "required": true,
+          "defaultValue": "blocked",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "blockedAt",
+          "label": "Blocked at",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "expiresAt",
+          "label": "Block ends",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "liftedBy",
+          "label": "Lifted by",
+          "type": "text"
+        },
+        {
+          "key": "liftedAt",
+          "label": "Lifted at",
+          "type": "datetime"
+        },
+        {
+          "key": "reason",
+          "label": "Reason",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "deletion-requests",
+      "name": "Account deletions",
+      "singular": "Account deletion request",
+      "description": "People who asked for their account to be deleted, and when it will be.",
+      "titleField": "email", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "scheduledDeleteAt",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "pending", "label": "Pending" },
+            { "value": "completed", "label": "Deleted" },
+            { "value": "cancelled", "label": "Cancelled" },
+            { "value": "rejected", "label": "Rejected" }
+          ],
+          "required": true,
+          "defaultValue": "pending",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "channel",
+          "label": "Asked through",
+          "type": "select",
+          "options": [
+            { "value": "app", "label": "App" },
+            { "value": "website", "label": "Website" },
+            { "value": "email", "label": "Email" },
+            { "value": "support", "label": "Support" }
+          ],
+          "defaultValue": "app",
+          "filter": true
+        },
+        {
+          "key": "reason",
+          "label": "Reason",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "requestedAt",
+          "label": "Requested on",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "scheduledDeleteAt",
+          "label": "Deletes on",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "completedAt",
+          "label": "Closed on",
+          "type": "date"
+        },
+        {
+          "key": "decidedBy",
+          "label": "Closed by",
+          "type": "text"
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext"
+        },
+        {
+          "key": "purgeLog",
+          "label": "What was removed",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "env-keys",
+      "name": "Environment keys",
+      "singular": "Environment key",
+      "description": "The configuration keys each service reads, by name. Secret values are never stored here.",
+      "titleField": "name",
+      "unique": [
+        [
+          "name",
+          "environment",
+          "service"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Key",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "patternMessage": "Use capitals, digits and underscores, such as DATABASE_URL."
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "select",
+          "options": [
+            { "value": "development", "label": "Development" },
+            { "value": "staging", "label": "Staging" },
+            { "value": "production", "label": "Production" }
+          ],
+          "required": true,
+          "defaultValue": "production",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "service",
+          "label": "Service",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "required",
+          "label": "Required",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "present",
+          "label": "Set",
+          "type": "boolean",
+          "defaultValue": false,
+          "list": true,
+          "filter": true,
+          "help": "Whether the key has a value there. The value itself stays in the server."
+        },
+        {
+          "key": "secret",
+          "label": "Secret",
+          "type": "boolean",
+          "defaultValue": false,
+          "filter": true
+        },
+        {
+          "key": "rotatedOn",
+          "label": "Last rotated",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "email"
+        },
+        {
+          "key": "description",
+          "label": "What it is for",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "backups",
+      "name": "Backups",
+      "singular": "Backup",
+      "description": "Database backups: when each ran, how big it was and where it is kept.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "startedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            { "value": "scheduled", "label": "Scheduled" },
+            { "value": "manual", "label": "Manual" },
+            { "value": "uploaded", "label": "Uploaded" }
+          ],
+          "required": true,
+          "defaultValue": "manual",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "running", "label": "Running" },
+            { "value": "completed", "label": "Completed" },
+            { "value": "failed", "label": "Failed" },
+            { "value": "restored", "label": "Restored" },
+            { "value": "expired", "label": "Expired" }
+          ],
+          "required": true,
+          "defaultValue": "completed",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "database",
+          "label": "Database",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "startedAt",
+          "label": "Started",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "finishedAt",
+          "label": "Finished",
+          "type": "datetime"
+        },
+        {
+          "key": "sizeMb",
+          "label": "Size (MB)",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "collections",
+          "label": "Collections",
+          "type": "number"
+        },
+        {
+          "key": "location",
+          "label": "Stored at",
+          "type": "text"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "longtext"
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "status-reports",
+      "name": "Status reports",
+      "singular": "Status report",
+      "description": "Reports of something not working, with screenshots, from staff and users.",
+      "titleField": "summary",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "open", "label": "Open" },
+            { "value": "investigating", "label": "Investigating" },
+            { "value": "resolved", "label": "Resolved" },
+            { "value": "dismissed", "label": "Dismissed" }
+          ],
+          "required": true,
+          "defaultValue": "open",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "severity",
+          "label": "Severity",
+          "type": "select",
+          "options": [
+            { "value": "low", "label": "Low" },
+            { "value": "medium", "label": "Medium" },
+            { "value": "high", "label": "High" },
+            { "value": "critical", "label": "Critical" }
+          ],
+          "required": true,
+          "defaultValue": "medium",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "service",
+          "label": "Service",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "page",
+          "label": "Page or screen",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "reportedBy",
+          "label": "Reported by",
+          "type": "email",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "details",
+          "label": "What happened",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "screenshots",
+          "label": "Screenshots",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 10,
+          "multiple": true
+        },
+        {
+          "key": "resolution",
+          "label": "Resolution",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "runtime-errors",
+      "name": "Runtime errors",
+      "singular": "Runtime error",
+      "description": "Errors, crashes and warnings the apps report while people use them.",
+      "titleField": "message",
+      "defaultSort": {
+        "field": "occurredAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "message",
+          "label": "Message",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "level",
+          "label": "Level",
+          "type": "select",
+          "options": [
+            { "value": "error", "label": "Error" },
+            { "value": "warning", "label": "Warning" },
+            { "value": "info", "label": "Info" }
+          ],
+          "required": true,
+          "defaultValue": "error",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "crash",
+          "label": "Crash",
+          "type": "boolean",
+          "defaultValue": false,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "page",
+          "label": "Page or route",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "operation",
+          "label": "Operation",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "name",
+          "label": "Error name",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "release",
+          "label": "Release",
+          "type": "text"
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "select",
+          "options": [
+            { "value": "development", "label": "Development" },
+            { "value": "staging", "label": "Staging" },
+            { "value": "production", "label": "Production" }
+          ],
+          "defaultValue": "production",
+          "filter": true
+        },
+        {
+          "key": "occurredAt",
+          "label": "Occurred",
+          "type": "datetime",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "stack",
+          "label": "Stack",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "login-verifications",
+      "name": "Login verifications",
+      "singular": "Login verification",
+      "description": "Sign-in checks for staff, and the exceptions people ask for when a check fails.",
+      "titleField": "email", "writes": "extension",
+      "defaultSort": {
+        "field": "attemptedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "method",
+          "label": "Check",
+          "type": "select",
+          "options": [
+            { "value": "email-code", "label": "Email code" },
+            { "value": "sms-code", "label": "SMS code" },
+            { "value": "location", "label": "Location" },
+            { "value": "device", "label": "Known device" }
+          ],
+          "required": true,
+          "defaultValue": "location",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "type": "select",
+          "options": [
+            { "value": "passed", "label": "Passed" },
+            { "value": "failed", "label": "Failed" },
+            { "value": "pending", "label": "Pending" }
+          ],
+          "required": true,
+          "defaultValue": "passed",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "ip",
+          "label": "IP address",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "device",
+          "label": "Device",
+          "type": "text"
+        },
+        {
+          "key": "attemptedAt",
+          "label": "Attempted",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "locationError",
+          "label": "Why it failed",
+          "type": "text"
+        },
+        {
+          "key": "exceptionReason",
+          "label": "Exception asked for",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "exceptionStatus",
+          "label": "Exception",
+          "type": "select",
+          "options": [
+            { "value": "none", "label": "None" },
+            { "value": "pending", "label": "Waiting" },
+            { "value": "approved", "label": "Approved" },
+            { "value": "rejected", "label": "Rejected" }
+          ],
+          "required": true,
+          "defaultValue": "none",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "decidedBy",
+          "label": "Decided by",
+          "type": "text"
+        },
+        {
+          "key": "decidedAt",
+          "label": "Decided at",
+          "type": "datetime"
+        },
+        {
+          "key": "decisionNote",
+          "label": "Decision note",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "package-updates",
+      "name": "Package updates",
+      "singular": "Package update",
+      "description": "Dependencies each project declares, the newest published version and how far behind they are.",
+      "titleField": "package",
+      "unique": [
+        [
+          "package",
+          "project"
+        ]
+      ],
+      "defaultSort": {
+        "field": "package",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "package",
+          "label": "Package",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            { "value": "dependency", "label": "Dependency" },
+            { "value": "dev-dependency", "label": "Dev dependency" },
+            { "value": "peer-dependency", "label": "Peer dependency" }
+          ],
+          "required": true,
+          "defaultValue": "dependency",
+          "filter": true
+        },
+        {
+          "key": "range",
+          "label": "Declared",
+          "type": "text",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "latest",
+          "label": "Latest",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "updateType",
+          "label": "Update",
+          "type": "select",
+          "options": [
+            { "value": "major", "label": "Major" },
+            { "value": "minor", "label": "Minor" },
+            { "value": "patch", "label": "Patch" },
+            { "value": "up-to-date", "label": "Up to date" },
+            { "value": "internal", "label": "Internal" },
+            { "value": "unknown", "label": "Unknown" }
+          ],
+          "defaultValue": "unknown",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            { "value": "open", "label": "Open" },
+            { "value": "planned", "label": "Planned" },
+            { "value": "updated", "label": "Updated" },
+            { "value": "ignored", "label": "Ignored" }
+          ],
+          "required": true,
+          "defaultValue": "open",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "email"
+        },
+        {
+          "key": "checkedAt",
+          "label": "Checked",
+          "type": "datetime"
+        },
+        {
+          "key": "changelogUrl",
+          "label": "Changelog",
+          "type": "url"
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
       ]
     }
   ],
   "kpis": [
-    { "id": "open-bugs", "label": "Open bugs", "module": "issues", "kind": "count", "where": [{ "field": "type", "op": "eq", "value": "bug" }, { "field": "status", "op": "ne", "value": "done" }], "format": "number", "hint": "Bugs not yet done", "featured": true },
-    { "id": "urgent", "label": "Urgent issues", "module": "issues", "kind": "count", "where": [{ "field": "priority", "op": "eq", "value": "urgent" }, { "field": "status", "op": "ne", "value": "done" }], "format": "number", "hint": "Urgent issues still open" },
-    { "id": "overdue", "label": "Overdue issues", "module": "issues", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "done" }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open issues due today or earlier" },
-    { "id": "active-incidents", "label": "Active incidents", "module": "incidents", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "resolved" }], "format": "number", "hint": "Incidents not yet resolved", "featured": true },
-    { "id": "released", "label": "Production releases", "module": "releases", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "released" }, { "field": "environment", "op": "eq", "value": "production" }], "format": "number", "hint": "Releases shipped to production" }
+    {
+      "id": "open-bugs",
+      "label": "Open bugs",
+      "module": "issues",
+      "kind": "count",
+      "where": [
+        {
+          "field": "type",
+          "op": "eq",
+          "value": "bug"
+        },
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "done"
+        }
+      ],
+      "format": "number",
+      "hint": "Bugs not yet done",
+      "featured": true
+    },
+    {
+      "id": "urgent",
+      "label": "Urgent issues",
+      "module": "issues",
+      "kind": "count",
+      "where": [
+        {
+          "field": "priority",
+          "op": "eq",
+          "value": "urgent"
+        },
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "done"
+        }
+      ],
+      "format": "number",
+      "hint": "Urgent issues still open"
+    },
+    {
+      "id": "overdue",
+      "label": "Overdue issues",
+      "module": "issues",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "done"
+        },
+        {
+          "field": "dueDate",
+          "op": "lte",
+          "value": "$today"
+        }
+      ],
+      "format": "number",
+      "hint": "Open issues due today or earlier"
+    },
+    {
+      "id": "active-incidents",
+      "label": "Active incidents",
+      "module": "incidents",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "resolved"
+        }
+      ],
+      "format": "number",
+      "hint": "Incidents not yet resolved",
+      "featured": true
+    },
+    {
+      "id": "released",
+      "label": "Production releases",
+      "module": "releases",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "released"
+        },
+        {
+          "field": "environment",
+          "op": "eq",
+          "value": "production"
+        }
+      ],
+      "format": "number",
+      "hint": "Releases shipped to production"
+    },
+    {
+      "id": "flags-on",
+      "label": "Flags on",
+      "module": "feature-flags",
+      "kind": "count",
+      "where": [
+        {
+          "field": "enabled",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "format": "number",
+      "hint": "Feature flags switched on"
+    },
+    {
+      "id": "expired-certificates",
+      "label": "Expired certificates",
+      "module": "ssl-certificates",
+      "kind": "count",
+      "where": [
+        {
+          "field": "expiresOn",
+          "op": "lte",
+          "value": "$today"
+        }
+      ],
+      "format": "number",
+      "hint": "Certificates past their expiry date",
+      "featured": true
+    },
+    {
+      "id": "blocked-now",
+      "label": "Blocked clients",
+      "module": "blocked-clients",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "blocked"
+        }
+      ],
+      "format": "number",
+      "hint": "Callers blocked by a rate limit right now"
+    },
+    {
+      "id": "pending-deletions",
+      "label": "Pending deletions",
+      "module": "deletion-requests",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "pending"
+        }
+      ],
+      "format": "number",
+      "hint": "Account deletions waiting to run"
+    },
+    {
+      "id": "exception-requests",
+      "label": "Verification requests",
+      "module": "login-verifications",
+      "kind": "count",
+      "where": [
+        {
+          "field": "exceptionStatus",
+          "op": "eq",
+          "value": "pending"
+        }
+      ],
+      "format": "number",
+      "hint": "Sign-in exceptions waiting for a decision"
+    },
+    {
+      "id": "major-updates",
+      "label": "Major updates",
+      "module": "package-updates",
+      "kind": "count",
+      "where": [
+        {
+          "field": "updateType",
+          "op": "eq",
+          "value": "major"
+        },
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "updated"
+        }
+      ],
+      "format": "number",
+      "hint": "Packages a major version behind"
+    },
+    {
+      "id": "missing-keys",
+      "label": "Missing keys",
+      "module": "env-keys",
+      "kind": "count",
+      "where": [
+        {
+          "field": "required",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "field": "present",
+          "op": "eq",
+          "value": false
+        }
+      ],
+      "format": "number",
+      "hint": "Required environment keys with no value set"
+    }
   ],
   "widgets": [
-    { "id": "issues-by-status", "title": "Issues by status", "module": "issues", "kind": "group", "field": "status", "chart": "bar", "description": "Work in each stage.", "featured": true },
-    { "id": "issues-by-type", "title": "Issues by type", "module": "issues", "kind": "group", "field": "type", "chart": "doughnut", "description": "Bugs versus planned work." },
-    { "id": "incidents-per-day", "title": "Incidents per day", "module": "incidents", "kind": "trend", "field": "startedAt", "chart": "bar", "description": "Incidents started each day." },
-    { "id": "issues-opened", "title": "Issues opened", "module": "issues", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Issues added each day." }
+    {
+      "id": "issues-by-status",
+      "title": "Issues by status",
+      "module": "issues",
+      "kind": "group",
+      "field": "status",
+      "chart": "bar",
+      "description": "Work in each stage.",
+      "featured": true
+    },
+    {
+      "id": "issues-by-type",
+      "title": "Issues by type",
+      "module": "issues",
+      "kind": "group",
+      "field": "type",
+      "chart": "doughnut",
+      "description": "Bugs versus planned work."
+    },
+    {
+      "id": "incidents-per-day",
+      "title": "Incidents per day",
+      "module": "incidents",
+      "kind": "trend",
+      "field": "startedAt",
+      "chart": "bar",
+      "description": "Incidents started each day."
+    },
+    {
+      "id": "issues-opened",
+      "title": "Issues opened",
+      "module": "issues",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "Issues added each day."
+    },
+    {
+      "id": "errors-by-level",
+      "title": "Runtime errors by level",
+      "module": "runtime-errors",
+      "kind": "group",
+      "field": "level",
+      "chart": "doughnut",
+      "description": "Errors, warnings and info reported by the apps."
+    },
+    {
+      "id": "errors-per-day",
+      "title": "Runtime errors per day",
+      "module": "runtime-errors",
+      "kind": "trend",
+      "field": "occurredAt",
+      "chart": "line",
+      "description": "Reports received each day."
+    },
+    {
+      "id": "updates-by-type",
+      "title": "Package updates",
+      "module": "package-updates",
+      "kind": "group",
+      "field": "updateType",
+      "chart": "bar",
+      "description": "How far behind each declared package is."
+    },
+    {
+      "id": "backups-by-status",
+      "title": "Backups by status",
+      "module": "backups",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Completed, failed and expired backups."
+    }
   ],
   "sections": [
-    { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "issues", "label": "Issues", "kind": "module", "module": "issues" },
-    { "id": "releases", "label": "Releases", "kind": "module", "module": "releases" },
-    { "id": "incidents", "label": "Incidents", "kind": "module", "module": "incidents" }
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "issues",
+      "label": "Issues",
+      "kind": "module",
+      "module": "issues",
+      "group": "Engineering"
+    },
+    {
+      "id": "releases",
+      "label": "Releases",
+      "kind": "module",
+      "module": "releases",
+      "group": "Engineering"
+    },
+    {
+      "id": "incidents",
+      "label": "Incidents",
+      "kind": "module",
+      "module": "incidents",
+      "group": "Engineering"
+    },
+    {
+      "id": "status-reports",
+      "label": "Status reports",
+      "kind": "module",
+      "module": "status-reports",
+      "group": "Engineering"
+    },
+    {
+      "id": "runtime-health",
+      "label": "Runtime health",
+      "kind": "custom",
+      "module": "runtime-errors",
+      "group": "Engineering"
+    },
+    {
+      "id": "feature-flags",
+      "label": "Feature flags",
+      "kind": "custom",
+      "module": "feature-flags",
+      "group": "Releases"
+    },
+    {
+      "id": "package-updates",
+      "label": "Package updates",
+      "kind": "custom",
+      "module": "package-updates",
+      "group": "Releases"
+    },
+    {
+      "id": "environments",
+      "label": "Environments",
+      "kind": "custom",
+      "module": "env-keys",
+      "group": "Releases"
+    },
+    {
+      "id": "domains",
+      "label": "Domains",
+      "kind": "module",
+      "module": "domains",
+      "group": "Domains"
+    },
+    {
+      "id": "dns-records",
+      "label": "DNS records",
+      "kind": "module",
+      "module": "dns-records",
+      "group": "Domains"
+    },
+    {
+      "id": "staging-hosts",
+      "label": "Staging hosts",
+      "kind": "custom",
+      "group": "Domains"
+    },
+    {
+      "id": "port-mapping",
+      "label": "Port mapping",
+      "kind": "custom",
+      "group": "Domains"
+    },
+    {
+      "id": "ssl-certificates",
+      "label": "SSL certificates",
+      "kind": "custom",
+      "module": "ssl-certificates",
+      "group": "Domains"
+    },
+    {
+      "id": "rate-limits",
+      "label": "Rate-limit rules",
+      "kind": "custom",
+      "module": "rate-limit-rules",
+      "group": "Rate limits"
+    },
+    {
+      "id": "rate-limit-systems",
+      "label": "Systems",
+      "kind": "custom",
+      "group": "Rate limits"
+    },
+    {
+      "id": "blocked-clients",
+      "label": "Blocked clients",
+      "kind": "custom",
+      "module": "blocked-clients",
+      "group": "Rate limits"
+    },
+    {
+      "id": "login-verifications",
+      "label": "Verification requests",
+      "kind": "custom",
+      "module": "login-verifications",
+      "group": "Security"
+    },
+    {
+      "id": "deletion-requests",
+      "label": "Account deletions",
+      "kind": "custom",
+      "module": "deletion-requests",
+      "group": "Security"
+    },
+    {
+      "id": "backups",
+      "label": "Backups",
+      "kind": "custom",
+      "module": "backups",
+      "group": "Security"
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "kind": "custom",
+      "group": "Settings"
+    }
   ],
   "reactions": [
     {
       "on": "support.tickets.created",
-      "when": [{ "field": "category", "op": "eq", "value": "bug" }],
+      "when": [
+        {
+          "field": "category",
+          "op": "eq",
+          "value": "bug"
+        }
+      ],
       "action": "create",
       "module": "issues",
       "set": {

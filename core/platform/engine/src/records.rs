@@ -18,6 +18,8 @@ use tokio::sync::Notify;
 
 pub const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
 const BOARD_LIMIT: i64 = 50;
+/// The most records [`Records::all`] returns: a whole organization's people, a year of leave.
+pub const ALL_MAX: i64 = 5000;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +97,8 @@ pub struct ListQuery {
     pub dir: Option<Dir>,
     pub filters: Vec<(String, String)>,
     pub deleted: bool,
+    /// Only records whose owner field (`Module::owner`) holds this email: a member's view of an owned module.
+    pub owner: Option<String>,
 }
 
 pub enum Outcome {
@@ -132,6 +136,16 @@ fn escape(s: &str) -> String {
 }
 
 impl Records {
+    /// Is `view` visible to a viewer limited to `owner` (None: sees everything)?
+    pub fn owns(module: &Module, owner: Option<&str>, view: &RecordView) -> bool {
+        match (&module.owner, owner) {
+            (Some(field), Some(email)) => {
+                view.values.get(field).and_then(Value::as_str) == Some(email)
+            }
+            _ => true,
+        }
+    }
+
     pub fn coll(&self, module: &str) -> Collection<Document> {
         self.db.collection(module)
     }
@@ -230,6 +244,9 @@ impl Records {
     /// The list filter for a query: search, field filters, deleted or not.
     pub fn list_filter(module: &Module, org: &str, q: &ListQuery) -> ApiResult<Document> {
         let mut and: Vec<Document> = vec![Self::base(org, q.deleted)];
+        if let (Some(field), Some(email)) = (&module.owner, &q.owner) {
+            and.push(doc! { format!("values.{field}"): email });
+        }
         if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             let text: String = text.chars().take(100).collect();
             let pattern = Regex {
@@ -567,6 +584,33 @@ impl Records {
             .find_one(doc! { "_id": id, "orgId": org })
             .await?;
         Ok(d.as_ref().map(RecordView::from_doc))
+    }
+
+    /// Every live record of a module whose values equal `matching` (`{ "status": "active" }`), oldest first, at most
+    /// [`ALL_MAX`]. For extensions that work on a whole set (a payroll run, the leave of a year), not for pages.
+    pub async fn all(
+        &self,
+        org: &str,
+        module_id: &str,
+        matching: &Map<String, Value>,
+    ) -> ApiResult<Vec<RecordView>> {
+        self.module(module_id)?;
+        let mut filter = Self::base(org, false);
+        for (k, v) in matching {
+            filter.insert(
+                format!("values.{k}"),
+                bson::to_bson(v).map_err(|e| ApiError::internal(&e))?,
+            );
+        }
+        let docs: Vec<Document> = self
+            .coll(module_id)
+            .find(filter)
+            .sort(doc! { "createdAt": 1, "_id": 1 })
+            .limit(ALL_MAX)
+            .await?
+            .try_collect()
+            .await?;
+        Ok(docs.iter().map(RecordView::from_doc).collect())
     }
 
     pub async fn find_by_source(

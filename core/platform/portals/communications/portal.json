@@ -1,7 +1,7 @@
 {
   "id": "communications",
   "name": "Communications",
-  "description": "Announcements, the email, SMS and WhatsApp outbox, and the templates behind them.",
+  "description": "Every message the organization sends: email with templates and fragments, SMS and WhatsApp, Slack, one-time codes and calls, with their logs and dashboards.",
   "modules": [
     {
       "id": "announcements",
@@ -25,26 +25,31 @@
       "id": "messages",
       "name": "Messages",
       "singular": "Message",
-      "description": "Email, SMS and WhatsApp messages. Set one to Queued and Integrations sends it through the organization's default connection.",
+      "description": "Email, SMS and WhatsApp messages: the outbox and the email log. Set one to Queued and Integrations sends it through the organization's default connection.",
       "titleField": "recipient",
       "boardField": "status",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
-        { "key": "recipient", "label": "To", "type": "text", "required": true, "list": true, "search": true, "help": "Email address or phone number." },
+        { "key": "recipient", "label": "To", "type": "text", "required": true, "list": true, "search": true, "help": "Email address or phone number. Several email addresses are separated by \", \"." },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "category", "label": "Category", "type": "select", "defaultValue": "transactional", "filter": true, "help": "Decides whether the recipient's mail preferences can stop it.", "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }, { "value": "internal", "label": "Internal" }] },
         { "key": "subject", "label": "Subject", "type": "text", "list": true, "search": true },
-        { "key": "template", "label": "Template", "type": "text", "search": true },
-        { "key": "body", "label": "Message", "type": "longtext" },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "template", "label": "Template", "type": "text", "search": true, "help": "The template's name. For WhatsApp and SMS providers that need approved templates, each line of the message fills one parameter." },
+        { "key": "body", "label": "Message", "type": "longtext", "help": "For email made from a template, the HTML as it was sent." },
+        { "key": "variables", "label": "Variables", "type": "longtext", "help": "The template variables it was rendered with, as JSON." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "origin", "label": "Origin", "type": "select", "defaultValue": "manual", "filter": true, "help": "What made it: a person, a template send, a test, an automation or a campaign.", "options": [{ "value": "manual", "label": "Manual" }, { "value": "template", "label": "Template" }, { "value": "test", "label": "Test" }, { "value": "automation", "label": "Automation" }, { "value": "campaign", "label": "Campaign" }] },
+        { "key": "provider", "label": "Provider", "type": "text", "search": true },
+        { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message." },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
-        { "key": "error", "label": "Error", "type": "text", "help": "Why delivery failed, as reported by the provider." }
+        { "key": "error", "label": "Error", "type": "text", "help": "Why it was skipped or failed, as decided here or reported by the provider." }
       ]
     },
     {
       "id": "templates",
       "name": "Templates",
       "singular": "Template",
-      "description": "Reusable email, SMS and WhatsApp templates; WhatsApp ones need Meta approval.",
+      "description": "Reusable email, SMS and WhatsApp templates; email ones are HTML wrapped in a fragment's header and footer, WhatsApp ones need Meta approval.",
       "titleField": "name",
       "boardField": "status",
       "unique": [["name", "channel", "language"]],
@@ -52,11 +57,197 @@
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9_]+$", "patternMessage": "Lowercase letters, digits and _ (WhatsApp rule)." },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "utility", "label": "Utility" }, { "value": "marketing", "label": "Marketing" }, { "value": "authentication", "label": "Authentication" }, { "value": "transactional", "label": "Transactional" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "utility", "label": "Utility" }, { "value": "marketing", "label": "Marketing" }, { "value": "authentication", "label": "Authentication" }, { "value": "transactional", "label": "Transactional" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }, { "value": "internal", "label": "Internal" }] },
         { "key": "language", "label": "Language", "type": "select", "defaultValue": "en", "list": true, "filter": true, "options": [{ "value": "en", "label": "English" }, { "value": "hi", "label": "Hindi" }, { "value": "mr", "label": "Marathi" }, { "value": "ta", "label": "Tamil" }, { "value": "te", "label": "Telugu" }, { "value": "bn", "label": "Bengali" }, { "value": "other", "label": "Other" }] },
-        { "key": "subject", "label": "Subject", "type": "text", "help": "Email only." },
-        { "key": "body", "label": "Body", "type": "longtext", "required": true, "search": true, "help": "Use {{1}}, {{2}} … for the parts filled in when sending." },
+        { "key": "description", "label": "Description", "type": "text", "search": true, "help": "When this template is sent." },
+        { "key": "subject", "label": "Subject", "type": "text", "help": "Email only. May use {{variables}}." },
+        { "key": "body", "label": "Body", "type": "longtext", "required": true, "search": true, "help": "Email: HTML with {{variable}} placeholders. WhatsApp and SMS: use {{1}}, {{2}} … for the parts filled in when sending." },
+        { "key": "fragment", "label": "Header and footer", "type": "ref", "module": "fragments", "filter": true, "help": "Email only: the fragment that wraps the body. Empty sends it bare." },
+        { "key": "footerNote", "label": "Footer note", "type": "text", "help": "Email only: this template's own sentence for {{footer_note}} in the footer." },
+        { "key": "variables", "label": "Variables", "type": "longtext", "help": "Email only: the variables it uses, as JSON [{ key, description, sample }]." },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "filter": true, "help": "A switched-off email template is skipped, not sent." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Pending approval" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] }
+      ]
+    },
+    {
+      "id": "fragments",
+      "name": "Email fragments",
+      "singular": "Fragment",
+      "description": "Reusable email headers and footers. A template names one, and its body is sent between them.",
+      "titleField": "name",
+      "unique": [["key"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "key", "label": "Key", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$", "patternMessage": "Lowercase letters and digits, joined by - or _." },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "help": "The email category it is the default wrap for, if any.", "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }, { "value": "internal", "label": "Internal" }] },
+        { "key": "description", "label": "Description", "type": "text", "search": true },
+        { "key": "header", "label": "Header HTML", "type": "longtext", "help": "Put at the top of the email's <body>." },
+        { "key": "footer", "label": "Footer HTML", "type": "longtext", "help": "Put at the bottom of the email's <body>. {{footer_note}} is the template's own sentence." },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "list": true, "filter": true, "help": "Off means templates that name it are sent without a header and footer." }
+      ]
+    },
+    {
+      "id": "preference-changes",
+      "name": "Mail preferences",
+      "singular": "Preference change",
+      "description": "Who switched which kind of email or WhatsApp message off or back on, from where, when and why. The latest change per person and category is what sends obey.",
+      "titleField": "email", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "search": true },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }] },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "subscribed", "label": "Subscribed", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Off is an opt-out, on is an opt-in." },
+        { "key": "origin", "label": "From", "type": "select", "list": true, "filter": true, "options": [{ "value": "app", "label": "App" }, { "value": "website", "label": "Website" }, { "value": "portal", "label": "Portal" }, { "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "import", "label": "Import" }] },
+        { "key": "trigger", "label": "How", "type": "select", "filter": true, "options": [{ "value": "signup", "label": "Sign-up box" }, { "value": "settings", "label": "Settings switch" }, { "value": "settings-all", "label": "Settings: everything" }, { "value": "unsubscribe-link", "label": "Unsubscribe link" }, { "value": "unsubscribe-link-all", "label": "Unsubscribe link: everything" }, { "value": "reply-keyword", "label": "Reply keyword" }] },
+        { "key": "reason", "label": "Why", "type": "select", "filter": true, "options": [{ "value": "too-many", "label": "Too many messages" }, { "value": "not-relevant", "label": "Not relevant" }, { "value": "never-asked", "label": "Never asked for them" }, { "value": "privacy", "label": "Privacy" }, { "value": "other", "label": "Other" }] },
+        { "key": "ref", "label": "Message", "type": "text", "help": "The campaign or template behind it: campaign:<id> or template:<name>." },
+        { "key": "note", "label": "Note", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "mailboxes",
+      "name": "Mail automation",
+      "singular": "Mailbox",
+      "description": "Mailboxes connected for automation: which queue their mail opens and how fast it is answered. The mailbox itself is connected in Integrations.",
+      "titleField": "email",
+      "boardField": "connection",
+      "unique": [["email"]],
+      "defaultSort": { "field": "email", "dir": "asc" },
+      "fields": [
+        { "key": "email", "label": "Mailbox", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "displayName", "label": "Display name", "type": "text", "list": true, "search": true },
+        { "key": "ticketType", "label": "Opens", "type": "select", "required": true, "defaultValue": "support", "list": true, "filter": true, "options": [{ "value": "support", "label": "Support tickets" }, { "value": "grievance", "label": "Grievances" }, { "value": "report-problem", "label": "Reported problems" }] },
+        { "key": "slaLabel", "label": "Reply promise", "type": "text", "help": "What the automatic reply promises, e.g. \"within 24 hours\"." },
+        { "key": "aiEnabled", "label": "AI drafts replies", "type": "boolean", "defaultValue": false, "filter": true },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "filter": true },
+        { "key": "connection", "label": "Connection", "type": "select", "required": true, "defaultValue": "disconnected", "list": true, "filter": true, "options": [{ "value": "connected", "label": "Connected" }, { "value": "disconnected", "label": "Not connected" }, { "value": "error", "label": "Error" }] },
+        { "key": "connectedAt", "label": "Connected at", "type": "datetime" },
+        { "key": "lastPolledAt", "label": "Last read", "type": "datetime", "list": true },
+        { "key": "lastError", "label": "Last error", "type": "text" }
+      ]
+    },
+    {
+      "id": "slack-channels",
+      "name": "Slack channels",
+      "singular": "Slack channel",
+      "description": "The Slack channels the organization posts to, and which alerts go to each.",
+      "titleField": "name",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Channel", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$", "patternMessage": "Slack channel names are lowercase letters, digits, - and _, without the #." },
+        { "key": "channelId", "label": "Channel ID", "type": "text", "search": true, "help": "Slack's id (C0123…), when the name may change." },
+        { "key": "purpose", "label": "Purpose", "type": "text", "list": true, "search": true },
+        { "key": "alerts", "label": "Alerts", "type": "multiselect", "list": true, "filter": true, "options": [{ "value": "support", "label": "Support" }, { "value": "finance", "label": "Finance" }, { "value": "onboarding", "label": "Onboarding" }, { "value": "incidents", "label": "Incidents" }, { "value": "sales", "label": "Sales" }, { "value": "other", "label": "Other" }] },
+        { "key": "private", "label": "Private", "type": "boolean", "defaultValue": false, "filter": true, "help": "Invite the bot to a private channel before posting." },
+        { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "filter": true }
+      ]
+    },
+    {
+      "id": "slack-messages",
+      "name": "Slack messages",
+      "singular": "Slack message",
+      "description": "Everything posted to Slack or tried to. Set one to Queued and Integrations posts it through the organization's Slack connection.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "channel", "label": "Channel", "type": "text", "required": true, "list": true, "search": true, "help": "#channel name or channel ID." },
+        { "key": "text", "label": "Message", "type": "longtext", "required": true, "search": true },
+        { "key": "link", "label": "Link", "type": "url" },
+        { "key": "origin", "label": "Posted for", "type": "select", "defaultValue": "manual", "list": true, "filter": true, "options": [{ "value": "manual", "label": "A person" }, { "value": "support", "label": "Support" }, { "value": "finance", "label": "Finance" }, { "value": "onboarding", "label": "Onboarding" }, { "value": "incidents", "label": "Incidents" }, { "value": "automation", "label": "Automation" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
+        { "key": "permalink", "label": "In Slack", "type": "url" },
+        { "key": "reference", "label": "Slack reference", "type": "text", "search": true },
+        { "key": "error", "label": "Error", "type": "text" }
+      ]
+    },
+    {
+      "id": "otp-logs",
+      "name": "OTP logs",
+      "singular": "OTP request",
+      "description": "Every one-time code asked for, how it was carried and whether it was verified. Set one to Queued and Integrations sends the code through the organization's MSG91 OTP connection.",
+      "titleField": "identifier",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "identifier", "label": "Phone or email", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "purpose", "label": "Purpose", "type": "text", "search": true, "help": "Sign-in, checkout, password reset …" },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "sms", "list": true, "filter": true, "options": [{ "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "email", "label": "Email" }, { "value": "voice", "label": "Voice" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "verified", "label": "Verified" }, { "value": "failed", "label": "Failed" }, { "value": "expired", "label": "Expired" }] },
+        { "key": "verified", "label": "Verified", "type": "boolean", "defaultValue": false, "list": true, "filter": true },
+        { "key": "tokenVerified", "label": "Token verified", "type": "boolean", "defaultValue": false, "filter": true, "help": "The server checked the token the code produced." },
+        { "key": "verifyAttempts", "label": "Verify attempts", "type": "number" },
+        { "key": "retries", "label": "Retries", "type": "number", "list": true },
+        { "key": "smsCount", "label": "SMS sent", "type": "number" },
+        { "key": "whatsappCount", "label": "WhatsApp sent", "type": "number" },
+        { "key": "emailCount", "label": "Email sent", "type": "number" },
+        { "key": "voiceCount", "label": "Voice calls", "type": "number" },
+        { "key": "userIp", "label": "IP address", "type": "text", "search": true },
+        { "key": "requestedAt", "label": "Requested at", "type": "datetime", "list": true },
+        { "key": "sentAt", "label": "Sent at", "type": "datetime" },
+        { "key": "reference", "label": "Request ID", "type": "text", "search": true },
+        { "key": "error", "label": "Error", "type": "text" }
+      ]
+    },
+    {
+      "id": "calls",
+      "name": "Calls",
+      "singular": "Call",
+      "description": "Every call placed through Integrations: who, which carrier, how it ended, how long, what it cost, its recording and transcript.",
+      "titleField": "contact", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "contact", "label": "Contact", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "text", "list": true, "search": true },
+        { "key": "direction", "label": "Direction", "type": "select", "defaultValue": "outbound", "filter": true, "options": [{ "value": "outbound", "label": "Outbound" }, { "value": "inbound", "label": "Inbound" }] },
+        { "key": "mode", "label": "Mode", "type": "select", "defaultValue": "portal", "list": true, "filter": true, "help": "Portal and AI calls are placed by the carrier; device calls ring from a phone.", "options": [{ "value": "portal", "label": "Portal" }, { "value": "ai", "label": "AI agent" }, { "value": "device", "label": "Device" }] },
+        { "key": "provider", "label": "Carrier", "type": "text", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "initiated", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "initiated", "label": "Started" }, { "value": "ringing", "label": "Ringing" }, { "value": "in-progress", "label": "In progress" }, { "value": "completed", "label": "Completed" }, { "value": "busy", "label": "Busy" }, { "value": "no-answer", "label": "No answer" }, { "value": "failed", "label": "Failed" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "startedAt", "label": "Started at", "type": "datetime", "list": true },
+        { "key": "durationSeconds", "label": "Talk time (s)", "type": "number", "list": true },
+        { "key": "billedSeconds", "label": "Billed (s)", "type": "number" },
+        { "key": "cost", "label": "Cost", "type": "number", "help": "What the carrier charged, in the call's currency." },
+        { "key": "costCurrency", "label": "Currency", "type": "select", "defaultValue": "inr", "options": [{ "value": "inr", "label": "INR" }, { "value": "usd", "label": "USD" }, { "value": "eur", "label": "EUR" }, { "value": "gbp", "label": "GBP" }] },
+        { "key": "fromNumber", "label": "From number", "type": "text" },
+        { "key": "agent", "label": "Agent", "type": "text", "search": true },
+        { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true },
+        { "key": "recordingUrl", "label": "Recording", "type": "url" },
+        { "key": "transcript", "label": "Transcript", "type": "longtext", "search": true },
+        { "key": "summary", "label": "Summary", "type": "longtext" },
+        { "key": "sentiment", "label": "Sentiment", "type": "select", "filter": true, "options": [{ "value": "positive", "label": "Positive" }, { "value": "neutral", "label": "Neutral" }, { "value": "negative", "label": "Negative" }] },
+        { "key": "outcome", "label": "Outcome", "type": "text" },
+        { "key": "hangupCause", "label": "Hang-up cause", "type": "text" },
+        { "key": "aiEngine", "label": "AI engine", "type": "text" },
+        { "key": "aiModel", "label": "AI model", "type": "text" },
+        { "key": "reference", "label": "Carrier reference", "type": "text", "search": true },
+        { "key": "error", "label": "Error", "type": "text" }
+      ]
+    },
+    {
+      "id": "call-events",
+      "name": "Call events",
+      "singular": "Call event",
+      "description": "Each call's timeline: placed, status changes, webhooks, AI turns with their latency, recordings, costs and errors.",
+      "titleField": "message",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "message", "label": "Event", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "call", "label": "Call", "type": "ref", "module": "calls", "required": true, "list": true, "filter": true },
+        { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "status", "list": true, "filter": true, "options": [{ "value": "placed", "label": "Placed" }, { "value": "status", "label": "Status" }, { "value": "webhook", "label": "Webhook" }, { "value": "stream", "label": "Stream" }, { "value": "ai-turn", "label": "AI turn" }, { "value": "recording", "label": "Recording" }, { "value": "cost", "label": "Cost" }, { "value": "control", "label": "Control" }, { "value": "error", "label": "Error" }] },
+        { "key": "level", "label": "Level", "type": "select", "required": true, "defaultValue": "info", "list": true, "filter": true, "options": [{ "value": "info", "label": "Info" }, { "value": "warn", "label": "Warning" }, { "value": "error", "label": "Error" }] },
+        { "key": "provider", "label": "Carrier", "type": "text", "search": true },
+        { "key": "sttMs", "label": "Speech to text (ms)", "type": "number" },
+        { "key": "llmFirstTokenMs", "label": "Model first token (ms)", "type": "number" },
+        { "key": "ttsFirstAudioMs", "label": "Voice first audio (ms)", "type": "number" },
+        { "key": "totalMs", "label": "Total (ms)", "type": "number", "list": true },
+        { "key": "data", "label": "Data", "type": "longtext" }
       ]
     }
   ],
@@ -64,20 +255,51 @@
     { "id": "drafts", "label": "Draft announcements", "module": "announcements", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "draft" }], "format": "number", "hint": "Announcements waiting to be sent", "featured": true },
     { "id": "delivery-rate", "label": "Delivery rate", "module": "messages", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["delivered", "read"] }], "of": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }], "format": "percent", "hint": "Delivered or read ÷ all messages sent", "featured": true },
     { "id": "failed", "label": "Failed messages", "module": "messages", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Messages that could not be delivered", "featured": true },
-    { "id": "pending-templates", "label": "Templates awaiting approval", "module": "templates", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending-approval" }], "format": "number", "hint": "Templates waiting for Meta or a reviewer" }
+    { "id": "pending-templates", "label": "Templates awaiting approval", "module": "templates", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending-approval" }], "format": "number", "hint": "Templates waiting for Meta or a reviewer" },
+    { "id": "opt-outs", "label": "Opt-outs", "module": "preference-changes", "kind": "count", "where": [{ "field": "subscribed", "op": "eq", "value": false }], "format": "number", "hint": "Changes that switched a kind of message off" },
+    { "id": "otp-verify-rate", "label": "OTP verify rate", "module": "otp-logs", "kind": "ratio", "where": [{ "field": "verified", "op": "eq", "value": true }], "of": [{ "field": "status", "op": "ne", "value": "queued" }], "format": "percent", "hint": "Codes verified ÷ codes sent" },
+    { "id": "calls-completed", "label": "Calls completed", "module": "calls", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "completed" }], "format": "number", "hint": "Calls that were answered", "featured": true },
+    { "id": "slack-failed", "label": "Slack posts failed", "module": "slack-messages", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Slack messages that could not be posted" }
   ],
   "widgets": [
     { "id": "messages-per-day", "title": "Messages per day", "module": "messages", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Messages queued each day.", "featured": true },
     { "id": "messages-by-channel", "title": "Messages by channel", "module": "messages", "kind": "group", "field": "channel", "chart": "doughnut", "description": "Email, SMS and WhatsApp volume." },
-    { "id": "messages-by-status", "title": "Messages by status", "module": "messages", "kind": "group", "field": "status", "chart": "bar", "description": "How messages were delivered." }
+    { "id": "messages-by-status", "title": "Messages by status", "module": "messages", "kind": "group", "field": "status", "chart": "bar", "description": "How messages were delivered." },
+    { "id": "opt-outs-by-category", "title": "Preference changes by category", "module": "preference-changes", "kind": "group", "field": "category", "chart": "bar", "description": "Which kinds of message people switch off and on." },
+    { "id": "otp-per-day", "title": "OTP requests per day", "module": "otp-logs", "kind": "trend", "field": "createdAt", "chart": "line", "description": "One-time codes asked for each day." },
+    { "id": "calls-by-status", "title": "Calls by status", "module": "calls", "kind": "group", "field": "status", "chart": "bar", "description": "How calls ended.", "featured": true },
+    { "id": "slack-by-status", "title": "Slack messages by status", "module": "slack-messages", "kind": "group", "field": "status", "chart": "doughnut", "description": "Posted, waiting and failed." }
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "announcements", "label": "Announcements", "kind": "module", "module": "announcements" },
-    { "id": "messages", "label": "Messages", "kind": "module", "module": "messages" },
-    { "id": "templates", "label": "Templates", "kind": "module", "module": "templates" }
+    { "id": "announcements", "label": "Announcements", "kind": "module", "module": "announcements", "group": "Messaging" },
+    { "id": "messages", "label": "Outbox", "kind": "module", "module": "messages", "group": "Messaging" },
+    { "id": "templates", "label": "All templates", "kind": "module", "module": "templates", "group": "Messaging" },
+    { "id": "email-dashboard", "label": "Email dashboard", "kind": "custom", "group": "Email" },
+    { "id": "email-templates", "label": "Email templates", "kind": "custom", "group": "Email" },
+    { "id": "fragments", "label": "Fragments", "kind": "custom", "module": "fragments", "group": "Email" },
+    { "id": "email-logs", "label": "Email logs", "kind": "custom", "group": "Email" },
+    { "id": "mail-preferences", "label": "Mail preferences", "kind": "custom", "module": "preference-changes", "group": "Email" },
+    { "id": "mailboxes", "label": "Mail automation", "kind": "module", "module": "mailboxes", "group": "Email" },
+    { "id": "slack", "label": "Slack workspace", "kind": "custom", "module": "slack-channels", "group": "Slack" },
+    { "id": "slack-logs", "label": "Slack logs", "kind": "module", "module": "slack-messages", "group": "Slack" },
+    { "id": "otp-logs", "label": "OTP logs", "kind": "module", "module": "otp-logs", "group": "OTP" },
+    { "id": "otp-analytics", "label": "OTP analytics", "kind": "custom", "group": "OTP" },
+    { "id": "calls-dashboard", "label": "Calls dashboard", "kind": "custom", "group": "Calls" },
+    { "id": "calls", "label": "All calls", "kind": "module", "module": "calls", "group": "Calls" },
+    { "id": "call-events", "label": "Event log", "kind": "module", "module": "call-events", "group": "Calls" }
   ],
   "reactions": [
+    {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"email"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toEmail","channel":"email","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"whatsapp"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toPhone","channel":"whatsapp","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"support.outbox.created","when":[{"field":"channel","op":"in","value":["email","sms","whatsapp"]},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.to","channel":"$values.channel","category":"support","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"support.outbox.created","when":[{"field":"channel","op":"eq","value":"slack"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"slack-messages","set":{"title":"$values.subject","channel":"$values.to","text":"$values.body","origin":"support","status":"queued"}},
+    {"on":"legal.notices.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.email","channel":"email","category":"legal","subject":"$values.policyTitle","body":"$values.summary","status":"queued","origin":"automation"}},
+    {"on":"analytics.deliveries.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"email","category":"notification","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"finance.alert-messages.created","when":[{"field":"channel","op":"in","value":["email","whatsapp"]},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.to","channel":"$values.channel","category":"billing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"finance.alert-messages.created","when":[{"field":"channel","op":"eq","value":"slack"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"slack-messages","set":{"title":"$values.subject","channel":"$values.to","text":"$values.body","origin":"finance","status":"queued"}},
+    {"on":"ai.limit-alerts.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"email","category":"notification","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
+    {"on":"crm.broadcast-messages.created","when":[{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.recipient","channel":"$values.channel","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"campaign"}},
     {
       "on": "tech.incidents.created",
       "action": "create",
@@ -89,14 +311,56 @@
       "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
       "action": "update",
       "module": "messages",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "provider": "$values.provider", "reference": "$values.reference" }
     },
     {
       "on": "integrations.deliveries.updated",
       "when": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "failed"] }],
       "action": "update",
       "module": "messages",
-      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt" }
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "provider": "$values.provider", "reference": "$values.reference" }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed"] }],
+      "action": "update",
+      "module": "slack-messages",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "reference": "$values.reference", "permalink": "$values.link" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed"] }],
+      "action": "update",
+      "module": "slack-messages",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "reference": "$values.reference", "permalink": "$values.link" }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed"] }],
+      "action": "update",
+      "module": "otp-logs",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "reference": "$values.reference" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed"] }],
+      "action": "update",
+      "module": "otp-logs",
+      "set": { "status": "$values.status", "error": "$values.error", "sentAt": "$values.sentAt", "reference": "$values.reference" }
+    },
+    {
+      "on": "integrations.deliveries.created",
+      "when": [{ "field": "channel", "op": "eq", "value": "call" }, { "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "action": "create",
+      "module": "calls",
+      "set": { "contact": "$values.summary", "phone": "$values.recipient", "provider": "$values.provider", "status": "$values.status", "startedAt": "$values.sentAt", "error": "$values.error", "reference": "$values.reference", "requestedBy": "$values.requestedBy", "mode": "portal", "direction": "outbound" }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [{ "field": "channel", "op": "eq", "value": "call" }, { "field": "status", "op": "in", "value": ["initiated", "completed", "failed"] }],
+      "action": "update",
+      "module": "calls",
+      "set": { "status": "$values.status", "error": "$values.error", "provider": "$values.provider", "reference": "$values.reference" }
     }
   ]
 }

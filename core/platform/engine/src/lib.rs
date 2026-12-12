@@ -3,6 +3,7 @@
 
 pub mod aggregate;
 pub mod auth;
+pub mod calendar;
 pub mod catalog;
 pub mod config;
 pub mod def;
@@ -14,11 +15,15 @@ pub mod http;
 #[cfg(test)]
 mod it;
 pub mod mcp;
+pub mod ratelimit;
 pub mod reactions;
 pub mod records;
+pub mod seal;
 pub mod tenancy;
 #[cfg(test)]
 pub(crate) mod testdata;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod values;
 
 use auth::Auth;
@@ -161,6 +166,7 @@ pub async fn connect(
     ext: Option<Arc<dyn extension::Extension>>,
     shutdown: impl Future<Output = ()> + Clone + Send,
 ) -> Result<(Option<Records>, Arc<Auth>), String> {
+    config::remember_app_urls(&cfg.app_url_pattern);
     let auth = Arc::new(match (&cfg.dev_user, &cfg.sso_public_key) {
         (Some(email), _) => {
             tracing::warn!(
@@ -238,6 +244,7 @@ pub fn router(
         cfg: cfg.clone(),
         auth,
         status,
+        limiter: Arc::new(ratelimit::RateLimiter::default()),
     });
     if let Some(token) = &cfg.mcp_token {
         let mcp = axum::Router::new()

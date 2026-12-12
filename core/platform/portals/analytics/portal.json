@@ -1,7 +1,7 @@
 {
   "id": "analytics",
   "name": "Analytics",
-  "description": "Activity across every portal, goals with targets and the reports the team relies on.",
+  "description": "Product analytics from your own apps and websites, growth, revenue, provider costs, test health, goals, alerts and scheduled reports.",
   "modules": [
     {
       "id": "goals",
@@ -10,18 +10,183 @@
       "description": "Measurable targets with an owner and a due date.",
       "titleField": "name",
       "boardField": "status",
-      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "defaultSort": {
+        "field": "dueDate",
+        "dir": "asc"
+      },
       "fields": [
-        { "key": "name", "label": "Goal", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "metric", "label": "Metric", "type": "text", "list": true, "search": true, "help": "What is measured, e.g. \"Won deal value\" or \"Tickets resolved\"." },
-        { "key": "portal", "label": "Portal", "type": "select", "list": true, "filter": true, "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
-        { "key": "target", "label": "Target", "type": "number", "required": true, "list": true },
-        { "key": "current", "label": "Current", "type": "number", "list": true, "help": "Latest value; update it at each check-in." },
-        { "key": "period", "label": "Period", "type": "select", "filter": true, "options": [{ "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "half-yearly", "label": "Half-yearly" }, { "value": "yearly", "label": "Yearly" }] },
-        { "key": "dueDate", "label": "Due date", "type": "date", "list": true },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "on-track", "list": true, "filter": true, "options": [{ "value": "on-track", "label": "On track" }, { "value": "at-risk", "label": "At risk" }, { "value": "off-track", "label": "Off track" }, { "value": "achieved", "label": "Achieved" }, { "value": "missed", "label": "Missed" }] },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        {
+          "key": "name",
+          "label": "Goal",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "metric",
+          "label": "Metric",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "What is measured, e.g. \"Won deal value\" or \"Tickets resolved\"."
+        },
+        {
+          "key": "portal",
+          "label": "Portal",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "admin",
+              "label": "Admin"
+            },
+            {
+              "value": "analytics",
+              "label": "Analytics"
+            },
+            {
+              "value": "logs",
+              "label": "Logs"
+            },
+            {
+              "value": "ai",
+              "label": "AI"
+            },
+            {
+              "value": "crm",
+              "label": "CRM"
+            },
+            {
+              "value": "marketing",
+              "label": "Marketing"
+            },
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "communications",
+              "label": "Communications"
+            },
+            {
+              "value": "finance",
+              "label": "Finance"
+            },
+            {
+              "value": "legal",
+              "label": "Legal"
+            },
+            {
+              "value": "support",
+              "label": "Support"
+            },
+            {
+              "value": "tech",
+              "label": "Tech"
+            },
+            {
+              "value": "developers",
+              "label": "Developers"
+            },
+            {
+              "value": "hr",
+              "label": "HR"
+            },
+            {
+              "value": "employee",
+              "label": "Employee"
+            }
+          ]
+        },
+        {
+          "key": "target",
+          "label": "Target",
+          "type": "number",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "current",
+          "label": "Current",
+          "type": "number",
+          "list": true,
+          "help": "Latest value; update it at each check-in."
+        },
+        {
+          "key": "period",
+          "label": "Period",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "monthly",
+              "label": "Monthly"
+            },
+            {
+              "value": "quarterly",
+              "label": "Quarterly"
+            },
+            {
+              "value": "half-yearly",
+              "label": "Half-yearly"
+            },
+            {
+              "value": "yearly",
+              "label": "Yearly"
+            }
+          ]
+        },
+        {
+          "key": "dueDate",
+          "label": "Due date",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "on-track",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "on-track",
+              "label": "On track"
+            },
+            {
+              "value": "at-risk",
+              "label": "At risk"
+            },
+            {
+              "value": "off-track",
+              "label": "Off track"
+            },
+            {
+              "value": "achieved",
+              "label": "Achieved"
+            },
+            {
+              "value": "missed",
+              "label": "Missed"
+            }
+          ]
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
       ]
     },
     {
@@ -31,37 +196,1678 @@
       "description": "Saved report definitions and who receives them.",
       "titleField": "name",
       "boardField": "schedule",
-      "defaultSort": { "field": "name", "dir": "asc" },
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
       "fields": [
-        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "portal", "label": "Portal", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "admin", "label": "Admin" }, { "value": "analytics", "label": "Analytics" }, { "value": "logs", "label": "Logs" }, { "value": "ai", "label": "AI" }, { "value": "crm", "label": "CRM" }, { "value": "marketing", "label": "Marketing" }, { "value": "website", "label": "Website" }, { "value": "communications", "label": "Communications" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "support", "label": "Support" }, { "value": "tech", "label": "Tech" }, { "value": "developers", "label": "Developers" }, { "value": "hr", "label": "HR" }, { "value": "employee", "label": "Employee" }] },
-        { "key": "description", "label": "What it shows", "type": "longtext", "search": true },
-        { "key": "chart", "label": "Chart", "type": "select", "defaultValue": "table", "list": true, "options": [{ "value": "table", "label": "Table" }, { "value": "bar", "label": "Bar" }, { "value": "line", "label": "Line" }, { "value": "doughnut", "label": "Doughnut" }] },
-        { "key": "schedule", "label": "Schedule", "type": "select", "required": true, "defaultValue": "on-demand", "list": true, "filter": true, "options": [{ "value": "on-demand", "label": "On demand" }, { "value": "daily", "label": "Daily" }, { "value": "weekly", "label": "Weekly" }, { "value": "monthly", "label": "Monthly" }] },
-        { "key": "recipients", "label": "Recipients", "type": "tags", "help": "Email addresses that receive the scheduled report." },
-        { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "url", "label": "Link", "type": "url" }
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "portal",
+          "label": "Portal",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "admin",
+              "label": "Admin"
+            },
+            {
+              "value": "analytics",
+              "label": "Analytics"
+            },
+            {
+              "value": "logs",
+              "label": "Logs"
+            },
+            {
+              "value": "ai",
+              "label": "AI"
+            },
+            {
+              "value": "crm",
+              "label": "CRM"
+            },
+            {
+              "value": "marketing",
+              "label": "Marketing"
+            },
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "communications",
+              "label": "Communications"
+            },
+            {
+              "value": "finance",
+              "label": "Finance"
+            },
+            {
+              "value": "legal",
+              "label": "Legal"
+            },
+            {
+              "value": "support",
+              "label": "Support"
+            },
+            {
+              "value": "tech",
+              "label": "Tech"
+            },
+            {
+              "value": "developers",
+              "label": "Developers"
+            },
+            {
+              "value": "hr",
+              "label": "HR"
+            },
+            {
+              "value": "employee",
+              "label": "Employee"
+            }
+          ]
+        },
+        {
+          "key": "description",
+          "label": "What it shows",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "chart",
+          "label": "Chart",
+          "type": "select",
+          "defaultValue": "table",
+          "list": true,
+          "options": [
+            {
+              "value": "table",
+              "label": "Table"
+            },
+            {
+              "value": "bar",
+              "label": "Bar"
+            },
+            {
+              "value": "line",
+              "label": "Line"
+            },
+            {
+              "value": "doughnut",
+              "label": "Doughnut"
+            }
+          ]
+        },
+        {
+          "key": "schedule",
+          "label": "Schedule",
+          "type": "select",
+          "required": true,
+          "defaultValue": "on-demand",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "on-demand",
+              "label": "On demand"
+            },
+            {
+              "value": "daily",
+              "label": "Daily"
+            },
+            {
+              "value": "weekly",
+              "label": "Weekly"
+            },
+            {
+              "value": "monthly",
+              "label": "Monthly"
+            }
+          ]
+        },
+        {
+          "key": "recipients",
+          "label": "Recipients",
+          "type": "tags",
+          "help": "Email addresses that receive the scheduled report."
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "url",
+          "label": "Link",
+          "type": "url"
+        }
+      ]
+    },
+    {
+      "id": "sources",
+      "name": "Sources",
+      "singular": "Source",
+      "description": "The websites, apps and servers that send product events, each with its own ingestion keys.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [
+        [
+          "name"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "What the source is, e.g. \"Marketing website\" or \"Android app\"."
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "required": true,
+          "defaultValue": "website",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "web-app",
+              "label": "Web app"
+            },
+            {
+              "value": "ios",
+              "label": "iOS app"
+            },
+            {
+              "value": "android",
+              "label": "Android app"
+            },
+            {
+              "value": "server",
+              "label": "Server"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "domain",
+          "label": "Domain or app id",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Where the events come from: a domain (shop.example.com) or a bundle id (com.example.app)."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "active",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            }
+          ],
+          "help": "A paused source keeps its data, but new events from it are refused."
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "funnels",
+      "name": "Funnels",
+      "singular": "Funnel",
+      "description": "Saved step sequences, measured over the product events.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "steps",
+          "label": "Steps",
+          "type": "longtext",
+          "required": true,
+          "help": "One step per line, in order: event:sign_up, screen:Checkout or element:Checkout|pay-button. 2 to 8 steps."
+        },
+        {
+          "key": "windowDays",
+          "label": "Conversion window (days)",
+          "type": "number",
+          "defaultValue": 7,
+          "list": true,
+          "help": "How long after the first step a person has to finish (1 to 30 days)."
+        },
+        {
+          "key": "platform",
+          "label": "Platform",
+          "type": "select",
+          "required": true,
+          "defaultValue": "all",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "all",
+              "label": "All platforms"
+            },
+            {
+              "value": "web",
+              "label": "Web"
+            },
+            {
+              "value": "mweb",
+              "label": "Mobile web"
+            },
+            {
+              "value": "ios",
+              "label": "iOS"
+            },
+            {
+              "value": "android",
+              "label": "Android"
+            },
+            {
+              "value": "desktop",
+              "label": "Desktop"
+            },
+            {
+              "value": "server",
+              "label": "Server"
+            }
+          ]
+        },
+        {
+          "key": "description",
+          "label": "What it measures",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text",
+          "list": true,
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "revenue",
+      "name": "Revenue",
+      "singular": "Payment",
+      "description": "Payments the organization took, failed and refunded.",
+      "titleField": "reference",
+      "boardField": "status",
+      "unique": [
+        [
+          "reference"
+        ]
+      ],
+      "defaultSort": {
+        "field": "paidOn",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "The payment or invoice number."
+        },
+        {
+          "key": "customer",
+          "label": "Customer",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "customerEmail",
+          "label": "Customer email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "captured",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "captured",
+              "label": "Captured"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "partially-refunded",
+              "label": "Partly refunded"
+            },
+            {
+              "value": "refunded",
+              "label": "Refunded"
+            }
+          ]
+        },
+        {
+          "key": "refundedAmount",
+          "label": "Refunded",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "method",
+          "label": "Method",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "card",
+              "label": "Card"
+            },
+            {
+              "value": "upi",
+              "label": "UPI"
+            },
+            {
+              "value": "net-banking",
+              "label": "Net banking"
+            },
+            {
+              "value": "wallet",
+              "label": "Wallet"
+            },
+            {
+              "value": "bank-transfer",
+              "label": "Bank transfer"
+            },
+            {
+              "value": "cash",
+              "label": "Cash"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "category",
+          "label": "For",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "What was paid for: a plan, a product line, an invoice."
+        },
+        {
+          "key": "paidOn",
+          "label": "Paid on",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "refundedOn",
+          "label": "Refunded on",
+          "type": "date"
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "costs",
+      "name": "Costs",
+      "singular": "Cost",
+      "description": "What each provider charged: AI models, messaging, email, SMS, calls and cloud.",
+      "titleField": "description",
+      "boardField": "category",
+      "defaultSort": {
+        "field": "date",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Who charged it, e.g. OpenAI, Anthropic, Twilio, AWS."
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "select",
+          "required": true,
+          "defaultValue": "other",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "ai",
+              "label": "AI"
+            },
+            {
+              "value": "messaging",
+              "label": "Messaging"
+            },
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "voice",
+              "label": "Calls"
+            },
+            {
+              "value": "cloud",
+              "label": "Cloud"
+            },
+            {
+              "value": "maps",
+              "label": "Maps"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "date",
+          "label": "Date",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "model",
+          "label": "Model or plan",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "units",
+          "label": "Units",
+          "type": "number",
+          "help": "How much was used: tokens, messages, minutes."
+        },
+        {
+          "key": "unit",
+          "label": "Unit",
+          "type": "text",
+          "help": "What a unit is, e.g. tokens."
+        },
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "test-runs",
+      "name": "Test runs",
+      "singular": "Test run",
+      "description": "Unit, end-to-end and stress test runs reported by CI.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "startedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Workflow or scenario",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "suite",
+          "label": "Suite",
+          "type": "select",
+          "required": true,
+          "defaultValue": "unit",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "unit",
+              "label": "Unit"
+            },
+            {
+              "value": "e2e",
+              "label": "End-to-end"
+            },
+            {
+              "value": "stress",
+              "label": "Stress"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Result",
+          "type": "select",
+          "required": true,
+          "defaultValue": "passed",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "running",
+              "label": "Running"
+            },
+            {
+              "value": "passed",
+              "label": "Passed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "startedAt",
+          "label": "Started",
+          "type": "datetime",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "durationSeconds",
+          "label": "Duration (s)",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "branch",
+          "label": "Branch",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "trigger",
+          "label": "Trigger",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "push",
+              "label": "Push"
+            },
+            {
+              "value": "pull-request",
+              "label": "Pull request"
+            },
+            {
+              "value": "schedule",
+              "label": "Schedule"
+            },
+            {
+              "value": "manual",
+              "label": "Manual"
+            }
+          ]
+        },
+        {
+          "key": "commit",
+          "label": "Commit",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "tests",
+          "label": "Tests",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "testsPassed",
+          "label": "Tests passed",
+          "type": "number"
+        },
+        {
+          "key": "testsFailed",
+          "label": "Tests failed",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "testsSkipped",
+          "label": "Tests skipped",
+          "type": "number"
+        },
+        {
+          "key": "suitesFailed",
+          "label": "Suites failed",
+          "type": "number"
+        },
+        {
+          "key": "lineCoverage",
+          "label": "Line coverage (%)",
+          "type": "number",
+          "help": "Unit runs: the share of lines the tests ran, 0 to 100."
+        },
+        {
+          "key": "requests",
+          "label": "Requests",
+          "type": "number",
+          "help": "Stress runs: requests sent."
+        },
+        {
+          "key": "errorRate",
+          "label": "Error rate (%)",
+          "type": "number",
+          "help": "Stress runs: failed requests, 0 to 100."
+        },
+        {
+          "key": "p95Ms",
+          "label": "p95 latency (ms)",
+          "type": "number"
+        },
+        {
+          "key": "throughput",
+          "label": "Requests per second",
+          "type": "number"
+        },
+        {
+          "key": "url",
+          "label": "Report",
+          "type": "url"
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "alerts",
+      "name": "Alerts",
+      "singular": "Alert",
+      "description": "Watches on a dashboard number: who is mailed when it crosses a line.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "tile",
+          "label": "Number",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "product-active-users",
+              "label": "Product: active people"
+            },
+            {
+              "value": "product-sessions",
+              "label": "Product: sessions"
+            },
+            {
+              "value": "product-events",
+              "label": "Product: events"
+            },
+            {
+              "value": "product-avg-session",
+              "label": "Product: average session (s)"
+            },
+            {
+              "value": "product-bounce-rate",
+              "label": "Product: bounce rate (%)"
+            },
+            {
+              "value": "growth-signups",
+              "label": "Growth: sign-ups"
+            },
+            {
+              "value": "growth-return-rate",
+              "label": "Growth: came back (%)"
+            },
+            {
+              "value": "growth-first-purchase-rate",
+              "label": "Growth: first purchase (%)"
+            },
+            {
+              "value": "growth-repeat-rate",
+              "label": "Growth: repeat purchase (%)"
+            },
+            {
+              "value": "revenue-collected",
+              "label": "Revenue: collected"
+            },
+            {
+              "value": "revenue-net",
+              "label": "Revenue: net"
+            },
+            {
+              "value": "revenue-refund-rate",
+              "label": "Revenue: refund rate (%)"
+            },
+            {
+              "value": "revenue-success-rate",
+              "label": "Revenue: payment success (%)"
+            },
+            {
+              "value": "revenue-avg-payment",
+              "label": "Revenue: average payment"
+            },
+            {
+              "value": "costs-total",
+              "label": "Costs: total spend"
+            },
+            {
+              "value": "costs-ai",
+              "label": "Costs: AI spend"
+            },
+            {
+              "value": "costs-messaging",
+              "label": "Costs: messaging spend"
+            },
+            {
+              "value": "testing-run-pass-rate",
+              "label": "Testing: run pass rate (%)"
+            },
+            {
+              "value": "testing-test-pass-rate",
+              "label": "Testing: test pass rate (%)"
+            },
+            {
+              "value": "testing-failed-tests",
+              "label": "Testing: failed tests"
+            },
+            {
+              "value": "testing-coverage",
+              "label": "Testing: line coverage (%)"
+            },
+            {
+              "value": "testing-stress-error-rate",
+              "label": "Testing: stress error rate (%)"
+            },
+            {
+              "value": "testing-stress-p95",
+              "label": "Testing: stress p95 latency (ms)"
+            }
+          ]
+        },
+        {
+          "key": "condition",
+          "label": "Condition",
+          "type": "select",
+          "required": true,
+          "defaultValue": "above",
+          "list": true,
+          "options": [
+            {
+              "value": "above",
+              "label": "Goes above"
+            },
+            {
+              "value": "below",
+              "label": "Goes below"
+            },
+            {
+              "value": "rises-by",
+              "label": "Rises by (%)"
+            },
+            {
+              "value": "falls-by",
+              "label": "Falls by (%)"
+            }
+          ]
+        },
+        {
+          "key": "threshold",
+          "label": "Threshold",
+          "type": "number",
+          "required": true,
+          "list": true,
+          "help": "The line; for rises and falls, the change in % against the period before."
+        },
+        {
+          "key": "days",
+          "label": "Period",
+          "type": "select",
+          "required": true,
+          "defaultValue": "7",
+          "list": true,
+          "options": [
+            {
+              "value": "7",
+              "label": "7 days"
+            },
+            {
+              "value": "30",
+              "label": "30 days"
+            },
+            {
+              "value": "90",
+              "label": "90 days"
+            },
+            {
+              "value": "365",
+              "label": "365 days"
+            }
+          ]
+        },
+        {
+          "key": "recipients",
+          "label": "Recipients",
+          "type": "tags",
+          "help": "Email addresses mailed when it trips, then once a day while it stays tripped."
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    },
+    {
+      "id": "mail-subscribers",
+      "name": "Mail subscribers",
+      "singular": "Subscriber",
+      "description": "Who receives the analytics numbers by email, which dashboards and how often.",
+      "titleField": "name",
+      "unique": [
+        [
+          "email"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "pages",
+          "label": "Dashboards",
+          "type": "multiselect",
+          "required": true,
+          "list": true,
+          "options": [
+            {
+              "value": "product",
+              "label": "Product"
+            },
+            {
+              "value": "growth",
+              "label": "Growth"
+            },
+            {
+              "value": "revenue",
+              "label": "Revenue"
+            },
+            {
+              "value": "costs",
+              "label": "Costs"
+            },
+            {
+              "value": "testing",
+              "label": "Testing"
+            }
+          ]
+        },
+        {
+          "key": "frequency",
+          "label": "Frequency",
+          "type": "select",
+          "required": true,
+          "defaultValue": "weekly",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "daily",
+              "label": "Daily"
+            },
+            {
+              "value": "weekly",
+              "label": "Weekly"
+            }
+          ]
+        },
+        {
+          "key": "days",
+          "label": "Period",
+          "type": "select",
+          "required": true,
+          "defaultValue": "7",
+          "list": true,
+          "options": [
+            {
+              "value": "7",
+              "label": "7 days"
+            },
+            {
+              "value": "30",
+              "label": "30 days"
+            },
+            {
+              "value": "90",
+              "label": "90 days"
+            },
+            {
+              "value": "365",
+              "label": "365 days"
+            }
+          ]
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    },
+    {
+      "id": "deliveries",
+      "name": "Deliveries",
+      "singular": "Delivery",
+      "description": "Analytics mails and alert notices waiting to be sent, and how they went.",
+      "titleField": "subject", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "recipient",
+          "label": "Recipient",
+          "type": "email",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "required": true,
+          "defaultValue": "report",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "report",
+              "label": "Report"
+            },
+            {
+              "value": "alert",
+              "label": "Alert"
+            }
+          ]
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext",
+          "required": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        }
       ]
     }
   ],
   "kpis": [
-    { "id": "goals", "label": "Open goals", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "nin", "value": ["achieved", "missed"] }], "format": "number", "hint": "Goals still in progress", "featured": true },
-    { "id": "at-risk", "label": "At risk or off track", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["at-risk", "off-track"] }], "format": "number", "hint": "Goals that need attention", "featured": true },
-    { "id": "overdue", "label": "Overdue goals", "module": "goals", "kind": "count", "where": [{ "field": "status", "op": "nin", "value": ["achieved", "missed"] }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Open goals due today or earlier" },
-    { "id": "hit-rate", "label": "Goal hit rate", "module": "goals", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "achieved" }], "of": [{ "field": "status", "op": "in", "value": ["achieved", "missed"] }], "format": "percent", "hint": "Achieved ÷ (achieved + missed)", "featured": true },
-    { "id": "scheduled-reports", "label": "Scheduled reports", "module": "reports", "kind": "count", "where": [{ "field": "schedule", "op": "ne", "value": "on-demand" }], "format": "number", "hint": "Reports sent automatically" }
+    {
+      "id": "goals",
+      "label": "Open goals",
+      "module": "goals",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "nin",
+          "value": [
+            "achieved",
+            "missed"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Goals still in progress",
+      "featured": true
+    },
+    {
+      "id": "at-risk",
+      "label": "At risk or off track",
+      "module": "goals",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "at-risk",
+            "off-track"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Goals that need attention",
+      "featured": true
+    },
+    {
+      "id": "overdue",
+      "label": "Overdue goals",
+      "module": "goals",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "nin",
+          "value": [
+            "achieved",
+            "missed"
+          ]
+        },
+        {
+          "field": "dueDate",
+          "op": "lte",
+          "value": "$today"
+        }
+      ],
+      "format": "number",
+      "hint": "Open goals due today or earlier"
+    },
+    {
+      "id": "hit-rate",
+      "label": "Goal hit rate",
+      "module": "goals",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "achieved"
+        }
+      ],
+      "of": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "achieved",
+            "missed"
+          ]
+        }
+      ],
+      "format": "percent",
+      "hint": "Achieved ÷ (achieved + missed)",
+      "featured": true
+    },
+    {
+      "id": "scheduled-reports",
+      "label": "Scheduled reports",
+      "module": "reports",
+      "kind": "count",
+      "where": [
+        {
+          "field": "schedule",
+          "op": "ne",
+          "value": "on-demand"
+        }
+      ],
+      "format": "number",
+      "hint": "Reports sent automatically"
+    },
+    {
+      "id": "collected",
+      "label": "Payments collected",
+      "module": "revenue",
+      "kind": "sum",
+      "field": "amount",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "captured",
+            "partially-refunded",
+            "refunded"
+          ]
+        }
+      ],
+      "format": "currency",
+      "hint": "Every successful payment recorded",
+      "featured": true
+    },
+    {
+      "id": "payment-success",
+      "label": "Payment success",
+      "module": "revenue",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "captured",
+            "partially-refunded",
+            "refunded"
+          ]
+        }
+      ],
+      "of": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "captured",
+            "partially-refunded",
+            "refunded",
+            "failed"
+          ]
+        }
+      ],
+      "format": "percent",
+      "hint": "Successful ÷ (successful + failed)"
+    },
+    {
+      "id": "spend",
+      "label": "Provider spend",
+      "module": "costs",
+      "kind": "sum",
+      "field": "amount",
+      "format": "currency",
+      "hint": "Everything providers charged",
+      "featured": true
+    },
+    {
+      "id": "failing-runs",
+      "label": "Failed test runs",
+      "module": "test-runs",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "failed"
+        }
+      ],
+      "format": "number",
+      "hint": "Runs that did not pass"
+    },
+    {
+      "id": "active-sources",
+      "label": "Active sources",
+      "module": "sources",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "active"
+        }
+      ],
+      "format": "number",
+      "hint": "Apps and sites sending events"
+    },
+    {
+      "id": "active-alerts",
+      "label": "Active alerts",
+      "module": "alerts",
+      "kind": "count",
+      "where": [
+        {
+          "field": "active",
+          "op": "eq",
+          "value": true
+        }
+      ],
+      "format": "number",
+      "hint": "Numbers being watched"
+    }
   ],
   "widgets": [
-    { "id": "goals-by-status", "title": "Goals by status", "module": "goals", "kind": "group", "field": "status", "chart": "doughnut", "description": "Where every goal stands.", "featured": true },
-    { "id": "goals-by-portal", "title": "Goals by portal", "module": "goals", "kind": "group", "field": "portal", "chart": "bar", "description": "Which parts of the business have targets." },
-    { "id": "goals-due", "title": "Goals due", "module": "goals", "kind": "trend", "field": "dueDate", "chart": "bar", "description": "Goals falling due each day." }
+    {
+      "id": "goals-by-status",
+      "title": "Goals by status",
+      "module": "goals",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Where every goal stands.",
+      "featured": true
+    },
+    {
+      "id": "goals-by-portal",
+      "title": "Goals by portal",
+      "module": "goals",
+      "kind": "group",
+      "field": "portal",
+      "chart": "bar",
+      "description": "Which parts of the business have targets."
+    },
+    {
+      "id": "goals-due",
+      "title": "Goals due",
+      "module": "goals",
+      "kind": "trend",
+      "field": "dueDate",
+      "chart": "bar",
+      "description": "Goals falling due each day."
+    },
+    {
+      "id": "costs-by-category",
+      "title": "Spend by category",
+      "module": "costs",
+      "kind": "group",
+      "field": "category",
+      "sumField": "amount",
+      "chart": "doughnut",
+      "description": "Where provider money goes.",
+      "featured": true
+    },
+    {
+      "id": "payments-per-day",
+      "title": "Payments per day",
+      "module": "revenue",
+      "kind": "trend",
+      "field": "paidOn",
+      "chart": "bar",
+      "description": "Payments recorded each day."
+    },
+    {
+      "id": "revenue-by-method",
+      "title": "Collected by method",
+      "module": "revenue",
+      "kind": "group",
+      "field": "method",
+      "sumField": "amount",
+      "chart": "bar",
+      "description": "Card, UPI, bank transfer and the rest."
+    },
+    {
+      "id": "runs-by-result",
+      "title": "Test runs by result",
+      "module": "test-runs",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Passed, failed, cancelled and running."
+    }
   ],
   "sections": [
-    { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "activity", "label": "Activity", "kind": "activity" },
-    { "id": "goals", "label": "Goals", "kind": "module", "module": "goals" },
-    { "id": "reports", "label": "Reports", "kind": "module", "module": "reports" }
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "product",
+      "label": "Product overview",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "events",
+      "label": "Events",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "sessions",
+      "label": "Sessions",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "screens",
+      "label": "Screens",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "clickstream",
+      "label": "Clickstream",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "funnels",
+      "label": "Funnels",
+      "kind": "custom",
+      "module": "funnels",
+      "group": "Product"
+    },
+    {
+      "id": "retention",
+      "label": "Retention",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "time-spent",
+      "label": "Time spent",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "users",
+      "label": "Users",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "tracking",
+      "label": "Tracking setup",
+      "kind": "custom",
+      "module": "sources",
+      "group": "Product"
+    },
+    {
+      "id": "growth",
+      "label": "Growth funnel",
+      "kind": "custom",
+      "group": "Business"
+    },
+    {
+      "id": "revenue",
+      "label": "Revenue",
+      "kind": "custom",
+      "module": "revenue",
+      "group": "Business"
+    },
+    {
+      "id": "costs",
+      "label": "Costs",
+      "kind": "custom",
+      "module": "costs",
+      "group": "Business"
+    },
+    {
+      "id": "goals",
+      "label": "Goals",
+      "kind": "module",
+      "module": "goals",
+      "group": "Business"
+    },
+    {
+      "id": "testing",
+      "label": "Testing",
+      "kind": "custom",
+      "module": "test-runs",
+      "group": "Testing"
+    },
+    {
+      "id": "activity",
+      "label": "Portal activity",
+      "kind": "activity",
+      "group": "Settings"
+    },
+    {
+      "id": "alerts",
+      "label": "Alerts",
+      "kind": "custom",
+      "module": "alerts",
+      "group": "Settings"
+    },
+    {
+      "id": "mails",
+      "label": "Analytics mails",
+      "kind": "custom",
+      "module": "mail-subscribers",
+      "group": "Settings"
+    },
+    {
+      "id": "reports",
+      "label": "Reports",
+      "kind": "module",
+      "module": "reports",
+      "group": "Settings"
+    },
+    {
+      "id": "deliveries",
+      "label": "Deliveries",
+      "kind": "module",
+      "module": "deliveries",
+      "group": "Settings"
+    }
   ],
-  "subscribe": ["#"],
-  "store": "stats"
+  "subscribe": [
+    "#"
+  ],
+  "store": "stats",
+  "reactions": [
+    {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"deliveries","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}},
+    {
+      "on": "finance.invoices.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "changed"
+        },
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "paid"
+        }
+      ],
+      "action": "create",
+      "module": "revenue",
+      "set": {
+        "reference": "$id",
+        "customer": "$values.customer",
+        "amount": "$values.amount",
+        "status": "captured",
+        "method": "bank-transfer",
+        "category": "Invoice",
+        "paidOn": "$values.paidOn",
+        "notes": "$values.number"
+      }
+    },
+    {
+      "on": "ai.usage.created",
+      "action": "create",
+      "module": "costs",
+      "set": {
+        "description": "$title",
+        "provider": "AI models",
+        "category": "ai",
+        "amount": "$values.cost",
+        "date": "$values.date",
+        "model": "$values.model",
+        "units": "$values.tokensOut",
+        "unit": "output tokens"
+      }
+    }
+  ]
 }

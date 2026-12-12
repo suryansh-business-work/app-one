@@ -3,6 +3,7 @@
 // (or @dashapp/platform-ui) instead of the generated files.
 // A portal with its own pages keeps them in portals/<id>/web/src/custom.tsx (exporting `custom`, never generated)
 // and lists the packages they need in portals/<id>/web.json: { "dependencies": {...}, "devDependencies": {...} }.
+// Such a portal also gets vitest: `npm test` runs its src/**/*.test.tsx with @dashapp/platform-ui/testing.
 //   node scripts/gen-web.mjs
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,16 +23,43 @@ const pin = (name) => {
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// What a portal with its own pages needs to test them (versions from ui/package.json).
+const testing = ['vitest', 'jsdom', '@testing-library/dom', '@testing-library/jest-dom', '@testing-library/react', '@testing-library/user-event'];
+
 function files(app) {
   const dir = join(root, 'portals', app.id);
   const extra = existsSync(join(dir, 'web.json')) ? JSON.parse(readFileSync(join(dir, 'web.json'), 'utf8')) : {};
   const custom = existsSync(join(dir, 'web/src/custom.tsx'));
+  // Pages of its own are tested like ui/: vitest, jsdom and the helpers of @dashapp/platform-ui/testing.
+  const tests = custom
+    ? {
+        'vitest.config.ts': `import { defineConfig } from 'vitest/config';
+
+// Tests of the ${app.name} portal's own pages (src/**/*.test.tsx), with the shared setup of @dashapp/platform-ui.
+export default defineConfig({
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['@dashapp/platform-ui/test/setup'],
+    css: false,
+  },
+});
+`,
+      }
+    : {};
   return {
+    ...tests,
     'package.json': json({
       name: `@dashapp/web-${app.id}`,
       private: true,
       type: 'module',
-      scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview', typecheck: 'tsc --noEmit' },
+      scripts: {
+        dev: 'vite',
+        build: 'vite build',
+        preview: 'vite preview',
+        typecheck: 'tsc --noEmit',
+        ...(custom ? { test: 'vitest run --passWithNoTests' } : {}),
+      },
       dependencies: { '@dashapp/platform-ui': '*', react: pin('react'), 'react-dom': pin('react-dom'), ...extra.dependencies },
       devDependencies: {
         '@types/react': pin('@types/react'),
@@ -39,6 +67,7 @@ function files(app) {
         '@vitejs/plugin-react': pin('@vitejs/plugin-react'),
         typescript: pin('typescript'),
         vite: pin('vite'),
+        ...(custom ? Object.fromEntries(testing.map((name) => [name, pin(name)])) : {}),
         ...extra.devDependencies,
       },
     }),
@@ -98,9 +127,9 @@ export default defineConfig({
         resolveJsonModule: true,
         noEmit: true,
         skipLibCheck: true,
-        types: ['vite/client'],
+        types: custom ? ['vite/client', 'vitest/globals', '@testing-library/jest-dom/vitest'] : ['vite/client'],
       },
-      include: ['src', 'vite.config.ts'],
+      include: custom ? ['src', 'vite.config.ts', 'vitest.config.ts'] : ['src', 'vite.config.ts'],
     }),
     'src/main.tsx': `import { PortalApp, type PortalDefinition } from '@dashapp/platform-ui';
 import { StrictMode } from 'react';

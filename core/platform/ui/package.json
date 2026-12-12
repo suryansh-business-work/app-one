@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.tsx",
+    "./test/setup": "./src/test/setup.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -18,7 +20,8 @@
     "chart.js": "4.6.2",
     "date-fns": "4.4.0",
     "react-chartjs-2": "5.3.1",
-    "react-router-dom": "7.18.7"
+    "react-router-dom": "7.18.7",
+    "zod": "4.6.7"
   },
   "peerDependencies": {
     "react": "19.3.1",

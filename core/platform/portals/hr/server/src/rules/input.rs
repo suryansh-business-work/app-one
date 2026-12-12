@@ -1,0 +1,799 @@
+//! What the HR desk sends, and the checks it must pass before anything is written. The wording matches the forms,
+//! so a message the server sends lands under the same field.
+
+use super::employee::{Kind, StoredLine};
+use super::payroll::{AMOUNT_MAX, LABEL_MAX, NOTE_MAX};
+use portal_engine::error::ApiError;
+use portal_engine::values::{FieldErrors, is_date, is_email};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+pub const NAME_MAX: usize = 60;
+pub const TITLE_MAX: usize = 120;
+pub const DEPARTMENT_MAX: usize = 80;
+pub const LOCATION_MAX: usize = 80;
+pub const ADDRESS_MAX: usize = 500;
+pub const LONG_NOTE_MAX: usize = 1000;
+pub const BANK_NAME_MAX: usize = 80;
+pub const CODE_MAX: usize = 24;
+pub const COMPONENTS_MAX: usize = 20;
+pub const NOTICE_DAYS_MAX: f64 = 365.0;
+pub const ADJUST_MAX: f64 = 365.0;
+
+pub const EMPLOYMENT_TYPES: [&str; 5] =
+    ["full-time", "part-time", "contract", "intern", "consultant"];
+pub const EXIT_TYPES: [&str; 5] = [
+    "resignation",
+    "termination",
+    "end-of-contract",
+    "retirement",
+    "other",
+];
+pub const JOB_REASONS: [&str; 5] = [
+    "promotion",
+    "transfer",
+    "role-change",
+    "manager-change",
+    "correction",
+];
+pub const PAY_REASONS: [&str; 4] = ["hire", "revision", "promotion", "correction"];
+pub const LEAVE_CODES: [&str; 6] = ["casual", "sick", "earned", "comp-off", "unpaid", "other"];
+
+/// Collects field messages; `done` answers 422 with all of them, or Ok.
+#[derive(Default)]
+pub struct Check(pub FieldErrors);
+
+impl Check {
+    pub fn fail(&mut self, key: &str, message: impl Into<String>) {
+        self.0
+            .entry(key.to_owned())
+            .or_insert_with(|| message.into());
+    }
+    pub fn ok(&self, key: &str) -> bool {
+        !self.0.contains_key(key)
+    }
+    /// A text that must be there, at most `max` characters.
+    pub fn required(&mut self, key: &str, value: &str, label: &str, max: usize) {
+        if value.trim().is_empty() {
+            self.fail(key, format!("{label} is required"));
+        } else {
+            self.max(key, value, max);
+        }
+    }
+    pub fn max(&mut self, key: &str, value: &str, max: usize) {
+        if value.trim().chars().count() > max {
+            self.fail(key, format!("Must be at most {max} characters"));
+        }
+    }
+    pub fn opt_max(&mut self, key: &str, value: Option<&String>, max: usize) {
+        if let Some(v) = value {
+            self.max(key, v, max);
+        }
+    }
+    pub fn date(&mut self, key: &str, value: &str, label: &str) {
+        if !is_date(value.trim()) {
+            self.fail(key, format!("{label} must be a date (YYYY-MM-DD)"));
+        }
+    }
+    pub fn opt_date(&mut self, key: &str, value: Option<&String>, label: &str) {
+        if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
+            self.date(key, v, label);
+        }
+    }
+    pub fn opt_email(&mut self, key: &str, value: Option<&String>, label: &str) {
+        if let Some(v) = value.filter(|v| !v.trim().is_empty())
+            && !is_email(v.trim())
+        {
+            self.fail(key, format!("Enter a valid {}", label.to_lowercase()));
+        }
+    }
+    pub fn one_of(&mut self, key: &str, value: &str, options: &[&str], message: &str) {
+        if !options.contains(&value) {
+            self.fail(key, message);
+        }
+    }
+    pub fn note(
+        &mut self,
+        key: &str,
+        value: Option<&String>,
+        at_least_three: Option<&str>,
+        max: usize,
+    ) {
+        let v = value.map_or("", |s| s.trim());
+        match at_least_three {
+            Some(message) if v.chars().count() < 3 => self.fail(key, message),
+            _ => self.max(key, v, max),
+        }
+    }
+    pub fn done(self) -> Result<(), ApiError> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::invalid(self.0))
+        }
+    }
+}
+
+pub fn is_account_number(s: &str) -> bool {
+    (6..=18).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+pub fn is_ifsc(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 11
+        && b[..4].iter().all(u8::is_ascii_uppercase)
+        && b[4] == b'0'
+        && b[5..]
+            .iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+pub fn is_pan(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[..5].iter().all(u8::is_ascii_uppercase)
+        && b[5..9].iter().all(u8::is_ascii_digit)
+        && b[9].is_ascii_uppercase()
+}
+pub fn is_uan(s: &str) -> bool {
+    s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit())
+}
+pub fn is_month(s: &str) -> bool {
+    portal_engine::calendar::parse_month(s).is_some() && s.len() == 7
+}
+
+/// Trimmed text, or None when blank.
+pub fn clean(value: Option<&String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// A text value for a record: the trimmed text, or null.
+pub fn text_value(value: Option<&String>) -> Value {
+    clean(value).map_or(Value::Null, Value::String)
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JobInput {
+    pub job_title: String,
+    pub department: Option<String>,
+    pub manager_id: Option<String>,
+    pub location: Option<String>,
+    pub employment_type: String,
+    pub probation_end_date: Option<String>,
+    pub notice_period_days: Option<f64>,
+    pub effective_date: String,
+    pub reason: String,
+}
+
+/// The job fields of a hire or a job change; `joining` checks the probation date.
+pub fn check_job(c: &mut Check, j: &JobInput, joining: &str) {
+    c.required("jobTitle", &j.job_title, "Job title", TITLE_MAX);
+    c.opt_max("department", j.department.as_ref(), DEPARTMENT_MAX);
+    c.opt_max("location", j.location.as_ref(), LOCATION_MAX);
+    c.one_of(
+        "employmentType",
+        &j.employment_type,
+        &EMPLOYMENT_TYPES,
+        "Choose an employment type",
+    );
+    c.opt_date(
+        "probationEndDate",
+        j.probation_end_date.as_ref(),
+        "Probation end date",
+    );
+    if let Some(p) = clean(j.probation_end_date.as_ref())
+        && c.ok("probationEndDate")
+        && is_date(joining)
+        && p.as_str() < joining
+    {
+        c.fail(
+            "probationEndDate",
+            "Probation must end on or after the joining date",
+        );
+    }
+    if let Some(n) = j.notice_period_days {
+        if n.fract() != 0.0 {
+            c.fail("noticePeriodDays", "Notice period must be whole days");
+        } else if n < 0.0 {
+            c.fail("noticePeriodDays", "Notice period cannot be negative");
+        } else if n > NOTICE_DAYS_MAX {
+            c.fail("noticePeriodDays", "Notice period is at most 365 days");
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PersonalInput {
+    pub name: String,
+    pub phone: Option<String>,
+    pub personal_email: Option<String>,
+    pub date_of_birth: Option<String>,
+    pub address: Option<String>,
+    pub emergency_contact: Option<String>,
+}
+
+pub fn check_personal(c: &mut Check, p: &PersonalInput) {
+    c.required("name", &p.name, "Name", NAME_MAX * 2);
+    c.opt_email("personalEmail", p.personal_email.as_ref(), "Personal email");
+    c.opt_date("dateOfBirth", p.date_of_birth.as_ref(), "Date of birth");
+    c.opt_max("address", p.address.as_ref(), ADDRESS_MAX);
+    c.opt_max(
+        "emergencyContact",
+        p.emergency_contact.as_ref(),
+        NAME_MAX * 2,
+    );
+    c.opt_max("phone", p.phone.as_ref(), 32);
+}
+
+pub fn personal_values(p: &PersonalInput) -> Map<String, Value> {
+    let mut v = Map::new();
+    v.insert("name".into(), Value::String(p.name.trim().to_owned()));
+    v.insert("phone".into(), text_value(p.phone.as_ref()));
+    v.insert(
+        "personalEmail".into(),
+        clean(p.personal_email.as_ref()).map_or(Value::Null, |e| Value::String(e.to_lowercase())),
+    );
+    v.insert("dateOfBirth".into(), text_value(p.date_of_birth.as_ref()));
+    v.insert("address".into(), text_value(p.address.as_ref()));
+    v.insert(
+        "emergencyContact".into(),
+        text_value(p.emergency_contact.as_ref()),
+    );
+    v
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BankInput {
+    pub account_name: Option<String>,
+    pub account_number: Option<String>,
+    pub ifsc: Option<String>,
+    pub bank_name: Option<String>,
+    pub pan: Option<String>,
+    pub uan: Option<String>,
+    pub reason: Option<String>,
+}
+
+impl BankInput {
+    pub fn ifsc(&self) -> Option<String> {
+        clean(self.ifsc.as_ref()).map(|s| s.to_uppercase())
+    }
+    pub fn pan(&self) -> Option<String> {
+        clean(self.pan.as_ref()).map(|s| s.to_uppercase())
+    }
+}
+
+pub fn check_bank(c: &mut Check, b: &BankInput) {
+    c.opt_max("accountName", b.account_name.as_ref(), NAME_MAX * 2);
+    if let Some(n) = clean(b.account_number.as_ref())
+        && !is_account_number(&n)
+    {
+        c.fail("accountNumber", "Account number is 6 to 18 digits");
+    }
+    if b.ifsc().is_some_and(|s| !is_ifsc(&s)) {
+        c.fail("ifsc", "Enter a valid IFSC (e.g. HDFC0001234)");
+    }
+    c.opt_max("bankName", b.bank_name.as_ref(), BANK_NAME_MAX);
+    if b.pan().is_some_and(|s| !is_pan(&s)) {
+        c.fail("pan", "Enter a valid PAN (e.g. ABCDE1234F)");
+    }
+    if clean(b.uan.as_ref()).is_some_and(|s| !is_uan(&s)) {
+        c.fail("uan", "UAN is 12 digits");
+    }
+}
+
+/// The employee fields a bank input sets: the masked tail only (the full number is sealed, see `bank.rs`).
+pub fn bank_values(b: &BankInput) -> Map<String, Value> {
+    let mut v = Map::new();
+    let number = clean(b.account_number.as_ref());
+    v.insert(
+        "bankAccountName".into(),
+        text_value(b.account_name.as_ref()),
+    );
+    v.insert(
+        "bankAccountMasked".into(),
+        number.as_deref().map_or(Value::Null, |n| {
+            Value::String(super::employee::masked_account(n))
+        }),
+    );
+    v.insert("ifsc".into(), b.ifsc().map_or(Value::Null, Value::String));
+    v.insert("bankName".into(), text_value(b.bank_name.as_ref()));
+    v.insert("pan".into(), b.pan().map_or(Value::Null, Value::String));
+    v.insert("uan".into(), text_value(b.uan.as_ref()));
+    v
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CompInput {
+    pub effective_from: String,
+    pub reason: String,
+    pub currency: String,
+    pub lines: Vec<StoredLine>,
+    pub note: Option<String>,
+}
+
+pub fn check_compensation(c: &mut Check, p: &CompInput) {
+    c.date("effectiveFrom", &p.effective_from, "Effective date");
+    c.one_of("reason", &p.reason, &PAY_REASONS, "Choose a reason");
+    let currency = p.currency.trim();
+    if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
+        c.fail("currency", "Use a 3-letter currency code");
+    }
+    c.opt_max("note", p.note.as_ref(), LONG_NOTE_MAX);
+    if p.lines.is_empty() {
+        c.fail("lines", "Add at least one pay line");
+    } else if p.lines.len() > COMPONENTS_MAX {
+        c.fail("lines", "At most 20 pay lines");
+    }
+    for (i, l) in p.lines.iter().enumerate() {
+        if l.label.trim().is_empty() {
+            c.fail(&format!("lines.{i}.label"), "Pay line name is required");
+        } else if l.label.trim().chars().count() > LABEL_MAX {
+            c.fail(&format!("lines.{i}.label"), "Must be at most 60 characters");
+        }
+        if l.amount < 0.0 {
+            c.fail(&format!("lines.{i}.amount"), "Amounts cannot be negative");
+        } else if l.amount > AMOUNT_MAX {
+            c.fail(&format!("lines.{i}.amount"), "Amount is too large");
+        }
+    }
+    if !p.lines.is_empty()
+        && !p
+            .lines
+            .iter()
+            .any(|l| l.kind == Kind::Earning && l.amount > 0.0)
+    {
+        c.fail("lines", "Add at least one earning above zero");
+    }
+    if p.lines
+        .iter()
+        .any(|l| l.kind != Kind::Earning && l.target_linked)
+    {
+        c.fail("lines", "Only an earning can be linked to targets");
+    }
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HireInput {
+    pub name: String,
+    pub email: String,
+    pub employee_code: Option<String>,
+    pub phone: Option<String>,
+    pub personal_email: Option<String>,
+    pub job_title: String,
+    pub department: Option<String>,
+    pub manager_id: Option<String>,
+    pub location: Option<String>,
+    pub employment_type: String,
+    pub join_date: String,
+    pub probation_end_date: Option<String>,
+    pub notice_period_days: Option<f64>,
+    pub date_of_birth: Option<String>,
+    pub address: Option<String>,
+    pub emergency_contact: Option<String>,
+    pub bank: Option<BankInput>,
+    pub compensation: Option<CompInput>,
+}
+
+impl HireInput {
+    pub fn job(&self) -> JobInput {
+        JobInput {
+            job_title: self.job_title.clone(),
+            department: self.department.clone(),
+            manager_id: self.manager_id.clone(),
+            location: self.location.clone(),
+            employment_type: self.employment_type.clone(),
+            probation_end_date: self.probation_end_date.clone(),
+            notice_period_days: self.notice_period_days,
+            effective_date: self.join_date.clone(),
+            reason: String::new(),
+        }
+    }
+    pub fn personal(&self) -> PersonalInput {
+        PersonalInput {
+            name: self.name.clone(),
+            phone: self.phone.clone(),
+            personal_email: self.personal_email.clone(),
+            date_of_birth: self.date_of_birth.clone(),
+            address: self.address.clone(),
+            emergency_contact: self.emergency_contact.clone(),
+        }
+    }
+}
+
+pub fn check_hire(h: &HireInput) -> Check {
+    let mut c = Check::default();
+    check_personal(&mut c, &h.personal());
+    if !is_email(h.email.trim()) {
+        c.fail("email", "Enter a valid work email");
+    }
+    if let Some(code) = clean(h.employee_code.as_ref()) {
+        let code = code.to_uppercase();
+        if code.len() > CODE_MAX
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        {
+            c.fail(
+                "employeeCode",
+                "Employee code uses letters, digits and dashes",
+            );
+        }
+    }
+    c.date("joinDate", &h.join_date, "Date of joining");
+    check_job(&mut c, &h.job(), h.join_date.trim());
+    if let Some(b) = &h.bank {
+        let mut inner = Check::default();
+        check_bank(&mut inner, b);
+        for (k, v) in inner.0 {
+            c.fail(&format!("bank.{k}"), v);
+        }
+    }
+    if let Some(p) = &h.compensation {
+        let mut inner = Check::default();
+        check_compensation(&mut inner, p);
+        for (k, v) in inner.0 {
+            c.fail(&format!("compensation.{k}"), v);
+        }
+    }
+    c
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExitInput {
+    pub exit_type: String,
+    pub resignation_date: Option<String>,
+    pub exit_date: String,
+    pub reason: Option<String>,
+    pub eligible_for_rehire: bool,
+}
+
+pub fn check_exit(e: &ExitInput) -> Check {
+    let mut c = Check::default();
+    c.one_of("exitType", &e.exit_type, &EXIT_TYPES, "Choose an exit type");
+    c.opt_date(
+        "resignationDate",
+        e.resignation_date.as_ref(),
+        "Resignation date",
+    );
+    c.date("exitDate", &e.exit_date, "Last working day");
+    c.opt_max("reason", e.reason.as_ref(), LONG_NOTE_MAX);
+    if let Some(r) = clean(e.resignation_date.as_ref())
+        && c.ok("resignationDate")
+        && c.ok("exitDate")
+        && r.as_str() > e.exit_date.trim()
+    {
+        c.fail(
+            "exitDate",
+            "The last working day cannot be before the resignation date",
+        );
+    }
+    c
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RehireInput {
+    pub join_date: String,
+    pub job_title: Option<String>,
+    pub department: Option<String>,
+    pub employment_type: Option<String>,
+    pub reason: String,
+}
+
+/// `{ reason }`, `{ note }`: a free text that must say something (≥ 3 characters).
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Said {
+    pub reason: Option<String>,
+    pub note: Option<String>,
+}
+
+/// `{ approve, note }`: declining needs a reason.
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Decision {
+    pub approve: bool,
+    pub note: Option<String>,
+}
+
+pub fn check_decision(d: &Decision, decline_message: &str) -> Check {
+    let mut c = Check::default();
+    c.note(
+        "note",
+        d.note.as_ref(),
+        (!d.approve).then_some(decline_message),
+        NOTE_MAX,
+    );
+    c
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeaveAdjustInput {
+    pub employee_id: String,
+    pub leave_type: String,
+    pub leave_year: Option<f64>,
+    pub days: Option<f64>,
+    pub note: Option<String>,
+}
+
+pub fn check_leave_adjustment(a: &LeaveAdjustInput) -> Check {
+    let mut c = Check::default();
+    if a.employee_id.trim().is_empty() {
+        c.fail("employeeId", "Choose the employee");
+    }
+    c.one_of(
+        "leaveType",
+        &a.leave_type,
+        &LEAVE_CODES,
+        "Choose a leave type",
+    );
+    match a.leave_year {
+        Some(y) if y.fract() == 0.0 && (2000.0..=2100.0).contains(&y) => {}
+        _ => c.fail("leaveYear", "Choose a leave year"),
+    }
+    match a.days.filter(|d| *d != 0.0) {
+        None => c.fail("days", "Adjust by more than zero days"),
+        Some(d) if d.abs() > ADJUST_MAX => c.fail("days", "Adjust by at most 365 days"),
+        Some(d) if (d * 2.0).fract() != 0.0 => c.fail("days", "Adjust in steps of half a day"),
+        Some(_) => {}
+    }
+    c.note(
+        "note",
+        a.note.as_ref(),
+        Some("Say why the balance changes"),
+        NOTE_MAX,
+    );
+    c
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct LineAdjustmentInput {
+    pub label: String,
+    pub kind: String,
+    pub amount: Option<f64>,
+    pub note: Option<String>,
+}
+
+pub fn check_line_adjustment(a: &LineAdjustmentInput) -> Check {
+    let mut c = Check::default();
+    if a.label.trim().is_empty() {
+        c.fail("label", "Name the adjustment");
+    } else if a.label.trim().chars().count() > LABEL_MAX {
+        c.fail("label", "At most 60 characters");
+    }
+    c.one_of(
+        "kind",
+        &a.kind,
+        &["earning", "deduction"],
+        "Choose an earning or a deduction",
+    );
+    match a.amount {
+        None => c.fail("amount", "Enter an amount above zero"),
+        Some(x) if x <= 0.0 => c.fail("amount", "Enter an amount above zero"),
+        Some(x) if x > AMOUNT_MAX => c.fail("amount", "That amount is too large"),
+        Some(x) if ((x * 100.0) - (x * 100.0).round()).abs() > 1e-6 => {
+            c.fail("amount", "Use at most two decimals")
+        }
+        Some(_) => {}
+    }
+    if a.note
+        .as_ref()
+        .is_some_and(|n| n.trim().chars().count() > NOTE_MAX)
+    {
+        c.fail("note", "At most 500 characters");
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job() -> JobInput {
+        JobInput {
+            job_title: "Analyst".into(),
+            employment_type: "full-time".into(),
+            notice_period_days: Some(30.0),
+            effective_date: "2026-03-01".into(),
+            reason: "promotion".into(),
+            ..JobInput::default()
+        }
+    }
+
+    #[test]
+    fn checks_identity_formats() {
+        assert!(is_account_number("123456") && is_account_number("123456789012345678"));
+        assert!(!is_account_number("12345") && !is_account_number("12345a"));
+        assert!(is_ifsc("HDFC0001234") && !is_ifsc("HDFC1001234") && !is_ifsc("hdfc0001234"));
+        assert!(is_pan("ABCDE1234F") && !is_pan("ABCD12345F"));
+        assert!(is_uan("100000000001") && !is_uan("1234"));
+        assert!(is_month("2026-11") && !is_month("2026-13") && !is_month("2026-1"));
+    }
+
+    #[test]
+    fn refuses_a_probation_before_joining_and_bad_notice_periods() {
+        let mut c = Check::default();
+        check_job(
+            &mut c,
+            &JobInput {
+                probation_end_date: Some("2026-02-28".into()),
+                ..job()
+            },
+            "2026-03-01",
+        );
+        assert_eq!(
+            c.0["probationEndDate"],
+            "Probation must end on or after the joining date"
+        );
+        let mut c = Check::default();
+        check_job(
+            &mut c,
+            &JobInput {
+                notice_period_days: Some(1.5),
+                job_title: " ".into(),
+                ..job()
+            },
+            "2026-03-01",
+        );
+        assert_eq!(c.0["noticePeriodDays"], "Notice period must be whole days");
+        assert_eq!(c.0["jobTitle"], "Job title is required");
+        let mut c = Check::default();
+        check_job(&mut c, &job(), "2026-03-01");
+        assert!(c.0.is_empty());
+    }
+
+    #[test]
+    fn needs_an_earning_above_zero_and_keeps_target_links_to_earnings() {
+        let line = |kind, amount, target_linked| StoredLine {
+            label: "L".into(),
+            kind,
+            amount,
+            target_linked,
+        };
+        let pay = |lines| CompInput {
+            effective_from: "2026-03-01".into(),
+            reason: "revision".into(),
+            currency: "INR".into(),
+            lines,
+            note: None,
+        };
+        let mut c = Check::default();
+        check_compensation(&mut c, &pay(vec![line(Kind::Earning, 1.0, false)]));
+        assert!(c.0.is_empty());
+        let mut c = Check::default();
+        check_compensation(&mut c, &pay(vec![line(Kind::Deduction, 1.0, false)]));
+        assert_eq!(c.0["lines"], "Add at least one earning above zero");
+        let mut c = Check::default();
+        check_compensation(
+            &mut c,
+            &pay(vec![
+                line(Kind::Earning, 1.0, false),
+                line(Kind::Deduction, 1.0, true),
+            ]),
+        );
+        assert_eq!(c.0["lines"], "Only an earning can be linked to targets");
+    }
+
+    #[test]
+    fn refuses_a_last_working_day_before_the_resignation_date() {
+        let exit = |r: &str| ExitInput {
+            exit_type: "resignation".into(),
+            resignation_date: Some(r.into()),
+            exit_date: "2026-12-01".into(),
+            reason: None,
+            eligible_for_rehire: true,
+        };
+        assert!(check_exit(&exit("2026-11-01")).0.is_empty());
+        assert_eq!(
+            check_exit(&exit("2026-12-02")).0["exitDate"],
+            "The last working day cannot be before the resignation date"
+        );
+    }
+
+    #[test]
+    fn checks_bank_details_with_the_forms_wording() {
+        let mut c = Check::default();
+        check_bank(
+            &mut c,
+            &BankInput {
+                account_number: Some("12".into()),
+                ifsc: Some("x".into()),
+                pan: Some("abc".into()),
+                uan: Some("1".into()),
+                ..BankInput::default()
+            },
+        );
+        assert_eq!(c.0["accountNumber"], "Account number is 6 to 18 digits");
+        assert_eq!(c.0["ifsc"], "Enter a valid IFSC (e.g. HDFC0001234)");
+        assert_eq!(c.0["pan"], "Enter a valid PAN (e.g. ABCDE1234F)");
+        assert_eq!(c.0["uan"], "UAN is 12 digits");
+        let ok = BankInput {
+            account_number: Some("123456789012".into()),
+            ifsc: Some("hdfc0001234".into()),
+            ..BankInput::default()
+        };
+        let values = bank_values(&ok);
+        assert_eq!(values["ifsc"], "HDFC0001234");
+        assert_eq!(values["bankAccountMasked"], "•••• 9012");
+    }
+
+    #[test]
+    fn checks_leave_adjustments_and_decisions() {
+        let base = LeaveAdjustInput {
+            employee_id: "e1".into(),
+            leave_type: "casual".into(),
+            leave_year: Some(2026.0),
+            days: Some(1.5),
+            note: Some("Comp off".into()),
+        };
+        assert!(check_leave_adjustment(&base).0.is_empty());
+        assert_eq!(
+            check_leave_adjustment(&LeaveAdjustInput {
+                days: Some(0.0),
+                ..base.clone()
+            })
+            .0["days"],
+            "Adjust by more than zero days"
+        );
+        assert_eq!(
+            check_leave_adjustment(&LeaveAdjustInput {
+                days: Some(0.3),
+                ..base.clone()
+            })
+            .0["days"],
+            "Adjust in steps of half a day"
+        );
+        assert_eq!(
+            check_leave_adjustment(&LeaveAdjustInput {
+                note: Some("no".into()),
+                ..base
+            })
+            .0["note"],
+            "Say why the balance changes"
+        );
+        let decline = Decision {
+            approve: false,
+            note: None,
+        };
+        assert_eq!(
+            check_decision(&decline, "Say why the request is declined").0["note"],
+            "Say why the request is declined"
+        );
+        assert!(
+            check_decision(
+                &Decision {
+                    approve: true,
+                    note: None
+                },
+                "x"
+            )
+            .0
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn takes_adjustments_above_zero_with_at_most_two_decimals() {
+        let a = |amount| LineAdjustmentInput {
+            label: "Bonus".into(),
+            kind: "earning".into(),
+            amount: Some(amount),
+            note: None,
+        };
+        assert!(check_line_adjustment(&a(10.01)).0.is_empty());
+        assert_eq!(
+            check_line_adjustment(&a(10.005)).0["amount"],
+            "Use at most two decimals"
+        );
+        assert_eq!(
+            check_line_adjustment(&a(0.0)).0["amount"],
+            "Enter an amount above zero"
+        );
+    }
+}

@@ -40,6 +40,8 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub auth: Arc<Auth>,
     pub status: Arc<EventStatus>,
+    /// Limits for routes anyone may call (`ratelimit`), shared by the engine and the extension.
+    pub limiter: Arc<crate::ratelimit::RateLimiter>,
 }
 
 impl AppState {
@@ -70,6 +72,21 @@ impl AppState {
         Ok((user, access))
     }
 
+    /// The signed-in person, the organization, and the email their view of `module` is limited to: organization
+    /// members see only their own records of a module with an `owner` field; owners, admins and platform admins
+    /// see everything.
+    pub async fn scoped(
+        &self,
+        headers: &HeaderMap,
+        slug: &str,
+        module: &str,
+    ) -> ApiResult<(User, OrgAccess, Option<String>)> {
+        let (user, access) = self.org(headers, slug).await?;
+        let m = self.records.module(module)?;
+        let owner = (m.owner.is_some() && limited(&user, &access)).then(|| user.email.clone());
+        Ok((user, access, owner))
+    }
+
     fn has_section(&self, kind: SectionKind) -> ApiResult<()> {
         if self.records.def.sections.iter().any(|s| s.kind == kind) {
             Ok(())
@@ -77,6 +94,52 @@ impl AppState {
             Err(ApiError::not_found("Not available in this portal."))
         }
     }
+}
+
+/// A plain organization member (not an owner, admin or platform admin): limited to their own records of owned modules.
+pub fn limited(user: &User, access: &OrgAccess) -> bool {
+    !user.admin && access.role == "member"
+}
+
+/// Puts the viewer's email in the module's owner field (members cannot write records for someone else).
+fn stamp_owner(
+    s: &AppState,
+    module: &str,
+    owner: Option<&str>,
+    values: &mut Map<String, Value>,
+) -> ApiResult<()> {
+    if let (Some(field), Some(email)) = (&s.records.module(module)?.owner, owner) {
+        values.insert(field.clone(), Value::String(email.to_owned()));
+    }
+    Ok(())
+}
+
+/// Refuses generic writes to a module whose records only its extension and reactions change (`"writes": "extension"`).
+pub fn generic_write(records: &Records, module: &str) -> ApiResult<()> {
+    let m = records.module(module)?;
+    if m.generic_writes() {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!(
+            "{} are changed only through this portal's own actions, not the generic records API.",
+            m.name
+        )))
+    }
+}
+
+/// The record, if it exists and the viewer may see it.
+async fn visible(
+    s: &AppState,
+    org: &str,
+    module: &str,
+    id: &str,
+    owner: Option<&str>,
+) -> ApiResult<Option<RecordView>> {
+    let m = s.records.module(module)?;
+    Ok(s.records
+        .get(org, module, id)
+        .await?
+        .filter(|r| Records::owns(m, owner, r)))
 }
 
 pub fn router(state: AppState) -> Router {
@@ -101,10 +164,14 @@ pub fn router(state: AppState) -> Router {
         .as_ref()
         .and_then(|e| e.csp())
         .unwrap_or(CSP);
-    let api = match state.records.ext.clone() {
-        Some(ext) => api.merge(ext.routes()),
-        None => api,
+    let (api, public) = match state.records.ext.clone() {
+        Some(ext) => (api.merge(ext.clone().routes()), ext.public_routes()),
+        None => (api, Router::new()),
     };
+    // Public write routes: no write guard (they never use the session), CORS for every origin.
+    let public = public
+        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
+        .layer(middleware::from_fn(public_cors));
     // JSON bodies stay small; only uploads may be large.
     let uploads = Router::new()
         .route("/o/{org}/files", post(files::upload))
@@ -114,7 +181,8 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .merge(uploads)
         .fallback(|| async { ApiError::not_found("No such API route.") })
-        .layer(middleware::from_fn_with_state(state.clone(), write_guard));
+        .layer(middleware::from_fn_with_state(state.clone(), write_guard))
+        .merge(public);
     let dir = state.cfg.static_dir.clone();
     let web = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")));
     Router::new()
@@ -161,6 +229,41 @@ async fn write_guard(State(state): State<AppState>, req: Request, next: Next) ->
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
+
+/// CORS for public write routes: any origin, no credentials, `content-type` and `x-*-key` headers; answers the
+/// preflight itself.
+async fn public_cors(req: Request, next: Next) -> Response {
+    let preflight = req.method() == Method::OPTIONS;
+    let mut res = if preflight {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = res.headers_mut();
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    if preflight {
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, OPTIONS"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static(PUBLIC_HEADERS),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+/// Request headers a public route may receive from another site.
+pub const PUBLIC_HEADERS: &str = "content-type, x-analytics-key, x-api-key";
 
 async fn health(State(s): State<AppState>) -> impl IntoResponse {
     let db = s.records.db.run_command(doc! { "ping": 1 }).await.is_ok();
@@ -231,11 +334,12 @@ async fn summary(
     Path(org): Path<String>,
     Query(q): Query<SummaryQuery>,
 ) -> ApiResult<Json<Value>> {
-    s.org(&headers, &org).await?;
+    let (user, access) = s.org(&headers, &org).await?;
     let tz = q.tz.unwrap_or_else(|| "UTC".into());
     let today = q.today.unwrap_or_else(utc_today);
+    let viewer = limited(&user, &access).then_some(user.email.as_str());
     Ok(Json(
-        aggregate::summary(&s.records, &org, &tz, &today).await?,
+        aggregate::summary(&s.records, &org, &tz, &today, viewer).await?,
     ))
 }
 
@@ -279,6 +383,7 @@ pub fn list_query(q: &HashMap<String, String>) -> ApiResult<ListQuery> {
         dir,
         filters,
         deleted: q.get("deleted").is_some_and(|d| d == "1" || d == "true"),
+        owner: None,
     })
 }
 
@@ -288,8 +393,9 @@ async fn list(
     Path((org, module)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
-    s.org(&headers, &org).await?;
-    let lq = list_query(&q)?;
+    let (_, _, owner) = s.scoped(&headers, &org, &module).await?;
+    let mut lq = list_query(&q)?;
+    lq.owner = owner;
     let (items, total) = s.records.list(&org, &module, &lq).await?;
     Ok(Json(
         json!({ "items": items, "total": total, "page": lq.page, "pageSize": lq.page_size }),
@@ -302,9 +408,10 @@ async fn board(
     Path((org, module)): Path<(String, String)>,
     Query(mut q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
-    s.org(&headers, &org).await?;
+    let (_, _, owner) = s.scoped(&headers, &org, &module).await?;
     q.remove("pageSize");
-    let lq = list_query(&q)?;
+    let mut lq = list_query(&q)?;
+    lq.owner = owner;
     Ok(Json(
         json!({ "columns": s.records.board(&org, &module, &lq).await? }),
     ))
@@ -323,16 +430,13 @@ async fn create(
     Path((org, module)): Path<(String, String)>,
     Json(body): Json<WriteBody>,
 ) -> ApiResult<Response> {
-    let (user, _) = s.org(&headers, &org).await?;
+    let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
+    generic_write(&s.records, &module)?;
+    let mut values = body.values;
+    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
     let view = s
         .records
-        .create(
-            &org,
-            &module,
-            &body.values,
-            None,
-            &Actor::person(&user.email),
-        )
+        .create(&org, &module, &values, None, &Actor::person(&user.email))
         .await?;
     let view = linked(&s, &org, &module, view).await?;
     Ok((StatusCode::CREATED, Json(view)).into_response())
@@ -343,10 +447,8 @@ async fn read(
     headers: HeaderMap,
     Path((org, module, id)): Path<(String, String, String)>,
 ) -> ApiResult<Json<Value>> {
-    s.org(&headers, &org).await?;
-    let view = s
-        .records
-        .get(&org, &module, &id)
+    let (_, _, owner) = s.scoped(&headers, &org, &module).await?;
+    let view = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
         .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
     Ok(Json(linked(&s, &org, &module, view).await?))
@@ -377,17 +479,26 @@ async fn update(
     Path((org, module, id)): Path<(String, String, String)>,
     Json(body): Json<WriteBody>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = s.org(&headers, &org).await?;
+    let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
+    generic_write(&s.records, &module)?;
     let version = body
         .version
         .ok_or_else(|| ApiError::bad_request("version is required."))?;
+    if visible(&s, &org, &module, &id, owner.as_deref())
+        .await?
+        .is_none()
+    {
+        return Err(ApiError::not_found("This record does not exist."));
+    }
+    let mut values = body.values;
+    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
     let o = s
         .records
         .update(
             &org,
             &module,
             &id,
-            &body.values,
+            &values,
             version,
             &Actor::person(&user.email),
         )
@@ -406,7 +517,14 @@ async fn remove(
     Path((org, module, id)): Path<(String, String, String)>,
     Query(q): Query<VersionQuery>,
 ) -> ApiResult<Response> {
-    let (user, _) = s.org(&headers, &org).await?;
+    let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
+    generic_write(&s.records, &module)?;
+    if visible(&s, &org, &module, &id, owner.as_deref())
+        .await?
+        .is_none()
+    {
+        return Err(ApiError::not_found("This record does not exist."));
+    }
     match s
         .records
         .set_deleted(
@@ -431,7 +549,14 @@ async fn restore(
     headers: HeaderMap,
     Path((org, module, id)): Path<(String, String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = s.org(&headers, &org).await?;
+    let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
+    generic_write(&s.records, &module)?;
+    if visible(&s, &org, &module, &id, owner.as_deref())
+        .await?
+        .is_none()
+    {
+        return Err(ApiError::not_found("This record does not exist."));
+    }
     let o = s
         .records
         .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))

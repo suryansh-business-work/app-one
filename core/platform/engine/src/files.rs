@@ -403,15 +403,71 @@ pub async fn upload(
     Err(ApiError::bad_request("Send the file in a part named file."))
 }
 
-/// `GET /api/o/:org/files/:id`: the file, to members of the organization it belongs to.
+/// May a plain member (`email`; not an owner, admin or platform admin) read file `id` of `org`? Not when it is
+/// attached only to other people's records of owned modules (`Module.owner`): a file is as private as the records
+/// holding it. A file that a record they can see holds (one of a module without an owner, or their own), or that
+/// no owned record holds, stays readable to every member of the organization.
+pub async fn member_may_read(
+    records: &crate::records::Records,
+    org: &str,
+    id: &str,
+    email: &str,
+) -> Result<bool, mongodb::error::Error> {
+    let mut held_by_others = false;
+    for m in &records.def.modules {
+        for f in m
+            .fields
+            .iter()
+            .filter(|f| f.kind == crate::def::FieldType::File)
+        {
+            let path = format!("values.{}.id", f.key);
+            let coll = records.coll(&m.id);
+            let Some(owner) = &m.owner else {
+                if coll
+                    .find_one(doc! { "orgId": org, path.as_str(): id })
+                    .await?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+                continue;
+            };
+            let owner_path = format!("values.{owner}");
+            if coll
+                .find_one(doc! { "orgId": org, path.as_str(): id, owner_path.as_str(): email })
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+            if !held_by_others
+                && coll
+                    .find_one(doc! { "orgId": org, path.as_str(): id })
+                    .await?
+                    .is_some()
+            {
+                held_by_others = true;
+            }
+        }
+    }
+    Ok(!held_by_others)
+}
+
+/// `GET /api/o/:org/files/:id`: the file, to members of the organization it belongs to; a file on records of an
+/// owned module only to those records' owners, the organization's owners and admins, and platform admins.
 pub async fn download(
     State(s): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    s.org(&headers, &org).await?;
+    let (user, access) = s.org(&headers, &org).await?;
     let missing = || ApiError::not_found("This file does not exist.");
     if !is_id(&id) {
+        return Err(missing());
+    }
+    if crate::http::limited(&user, &access)
+        && !member_may_read(&s.records, &org, &id, &user.email).await?
+    {
         return Err(missing());
     }
     let meta = lookup(&s.records.db, &org, std::slice::from_ref(&id))
