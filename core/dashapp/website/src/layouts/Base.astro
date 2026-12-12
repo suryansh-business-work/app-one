@@ -75,7 +75,7 @@ const current = (href: string) => (path === href ? 'page' : undefined);
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header" data-header>
       <nav class="container nav" aria-label="Main">
-        <a class="brand" href="/" aria-label="DashApp home"><Logo size={22} /></a>
+        <a class="brand" href="/" aria-label="DashApp home"><Logo size={18} /></a>
         <ul class="nav__links">
           {NAV.map((item) => <li><a href={item.href} aria-current={current(item.href)}>{item.label}</a></li>)}
         </ul>
@@ -105,7 +105,7 @@ const current = (href: string) => (path === href ? 'page' : undefined);
       <div class="container">
         <div class="footer-top">
           <div class="footer-brand">
-            <Logo size={22} />
+            <Logo size={18} />
             <p>{TAGLINE} From idea to market in 7 days, on a codebase that grows with you.</p>
             <a class="btn btn--primary btn--sm" href={BUILD_HREF} data-cta="footer-build">Build Your MVP</a>
           </div>
