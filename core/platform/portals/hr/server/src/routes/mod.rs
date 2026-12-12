@@ -1,5 +1,5 @@
 //! The HR desk's API (under /api, behind the engine's write guard). Every route is for the organization's HR
-//! people: owners, admins and managers; members get 403 (their own record lives on the Employee portal).
+//! people: owners and admins; members get 403 (their own record lives on the Employee portal).
 
 mod desk;
 mod leave;
@@ -100,12 +100,12 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .layer(axum::Extension(ext.sealer.clone()))
 }
 
-/// The signed-in HR person (owner, admin or manager of the organization), as the actor of what they change.
+/// The signed-in HR person (owner or admin of the organization), as the actor of what they change.
 pub async fn desk_user(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Actor> {
     let (user, access) = state.org(headers, org).await?;
     if limited(&user, &access) {
         return Err(ApiError::forbidden(
-            "Only HR (the organization's owners, admins and managers) can use the HR desk.",
+            "Only HR (the organization's owners and admins) can use the HR desk.",
         ));
     }
     Ok(Actor::person(&user.email))

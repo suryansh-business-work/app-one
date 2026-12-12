@@ -233,7 +233,11 @@ fn comparator(raw: &str) -> Option<Interval> {
             (Some(n), Some(p)) => i.above(v(m, n, p), false),
         },
         (">=", Some(m)) => i.above(full(m), true),
-        ("<", Some(m)) => i.below(pre0(m, mi.unwrap_or(0), pa.unwrap_or(0)), false),
+        // `<2.0.0` lets 2.0.0's prereleases in; `<2` and `<2.0` (that is `<2.0.0-0`) do not.
+        ("<", Some(m)) => match (mi, pa) {
+            (Some(n), Some(p)) => i.below(v(m, n, p), false),
+            _ => i.below(pre0(m, mi.unwrap_or(0), pa.unwrap_or(0)), false),
+        },
         ("<=", Some(m)) => match (mi, pa) {
             (None, _) => i.below(pre0(m + 1, 0, 0), false),
             (Some(n), None) => i.below(pre0(m, n + 1, 0), false),

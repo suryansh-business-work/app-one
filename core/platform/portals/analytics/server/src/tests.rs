@@ -431,10 +431,12 @@ async fn an_invoice_paid_in_finance_becomes_a_payment() {
     assert_eq!(
         (
             item["reference"].as_str(),
+            item["notes"].as_str(),
             item["amount"].as_f64(),
             item["status"].as_str()
         ),
-        (Some("INV-7"), Some(2500.0), Some("captured"))
+        // The invoice id is the reference (invoices made from CRM deals have no number); the number goes in the notes.
+        (Some("i1"), Some("INV-7"), Some(2500.0), Some("captured"))
     );
     w.h.drop().await;
 }

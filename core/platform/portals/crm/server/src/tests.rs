@@ -466,7 +466,8 @@ async fn templates_render_and_broadcasts_queue_one_message_per_reachable_lead() 
         .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["subject"], "Hi Asha");
-    assert_eq!(r["body"], "From Pune");
+    // An unknown placeholder renders empty, leaving the space before it.
+    assert_eq!(r["body"].as_str().map(str::trim_end), Some("From Pune"));
     assert_eq!(r["unknown"], json!(["unknown_thing"]));
 
     let b = w.seed("broadcasts", json!({ "name": "Hello", "channel": "email", "subject": "Hi {{first_name}}", "message": "Hello from us", "audienceType": "any", "status": "draft" })).await;

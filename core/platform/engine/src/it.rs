@@ -359,6 +359,7 @@ async fn reactions_create_and_update_records() {
         let v = match f.kind {
             crate::def::FieldType::Date => json!("2026-12-20"),
             crate::def::FieldType::Number => json!(2),
+            crate::def::FieldType::Email => json!("asha@acme.com"),
             crate::def::FieldType::Select => json!(
                 f.default_value
                     .clone()

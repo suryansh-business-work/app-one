@@ -186,7 +186,11 @@ async fn viewed(
         .coll("jobs")
         .update_one(
             doc! { "_id": &j.id, "orgId": &org, "deletedAt": Bson::Null },
-            doc! { "$inc": { "values.viewCount": 1_i32, "values.uniqueViewCount": i32::from(first) } },
+            // A pipeline, not `$inc`: a job never viewed may hold null counters, which `$inc` refuses.
+            vec![doc! { "$set": {
+                "values.viewCount": { "$add": [{ "$ifNull": ["$values.viewCount", 0] }, 1_i32] },
+                "values.uniqueViewCount": { "$add": [{ "$ifNull": ["$values.uniqueViewCount", 0] }, i32::from(first)] },
+            } }],
         )
         .await
         .map_err(|e| internal(&e))?;

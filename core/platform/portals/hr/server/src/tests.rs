@@ -83,7 +83,7 @@ impl World {
 async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_hr()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
-    h.send(member_event(ORG, "hr@acme.com", "manager", &["hr"], 1))
+    h.send(member_event(ORG, "hr@acme.com", "admin", &["hr"], 1))
         .await;
     h.send(member_event(ORG, "asha@acme.com", "member", &["hr"], 1))
         .await;
@@ -423,13 +423,9 @@ async fn bank_numbers_are_sealed_and_revealed_only_to_owners_and_admins() {
     assert!(!vault.contains("123456789012"), "sealed, not plain");
 
     let reveal = format!("/employees/{asha}/bank/reveal");
-    for who in [&w.hr, &w.member] {
+    for who in [&w.member] {
         let (s, _) = w.call(who, Method::POST, &reveal, None).await;
-        assert_eq!(
-            s,
-            StatusCode::FORBIDDEN,
-            "managers and members cannot reveal"
-        );
+        assert_eq!(s, StatusCode::FORBIDDEN, "members cannot reveal");
     }
     let (s, r) = w.call(&w.owner, Method::POST, &reveal, None).await;
     assert_eq!(s, StatusCode::OK, "{r}");

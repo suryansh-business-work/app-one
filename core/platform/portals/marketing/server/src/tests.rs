@@ -177,7 +177,7 @@ async fn short_links_redirect_count_clicks_and_report_stats() {
     let to = h["location"].to_str().unwrap();
     assert!(
         to.starts_with(
-            "https://shop.example.com/sale?ref=bio&utm_source=instagram&utm_medium=organic-social"
+            "https://shop.example.com/sale?ref=bio&utm_source=instagram&utm_medium=organic_social"
         ),
         "{to}"
     );

@@ -581,7 +581,12 @@ async fn the_profit_calculator_computes_and_saves() {
             &w.dev,
             Method::POST,
             "/finance/profit/calculate",
-            Some(json!({ "entries": [{}] })),
+            // The money.rs sample: 30 units at 1000, one free, and three expenses.
+            Some(json!({ "entries": [{ "freeUnits": 1, "expenses": [
+                { "key": "e1", "label": "Refreshments", "amount": 600, "borneBy": "business" },
+                { "key": "e2", "label": "Travel", "amount": 1000.5, "borneBy": "partner" },
+                { "key": "e3", "label": "Cleaning", "amount": 100, "borneBy": "supplier" }
+            ] }] })),
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{r}");

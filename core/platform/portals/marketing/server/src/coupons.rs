@@ -53,7 +53,8 @@ pub fn evaluate(coupon: Option<&Map<String, Value>>, order: &Order) -> Result<Qu
         return Err("You have already used this coupon".into());
     }
     let pct = num(c, "discountPct").unwrap_or(0.0).clamp(0.0, 100.0);
-    let discount = round2(original * pct / 100.0).floor();
+    // Whole units, rounded down; the tiny margin keeps exact products (50.0 computed as 49.999…) whole.
+    let discount = (original * pct / 100.0 + 1e-9).floor();
     Ok(Quote {
         code: text(c, "code").unwrap_or_default(),
         original,

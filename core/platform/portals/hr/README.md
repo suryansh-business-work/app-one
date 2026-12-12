@@ -1,6 +1,6 @@
 # HR portal
 
-The HR desk: people, pay, leave and payroll. Only the organization's owners, admins and managers use it. Members get their own record, payslips and leave on the Employee portal.
+The HR desk: people, pay, leave and payroll. Only the organization's owners and admins use it. Members get their own record, payslips and leave on the Employee portal.
 
 ## Modules (portal.json)
 
@@ -44,7 +44,7 @@ The extension also listens to the leave-request events and refreshes that person
 | Payroll runs | `GET` and `POST payroll/runs`<br>`GET` and `DELETE payroll/runs/{id}`<br>`POST payroll/runs/{id}/{recompute, approve, return, release}` |
 | Payroll lines | `POST payroll/lines/{id}/adjustments`<br>`DELETE payroll/lines/{id}/adjustments/{index}`<br>`POST payroll/lines/{id}/{hold, unhold}` |
 
-Members get 403 on every route. The two reveal routes also refuse managers: only the organization's owners and admins (and platform admins) see full account numbers.
+Members get 403 on every route. Only the organization's owners and admins (and platform admins) can use the two reveal routes to see full account numbers.
 
 ### Bank account numbers
 
