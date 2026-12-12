@@ -1,5 +1,5 @@
 name: dashapp deploy
-# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it.
+# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud) and the Standards Portal (app.dashapp.cloud) on every push to main that changes it (pushes to staging are tested, not deployed).
 # Nothing is deployed by hand: the VPS accepts only this workflow's key, and that key can run nothing but
 # core/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
 # images -> deploy (production environment) -> production sanity -> retag :latest.
@@ -7,12 +7,13 @@ name: dashapp deploy
 # PORTAL_ALLOWED_EMAILS (comma-separated emails that may sign up on the portal).
 on:
   push:
-    branches: [main]
+    # staging runs everything up to e2e and stress; only main deploys. Changes go to staging first, then main.
+    branches: [staging, main]
     paths:
       - core/dashapp/**
       - core/portal/**
       - .github/workflows/dashapp-deploy.yml
-  # Pull requests run everything up to e2e and stress; only main deploys.
+  # Pull requests run the same checks.
   pull_request:
     paths:
       - core/dashapp/**
