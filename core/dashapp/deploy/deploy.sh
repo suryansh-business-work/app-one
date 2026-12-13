@@ -268,9 +268,12 @@ docker compose ps
 # Each portal gets up to 10 minutes; one still not answering has its last log lines printed (they land in the deploy
 # workflow's output, masked) and the deploy carries on, so ci-deploy.sh decides whether to roll back.
 if [ -z "${SERVICES:-}" ]; then
+  # portal-mongo is the portal's database, not an organization portal, and publishes no port 8080. Under
+  # set -euo pipefail a failed `docker compose port` lookup ends this script, so the deploy rolled back with every
+  # portal healthy (2026-12-13): skip the database, and let a missing port only skip that service.
   waiting=""
-  for svc in $(docker compose config --services | grep '^portal-'); do
-    port=$(docker compose port "$svc" 8080 2>/dev/null | awk -F: '{print $NF}')
+  for svc in $(docker compose config --services | grep '^portal-' | grep -vx 'portal-mongo'); do
+    port=$(docker compose port "$svc" 8080 2>/dev/null | awk -F: '{print $NF}') || true
     [ -n "$port" ] && waiting="$waiting $svc:$port"
   done
   for _ in $(seq 1 120); do
