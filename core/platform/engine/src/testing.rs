@@ -1,12 +1,13 @@
 //! A portal under test, for the engine's own integration tests and for portal crates with an extension
 //! (`portal-engine = { …, features = ["testing"] }` in their dev-dependencies). It runs against a real MongoDB
 //! (`TEST_MONGODB_URI`, default the local replica set), each harness in its own database, dropped by [`Harness::drop`].
-//! Events go through `events::handle`, without RabbitMQ.
+//! Events go through `events::handle`, without RabbitMQ. [`Harness::mcp`] is an MCP client of the portal's tools.
 
 use crate::config::Config;
 use crate::def::PortalDef;
 use crate::events::{self, Envelope, EventStatus};
 use crate::extension::Extension;
+use crate::http::AppState;
 use crate::records::Records;
 use axum::Router;
 use axum::body::Body;
@@ -15,6 +16,9 @@ use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio::io::{
+    AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+};
 use tower::ServiceExt;
 
 // A throwaway Ed25519 key pair used only by tests (generated with openssl genpkey -algorithm ed25519).
@@ -82,6 +86,8 @@ pub fn member_event(
 pub struct Harness {
     pub app: Router,
     pub records: Records,
+    /// What the routes and MCP tools get (`app` is built from it).
+    pub state: AppState,
 }
 
 impl Harness {
@@ -111,13 +117,48 @@ impl Harness {
             .await
             .expect("connect");
         let records = records.expect("records");
-        let app = crate::router(
-            records.clone(),
-            Arc::new(cfg),
+        let state = AppState {
+            records: records.clone(),
+            cfg: Arc::new(cfg),
             auth,
-            Arc::new(EventStatus::default()),
-        );
-        Self { app, records }
+            status: Arc::new(EventStatus::default()),
+            limiter: Arc::new(crate::ratelimit::RateLimiter::default()),
+        };
+        let app = crate::app(state.clone());
+        Self {
+            app,
+            records,
+            state,
+        }
+    }
+
+    /// An MCP client of this portal's tools (the engine's and the extension's), as `/mcp` serves them, over an
+    /// in-memory connection: initialized, without HTTP or the bearer token.
+    pub async fn mcp(&self) -> McpClient {
+        let mcp = crate::mcp::PortalMcp::new(self.state.clone()).expect("MCP tools");
+        let (client, server) = tokio::io::duplex(1 << 20);
+        tokio::spawn(async move {
+            if let Ok(running) = rmcp::serve_server(mcp, server).await {
+                let _ = running.waiting().await;
+            }
+        });
+        let (read, write) = tokio::io::split(client);
+        let mut c = McpClient {
+            lines: BufReader::new(read).lines(),
+            write,
+            next_id: 0,
+        };
+        let init = c
+            .request(
+                "initialize",
+                json!({ "protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": { "name": "harness", "version": "1" } }),
+            )
+            .await;
+        assert!(init.get("result").is_some(), "initialize: {init}");
+        c.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            .await;
+        c
     }
 
     /// One request; writes carry `x-portal-request: 1`. `cookie` is an [`sso`] value.
@@ -183,5 +224,68 @@ impl Harness {
 
     pub async fn drop(self) {
         self.records.db.drop().await.expect("drop");
+    }
+}
+
+/// An MCP client from [`Harness::mcp`]: newline-delimited JSON-RPC, as rmcp's stdio-style transport speaks it.
+pub struct McpClient {
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    write: WriteHalf<DuplexStream>,
+    next_id: u64,
+}
+
+impl McpClient {
+    async fn send(&mut self, msg: Value) {
+        self.write
+            .write_all(format!("{msg}\n").as_bytes())
+            .await
+            .expect("sending to the MCP server");
+    }
+
+    /// One JSON-RPC request; its whole response (`result` or `error`).
+    pub async fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+            .await;
+        loop {
+            let line = self
+                .lines
+                .next_line()
+                .await
+                .expect("reading from the MCP server")
+                .expect("the MCP server closed the connection");
+            let msg: Value = serde_json::from_str(&line).expect("a JSON-RPC message");
+            if msg["id"] == json!(id) {
+                return msg;
+            }
+        }
+    }
+
+    /// `tools/list`: every tool with its input schema.
+    pub async fn tools(&mut self) -> Vec<Value> {
+        let res = self.request("tools/list", json!({})).await;
+        res["result"]["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_else(|| panic!("tools/list: {res}"))
+    }
+
+    /// `tools/call`: `Ok` with the tool's JSON answer, or `Err` with the error's text (a JSON-RPC error's message, or
+    /// the text of a result marked `isError`, as rmcp answers arguments that do not parse).
+    pub async fn call(&mut self, name: &str, args: Value) -> Result<Value, String> {
+        let res = self
+            .request("tools/call", json!({ "name": name, "arguments": args }))
+            .await;
+        if let Some(e) = res.get("error") {
+            return Err(e["message"].as_str().unwrap_or_default().to_owned());
+        }
+        let text = res["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        if res["result"]["isError"] == json!(true) {
+            return Err(text.to_owned());
+        }
+        Ok(serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned())))
     }
 }

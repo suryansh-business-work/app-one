@@ -18,7 +18,8 @@ export function IntegrationsSection({ projectId, portal, onChanged }: Readonly<{
       <Typography variant="body2" color="text.secondary">
         Turn on what this app uses. Each service inherits the global settings or is customized for this app, separately for staging and production.
       </Typography>
-      <IntegrationGrid target={{ scope: 'app', appId: projectId }} states={data} onChange={replace} only={portal.integrations} />
+      <IntegrationGrid target={{ scope: 'app', appId: projectId }} states={data} onChange={replace} only={portal.integrations}
+        onStates={(list) => { setData(list); onChanged(); }} onReload={() => { void reload(); onChanged(); }} />
     </Stack>
   );
 }

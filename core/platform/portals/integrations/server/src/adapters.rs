@@ -2,12 +2,12 @@
 //! calls) live in `messaging.rs`.
 
 use crate::http::{Ctx, json_or_error, truncate};
-use crate::messaging;
 use crate::oauth::{self, META, value_str};
 use crate::providers::Category;
 #[cfg(test)]
 use crate::providers::Provider;
 use crate::store::Conn;
+use crate::{ai, analytics, chat, code, domains, email, maps, messaging, storage, stores};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use lettre::message::{Mailbox, header::ContentType};
@@ -36,15 +36,19 @@ pub enum Outbound {
         media_url: Option<String>,
         link: Option<String>,
     },
+    /// A question to a language model; the answer comes back in [`Sent::detail`].
+    Prompt { prompt: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sent {
     /// The provider's id for what was sent.
     pub reference: String,
-    /// sent | initiated | published
+    /// sent | initiated | published | completed
     pub status: &'static str,
     pub link: Option<String>,
+    /// What came back worth showing: a model's answer.
+    pub detail: Option<String>,
 }
 
 impl Sent {
@@ -53,6 +57,7 @@ impl Sent {
             reference: reference.into(),
             status,
             link: None,
+            detail: None,
         }
     }
 }
@@ -78,6 +83,15 @@ pub fn supported(p: &Provider) -> bool {
             | "mapbox"
             | "slack"
     ) || messaging::supported(&p.id)
+        || chat::supported(&p.id)
+        || email::supported(&p.id)
+        || maps::supported(&p.id)
+        || storage::supported(&p.id)
+        || ai::supported(&p.id)
+        || stores::supported(&p.id)
+        || code::supported(&p.id)
+        || domains::supported(&p.id)
+        || analytics::supported(&p.id)
 }
 
 async fn get(ctx: &Ctx, url: &str, token: &str) -> Result<Value, String> {
@@ -151,11 +165,26 @@ pub async fn identify(ctx: &Ctx, conn: &mut Conn) -> Result<(), String> {
 
 /// A harmless call that proves the credentials work. Returns a line for the person.
 pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
-    if matches!(
-        conn.provider.category,
-        Category::Whatsapp | Category::Sms | Category::Voice
-    ) {
-        return messaging::test(ctx, conn).await;
+    match conn.provider.category {
+        Category::Whatsapp | Category::Sms | Category::Voice => {
+            return messaging::test(ctx, conn).await;
+        }
+        Category::Storage => return storage::test(ctx, conn).await,
+        Category::Ai => return ai::test(ctx, conn).await,
+        Category::Store => return stores::test(ctx, conn).await,
+        Category::Code => return code::test(ctx, conn).await,
+        Category::Domains => return domains::test(ctx, conn).await,
+        Category::Analytics => return analytics::test(ctx, conn).await,
+        Category::Chat if chat::supported(&conn.provider.id) => {
+            return chat::test(ctx, conn).await;
+        }
+        Category::Email if email::supported(&conn.provider.id) => {
+            return email::test(ctx, conn).await;
+        }
+        Category::Maps if maps::supported(&conn.provider.id) => {
+            return maps::test(ctx, conn).await;
+        }
+        _ => {}
     }
     match conn.provider.id.as_str() {
         "slack" => {
@@ -394,6 +423,11 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         Category::Email => match out {
             Outbound::Message {
                 to, subject, body, ..
+            } if email::supported(&conn.provider.id) => {
+                email::send(ctx, conn, to, subject, body).await
+            }
+            Outbound::Message {
+                to, subject, body, ..
             } => send_email(ctx, conn, to, subject, body).await,
             _ => Err("Email connections only send messages.".into()),
         },
@@ -403,9 +437,21 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         },
         Category::Maps => Err("Maps connections do not send anything.".into()),
         Category::Chat => match out {
+            Outbound::Message { to, body, .. } if chat::supported(&conn.provider.id) => {
+                chat::send(ctx, conn, to, body).await
+            }
             Outbound::Message { to, body, .. } => send_slack(ctx, conn, to, body).await,
-            _ => Err("Slack connections only post messages.".into()),
+            _ => Err("Team chat connections only post messages.".into()),
         },
+        Category::Ai => match out {
+            Outbound::Prompt { prompt } => ai::prompt(ctx, conn, prompt).await,
+            _ => Err("AI connections only answer prompts.".into()),
+        },
+        Category::Storage => Err("Storage connections take uploads, not messages.".into()),
+        Category::Store | Category::Code | Category::Domains | Category::Analytics => Err(format!(
+            "{} connections are tested, not sent through.",
+            conn.provider.name
+        )),
     }
 }
 
@@ -854,7 +900,7 @@ pub fn browser_config(conn: &Conn) -> Option<Value> {
         "mapbox" => {
             json!({ "kind": "mapbox", "token": conn.cfg("public_token"), "style": conn.cfg("style") })
         }
-        _ => return None,
+        _ => return maps::browser_config(conn),
     })
 }
 

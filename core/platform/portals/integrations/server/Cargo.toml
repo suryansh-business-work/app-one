@@ -11,6 +11,7 @@ base64 = "0.23.1"
 futures = "0.3.34"
 hex = "0.4.3"
 hmac = "0.13.0"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls-tls", "builder", "ring"] }
 mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 percent-encoding = { version = "2.3.2", default-features = false }

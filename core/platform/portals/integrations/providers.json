@@ -1,15 +1,141 @@
 {
   "redirectPath": "/api/oauth/callback",
-  "categories": [
+  "groups": [
     {
-      "id": "whatsapp",
-      "name": "WhatsApp",
-      "summary": "Template and session messages to customers."
+      "id": "storage",
+      "name": "Storage",
+      "summary": "Where uploaded files, images and videos are kept.",
+      "slots": [
+        "storage"
+      ]
+    },
+    {
+      "id": "stores",
+      "name": "Mobile stores",
+      "summary": "Publish and manage the iOS and Android apps.",
+      "slots": [
+        "app-store",
+        "play-store",
+        "app-builds"
+      ]
+    },
+    {
+      "id": "code",
+      "name": "Code",
+      "summary": "Repositories, issues and releases.",
+      "slots": [
+        "code"
+      ]
+    },
+    {
+      "id": "communications",
+      "name": "Communications",
+      "summary": "Team chat, email, SMS, sign-in codes, WhatsApp and calls.",
+      "slots": [
+        "chat",
+        "email",
+        "sms",
+        "otp",
+        "whatsapp",
+        "voice"
+      ]
+    },
+    {
+      "id": "maps",
+      "name": "Maps",
+      "summary": "Maps, address search and directions.",
+      "slots": [
+        "maps"
+      ]
+    },
+    {
+      "id": "social",
+      "name": "Social media",
+      "summary": "Publish to each social network.",
+      "slots": [
+        "facebook",
+        "instagram",
+        "threads",
+        "linkedin",
+        "youtube",
+        "x"
+      ]
+    },
+    {
+      "id": "domains",
+      "name": "Domain control",
+      "summary": "DNS records of the organization's domains.",
+      "slots": [
+        "domains"
+      ]
+    },
+    {
+      "id": "analytics",
+      "name": "Analytics",
+      "summary": "Product and website analytics.",
+      "slots": [
+        "analytics"
+      ]
+    },
+    {
+      "id": "ai",
+      "name": "AI",
+      "summary": "Language models for writing, summaries and assistants.",
+      "slots": [
+        "ai"
+      ]
+    }
+  ],
+  "slots": [
+    {
+      "id": "storage",
+      "name": "File storage",
+      "summary": "Uploads go to the default storage."
+    },
+    {
+      "id": "app-store",
+      "name": "Apple App Store",
+      "summary": "App Store Connect: apps, builds and TestFlight."
+    },
+    {
+      "id": "play-store",
+      "name": "Google Play",
+      "summary": "Google Play Console: apps, tracks and releases."
+    },
+    {
+      "id": "app-builds",
+      "name": "App builds",
+      "summary": "Cloud builds and store submissions with Expo EAS."
+    },
+    {
+      "id": "code",
+      "name": "Code hosting",
+      "summary": "Git repositories, issues and releases."
+    },
+    {
+      "id": "chat",
+      "name": "Team chat",
+      "summary": "Alerts and messages to team channels."
+    },
+    {
+      "id": "email",
+      "name": "Email",
+      "summary": "Mailboxes and email APIs that send for every portal."
     },
     {
       "id": "sms",
       "name": "SMS",
-      "summary": "Text messages, OTPs and alerts."
+      "summary": "Text messages and alerts."
+    },
+    {
+      "id": "otp",
+      "name": "Sign-in codes",
+      "summary": "One-time codes the provider sends and checks."
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "summary": "Template and session messages to customers."
     },
     {
       "id": "voice",
@@ -17,354 +143,152 @@
       "summary": "Click-to-call: ring your agent, then the customer."
     },
     {
-      "id": "email",
-      "name": "Email",
-      "summary": "Mailboxes and email APIs."
-    },
-    {
-      "id": "social",
-      "name": "Social",
-      "summary": "Publish to social networks."
-    },
-    {
       "id": "maps",
       "name": "Maps",
-      "summary": "Maps and address search."
+      "summary": "Map tiles, address search and directions."
     },
     {
-      "id": "chat",
-      "name": "Team chat",
-      "summary": "Post alerts and messages to Slack channels."
+      "id": "facebook",
+      "name": "Facebook",
+      "summary": "Posts to a Facebook Page."
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "summary": "Posts to an Instagram professional account."
+    },
+    {
+      "id": "threads",
+      "name": "Threads",
+      "summary": "Posts to a Threads profile."
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "summary": "Posts to a LinkedIn member or page."
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "summary": "Video uploads to a YouTube channel."
+    },
+    {
+      "id": "x",
+      "name": "X",
+      "summary": "Posts to an X account."
+    },
+    {
+      "id": "domains",
+      "name": "DNS",
+      "summary": "Where your domains' DNS is managed."
+    },
+    {
+      "id": "analytics",
+      "name": "Analytics",
+      "summary": "Where product and website events are counted."
+    },
+    {
+      "id": "ai",
+      "name": "AI models",
+      "summary": "The model portals ask for text."
     }
   ],
   "providers": [
     {
-      "id": "meta-whatsapp",
-      "name": "WhatsApp Cloud API (Meta)",
-      "category": "whatsapp",
-      "color": "#25D366",
-      "icon": "whatsapp",
+      "id": "bunny-storage",
+      "name": "Bunny Storage",
+      "category": "storage",
+      "color": "#FFAA49",
+      "icon": "bunnydotnet",
       "auth": "key",
-      "summary": "Meta's own WhatsApp Business Platform.",
-      "docs": "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages",
+      "summary": "Edge storage from bunny.net, served through its CDN.",
+      "docs": "https://bunny.net/docs/storage/http.md",
       "fields": [
         {
-          "key": "access_token",
-          "label": "Access token (system user)",
+          "key": "storage_zone",
+          "label": "Storage zone name",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "region",
+          "label": "Main region",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "de",
+            "uk",
+            "ny",
+            "la",
+            "sg",
+            "se",
+            "br",
+            "jh",
+            "syd"
+          ],
+          "default": "de",
+          "help": "The region chosen when the zone was made; Falkenstein (de) is the default."
+        },
+        {
+          "key": "password",
+          "label": "Storage zone password",
           "secret": true,
           "required": true,
-          "help": "Business settings → System users → Generate token with whatsapp_business_messaging. The API Setup page token lasts only 24 hours."
+          "help": "Storage → your zone → FTP & API Access → Password. Not the account API key."
         },
         {
-          "key": "phone_number_id",
-          "label": "Phone number ID",
-          "secret": false,
-          "required": true,
-          "help": "App Dashboard → WhatsApp → API Setup."
-        },
-        {
-          "key": "language",
-          "label": "Template language",
+          "key": "public_url",
+          "label": "Public URL",
           "secret": false,
           "required": false,
-          "default": "en"
-        },
-        {
-          "key": "api_version",
-          "label": "Graph API version",
-          "secret": false,
-          "required": false,
-          "default": "v27.0"
-        }
-      ],
-      "setup": [
-        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
-      ]
-    },
-    {
-      "id": "aisensy",
-      "name": "AiSensy",
-      "category": "whatsapp",
-      "color": "#0B8F5B",
-      "icon": null,
-      "monogram": "AS",
-      "auth": "key",
-      "summary": "WhatsApp campaigns through AiSensy API campaigns.",
-      "docs": "https://wiki.aisensy.com/en/articles/11501889-api-reference-docs",
-      "fields": [
-        {
-          "key": "api_key",
-          "label": "API campaign key",
-          "secret": true,
-          "required": true,
-          "help": "AiSensy → Developer → API Campaign key."
-        },
-        {
-          "key": "campaign_name",
-          "label": "Default API campaign",
-          "secret": false,
-          "required": true,
-          "help": "A Live API campaign; each one is tied to one approved template."
-        }
-      ],
-      "setup": [
-        "Every message goes through a Live API campaign; a message's Template overrides the default campaign name.",
-        "AiSensy has no test call: send a test message."
-      ]
-    },
-    {
-      "id": "wati",
-      "name": "WATI",
-      "category": "whatsapp",
-      "color": "#22C35E",
-      "icon": null,
-      "monogram": "W",
-      "auth": "key",
-      "summary": "WhatsApp templates and session messages through WATI.",
-      "docs": "https://docs.wati.io/reference/messagetemplate_sendtemplatemessages",
-      "fields": [
-        {
-          "key": "api_host",
-          "label": "API host",
-          "secret": false,
-          "required": true,
           "type": "url",
-          "default": "https://live-mt-server.wati.io",
-          "help": "Shown in WATI → Developers. EU: https://eu-api.wati.io"
-        },
+          "placeholder": "https://example.b-cdn.net",
+          "help": "The pull zone linked to this storage zone: uploaded files are served from it."
+        }
+      ],
+      "setup": [
+        "Link a pull zone to the storage zone and put its address in Public URL, so uploads come back with a link."
+      ]
+    },
+    {
+      "id": "imagekit",
+      "name": "ImageKit",
+      "category": "storage",
+      "color": "#0450D5",
+      "icon": null,
+      "monogram": "IK",
+      "auth": "key",
+      "summary": "Image and video storage with real-time transforms and a CDN.",
+      "docs": "https://imagekit.io/docs/api-reference/upload-file/upload-file.md",
+      "fields": [
         {
-          "key": "api_token",
-          "label": "API token",
+          "key": "private_key",
+          "label": "Private API key",
           "secret": true,
           "required": true,
-          "help": "WATI → Developers → API keys (shown once)."
-        },
-        {
-          "key": "channel",
-          "label": "Channel (number)",
-          "secret": false,
-          "required": false,
-          "help": "Only when the workspace has several numbers."
+          "help": "Developer options → API keys → Private key. It never reaches the browser."
         }
       ],
       "setup": []
     },
     {
-      "id": "gupshup",
-      "name": "Gupshup",
-      "category": "whatsapp",
-      "color": "#5B2EE4",
-      "icon": null,
-      "monogram": "G",
+      "id": "cloudinary",
+      "name": "Cloudinary",
+      "category": "storage",
+      "color": "#3448C5",
+      "icon": "cloudinary",
       "auth": "key",
-      "summary": "WhatsApp through a Gupshup self-serve app.",
-      "docs": "https://docs.gupshup.io/reference/sending-text-template",
+      "summary": "Image and video storage, transforms and delivery.",
+      "docs": "https://cloudinary.com/documentation/image_upload_api_reference_overview.md",
       "fields": [
         {
-          "key": "api_key",
-          "label": "API key",
-          "secret": true,
-          "required": true
-        },
-        {
-          "key": "app_name",
-          "label": "App name",
-          "secret": false,
-          "required": true
-        },
-        {
-          "key": "app_id",
-          "label": "App ID",
-          "secret": false,
-          "required": true
-        },
-        {
-          "key": "source_number",
-          "label": "WhatsApp number",
+          "key": "cloud_name",
+          "label": "Cloud name",
           "secret": false,
           "required": true,
-          "help": "With country code, e.g. 917834811114."
-        }
-      ],
-      "setup": [
-        "Templates are sent by template ID (the UUID in Gupshup), not by name."
-      ]
-    },
-    {
-      "id": "interakt",
-      "name": "Interakt",
-      "category": "whatsapp",
-      "color": "#3D5AFE",
-      "icon": null,
-      "monogram": "IK",
-      "auth": "key",
-      "summary": "WhatsApp templates through Interakt.",
-      "docs": "https://www.interakt.shop/resource-center/how-to-send-whatsapp-templates-using-apis-webhooks",
-      "fields": [
-        {
-          "key": "api_key",
-          "label": "API key",
-          "secret": true,
-          "required": true,
-          "help": "app.interakt.ai → Settings → Developer settings. Not on the Starter plan."
+          "help": "Dashboard → Product environment → Cloud name."
         },
-        {
-          "key": "language",
-          "label": "Template language",
-          "secret": false,
-          "required": false,
-          "default": "en"
-        }
-      ],
-      "setup": [
-        "Only templates: a message's Template is the template code name.",
-        "Interakt has no test call: send a test message."
-      ]
-    },
-    {
-      "id": "twilio-sms",
-      "name": "Twilio SMS",
-      "category": "sms",
-      "color": "#F22F46",
-      "icon": null,
-      "monogram": "TW",
-      "auth": "key",
-      "summary": "SMS worldwide through Twilio.",
-      "docs": "https://www.twilio.com/docs/messaging/api/message-resource",
-      "fields": [
-        {
-          "key": "account_sid",
-          "label": "Account SID",
-          "secret": false,
-          "required": true,
-          "help": "Twilio Console → Account Info."
-        },
-        {
-          "key": "auth_token",
-          "label": "Auth Token",
-          "secret": true,
-          "required": true,
-          "help": "Twilio Console → Account Info."
-        },
-        {
-          "key": "from",
-          "label": "From number or Messaging Service SID",
-          "secret": false,
-          "required": true,
-          "help": "E.164 number you own, or MG… SID."
-        }
-      ],
-      "setup": [
-        "Indian recipients need a DLT-registered sender."
-      ]
-    },
-    {
-      "id": "msg91",
-      "name": "MSG91",
-      "category": "sms",
-      "color": "#1F6FEB",
-      "icon": null,
-      "monogram": "91",
-      "auth": "key",
-      "summary": "DLT-compliant SMS in India through MSG91 templates.",
-      "docs": "https://docs.msg91.com/sms/send-sms.openapi.yml",
-      "fields": [
-        {
-          "key": "authkey",
-          "label": "Auth key",
-          "secret": true,
-          "required": true
-        },
-        {
-          "key": "template_id",
-          "label": "Default template ID",
-          "secret": false,
-          "required": true,
-          "help": "MSG91 → SMS → Templates; the DLT template and sender are mapped inside it."
-        }
-      ],
-      "setup": [
-        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable."
-      ]
-    },
-    {
-      "id": "msg91-otp",
-      "name": "MSG91 OTP",
-      "category": "sms",
-      "color": "#1F6FEB",
-      "icon": null,
-      "monogram": "OTP",
-      "auth": "key",
-      "summary": "Sign-in codes by SMS, WhatsApp, email or voice through MSG91's OTP widget, which makes and checks each code.",
-      "docs": "https://docs.msg91.com/otp-widget",
-      "fields": [
-        {
-          "key": "widget_id",
-          "label": "Widget ID",
-          "secret": false,
-          "required": true,
-          "help": "MSG91 → OTP → Widget: the widget's ID, which holds the channels, code length and expiry."
-        },
-        {
-          "key": "authkey",
-          "label": "Auth key",
-          "secret": true,
-          "required": true,
-          "help": "MSG91 → Authkey; the token the widget is tied to."
-        }
-      ],
-      "setup": [
-        "Used only for sign-in codes (Communications → OTP), never for other text messages.",
-        "Set the code length, expiry and retry channels on the widget in MSG91."
-      ]
-    },
-    {
-      "id": "fast2sms",
-      "name": "Fast2SMS",
-      "category": "sms",
-      "color": "#FF6B00",
-      "icon": null,
-      "monogram": "F2",
-      "auth": "key",
-      "summary": "DLT SMS in India through Fast2SMS.",
-      "docs": "https://docs.fast2sms.com/reference/dlt-sms-single",
-      "fields": [
-        {
-          "key": "api_key",
-          "label": "API key",
-          "secret": true,
-          "required": true,
-          "help": "Fast2SMS → Settings → API Key."
-        },
-        {
-          "key": "sender_id",
-          "label": "DLT sender ID",
-          "secret": false,
-          "required": true
-        },
-        {
-          "key": "message_id",
-          "label": "Default DLT message ID",
-          "secret": false,
-          "required": true,
-          "help": "The approved Message ID from DLT Manager."
-        }
-      ],
-      "setup": [
-        "Each line of the message fills one {#var#}.",
-        "Needs a first payment of ₹100 before the API works."
-      ]
-    },
-    {
-      "id": "vonage",
-      "name": "Vonage SMS",
-      "category": "sms",
-      "color": "#000000",
-      "icon": "vonage",
-      "auth": "key",
-      "summary": "SMS through the Vonage SMS API.",
-      "docs": "https://developer.vonage.com/en/api/sms",
-      "fields": [
         {
           "key": "api_key",
           "label": "API key",
@@ -375,210 +299,337 @@
           "key": "api_secret",
           "label": "API secret",
           "secret": true,
-          "required": true
-        },
-        {
-          "key": "from",
-          "label": "From (number or sender ID)",
-          "secret": false,
-          "required": true
+          "required": true,
+          "help": "Settings → API Keys → Generate New API Key."
         }
       ],
       "setup": []
     },
     {
-      "id": "plivo-sms",
-      "name": "Plivo SMS",
-      "category": "sms",
-      "color": "#43B02A",
+      "id": "s3",
+      "name": "S3-compatible storage",
+      "category": "storage",
+      "color": "#569A31",
       "icon": null,
-      "monogram": "P",
+      "monogram": "S3",
       "auth": "key",
-      "summary": "SMS through Plivo.",
-      "docs": "https://www.plivo.com/docs/messaging/api/message/send-a-message",
+      "summary": "AWS S3, Cloudflare R2, DigitalOcean Spaces, Backblaze B2, Wasabi or any S3 API.",
+      "docs": "https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-auth-using-authorization-header.html",
       "fields": [
         {
-          "key": "auth_id",
-          "label": "Auth ID",
+          "key": "endpoint",
+          "label": "Endpoint",
           "secret": false,
-          "required": true,
-          "help": "Plivo Console overview."
-        },
-        {
-          "key": "auth_token",
-          "label": "Auth Token",
-          "secret": true,
-          "required": true,
-          "help": "Plivo Console overview."
-        },
-        {
-          "key": "src",
-          "label": "Sender number or ID",
-          "secret": false,
-          "required": true
-        }
-      ],
-      "setup": []
-    },
-    {
-      "id": "twilio-voice",
-      "name": "Twilio Voice",
-      "category": "voice",
-      "color": "#F22F46",
-      "icon": null,
-      "monogram": "TW",
-      "auth": "key",
-      "summary": "Click-to-call: Twilio rings your agent, then dials the customer.",
-      "docs": "https://www.twilio.com/docs/voice/api/call-resource",
-      "fields": [
-        {
-          "key": "account_sid",
-          "label": "Account SID",
-          "secret": false,
-          "required": true,
-          "help": "Twilio Console → Account Info."
-        },
-        {
-          "key": "auth_token",
-          "label": "Auth Token",
-          "secret": true,
-          "required": true,
-          "help": "Twilio Console → Account Info."
-        },
-        {
-          "key": "from",
-          "label": "Caller ID",
-          "secret": false,
-          "required": true,
-          "help": "A Twilio voice number or a verified caller ID (E.164)."
-        }
-      ],
-      "setup": []
-    },
-    {
-      "id": "vobiz",
-      "name": "Vobiz",
-      "category": "voice",
-      "color": "#6D28D9",
-      "icon": null,
-      "monogram": "VB",
-      "auth": "key",
-      "summary": "Click-to-call on Indian numbers through Vobiz.",
-      "docs": "https://www.vobiz.ai/docs/call/make-call",
-      "fields": [
-        {
-          "key": "auth_id",
-          "label": "Auth ID",
-          "secret": false,
-          "required": true,
-          "help": "console.vobiz.ai dashboard (MA_…)."
-        },
-        {
-          "key": "auth_token",
-          "label": "Auth Token",
-          "secret": true,
-          "required": true
-        },
-        {
-          "key": "from",
-          "label": "Caller ID",
-          "secret": false,
-          "required": true,
-          "help": "A Vobiz number, e.g. 91XXXXXXXXXX."
-        }
-      ],
-      "setup": [
-        "Integrations answers the call itself and connects the customer; no answer URL to host."
-      ]
-    },
-    {
-      "id": "exotel",
-      "name": "Exotel",
-      "category": "voice",
-      "color": "#E3262E",
-      "icon": null,
-      "monogram": "EX",
-      "auth": "key",
-      "summary": "Click-to-call through Exotel Connect: agent first, then customer.",
-      "docs": "https://developer.exotel.com/api/make-a-call-api",
-      "fields": [
-        {
-          "key": "api_key",
-          "label": "API key",
-          "secret": false,
-          "required": true,
-          "help": "my.exotel.com → Settings → API Settings."
-        },
-        {
-          "key": "api_token",
-          "label": "API token",
-          "secret": true,
-          "required": true
-        },
-        {
-          "key": "account_sid",
-          "label": "Account SID",
-          "secret": false,
-          "required": true
+          "required": false,
+          "type": "url",
+          "help": "Leave empty for AWS. R2: https://<account id>.r2.cloudflarestorage.com · Spaces: https://<region>.digitaloceanspaces.com · B2: https://s3.<region>.backblazeb2.com"
         },
         {
           "key": "region",
-          "label": "Cluster",
+          "label": "Region",
           "secret": false,
           "required": true,
-          "type": "select",
-          "options": [
-            "singapore",
-            "mumbai"
-          ],
-          "default": "singapore",
-          "help": "Mumbai if your dashboard is my.mum1.exotel.com."
+          "default": "us-east-1",
+          "help": "R2 uses auto."
         },
         {
-          "key": "caller_id",
-          "label": "ExoPhone (caller ID)",
+          "key": "bucket",
+          "label": "Bucket",
           "secret": false,
           "required": true
+        },
+        {
+          "key": "access_key_id",
+          "label": "Access key ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "secret_access_key",
+          "label": "Secret access key",
+          "secret": true,
+          "required": true,
+          "help": "A key limited to this bucket, with read and write."
+        },
+        {
+          "key": "public_url",
+          "label": "Public URL",
+          "secret": false,
+          "required": false,
+          "type": "url",
+          "help": "Where the bucket is served, like https://cdn.example.com. Empty: links point at the bucket itself."
+        }
+      ],
+      "setup": [
+        "Uploads use path-style addresses (endpoint/bucket/key), which every S3-compatible service accepts."
+      ]
+    },
+    {
+      "id": "app-store-connect",
+      "name": "App Store Connect",
+      "category": "store",
+      "slot": "app-store",
+      "color": "#0D96F6",
+      "icon": "appstore",
+      "auth": "key",
+      "summary": "Apple's API for apps, builds, TestFlight and reviews.",
+      "docs": "https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api",
+      "fields": [
+        {
+          "key": "issuer_id",
+          "label": "Issuer ID",
+          "secret": false,
+          "required": false,
+          "help": "Users and Access → Integrations → App Store Connect API: shown above the team keys. Leave empty for an individual key."
+        },
+        {
+          "key": "key_id",
+          "label": "Key ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "private_key",
+          "label": "Private key (.p8)",
+          "secret": true,
+          "required": true,
+          "help": "Open the .p8 file and paste all of it. Apple lets you download it only once."
+        }
+      ],
+      "setup": [
+        "Give the key the App Manager role, or Developer for read-only work."
+      ]
+    },
+    {
+      "id": "google-play",
+      "name": "Google Play Console",
+      "category": "store",
+      "slot": "play-store",
+      "color": "#414141",
+      "icon": "googleplay",
+      "auth": "key",
+      "summary": "The Play Developer API: app details, reviews and releases.",
+      "docs": "https://developers.google.com/android-publisher/getting_started",
+      "fields": [
+        {
+          "key": "service_account_json",
+          "label": "Service account key (JSON)",
+          "secret": true,
+          "required": true,
+          "help": "Google Cloud → IAM → Service accounts → Keys → Add key → JSON. Paste the whole file."
+        },
+        {
+          "key": "package_name",
+          "label": "Package name",
+          "secret": false,
+          "required": true,
+          "placeholder": "com.example.app"
+        }
+      ],
+      "setup": [
+        "Turn on the Google Play Android Developer API in the same Google Cloud project.",
+        "Invite the service account's email in Play Console → Users and permissions, with access to this app."
+      ]
+    },
+    {
+      "id": "expo",
+      "name": "Expo (EAS)",
+      "category": "store",
+      "slot": "app-builds",
+      "color": "#1C2024",
+      "icon": "expo",
+      "auth": "key",
+      "summary": "EAS Build, Submit and Update for React Native apps.",
+      "docs": "https://docs.expo.dev/accounts/programmatic-access/",
+      "fields": [
+        {
+          "key": "access_token",
+          "label": "Access token",
+          "secret": true,
+          "required": true,
+          "help": "expo.dev → Account settings → Access tokens → Create. A robot user's token is best."
+        },
+        {
+          "key": "account",
+          "label": "Account or organization",
+          "secret": false,
+          "required": false,
+          "help": "The account that owns the projects. Empty: the token's own."
         }
       ],
       "setup": []
     },
     {
-      "id": "plivo-voice",
-      "name": "Plivo Voice",
-      "category": "voice",
-      "color": "#43B02A",
-      "icon": null,
-      "monogram": "P",
+      "id": "github",
+      "name": "GitHub",
+      "category": "code",
+      "color": "#181717",
+      "icon": "github",
       "auth": "key",
-      "summary": "Click-to-call through Plivo.",
-      "docs": "https://www.plivo.com/docs/voice/api/call/make-a-call",
+      "summary": "Repositories, issues and releases on GitHub.",
+      "docs": "https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api",
       "fields": [
         {
-          "key": "auth_id",
-          "label": "Auth ID",
-          "secret": false,
-          "required": true,
-          "help": "Plivo Console overview."
-        },
-        {
-          "key": "auth_token",
-          "label": "Auth Token",
+          "key": "token",
+          "label": "Personal access token",
           "secret": true,
           "required": true,
-          "help": "Plivo Console overview."
+          "help": "Settings → Developer settings → Fine-grained tokens, for the repositories and permissions the portals need."
         },
         {
-          "key": "from",
-          "label": "Caller ID",
+          "key": "owner",
+          "label": "Organization or user",
           "secret": false,
-          "required": true,
-          "help": "A Plivo voice number."
+          "required": false,
+          "help": "Where the portals work, like dashapp-cloud."
         }
       ],
       "setup": [
-        "Integrations answers the call itself and connects the customer."
+        "An organization may need to approve fine-grained tokens before they can see its repositories."
       ]
+    },
+    {
+      "id": "gitlab",
+      "name": "GitLab",
+      "category": "code",
+      "color": "#FC6D26",
+      "icon": "gitlab",
+      "auth": "key",
+      "summary": "Projects on GitLab.com or your own GitLab.",
+      "docs": "https://docs.gitlab.com/api/rest/authentication/",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "GitLab URL",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "default": "https://gitlab.com"
+        },
+        {
+          "key": "token",
+          "label": "Access token",
+          "secret": true,
+          "required": true,
+          "help": "User settings → Access tokens, or a group or project token, with read_api (api to make changes)."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "bitbucket",
+      "name": "Bitbucket",
+      "category": "code",
+      "color": "#0052CC",
+      "icon": "bitbucket",
+      "auth": "key",
+      "summary": "Repositories in a Bitbucket Cloud workspace.",
+      "docs": "https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/",
+      "fields": [
+        {
+          "key": "workspace",
+          "label": "Workspace ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "email",
+          "label": "Atlassian account email",
+          "secret": false,
+          "required": false,
+          "help": "With an API token. Leave empty for a workspace or repository access token."
+        },
+        {
+          "key": "token",
+          "label": "API token or access token",
+          "secret": true,
+          "required": true,
+          "help": "App passwords are being retired: create an API token with scopes instead."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "category": "chat",
+      "color": "#4A154B",
+      "icon": null,
+      "monogram": "SL",
+      "auth": "key",
+      "summary": "Post alerts and messages to your Slack workspace's channels as a bot.",
+      "docs": "https://api.slack.com/methods/chat.postMessage",
+      "fields": [
+        {
+          "key": "bot_token",
+          "label": "Bot token",
+          "secret": true,
+          "required": true,
+          "placeholder": "xoxb-…",
+          "help": "api.slack.com/apps → your app → OAuth & Permissions → Bot User OAuth Token."
+        },
+        {
+          "key": "default_channel",
+          "label": "Default channel",
+          "secret": false,
+          "required": false,
+          "placeholder": "#alerts",
+          "help": "Where a message without a channel goes; a name or a channel ID."
+        }
+      ],
+      "setup": [
+        "Give the app the chat:write bot scope, install it to the workspace and copy the bot token.",
+        "Invite the bot to each channel it posts in (/invite @your-app)."
+      ]
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "category": "chat",
+      "color": "#5865F2",
+      "icon": "discord",
+      "auth": "key",
+      "summary": "Posts to a Discord channel through a webhook.",
+      "docs": "https://docs.discord.com/developers/resources/webhook",
+      "fields": [
+        {
+          "key": "webhook_url",
+          "label": "Webhook URL",
+          "secret": true,
+          "required": true,
+          "help": "Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL."
+        }
+      ],
+      "setup": [
+        "Mentions are switched off, so a message never pings @everyone."
+      ]
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram",
+      "category": "chat",
+      "color": "#26A5E4",
+      "icon": "telegram",
+      "auth": "key",
+      "summary": "Messages from your Telegram bot.",
+      "docs": "https://core.telegram.org/bots/api",
+      "fields": [
+        {
+          "key": "bot_token",
+          "label": "Bot token",
+          "secret": true,
+          "required": true,
+          "help": "Message @BotFather, send /newbot and copy the token it replies with."
+        },
+        {
+          "key": "default_chat_id",
+          "label": "Default chat",
+          "secret": false,
+          "required": false,
+          "help": "Where messages go when none is named: a chat ID, or @channelname. Add the bot to the group (as an admin for a channel)."
+        }
+      ],
+      "setup": []
     },
     {
       "id": "gmail",
@@ -877,277 +928,759 @@
       "setup": []
     },
     {
-      "id": "facebook",
-      "name": "Facebook Pages",
-      "category": "social",
-      "color": "#0866FF",
-      "icon": "facebook",
-      "auth": "oauth",
-      "summary": "Publish posts to a Facebook Page.",
-      "docs": "https://developers.facebook.com/docs/pages-api/posts",
-      "oauth": {
-        "authorize": "https://www.facebook.com/v27.0/dialog/oauth",
-        "token": "https://graph.facebook.com/v27.0/oauth/access_token",
-        "scopes": [
-          "pages_show_list",
-          "pages_manage_posts",
-          "pages_read_engagement"
-        ],
-        "params": {},
-        "pkce": false,
-        "tokenAuth": "get",
-        "scopeSeparator": ","
-      },
-      "fields": [
-        {
-          "key": "client_id",
-          "label": "Meta App ID",
-          "secret": false,
-          "required": true,
-          "help": "developers.facebook.com → your Business app → App settings → Basic. Add Facebook Login for Business with the redirect URI below."
-        },
-        {
-          "key": "client_secret",
-          "label": "Meta App Secret",
-          "secret": true,
-          "required": true,
-          "help": "App settings → Basic → App Secret."
-        },
-        {
-          "key": "page_id",
-          "label": "Page ID",
-          "secret": false,
-          "required": false,
-          "help": "Leave empty to use the first Page you can post to."
-        }
-      ],
-      "setup": [
-        "Business-type Meta app with Facebook Login for Business.",
-        "Without App Review only people with a role on your app can connect their Pages."
-      ]
-    },
-    {
-      "id": "instagram",
-      "name": "Instagram",
-      "category": "social",
-      "color": "#E4405F",
-      "icon": "instagram",
-      "auth": "oauth",
-      "summary": "Publish image posts to an Instagram professional account.",
-      "docs": "https://developers.facebook.com/docs/instagram-platform/content-publishing",
-      "oauth": {
-        "authorize": "https://www.instagram.com/oauth/authorize",
-        "token": "https://api.instagram.com/oauth/access_token",
-        "scopes": [
-          "instagram_business_basic",
-          "instagram_business_content_publish"
-        ],
-        "params": {},
-        "pkce": false,
-        "tokenAuth": "post",
-        "scopeSeparator": ","
-      },
-      "fields": [
-        {
-          "key": "client_id",
-          "label": "Instagram App ID",
-          "secret": false,
-          "required": true,
-          "help": "Meta App Dashboard → Instagram → API setup with Instagram business login (the Instagram app ID, not the Meta App ID)."
-        },
-        {
-          "key": "client_secret",
-          "label": "Instagram App Secret",
-          "secret": true,
-          "required": true,
-          "help": "Same screen."
-        }
-      ],
-      "setup": [
-        "Needs an Instagram Business or Creator account.",
-        "Posts need a public image URL (JPEG).",
-        "100 API posts per 24 hours."
-      ]
-    },
-    {
-      "id": "threads",
-      "name": "Threads",
-      "category": "social",
-      "color": "#000000",
-      "icon": "threads",
-      "auth": "oauth",
-      "summary": "Publish text and image posts to Threads.",
-      "docs": "https://developers.facebook.com/docs/threads/posts",
-      "oauth": {
-        "authorize": "https://threads.com/oauth/authorize",
-        "token": "https://graph.threads.com/oauth/access_token",
-        "scopes": [
-          "threads_basic",
-          "threads_content_publish"
-        ],
-        "params": {},
-        "pkce": false,
-        "tokenAuth": "post",
-        "scopeSeparator": ","
-      },
-      "fields": [
-        {
-          "key": "client_id",
-          "label": "Threads App ID",
-          "secret": false,
-          "required": true,
-          "help": "Meta App Dashboard → app with the Threads use case → Threads App ID; add the redirect URI in Threads settings."
-        },
-        {
-          "key": "client_secret",
-          "label": "Threads App Secret",
-          "secret": true,
-          "required": true,
-          "help": "The Threads app secret."
-        }
-      ],
-      "setup": [
-        "Without App Review only Threads testers on your app can connect.",
-        "Posts are at most 500 characters."
-      ]
-    },
-    {
-      "id": "linkedin",
-      "name": "LinkedIn",
-      "category": "social",
-      "color": "#0A66C2",
+      "id": "postal",
+      "name": "Postal",
+      "category": "email",
+      "color": "#2C3E50",
       "icon": null,
-      "monogram": "in",
-      "auth": "oauth",
-      "summary": "Share posts as a LinkedIn member.",
-      "docs": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
-      "oauth": {
-        "authorize": "https://www.linkedin.com/oauth/v2/authorization",
-        "token": "https://www.linkedin.com/oauth/v2/accessToken",
-        "scopes": [
-          "openid",
-          "profile",
-          "w_member_social"
-        ],
-        "params": {},
-        "pkce": false,
-        "tokenAuth": "post",
-        "scopeSeparator": " "
-      },
+      "monogram": "Po",
+      "auth": "key",
+      "summary": "Your own Postal mail server.",
+      "docs": "https://docs.postalserver.io/developer/api",
       "fields": [
         {
-          "key": "client_id",
-          "label": "Client ID",
+          "key": "base_url",
+          "label": "Postal URL",
           "secret": false,
           "required": true,
-          "help": "linkedin.com/developers/apps → Auth. Add the products \"Share on LinkedIn\" and \"Sign In with LinkedIn using OpenID Connect\"."
+          "type": "url",
+          "placeholder": "https://postal.example.com"
         },
         {
-          "key": "client_secret",
-          "label": "Client secret",
+          "key": "api_key",
+          "label": "Server API key",
           "secret": true,
           "required": true,
-          "help": "Auth tab."
+          "help": "Your mail server → Credentials → Add → type API."
         },
         {
-          "key": "linkedin_version",
-          "label": "API version (YYYYMM)",
+          "key": "from_email",
+          "label": "From address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "from_name",
+          "label": "From name",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "mailgun",
+      "name": "Mailgun",
+      "category": "email",
+      "color": "#F06B66",
+      "icon": "mailgun",
+      "auth": "key",
+      "summary": "Transactional email through the Mailgun API.",
+      "docs": "https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/messages/post-v3--domain-name--messages",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Account → API Security → Add new key. A domain sending key can send but cannot be tested."
+        },
+        {
+          "key": "domain",
+          "label": "Sending domain",
+          "secret": false,
+          "required": true,
+          "placeholder": "mg.example.com"
+        },
+        {
+          "key": "region",
+          "label": "Region",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "us",
+            "eu"
+          ],
+          "default": "us"
+        },
+        {
+          "key": "from_email",
+          "label": "From address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "from_name",
+          "label": "From name",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "brevo",
+      "name": "Brevo",
+      "category": "email",
+      "color": "#0B996E",
+      "icon": "brevo",
+      "auth": "key",
+      "summary": "Transactional email through Brevo (formerly Sendinblue).",
+      "docs": "https://developers.brevo.com/reference/send-transac-email",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Settings → SMTP & API → API keys → Generate a new API key."
+        },
+        {
+          "key": "from_email",
+          "label": "From address",
+          "secret": false,
+          "required": true,
+          "help": "A sender or domain verified in Brevo."
+        },
+        {
+          "key": "from_name",
+          "label": "From name",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "setup": [
+        "Brevo refuses API calls from unknown IP addresses: add this server's address under Security → Authorized IPs."
+      ]
+    },
+    {
+      "id": "postmark",
+      "name": "Postmark",
+      "category": "email",
+      "color": "#FFDE00",
+      "icon": null,
+      "monogram": "PM",
+      "auth": "key",
+      "summary": "Transactional email through Postmark.",
+      "docs": "https://postmarkapp.com/developer/api/email-api",
+      "fields": [
+        {
+          "key": "server_token",
+          "label": "Server API token",
+          "secret": true,
+          "required": true,
+          "help": "Servers → your server → API Tokens."
+        },
+        {
+          "key": "message_stream",
+          "label": "Message stream",
           "secret": false,
           "required": false,
-          "default": "202611"
+          "default": "outbound"
+        },
+        {
+          "key": "from_email",
+          "label": "From address",
+          "secret": false,
+          "required": true,
+          "help": "A confirmed sender signature or an address on a verified domain."
+        },
+        {
+          "key": "from_name",
+          "label": "From name",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "twilio-sms",
+      "name": "Twilio SMS",
+      "category": "sms",
+      "color": "#F22F46",
+      "icon": null,
+      "monogram": "TW",
+      "auth": "key",
+      "summary": "SMS worldwide through Twilio.",
+      "docs": "https://www.twilio.com/docs/messaging/api/message-resource",
+      "fields": [
+        {
+          "key": "account_sid",
+          "label": "Account SID",
+          "secret": false,
+          "required": true,
+          "help": "Twilio Console → Account Info."
+        },
+        {
+          "key": "auth_token",
+          "label": "Auth Token",
+          "secret": true,
+          "required": true,
+          "help": "Twilio Console → Account Info."
+        },
+        {
+          "key": "from",
+          "label": "From number or Messaging Service SID",
+          "secret": false,
+          "required": true,
+          "help": "E.164 number you own, or MG… SID."
         }
       ],
       "setup": [
-        "Tokens last 60 days and cannot be refreshed: reconnect before they expire."
+        "Indian recipients need a DLT-registered sender."
       ]
     },
     {
-      "id": "x",
-      "name": "X (Twitter)",
-      "category": "social",
+      "id": "msg91",
+      "name": "MSG91",
+      "category": "sms",
+      "color": "#1F6FEB",
+      "icon": null,
+      "monogram": "91",
+      "auth": "key",
+      "summary": "DLT-compliant SMS in India through MSG91 templates.",
+      "docs": "https://docs.msg91.com/sms/send-sms.openapi.yml",
+      "fields": [
+        {
+          "key": "authkey",
+          "label": "Auth key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "template_id",
+          "label": "Default template ID",
+          "secret": false,
+          "required": true,
+          "help": "MSG91 → SMS → Templates; the DLT template and sender are mapped inside it."
+        }
+      ],
+      "setup": [
+        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable."
+      ]
+    },
+    {
+      "id": "fast2sms",
+      "name": "Fast2SMS",
+      "category": "sms",
+      "color": "#FF6B00",
+      "icon": null,
+      "monogram": "F2",
+      "auth": "key",
+      "summary": "DLT SMS in India through Fast2SMS.",
+      "docs": "https://docs.fast2sms.com/reference/dlt-sms-single",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Fast2SMS → Settings → API Key."
+        },
+        {
+          "key": "sender_id",
+          "label": "DLT sender ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "message_id",
+          "label": "Default DLT message ID",
+          "secret": false,
+          "required": true,
+          "help": "The approved Message ID from DLT Manager."
+        }
+      ],
+      "setup": [
+        "Each line of the message fills one {#var#}.",
+        "Needs a first payment of ₹100 before the API works."
+      ]
+    },
+    {
+      "id": "vonage",
+      "name": "Vonage SMS",
+      "category": "sms",
       "color": "#000000",
-      "icon": "x",
-      "auth": "oauth",
-      "summary": "Post to X.",
-      "docs": "https://docs.x.com/x-api/posts/create-post",
-      "oauth": {
-        "authorize": "https://x.com/i/oauth2/authorize",
-        "token": "https://api.x.com/2/oauth2/token",
-        "scopes": [
-          "tweet.read",
-          "tweet.write",
-          "users.read",
-          "offline.access"
-        ],
-        "params": {},
-        "pkce": true,
-        "tokenAuth": "basic",
-        "scopeSeparator": " "
-      },
+      "icon": "vonage",
+      "auth": "key",
+      "summary": "SMS through the Vonage SMS API.",
+      "docs": "https://developer.vonage.com/en/api/sms",
       "fields": [
         {
-          "key": "client_id",
-          "label": "OAuth 2.0 Client ID",
+          "key": "api_key",
+          "label": "API key",
           "secret": false,
-          "required": true,
-          "help": "X Developer Console → your app → User authentication settings: Web App, Read and write, callback URI below."
+          "required": true
         },
         {
-          "key": "client_secret",
-          "label": "OAuth 2.0 Client Secret",
+          "key": "api_secret",
+          "label": "API secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "from",
+          "label": "From (number or sender ID)",
+          "secret": false,
+          "required": true
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "plivo-sms",
+      "name": "Plivo SMS",
+      "category": "sms",
+      "color": "#43B02A",
+      "icon": null,
+      "monogram": "P",
+      "auth": "key",
+      "summary": "SMS through Plivo.",
+      "docs": "https://www.plivo.com/docs/messaging/api/message/send-a-message",
+      "fields": [
+        {
+          "key": "auth_id",
+          "label": "Auth ID",
+          "secret": false,
+          "required": true,
+          "help": "Plivo Console overview."
+        },
+        {
+          "key": "auth_token",
+          "label": "Auth Token",
           "secret": true,
           "required": true,
-          "help": "Shown once when OAuth 2.0 is enabled (not the API Key Secret)."
+          "help": "Plivo Console overview."
+        },
+        {
+          "key": "src",
+          "label": "Sender number or ID",
+          "secret": false,
+          "required": true
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "msg91-otp",
+      "name": "MSG91 OTP",
+      "category": "sms",
+      "slot": "otp",
+      "color": "#1F6FEB",
+      "icon": null,
+      "monogram": "OTP",
+      "auth": "key",
+      "summary": "Sign-in codes by SMS, WhatsApp, email or voice through MSG91's OTP widget, which makes and checks each code.",
+      "docs": "https://docs.msg91.com/otp-widget",
+      "fields": [
+        {
+          "key": "widget_id",
+          "label": "Widget ID",
+          "secret": false,
+          "required": true,
+          "help": "MSG91 → OTP → Widget: the widget's ID, which holds the channels, code length and expiry."
+        },
+        {
+          "key": "authkey",
+          "label": "Auth key",
+          "secret": true,
+          "required": true,
+          "help": "MSG91 → Authkey; the token the widget is tied to."
         }
       ],
       "setup": [
-        "Posting depends on your X API access tier."
+        "Used only for sign-in codes (Communications → OTP), never for other text messages.",
+        "Set the code length, expiry and retry channels on the widget in MSG91."
       ]
     },
     {
-      "id": "youtube",
-      "name": "YouTube",
-      "category": "social",
-      "color": "#FF0000",
-      "icon": "youtube",
-      "auth": "oauth",
-      "summary": "Upload videos to a YouTube channel.",
-      "docs": "https://developers.google.com/youtube/v3/docs/videos/insert",
-      "oauth": {
-        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
-        "token": "https://oauth2.googleapis.com/token",
-        "scopes": [
-          "https://www.googleapis.com/auth/youtube.upload",
-          "https://www.googleapis.com/auth/youtube.readonly"
-        ],
-        "params": {
-          "access_type": "offline",
-          "prompt": "consent",
-          "include_granted_scopes": "true"
-        },
-        "pkce": false,
-        "tokenAuth": "post",
-        "scopeSeparator": " "
-      },
+      "id": "meta-whatsapp",
+      "name": "WhatsApp Cloud API (Meta)",
+      "category": "whatsapp",
+      "color": "#25D366",
+      "icon": "whatsapp",
+      "auth": "key",
+      "summary": "Meta's own WhatsApp Business Platform.",
+      "docs": "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages",
       "fields": [
         {
-          "key": "client_id",
-          "label": "Google OAuth client ID",
-          "secret": false,
-          "required": true,
-          "help": "Google Cloud Console → Credentials → OAuth client ID (Web application); enable YouTube Data API v3."
-        },
-        {
-          "key": "client_secret",
-          "label": "Google OAuth client secret",
+          "key": "access_token",
+          "label": "Access token (system user)",
           "secret": true,
           "required": true,
-          "help": "Same OAuth client."
+          "help": "Business settings → System users → Generate token with whatsapp_business_messaging. The API Setup page token lasts only 24 hours."
+        },
+        {
+          "key": "phone_number_id",
+          "label": "Phone number ID",
+          "secret": false,
+          "required": true,
+          "help": "App Dashboard → WhatsApp → API Setup."
+        },
+        {
+          "key": "language",
+          "label": "Template language",
+          "secret": false,
+          "required": false,
+          "default": "en"
+        },
+        {
+          "key": "api_version",
+          "label": "Graph API version",
+          "secret": false,
+          "required": false,
+          "default": "v27.0"
         }
       ],
       "setup": [
-        "A post needs a public video URL; it is uploaded as private.",
-        "Uploads from unaudited API projects stay private until Google audits the project."
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+      ]
+    },
+    {
+      "id": "aisensy",
+      "name": "AiSensy",
+      "category": "whatsapp",
+      "color": "#0B8F5B",
+      "icon": null,
+      "monogram": "AS",
+      "auth": "key",
+      "summary": "WhatsApp campaigns through AiSensy API campaigns.",
+      "docs": "https://wiki.aisensy.com/en/articles/11501889-api-reference-docs",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API campaign key",
+          "secret": true,
+          "required": true,
+          "help": "AiSensy → Developer → API Campaign key."
+        },
+        {
+          "key": "campaign_name",
+          "label": "Default API campaign",
+          "secret": false,
+          "required": true,
+          "help": "A Live API campaign; each one is tied to one approved template."
+        }
+      ],
+      "setup": [
+        "Every message goes through a Live API campaign; a message's Template overrides the default campaign name.",
+        "AiSensy has no test call: send a test message."
+      ]
+    },
+    {
+      "id": "wati",
+      "name": "WATI",
+      "category": "whatsapp",
+      "color": "#22C35E",
+      "icon": null,
+      "monogram": "W",
+      "auth": "key",
+      "summary": "WhatsApp templates and session messages through WATI.",
+      "docs": "https://docs.wati.io/reference/messagetemplate_sendtemplatemessages",
+      "fields": [
+        {
+          "key": "api_host",
+          "label": "API host",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "default": "https://live-mt-server.wati.io",
+          "help": "Shown in WATI → Developers. EU: https://eu-api.wati.io"
+        },
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true,
+          "help": "WATI → Developers → API keys (shown once)."
+        },
+        {
+          "key": "channel",
+          "label": "Channel (number)",
+          "secret": false,
+          "required": false,
+          "help": "Only when the workspace has several numbers."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "gupshup",
+      "name": "Gupshup",
+      "category": "whatsapp",
+      "color": "#5B2EE4",
+      "icon": null,
+      "monogram": "G",
+      "auth": "key",
+      "summary": "WhatsApp through a Gupshup self-serve app.",
+      "docs": "https://docs.gupshup.io/reference/sending-text-template",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "app_name",
+          "label": "App name",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "app_id",
+          "label": "App ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "source_number",
+          "label": "WhatsApp number",
+          "secret": false,
+          "required": true,
+          "help": "With country code, e.g. 917834811114."
+        }
+      ],
+      "setup": [
+        "Templates are sent by template ID (the UUID in Gupshup), not by name."
+      ]
+    },
+    {
+      "id": "interakt",
+      "name": "Interakt",
+      "category": "whatsapp",
+      "color": "#3D5AFE",
+      "icon": null,
+      "monogram": "IK",
+      "auth": "key",
+      "summary": "WhatsApp templates through Interakt.",
+      "docs": "https://www.interakt.shop/resource-center/how-to-send-whatsapp-templates-using-apis-webhooks",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "app.interakt.ai → Settings → Developer settings. Not on the Starter plan."
+        },
+        {
+          "key": "language",
+          "label": "Template language",
+          "secret": false,
+          "required": false,
+          "default": "en"
+        }
+      ],
+      "setup": [
+        "Only templates: a message's Template is the template code name.",
+        "Interakt has no test call: send a test message."
+      ]
+    },
+    {
+      "id": "wapi",
+      "name": "Wapi",
+      "category": "whatsapp",
+      "color": "#128C7E",
+      "icon": null,
+      "monogram": "Wa",
+      "auth": "key",
+      "summary": "Wapi's WhatsApp Business platform: messages go out through your own number on Meta's Cloud API.",
+      "docs": "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages",
+      "fields": [
+        {
+          "key": "access_token",
+          "label": "Access token (system user)",
+          "secret": true,
+          "required": true,
+          "help": "Business settings → System users → Generate token with whatsapp_business_messaging. The API Setup page token lasts only 24 hours."
+        },
+        {
+          "key": "phone_number_id",
+          "label": "Phone number ID",
+          "secret": false,
+          "required": true,
+          "help": "App Dashboard → WhatsApp → API Setup."
+        },
+        {
+          "key": "language",
+          "label": "Template language",
+          "secret": false,
+          "required": false,
+          "default": "en"
+        },
+        {
+          "key": "api_version",
+          "label": "Graph API version",
+          "secret": false,
+          "required": false,
+          "default": "v27.0"
+        }
+      ],
+      "setup": [
+        "Wapi puts your number on Meta's WhatsApp Cloud API. Connect the same WhatsApp Business account here: a permanent system-user token and the phone number ID from Meta's WhatsApp Manager.",
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+      ]
+    },
+    {
+      "id": "twilio-voice",
+      "name": "Twilio Voice",
+      "category": "voice",
+      "color": "#F22F46",
+      "icon": null,
+      "monogram": "TW",
+      "auth": "key",
+      "summary": "Click-to-call: Twilio rings your agent, then dials the customer.",
+      "docs": "https://www.twilio.com/docs/voice/api/call-resource",
+      "fields": [
+        {
+          "key": "account_sid",
+          "label": "Account SID",
+          "secret": false,
+          "required": true,
+          "help": "Twilio Console → Account Info."
+        },
+        {
+          "key": "auth_token",
+          "label": "Auth Token",
+          "secret": true,
+          "required": true,
+          "help": "Twilio Console → Account Info."
+        },
+        {
+          "key": "from",
+          "label": "Caller ID",
+          "secret": false,
+          "required": true,
+          "help": "A Twilio voice number or a verified caller ID (E.164)."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "vobiz",
+      "name": "Vobiz",
+      "category": "voice",
+      "color": "#6D28D9",
+      "icon": null,
+      "monogram": "VB",
+      "auth": "key",
+      "summary": "Click-to-call on Indian numbers through Vobiz.",
+      "docs": "https://www.vobiz.ai/docs/call/make-call",
+      "fields": [
+        {
+          "key": "auth_id",
+          "label": "Auth ID",
+          "secret": false,
+          "required": true,
+          "help": "console.vobiz.ai dashboard (MA_…)."
+        },
+        {
+          "key": "auth_token",
+          "label": "Auth Token",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "from",
+          "label": "Caller ID",
+          "secret": false,
+          "required": true,
+          "help": "A Vobiz number, e.g. 91XXXXXXXXXX."
+        }
+      ],
+      "setup": [
+        "Integrations answers the call itself and connects the customer; no answer URL to host."
+      ]
+    },
+    {
+      "id": "exotel",
+      "name": "Exotel",
+      "category": "voice",
+      "color": "#E3262E",
+      "icon": null,
+      "monogram": "EX",
+      "auth": "key",
+      "summary": "Click-to-call through Exotel Connect: agent first, then customer.",
+      "docs": "https://developer.exotel.com/api/make-a-call-api",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": false,
+          "required": true,
+          "help": "my.exotel.com → Settings → API Settings."
+        },
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "account_sid",
+          "label": "Account SID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "region",
+          "label": "Cluster",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "singapore",
+            "mumbai"
+          ],
+          "default": "singapore",
+          "help": "Mumbai if your dashboard is my.mum1.exotel.com."
+        },
+        {
+          "key": "caller_id",
+          "label": "ExoPhone (caller ID)",
+          "secret": false,
+          "required": true
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "plivo-voice",
+      "name": "Plivo Voice",
+      "category": "voice",
+      "color": "#43B02A",
+      "icon": null,
+      "monogram": "P",
+      "auth": "key",
+      "summary": "Click-to-call through Plivo.",
+      "docs": "https://www.plivo.com/docs/voice/api/call/make-a-call",
+      "fields": [
+        {
+          "key": "auth_id",
+          "label": "Auth ID",
+          "secret": false,
+          "required": true,
+          "help": "Plivo Console overview."
+        },
+        {
+          "key": "auth_token",
+          "label": "Auth Token",
+          "secret": true,
+          "required": true,
+          "help": "Plivo Console overview."
+        },
+        {
+          "key": "from",
+          "label": "Caller ID",
+          "secret": false,
+          "required": true,
+          "help": "A Plivo voice number."
+        }
+      ],
+      "setup": [
+        "Integrations answers the call itself and connects the customer."
       ]
     },
     {
@@ -1251,36 +1784,1017 @@
       "setup": []
     },
     {
-      "id": "slack",
-      "name": "Slack",
-      "category": "chat",
-      "color": "#4A154B",
-      "icon": null,
-      "monogram": "SL",
+      "id": "maptiler",
+      "name": "MapTiler",
+      "category": "maps",
+      "color": "#323357",
+      "icon": "maptiler",
       "auth": "key",
-      "summary": "Post alerts and messages to your Slack workspace's channels as a bot.",
-      "docs": "https://api.slack.com/methods/chat.postMessage",
+      "summary": "Street, outdoor and satellite maps with address search.",
+      "docs": "https://docs.maptiler.com/cloud/api/maps/",
       "fields": [
         {
-          "key": "bot_token",
-          "label": "Bot token",
-          "secret": true,
+          "key": "api_key",
+          "label": "API key",
+          "secret": false,
           "required": true,
-          "placeholder": "xoxb-…",
-          "help": "api.slack.com/apps → your app → OAuth & Permissions → Bot User OAuth Token."
+          "help": "cloud.maptiler.com → Account → API keys. Limit it to *.dashapp.cloud: the browser sees it."
         },
         {
-          "key": "default_channel",
-          "label": "Default channel",
+          "key": "style",
+          "label": "Map",
           "secret": false,
           "required": false,
-          "placeholder": "#alerts",
-          "help": "Where a message without a channel goes; a name or a channel ID."
+          "default": "streets-v4",
+          "help": "A map ID from MapTiler's maps list."
         }
       ],
       "setup": [
-        "Give the app the chat:write bot scope, install it to the workspace and copy the bot token.",
-        "Invite the bot to each channel it posts in (/invite @your-app)."
+        "The free plan also requires the MapTiler logo on the map."
+      ]
+    },
+    {
+      "id": "here",
+      "name": "HERE",
+      "category": "maps",
+      "color": "#00AFAA",
+      "icon": "here",
+      "auth": "key",
+      "summary": "HERE maps and address search.",
+      "docs": "https://docs.here.com/map-rendering/docs/quickstart-raster-tile-api",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": false,
+          "required": true,
+          "help": "platform.here.com → Access Manager → Apps → your app → Credentials → API keys. Limit it to *.dashapp.cloud: the browser sees it."
+        },
+        {
+          "key": "style",
+          "label": "Style",
+          "secret": false,
+          "required": false,
+          "default": "explore.day",
+          "help": "explore.day or explore.night."
+        }
+      ],
+      "setup": [
+        "The Raster Tile API needs a HERE platform account; older HERE developer accounts do not work."
+      ]
+    },
+    {
+      "id": "tomtom",
+      "name": "TomTom",
+      "category": "maps",
+      "color": "#DF1B12",
+      "icon": "tomtom",
+      "auth": "key",
+      "summary": "TomTom Orbis maps and address search.",
+      "docs": "https://docs.tomtom.com/map-display-api/documentation/tomtom-orbis-maps/v2/raster/raster-tile",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": false,
+          "required": true,
+          "help": "The TomTom developer portal → Keys. Limit it to your domains: the browser sees it."
+        },
+        {
+          "key": "style",
+          "label": "Style",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "street-light",
+            "street-dark"
+          ],
+          "default": "street-light"
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "facebook",
+      "name": "Facebook Pages",
+      "category": "social",
+      "slot": "facebook",
+      "color": "#0866FF",
+      "icon": "facebook",
+      "auth": "oauth",
+      "summary": "Publish posts to a Facebook Page.",
+      "docs": "https://developers.facebook.com/docs/pages-api/posts",
+      "oauth": {
+        "authorize": "https://www.facebook.com/v27.0/dialog/oauth",
+        "token": "https://graph.facebook.com/v27.0/oauth/access_token",
+        "scopes": [
+          "pages_show_list",
+          "pages_manage_posts",
+          "pages_read_engagement"
+        ],
+        "params": {},
+        "pkce": false,
+        "tokenAuth": "get",
+        "scopeSeparator": ","
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Meta App ID",
+          "secret": false,
+          "required": true,
+          "help": "developers.facebook.com → your Business app → App settings → Basic. Add Facebook Login for Business with the redirect URI below."
+        },
+        {
+          "key": "client_secret",
+          "label": "Meta App Secret",
+          "secret": true,
+          "required": true,
+          "help": "App settings → Basic → App Secret."
+        },
+        {
+          "key": "page_id",
+          "label": "Page ID",
+          "secret": false,
+          "required": false,
+          "help": "Leave empty to use the first Page you can post to."
+        }
+      ],
+      "setup": [
+        "Business-type Meta app with Facebook Login for Business.",
+        "Without App Review only people with a role on your app can connect their Pages."
+      ]
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "category": "social",
+      "slot": "instagram",
+      "color": "#E4405F",
+      "icon": "instagram",
+      "auth": "oauth",
+      "summary": "Publish image posts to an Instagram professional account.",
+      "docs": "https://developers.facebook.com/docs/instagram-platform/content-publishing",
+      "oauth": {
+        "authorize": "https://www.instagram.com/oauth/authorize",
+        "token": "https://api.instagram.com/oauth/access_token",
+        "scopes": [
+          "instagram_business_basic",
+          "instagram_business_content_publish"
+        ],
+        "params": {},
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": ","
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Instagram App ID",
+          "secret": false,
+          "required": true,
+          "help": "Meta App Dashboard → Instagram → API setup with Instagram business login (the Instagram app ID, not the Meta App ID)."
+        },
+        {
+          "key": "client_secret",
+          "label": "Instagram App Secret",
+          "secret": true,
+          "required": true,
+          "help": "Same screen."
+        }
+      ],
+      "setup": [
+        "Needs an Instagram Business or Creator account.",
+        "Posts need a public image URL (JPEG).",
+        "100 API posts per 24 hours."
+      ]
+    },
+    {
+      "id": "threads",
+      "name": "Threads",
+      "category": "social",
+      "slot": "threads",
+      "color": "#000000",
+      "icon": "threads",
+      "auth": "oauth",
+      "summary": "Publish text and image posts to Threads.",
+      "docs": "https://developers.facebook.com/docs/threads/posts",
+      "oauth": {
+        "authorize": "https://threads.com/oauth/authorize",
+        "token": "https://graph.threads.com/oauth/access_token",
+        "scopes": [
+          "threads_basic",
+          "threads_content_publish"
+        ],
+        "params": {},
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": ","
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Threads App ID",
+          "secret": false,
+          "required": true,
+          "help": "Meta App Dashboard → app with the Threads use case → Threads App ID; add the redirect URI in Threads settings."
+        },
+        {
+          "key": "client_secret",
+          "label": "Threads App Secret",
+          "secret": true,
+          "required": true,
+          "help": "The Threads app secret."
+        }
+      ],
+      "setup": [
+        "Without App Review only Threads testers on your app can connect.",
+        "Posts are at most 500 characters."
+      ]
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "category": "social",
+      "slot": "linkedin",
+      "color": "#0A66C2",
+      "icon": null,
+      "monogram": "in",
+      "auth": "oauth",
+      "summary": "Share posts as a LinkedIn member.",
+      "docs": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
+      "oauth": {
+        "authorize": "https://www.linkedin.com/oauth/v2/authorization",
+        "token": "https://www.linkedin.com/oauth/v2/accessToken",
+        "scopes": [
+          "openid",
+          "profile",
+          "w_member_social"
+        ],
+        "params": {},
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": " "
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Client ID",
+          "secret": false,
+          "required": true,
+          "help": "linkedin.com/developers/apps → Auth. Add the products \"Share on LinkedIn\" and \"Sign In with LinkedIn using OpenID Connect\"."
+        },
+        {
+          "key": "client_secret",
+          "label": "Client secret",
+          "secret": true,
+          "required": true,
+          "help": "Auth tab."
+        },
+        {
+          "key": "linkedin_version",
+          "label": "API version (YYYYMM)",
+          "secret": false,
+          "required": false,
+          "default": "202611"
+        }
+      ],
+      "setup": [
+        "Tokens last 60 days and cannot be refreshed: reconnect before they expire."
+      ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "category": "social",
+      "slot": "youtube",
+      "color": "#FF0000",
+      "icon": "youtube",
+      "auth": "oauth",
+      "summary": "Upload videos to a YouTube channel.",
+      "docs": "https://developers.google.com/youtube/v3/docs/videos/insert",
+      "oauth": {
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        "scopes": [
+          "https://www.googleapis.com/auth/youtube.upload",
+          "https://www.googleapis.com/auth/youtube.readonly"
+        ],
+        "params": {
+          "access_type": "offline",
+          "prompt": "consent",
+          "include_granted_scopes": "true"
+        },
+        "pkce": false,
+        "tokenAuth": "post",
+        "scopeSeparator": " "
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "Google OAuth client ID",
+          "secret": false,
+          "required": true,
+          "help": "Google Cloud Console → Credentials → OAuth client ID (Web application); enable YouTube Data API v3."
+        },
+        {
+          "key": "client_secret",
+          "label": "Google OAuth client secret",
+          "secret": true,
+          "required": true,
+          "help": "Same OAuth client."
+        }
+      ],
+      "setup": [
+        "A post needs a public video URL; it is uploaded as private.",
+        "Uploads from unaudited API projects stay private until Google audits the project."
+      ]
+    },
+    {
+      "id": "x",
+      "name": "X (Twitter)",
+      "category": "social",
+      "slot": "x",
+      "color": "#000000",
+      "icon": "x",
+      "auth": "oauth",
+      "summary": "Post to X.",
+      "docs": "https://docs.x.com/x-api/posts/create-post",
+      "oauth": {
+        "authorize": "https://x.com/i/oauth2/authorize",
+        "token": "https://api.x.com/2/oauth2/token",
+        "scopes": [
+          "tweet.read",
+          "tweet.write",
+          "users.read",
+          "offline.access"
+        ],
+        "params": {},
+        "pkce": true,
+        "tokenAuth": "basic",
+        "scopeSeparator": " "
+      },
+      "fields": [
+        {
+          "key": "client_id",
+          "label": "OAuth 2.0 Client ID",
+          "secret": false,
+          "required": true,
+          "help": "X Developer Console → your app → User authentication settings: Web App, Read and write, callback URI below."
+        },
+        {
+          "key": "client_secret",
+          "label": "OAuth 2.0 Client Secret",
+          "secret": true,
+          "required": true,
+          "help": "Shown once when OAuth 2.0 is enabled (not the API Key Secret)."
+        }
+      ],
+      "setup": [
+        "Posting depends on your X API access tier."
+      ]
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "category": "domains",
+      "color": "#F38020",
+      "icon": "cloudflare",
+      "auth": "key",
+      "summary": "DNS for domains on Cloudflare.",
+      "docs": "https://developers.cloudflare.com/fundamentals/api/get-started/create-token/",
+      "fields": [
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true,
+          "help": "My Profile → API Tokens → Create Token → the \"Edit zone DNS\" template, for the zones the portals manage."
+        },
+        {
+          "key": "account_id",
+          "label": "Account ID",
+          "secret": false,
+          "required": false,
+          "help": "Only for an account-owned token (Manage account → Account API tokens)."
+        }
+      ],
+      "setup": [
+        "A token with an IP allow-list must include this server's address."
+      ]
+    },
+    {
+      "id": "hostinger",
+      "name": "Hostinger",
+      "category": "domains",
+      "color": "#673DE6",
+      "icon": "hostinger",
+      "auth": "key",
+      "summary": "DNS for domains at Hostinger.",
+      "docs": "https://docs.hostinger.com/api-reference/endpoints/dns/zone.md",
+      "fields": [
+        {
+          "key": "api_token",
+          "label": "API token",
+          "secret": true,
+          "required": true,
+          "help": "hPanel → Profile → API → Generate token."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "godaddy",
+      "name": "GoDaddy",
+      "category": "domains",
+      "color": "#1BDBDB",
+      "icon": "godaddy",
+      "auth": "key",
+      "summary": "DNS for domains at GoDaddy.",
+      "docs": "https://developer.godaddy.com/docs/api-users/auth",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "Personal access token or API key",
+          "secret": true,
+          "required": true,
+          "help": "developer.godaddy.com/personal-access-token, with domains.domain:read and domains.dns:update. An older API key goes here, with its secret below."
+        },
+        {
+          "key": "api_secret",
+          "label": "API secret",
+          "secret": true,
+          "required": false,
+          "help": "Only with an older API key; GoDaddy is retiring those in 2026."
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "production",
+            "ote"
+          ],
+          "default": "production",
+          "help": "OTE is GoDaddy's test system, with its own keys."
+        }
+      ],
+      "setup": [
+        "GoDaddy opens its DNS API only to accounts that hold at least one domain."
+      ]
+    },
+    {
+      "id": "digitalocean",
+      "name": "DigitalOcean",
+      "category": "domains",
+      "color": "#0080FF",
+      "icon": "digitalocean",
+      "auth": "key",
+      "summary": "DNS for domains on DigitalOcean.",
+      "docs": "https://docs.digitalocean.com/reference/api/reference/domain-records/",
+      "fields": [
+        {
+          "key": "token",
+          "label": "Personal access token",
+          "secret": true,
+          "required": true,
+          "help": "API → Tokens → Generate New Token, with the domain scopes (read, create, update, delete)."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "google-analytics",
+      "name": "Google Analytics 4",
+      "category": "analytics",
+      "color": "#E37400",
+      "icon": "googleanalytics",
+      "auth": "key",
+      "summary": "Server-side events into a GA4 property (Measurement Protocol).",
+      "docs": "https://developers.google.com/analytics/devguides/collection/protocol/ga4/sending-events?client_type=gtag",
+      "fields": [
+        {
+          "key": "measurement_id",
+          "label": "Measurement ID",
+          "secret": false,
+          "required": true,
+          "placeholder": "G-XXXXXXXXXX",
+          "pattern": "^G-[A-Z0-9]+$",
+          "help": "Admin → Data streams → your web stream."
+        },
+        {
+          "key": "api_secret",
+          "label": "Measurement Protocol API secret",
+          "secret": true,
+          "required": true,
+          "help": "The same stream → Measurement Protocol API secrets → Create."
+        },
+        {
+          "key": "region",
+          "label": "Collection",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "global",
+            "eu"
+          ],
+          "default": "global",
+          "help": "eu sends to Google's EU endpoint."
+        }
+      ],
+      "setup": [
+        "Google never confirms an API secret: the test checks the ID and the event format. Look for events in Realtime once they arrive."
+      ]
+    },
+    {
+      "id": "mixpanel",
+      "name": "Mixpanel",
+      "category": "analytics",
+      "color": "#7856FF",
+      "icon": "mixpanel",
+      "auth": "key",
+      "summary": "Product analytics in Mixpanel.",
+      "docs": "https://docs.mixpanel.com/reference/service-accounts",
+      "fields": [
+        {
+          "key": "region",
+          "label": "Data residency",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "us",
+            "eu",
+            "in"
+          ],
+          "default": "us"
+        },
+        {
+          "key": "project_id",
+          "label": "Project ID",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "service_account_username",
+          "label": "Service account username",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "service_account_secret",
+          "label": "Service account secret",
+          "secret": true,
+          "required": true,
+          "help": "Organization settings → Service accounts → Add, with a role on the project. The secret shows once."
+        },
+        {
+          "key": "project_token",
+          "label": "Project token",
+          "secret": false,
+          "required": false,
+          "help": "For tracking from the browser or app (Project settings). Not secret."
+        }
+      ],
+      "setup": [
+        "Mixpanel retires project API secrets on 3 March 2027: use a service account."
+      ]
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog",
+      "category": "analytics",
+      "color": "#F54E00",
+      "icon": "posthog",
+      "auth": "key",
+      "summary": "Product analytics, session replay and feature flags.",
+      "docs": "https://posthog.com/docs/api",
+      "fields": [
+        {
+          "key": "region",
+          "label": "Cloud",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "us",
+            "eu",
+            "custom"
+          ],
+          "default": "us"
+        },
+        {
+          "key": "base_url",
+          "label": "Self-hosted URL",
+          "secret": false,
+          "required": false,
+          "type": "url",
+          "help": "Only with custom: the address of your PostHog."
+        },
+        {
+          "key": "personal_api_key",
+          "label": "Personal API key",
+          "secret": true,
+          "required": true,
+          "help": "Account settings → Personal API keys → Create, with user:read and what the portals need."
+        },
+        {
+          "key": "project_api_key",
+          "label": "Project API key",
+          "secret": false,
+          "required": false,
+          "help": "For capturing events from the browser or app (phc_…). Not secret."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "amplitude",
+      "name": "Amplitude",
+      "category": "analytics",
+      "color": "#1E61F0",
+      "icon": null,
+      "monogram": "Am",
+      "auth": "key",
+      "summary": "Product analytics in Amplitude.",
+      "docs": "https://amplitude.com/docs/apis/analytics/http-v2",
+      "fields": [
+        {
+          "key": "region",
+          "label": "Region",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "us",
+            "eu"
+          ],
+          "default": "us"
+        },
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Settings → Projects → your project → General → API Key."
+        },
+        {
+          "key": "secret_key",
+          "label": "Secret key",
+          "secret": true,
+          "required": false,
+          "help": "Only for the Dashboard and Export APIs."
+        }
+      ],
+      "setup": [
+        "A test sends one event named dashapp_connection_test: Amplitude has no read-only check for this key."
+      ]
+    },
+    {
+      "id": "clarity",
+      "name": "Microsoft Clarity",
+      "category": "analytics",
+      "color": "#0078D4",
+      "icon": null,
+      "monogram": "Cl",
+      "auth": "key",
+      "summary": "Heatmaps and session recordings; the Data Export API reads the last days.",
+      "docs": "https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-data-export-api",
+      "fields": [
+        {
+          "key": "api_token",
+          "label": "Data Export API token",
+          "secret": true,
+          "required": true,
+          "help": "Clarity project → Settings → Data Export → Generate new API token (project admins only)."
+        },
+        {
+          "key": "project_id",
+          "label": "Project ID",
+          "secret": false,
+          "required": false,
+          "help": "For the tracking tag, from Settings → Overview. Not secret."
+        }
+      ],
+      "setup": [
+        "Clarity allows 10 API calls a day per project; each test uses one."
+      ]
+    },
+    {
+      "id": "plausible",
+      "name": "Plausible",
+      "category": "analytics",
+      "color": "#5850EC",
+      "icon": "plausibleanalytics",
+      "auth": "key",
+      "summary": "Privacy-friendly website analytics.",
+      "docs": "https://plausible.io/docs/stats-api",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "Plausible URL",
+          "secret": false,
+          "required": false,
+          "type": "url",
+          "default": "https://plausible.io",
+          "help": "Change only for a self-hosted Plausible."
+        },
+        {
+          "key": "site_id",
+          "label": "Site domain",
+          "secret": false,
+          "required": true,
+          "placeholder": "example.com"
+        },
+        {
+          "key": "api_key",
+          "label": "Stats API key",
+          "secret": true,
+          "required": true,
+          "help": "Account settings → API keys → New API key → Stats API."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "category": "ai",
+      "color": "#10A37F",
+      "icon": null,
+      "monogram": "OA",
+      "auth": "key",
+      "summary": "GPT models through the Responses API.",
+      "docs": "https://developers.openai.com/api/docs/models",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "platform.openai.com/api-keys → Create new secret key (a project key)."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "gpt-6.2-sol",
+          "help": "Like gpt-6.3-astra (most capable), gpt-6.2-sol or gpt-6-luna (cheapest)."
+        },
+        {
+          "key": "organization",
+          "label": "Organization ID",
+          "secret": false,
+          "required": false,
+          "help": "Only when the key belongs to several organizations."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic (Claude)",
+      "category": "ai",
+      "color": "#D97757",
+      "icon": "claude",
+      "auth": "key",
+      "summary": "Claude models through the Messages API.",
+      "docs": "https://platform.claude.com/docs/en/about-claude/models/overview",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Claude Console (platform.claude.com) → Settings → API keys → Create key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "claude-opus-5-5",
+          "help": "Like claude-opus-5-5, claude-sonnet-5-5 or claude-haiku-5-5."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "category": "ai",
+      "color": "#8E75B2",
+      "icon": "googlegemini",
+      "auth": "key",
+      "summary": "Gemini models through the Gemini API.",
+      "docs": "https://aistudio.google.com/docs/api-key.md",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "aistudio.google.com → Get API key → Create API key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "gemini-4-hydrogen",
+          "help": "Like gemini-4-carbon (most capable), gemini-4-hydrogen or gemini-3.5-flash-lite."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "category": "ai",
+      "color": "#5786FE",
+      "icon": "deepseek",
+      "auth": "key",
+      "summary": "DeepSeek models through its OpenAI-compatible API.",
+      "docs": "https://api-docs.deepseek.com/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "platform.deepseek.com/api_keys → Create new API key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "deepseek-flash",
+          "help": "deepseek-v4-pro or deepseek-flash."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral AI",
+      "category": "ai",
+      "color": "#FA520F",
+      "icon": "mistralai",
+      "auth": "key",
+      "summary": "Mistral models, with an EU-only option.",
+      "docs": "https://docs.mistral.ai/api",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "console.mistral.ai/api-keys → Create new key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "mistral-small-latest",
+          "help": "Like mistral-large-latest or mistral-small-latest."
+        },
+        {
+          "key": "region",
+          "label": "Region",
+          "secret": false,
+          "required": true,
+          "type": "select",
+          "options": [
+            "global",
+            "eu"
+          ],
+          "default": "global",
+          "help": "eu keeps requests in the EU."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "category": "ai",
+      "color": "#F55036",
+      "icon": null,
+      "monogram": "Gq",
+      "auth": "key",
+      "summary": "Fast inference of open models.",
+      "docs": "https://console.groq.com/docs/api-reference",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "console.groq.com/keys → Create API key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "openai/gpt-oss-120b",
+          "help": "Like openai/gpt-oss-120b or openai/gpt-oss-20b."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "xai",
+      "name": "xAI (Grok)",
+      "category": "ai",
+      "color": "#000000",
+      "icon": null,
+      "monogram": "xA",
+      "auth": "key",
+      "summary": "Grok models through the Responses API.",
+      "docs": "https://docs.grok.com/docs/models",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "console.x.ai → API keys → Create API key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "grok-4.3",
+          "help": "Like grok-4.7 (most capable) or grok-4.3."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "category": "ai",
+      "color": "#6467F2",
+      "icon": "openrouter",
+      "auth": "key",
+      "summary": "One key for models from many providers.",
+      "docs": "https://openrouter.ai/docs/quickstart",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "openrouter.ai/keys → Create key."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "openrouter/auto",
+          "help": "openrouter/auto picks a model for each prompt, or name one like openai/gpt-6.2-sol."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "category": "ai",
+      "color": "#1FB8CD",
+      "icon": "perplexity",
+      "auth": "key",
+      "summary": "Answers grounded in live web search (Agent API).",
+      "docs": "https://docs.perplexity.ai/docs/agent-api/quickstart",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "perplexity.ai → API settings → API keys → Generate. The account needs credit."
+        },
+        {
+          "key": "model",
+          "label": "Model",
+          "secret": false,
+          "required": true,
+          "default": "perplexity/sonar",
+          "help": "The Agent API model, like perplexity/sonar."
+        }
+      ],
+      "setup": [
+        "Perplexity has no free key check: each test runs one small paid request."
       ]
     }
   ]

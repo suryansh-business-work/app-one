@@ -167,6 +167,8 @@ pub async fn connect(
     shutdown: impl Future<Output = ()> + Clone + Send,
 ) -> Result<(Option<Records>, Arc<Auth>), String> {
     config::remember_app_urls(&cfg.app_url_pattern);
+    // The extension's MCP tools (names, schemas) are checked before anything else, so a bad one stops the portal.
+    mcp::extension_tools(ext.as_ref())?;
     let auth = Arc::new(match (&cfg.dev_user, &cfg.sso_public_key) {
         (Some(email), _) => {
             tracing::warn!(
@@ -239,21 +241,32 @@ pub fn router(
     auth: Arc<Auth>,
     status: Arc<EventStatus>,
 ) -> axum::Router {
-    let mut app = http::router(http::AppState {
-        records: records.clone(),
-        cfg: cfg.clone(),
+    app(http::AppState {
+        records,
+        cfg,
         auth,
         status,
         limiter: Arc::new(ratelimit::RateLimiter::default()),
-    });
+    })
+}
+
+/// [`router`] from a ready state, which the API, the extension's routes and its MCP tools all share.
+pub fn app(state: http::AppState) -> axum::Router {
+    let cfg = state.cfg.clone();
+    let mut app = http::router(state.clone());
     if let Some(token) = &cfg.mcp_token {
-        let mcp = axum::Router::new()
-            .nest_service("/mcp", mcp::service(records, &cfg.public_host()))
-            .layer(middleware::from_fn_with_state(
-                McpGate(token.as_str().into()),
-                require_token,
-            ));
-        app = mcp.merge(app);
+        match mcp::service(state, &cfg.public_host()) {
+            Ok(service) => {
+                let mcp = axum::Router::new().nest_service("/mcp", service).layer(
+                    middleware::from_fn_with_state(McpGate(token.as_str().into()), require_token),
+                );
+                app = mcp.merge(app);
+            }
+            // `connect` refuses to start with such tools, so only an app built without it gets here.
+            Err(e) => {
+                tracing::error!(error = %e, "MCP is off: the extension's tools are not valid")
+            }
+        }
     }
     app
 }

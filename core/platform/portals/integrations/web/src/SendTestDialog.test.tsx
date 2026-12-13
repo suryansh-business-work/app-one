@@ -22,11 +22,14 @@ const provider = (id: string, category: Provider['category']): Provider => ({
 const connection: Connection = {
   id: 'c1',
   provider: 'slack',
+  slot: 'chat',
   name: 'Team Slack',
   config: {},
   secretKeys: ['bot_token'],
   portals: [],
   isDefault: true,
+  active: true,
+  inUse: true,
   status: 'connected',
   statusMessage: null,
   account: null,
@@ -77,6 +80,59 @@ describe('Send a test', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Post' }));
     expect(await screen.findByText(/the bot is not in that channel/)).toBeInTheDocument();
     expect(onSent).not.toHaveBeenCalled();
+  });
+});
+
+describe('Try a prompt', () => {
+  it("asks an AI connection's model and shows its answer", async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'claude-opus-5-5 answered in 1.2 s.', answer: 'Hello from the model.' } });
+    open(provider('anthropic', 'ai'));
+    expect(screen.getByRole('heading', { name: 'Try a prompt · Team Slack' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^To/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Prompt/), { target: { value: 'Say hello' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByLabelText('Answer')).toHaveTextContent('Hello from the model.');
+    expect(api.to(SEND)[0]?.body).toEqual({ body: 'Say hello' });
+  });
+
+  it('shows no answer box when the model gave none', async () => {
+    mockApi({ [SEND]: { ok: false, message: 'The key was refused.', answer: null } });
+    open(provider('openai', 'ai'));
+    fireEvent.change(screen.getByLabelText(/Prompt/), { target: { value: 'Hi' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText(/The key was refused./)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Answer')).not.toBeInTheDocument();
+  });
+});
+
+describe('Send a test, to team chat', () => {
+  it("posts to Telegram's default chat when no chat is given", async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Posted.' } });
+    open(provider('telegram', 'chat'));
+    expect(screen.queryByLabelText(/Channel/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^Chat/)).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'Ping' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findByText(/Posted./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ body: 'Ping' });
+  });
+
+  it('posts to a Telegram chat when one is given', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Posted.' } });
+    open(provider('telegram', 'chat'));
+    fireEvent.change(screen.getByLabelText(/^Chat/), { target: { value: '@acme' } });
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'Ping' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await screen.findByText(/Posted./);
+    expect(api.to(SEND)[0]?.body).toEqual({ to: '@acme', body: 'Ping' });
+  });
+
+  it('asks a Discord webhook only for the message', () => {
+    mockApi({});
+    open(provider('discord', 'chat'));
+    expect(screen.queryByLabelText(/Channel/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Chat/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Message/)).toBeRequired();
   });
 });
 

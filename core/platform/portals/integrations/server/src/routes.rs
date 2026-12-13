@@ -6,33 +6,46 @@ use crate::dispatch;
 use crate::oauth;
 use crate::providers::{self, AuthKind, Category, SOURCE};
 use crate::store::{self, Conn, Status};
-use crate::vault;
+use crate::{requests, transfer, vault};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
+use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, Document, doc};
 use portal_engine::auth::User;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
+use portal_engine::records::{Actor, RecordView};
 use portal_engine::tenancy::OrgAccess;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
-type Ext = Extension<Arc<Integrations>>;
+pub type Ext = Extension<Arc<Integrations>>;
+
+/// Every connection test, passed or failed, with how long it took.
+pub const TESTS: &str = "tests";
 
 pub fn router(ext: Arc<Integrations>) -> Router<AppState> {
     Router::new()
         .route("/integrations/providers", get(provider_list))
         .route("/o/{org}/connections", get(list).post(create))
+        .route("/o/{org}/connections/export", post(transfer::export))
+        .route("/o/{org}/connections/import", post(transfer::import))
         .route("/o/{org}/connections/{id}", put(update).delete(remove))
+        .route("/o/{org}/connections/{id}/default", put(set_default))
+        .route("/o/{org}/connections/{id}/active", put(set_active))
         .route("/o/{org}/connections/{id}/test", post(test))
         .route("/o/{org}/connections/{id}/send", post(send_test))
+        .route("/o/{org}/connections/{id}/upload", post(upload))
         .route("/o/{org}/connections/{id}/authorize", post(authorize))
+        .route("/o/{org}/tests", get(tests))
+        .route("/o/{org}/requests", post(requests::create))
         .route("/o/{org}/maps", get(maps))
         .route("/oauth/callback", get(callback))
         .route("/voice/answer", get(voice_answer))
@@ -51,7 +64,11 @@ fn can_manage(user: &User, access: &OrgAccess) -> bool {
     user.admin || matches!(access.role.as_str(), "owner" | "admin")
 }
 
-async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<(User, OrgAccess)> {
+pub async fn manager(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: &str,
+) -> ApiResult<(User, OrgAccess)> {
     let (user, access) = state.org(headers, org).await?;
     if !can_manage(&user, &access) {
         return Err(ApiError::forbidden(
@@ -61,7 +78,7 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
     Ok((user, access))
 }
 
-fn invalid(fields: Map<String, Value>) -> ApiError {
+pub fn invalid(fields: Map<String, Value>) -> ApiError {
     ApiError {
         status: StatusCode::UNPROCESSABLE_ENTITY,
         message: "Check the highlighted fields.".into(),
@@ -69,11 +86,35 @@ fn invalid(fields: Map<String, Value>) -> ApiError {
     }
 }
 
-async fn find(state: &AppState, org: &str, id: &str) -> ApiResult<Document> {
+/// A default chosen by two people at the same moment: the database kept one.
+fn default_error(e: &mongodb::error::Error) -> ApiError {
+    if store::duplicate(e) || e.contains_label("TransientTransactionError") {
+        ApiError {
+            status: StatusCode::CONFLICT,
+            message: "Someone else changed the default at the same moment. Reload and try again."
+                .into(),
+            extra: None,
+        }
+    } else {
+        ApiError::internal(e)
+    }
+}
+
+pub async fn find(state: &AppState, org: &str, id: &str) -> ApiResult<Document> {
     store::coll(&state.records.db)
         .find_one(doc! { "_id": id, "org": org })
         .await?
         .ok_or_else(|| ApiError::not_found("No such connection."))
+}
+
+fn slot_of(d: &Document) -> String {
+    d.get_str("slot").map_or_else(
+        |_| {
+            providers::provider(d.get_str("provider").unwrap_or_default())
+                .map_or_else(String::new, |p| p.slot().to_owned())
+        },
+        str::to_owned,
+    )
 }
 
 async fn provider_list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
@@ -83,6 +124,17 @@ async fn provider_list(State(state): State<AppState>, headers: HeaderMap) -> Api
     Ok(Json(reg).into_response())
 }
 
+/// Every connection of the organization, oldest first.
+pub async fn views(state: &AppState, ext: &Integrations, org: &str) -> ApiResult<Vec<Value>> {
+    let docs: Vec<Document> = store::coll(&state.records.db)
+        .find(doc! { "org": org })
+        .sort(doc! { "createdAt": 1, "_id": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    Ok(docs.iter().map(|d| store::view(&ext.vault, d)).collect())
+}
+
 async fn list(
     State(state): State<AppState>,
     Extension(ext): Ext,
@@ -90,15 +142,8 @@ async fn list(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let (user, access) = state.org(&headers, &org).await?;
-    use futures::TryStreamExt;
-    let docs: Vec<Document> = store::coll(&state.records.db)
-        .find(doc! { "org": &org })
-        .sort(doc! { "createdAt": 1 })
-        .await?
-        .try_collect()
-        .await?;
     Ok(Json(
-        json!({ "connections": docs.iter().map(|d| store::view(&ext.vault, d)).collect::<Vec<_>>(), "canManage": can_manage(&user, &access) }),
+        json!({ "connections": views(&state, &ext, &org).await?, "canManage": can_manage(&user, &access) }),
     ))
 }
 
@@ -113,47 +158,49 @@ struct Body {
     values: Map<String, Value>,
     #[serde(default)]
     portals: Vec<String>,
+    /// Make it the default of its slot (an edit never takes the default away: choose another instead).
     #[serde(default)]
     is_default: bool,
+    /// New connections only: start switched off.
+    #[serde(default)]
+    active: Option<bool>,
     #[serde(default)]
     version: i64,
 }
 
-fn check_common(body: &Body) -> Result<(), Map<String, Value>> {
+pub fn check_name(name: &str, portals: &[String]) -> Result<(), Map<String, Value>> {
     let mut e = Map::new();
-    if body.name.trim().is_empty() || body.name.len() > 80 {
+    if name.trim().is_empty() || name.len() > 80 {
         e.insert(
             "name".into(),
             json!("Give the connection a name (up to 80 characters)."),
         );
     }
     let ids = portal_engine::catalog::catalog().ids();
-    if body.portals.iter().any(|p| !ids.contains(p)) {
+    if portals.iter().any(|p| !ids.contains(p)) {
         e.insert("portals".into(), json!("Unknown portal."));
     }
     if e.is_empty() { Ok(()) } else { Err(e) }
 }
 
-/// Only one default per organization and category.
-async fn clear_default(
+/// After a connection is added: it becomes the slot's default when asked, or when the slot has none.
+pub async fn settle_default(
     state: &AppState,
     org: &str,
-    category: Category,
-    except: &str,
+    slot: &str,
+    id: &str,
+    make: bool,
 ) -> ApiResult<()> {
-    let same: Vec<String> = providers::registry()
-        .providers
-        .iter()
-        .filter(|p| p.category == category)
-        .map(|p| p.id.clone())
-        .collect();
-    store::coll(&state.records.db)
-        .update_many(
-            doc! { "org": org, "provider": { "$in": same }, "_id": { "$ne": except } },
-            doc! { "$set": { "isDefault": false } },
-        )
-        .await?;
-    Ok(())
+    let db = &state.records.db;
+    if make {
+        store::make_default(db, org, slot, id)
+            .await
+            .map_err(|e| default_error(&e))
+    } else {
+        store::fill_default(db, org, slot)
+            .await
+            .map_err(|e| ApiError::internal(&e))
+    }
 }
 
 async fn create(
@@ -166,7 +213,9 @@ async fn create(
     let (user, _) = manager(&state, &headers, &org).await?;
     let provider = providers::provider(&body.provider)
         .ok_or_else(|| ApiError::bad_request("Unknown provider."))?;
-    let mut errors = check_common(&body).err().unwrap_or_default();
+    let mut errors = check_name(&body.name, &body.portals)
+        .err()
+        .unwrap_or_default();
     let split = store::split(provider, &body.values, None);
     if let Err(e) = &split {
         errors.extend(e.clone());
@@ -175,26 +224,21 @@ async fn create(
         return Err(invalid(errors));
     }
     let (config, secrets) = split.expect("checked");
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    let sealed = ext
-        .vault
-        .seal(&secrets, &Conn::aad(&org, &id, &provider.id))
-        .map_err(|e| ApiError::internal(&e))?;
-    let status = store::initial_status(provider, &secrets);
-    let count = store::coll(&state.records.db).count_documents(doc! { "org": &org, "provider": { "$in": providers::registry().providers.iter().filter(|p| p.category == provider.category).map(|p| p.id.clone()).collect::<Vec<_>>() } }).await?;
-    let is_default = body.is_default || count == 0;
-    let now = store::now();
-    let d = doc! {
-        "_id": &id, "org": &org, "provider": &provider.id, "name": body.name.trim(), "config": bson::to_document(&config).unwrap_or_default(),
-        "secret": store::binary(sealed), "portals": &body.portals, "isDefault": is_default, "status": status.as_str(),
-        "statusMessage": if status == Status::NeedsAuthorization { Bson::String("Press Authorize to sign in to the provider.".into()) } else { Bson::Null },
-        "account": {}, "tokenExpiresAt": Bson::Null, "lastTest": Bson::Null, "createdBy": &user.email, "createdAt": now, "updatedAt": now, "version": 1_i64,
+    let draft = store::Draft {
+        org: &org,
+        provider,
+        name: body.name.trim(),
+        config: &config,
+        portals: &body.portals,
+        active: body.active.unwrap_or(true),
+        by: &user.email,
     };
+    let d = store::draft_doc(&ext.vault, &draft, &secrets).map_err(|e| ApiError::internal(&e))?;
+    let id = d.get_str("_id").unwrap_or_default().to_owned();
     store::coll(&state.records.db).insert_one(&d).await?;
-    if is_default {
-        clear_default(&state, &org, provider.category, &id).await?;
-    }
-    Ok((StatusCode::CREATED, Json(store::view(&ext.vault, &d))))
+    settle_default(&state, &org, provider.slot(), &id, body.is_default).await?;
+    let saved = find(&state, &org, &id).await?;
+    Ok((StatusCode::CREATED, Json(store::view(&ext.vault, &saved))))
 }
 
 async fn update(
@@ -210,7 +254,9 @@ async fn update(
         return Err(ApiError::conflict(store::view(&ext.vault, &current)));
     }
     let previous = store::open(&ext.vault, &current).map_err(ApiError::bad_request)?;
-    let mut errors = check_common(&body).err().unwrap_or_default();
+    let mut errors = check_name(&body.name, &body.portals)
+        .err()
+        .unwrap_or_default();
     let split = store::split(previous.provider, &body.values, Some(&previous));
     if let Err(e) = &split {
         errors.extend(e.clone());
@@ -225,7 +271,7 @@ async fn update(
             || secrets.get("client_secret") != previous.secrets.get("client_secret")
             || config.get("tenant") != previous.config.get("tenant"));
     let mut secrets = secrets;
-    let mut set = doc! { "name": body.name.trim(), "config": bson::to_document(&config).unwrap_or_default(), "portals": &body.portals, "isDefault": body.is_default, "updatedAt": store::now() };
+    let mut set = doc! { "name": body.name.trim(), "config": bson::to_document(&config).unwrap_or_default(), "portals": &body.portals, "updatedAt": store::now() };
     if reauth {
         for k in ["access_token", "refresh_token", "expires_at", "page_token"] {
             secrets.remove(k);
@@ -251,8 +297,12 @@ async fn update(
         .return_document(mongodb::options::ReturnDocument::After)
         .await?;
     let updated = res.ok_or_else(|| ApiError::conflict(store::view(&ext.vault, &current)))?;
-    if body.is_default {
-        clear_default(&state, &org, previous.provider.category, &id).await?;
+    if body.is_default && !updated.get_bool("isDefault").unwrap_or(false) {
+        settle_default(&state, &org, &slot_of(&updated), &id, true).await?;
+        return Ok(Json(store::view(
+            &ext.vault,
+            &find(&state, &org, &id).await?,
+        )));
     }
     Ok(Json(store::view(&ext.vault, &updated)))
 }
@@ -263,13 +313,60 @@ async fn remove(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     manager(&state, &headers, &org).await?;
-    let res = store::coll(&state.records.db)
+    let d = find(&state, &org, &id).await?;
+    store::coll(&state.records.db)
         .delete_one(doc! { "_id": &id, "org": &org })
         .await?;
-    if res.deleted_count == 0 {
-        return Err(ApiError::not_found("No such connection."));
+    if d.get_bool("isDefault").unwrap_or(false) {
+        // The slot's oldest active connection takes over, so the slot keeps working.
+        settle_default(&state, &org, &slot_of(&d), &id, false).await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Makes a connection the default of its slot (and switches it on): every other in the slot stops being default.
+async fn set_default(
+    State(state): State<AppState>,
+    Extension(ext): Ext,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    manager(&state, &headers, &org).await?;
+    let d = find(&state, &org, &id).await?;
+    settle_default(&state, &org, &slot_of(&d), &id, true).await?;
+    Ok(Json(
+        json!({ "connections": views(&state, &ext, &org).await?, "canManage": true }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ActiveBody {
+    active: bool,
+}
+
+/// Switches a connection on or off. Switched off, nothing sends through it, even as the default; switched on in a
+/// slot without a default, it becomes the default.
+async fn set_active(
+    State(state): State<AppState>,
+    Extension(ext): Ext,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<ActiveBody>,
+) -> ApiResult<Json<Value>> {
+    manager(&state, &headers, &org).await?;
+    let d = find(&state, &org, &id).await?;
+    store::coll(&state.records.db)
+        .update_one(
+            doc! { "_id": &id, "org": &org },
+            doc! { "$set": { "active": body.active, "updatedAt": store::now() } },
+        )
+        .await?;
+    if body.active {
+        settle_default(&state, &org, &slot_of(&d), &id, false).await?;
+    }
+    Ok(Json(
+        json!({ "connections": views(&state, &ext, &org).await?, "canManage": true }),
+    ))
 }
 
 async fn record_test(
@@ -304,21 +401,101 @@ async fn record_test(
         .ok_or_else(|| ApiError::not_found("No such connection."))
 }
 
+/// Keeps a test in the Test log (the `tests` module): who ran it, what the provider said, how long it took.
+async fn log_test(
+    state: &AppState,
+    org: &str,
+    by: &str,
+    conn: &Conn,
+    result: &Result<String, String>,
+    millis: u128,
+) -> ApiResult<()> {
+    let (ok, message) = match result {
+        Ok(m) => (true, crate::http::truncate(m, 400)),
+        Err(e) => (false, crate::http::truncate(e, 400)),
+    };
+    let mut values = Map::new();
+    values.insert(
+        "summary".into(),
+        json!(format!(
+            "{} {}",
+            conn.name,
+            if ok { "passed" } else { "failed" }
+        )),
+    );
+    values.insert("connection".into(), json!(conn.name));
+    values.insert("connectionId".into(), json!(conn.id));
+    values.insert("provider".into(), json!(conn.provider.name));
+    values.insert(
+        "slot".into(),
+        json!(providers::slot_name(conn.provider.slot())),
+    );
+    values.insert("result".into(), json!(if ok { "passed" } else { "failed" }));
+    values.insert("message".into(), json!(message));
+    values.insert(
+        "durationMs".into(),
+        json!(u64::try_from(millis).unwrap_or(u64::MAX)),
+    );
+    values.insert("testedBy".into(), json!(by));
+    state
+        .records
+        .create(org, TESTS, &values, None, &Actor::person(by))
+        .await?;
+    Ok(())
+}
+
 async fn test(
     State(state): State<AppState>,
     Extension(ext): Ext,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    manager(&state, &headers, &org).await?;
+    let (user, _) = manager(&state, &headers, &org).await?;
     let d = find(&state, &org, &id).await?;
     let mut conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
     let before = conn.secrets.clone();
+    let started = Instant::now();
     let result = adapters::test(&ext.ctx, &mut conn).await;
+    let millis = started.elapsed().as_millis();
     let after = record_test(&state, &ext, &org, &id, &conn, &before, &result).await?;
+    log_test(&state, &org, &user.email, &conn, &result, millis).await?;
     Ok(Json(
-        json!({ "ok": result.is_ok(), "message": result.unwrap_or_else(|e| e), "connection": store::view(&ext.vault, &after) }),
+        json!({ "ok": result.is_ok(), "message": result.unwrap_or_else(|e| e), "durationMs": u64::try_from(millis).unwrap_or(u64::MAX), "connection": store::view(&ext.vault, &after) }),
     ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TestsQuery {
+    connection: String,
+    limit: i64,
+}
+
+/// The Test log, newest first: of one connection (`?connection=`), or the organization's (for a download).
+async fn tests(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<TestsQuery>,
+) -> ApiResult<Json<Value>> {
+    state.org(&headers, &org).await?;
+    let mut filter = doc! { "orgId": &org, "deletedAt": Bson::Null };
+    if !q.connection.is_empty() {
+        filter.insert("values.connectionId", &q.connection);
+    }
+    let limit = if q.limit <= 0 { 50 } else { q.limit.min(5000) };
+    let docs: Vec<Document> = state
+        .records
+        .coll(TESTS)
+        .find(filter)
+        .sort(doc! { "createdAt": -1, "_id": -1 })
+        .limit(limit)
+        .await?
+        .try_collect()
+        .await?;
+    Ok(Json(json!({
+        "tests": docs.iter().map(|d| RecordView::from_doc(d).json()).collect::<Vec<_>>(),
+    })))
 }
 
 #[derive(Deserialize, Default)]
@@ -334,49 +511,41 @@ struct SendBody {
     link: String,
 }
 
-/// "Send a test" from the connection card; logged as a delivery like any other.
-async fn send_test(
-    State(state): State<AppState>,
-    Extension(ext): Ext,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<SendBody>,
-) -> ApiResult<Json<Value>> {
-    let (user, _) = manager(&state, &headers, &org).await?;
-    let d = find(&state, &org, &id).await?;
-    let provider = providers::provider(d.get_str("provider").unwrap_or_default())
-        .ok_or_else(|| ApiError::bad_request("Unknown provider."))?;
+/// What a test send from the connection card does: `(channel, outbound, recipient)`.
+fn test_outbound(
+    provider: &providers::Provider,
+    b: &SendBody,
+) -> ApiResult<(&'static str, Outbound, String)> {
     let opt = |s: &str| Some(s.trim().to_owned()).filter(|v| !v.is_empty());
-    let (channel, out, recipient) = match provider.category {
+    let message = |to: &str, subject: &str, body: &str, template: Option<String>| {
+        let params = if template.is_some() {
+            body.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            vec![]
+        };
+        Outbound::Message {
+            to: to.to_owned(),
+            subject: subject.to_owned(),
+            body: body.to_owned(),
+            template,
+            params,
+        }
+    };
+    let planned = match provider.category {
         Category::Email | Category::Sms | Category::Whatsapp => {
-            let template = opt(&b.template);
-            let params = if template.is_some() {
-                b.body
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            } else {
-                vec![]
-            };
             let ch = match provider.category {
                 Category::Email => "email",
-                Category::Sms if crate::dispatch::DEDICATED.contains(&provider.id.as_str()) => {
-                    "otp"
-                }
+                Category::Sms if provider.slot() == "otp" => "otp",
                 Category::Sms => "sms",
                 _ => "whatsapp",
             };
             (
                 ch,
-                Outbound::Message {
-                    to: b.to.clone(),
-                    subject: b.subject.clone(),
-                    body: b.body.clone(),
-                    template,
-                    params,
-                },
+                message(&b.to, &b.subject, &b.body, opt(&b.template)),
                 b.to.clone(),
             )
         }
@@ -398,70 +567,185 @@ async fn send_test(
             },
             provider.name.clone(),
         ),
-        Category::Chat => (
-            "slack",
-            Outbound::Message {
-                to: b.to.clone(),
-                subject: String::new(),
-                body: b.body.clone(),
-                template: None,
-                params: vec![],
-            },
-            b.to.clone(),
-        ),
-        Category::Maps => {
+        Category::Chat => ("slack", message(&b.to, "", &b.body, None), b.to.clone()),
+        Category::Ai => {
+            if b.body.trim().is_empty() {
+                return Err(ApiError::bad_request("Write a prompt to send."));
+            }
+            (
+                "ai",
+                Outbound::Prompt {
+                    prompt: b.body.trim().to_owned(),
+                },
+                provider.name.clone(),
+            )
+        }
+        Category::Storage => {
             return Err(ApiError::bad_request(
-                "Maps connections do not send anything.",
+                "Storage connections take a file: use Upload.",
+            ));
+        }
+        Category::Maps
+        | Category::Store
+        | Category::Code
+        | Category::Domains
+        | Category::Analytics => {
+            return Err(ApiError::bad_request(
+                "This connection does not send anything: use Test.",
             ));
         }
     };
-    if recipient.trim().is_empty() || (channel == "call" && b.agent.trim().is_empty()) {
-        return Err(ApiError::bad_request(if channel == "call" {
+    let (channel, _, recipient) = &planned;
+    // Team chat may go to the connection's default channel.
+    if (recipient.trim().is_empty() && *channel != "slack")
+        || (*channel == "call" && b.agent.trim().is_empty())
+    {
+        return Err(ApiError::bad_request(if *channel == "call" {
             "Enter both phone numbers."
         } else {
             "Enter who to send it to."
         }));
     }
-    let result = dispatch::send_with(&ext, &state.records, &d, &out).await;
+    Ok(planned)
+}
+
+/// Writes a delivery for something sent from this portal (a test send, an upload).
+async fn log_delivery(
+    state: &AppState,
+    org: &str,
+    by: &str,
+    mut delivery: Map<String, Value>,
+    result: &Result<adapters::Sent, String>,
+) -> ApiResult<()> {
+    delivery.insert("requestedBy".into(), json!("Integrations"));
+    match result {
+        Ok(sent) => {
+            delivery.insert("status".into(), json!(sent.status));
+            delivery.insert("reference".into(), json!(sent.reference));
+            delivery.insert("sentAt".into(), json!(dispatch::now_iso()));
+            if let Some(l) = &sent.link {
+                delivery.insert("link".into(), json!(l));
+            }
+            if let Some(a) = &sent.detail {
+                delivery.insert("answer".into(), json!(crate::http::truncate(a, 4000)));
+            }
+        }
+        Err(e) => {
+            delivery.insert("status".into(), json!("failed"));
+            delivery.insert("error".into(), json!(crate::http::truncate(e, 400)));
+        }
+    }
+    state
+        .records
+        .create(org, dispatch::MODULE, &delivery, None, &Actor::person(by))
+        .await?;
+    Ok(())
+}
+
+/// "Send a test" from the connection card; logged as a delivery like any other.
+async fn send_test(
+    State(state): State<AppState>,
+    Extension(ext): Ext,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(b): Json<SendBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = manager(&state, &headers, &org).await?;
+    let d = find(&state, &org, &id).await?;
+    let provider = providers::provider(d.get_str("provider").unwrap_or_default())
+        .ok_or_else(|| ApiError::bad_request("Unknown provider."))?;
+    let (channel, out, recipient) = test_outbound(provider, &b)?;
+    let result = dispatch::send_with(&ext, &state.records, &d, &out)
+        .await
+        .map(|(sent, _, _)| sent);
     let mut delivery = Map::new();
-    delivery.insert("summary".into(), json!(format!("Test from {}", user.email)));
+    let summary = match &out {
+        Outbound::Prompt { prompt } => crate::http::truncate(prompt, 80),
+        _ => format!("Test from {}", user.email),
+    };
+    delivery.insert("summary".into(), json!(summary));
     delivery.insert("channel".into(), json!(channel));
     delivery.insert("recipient".into(), json!(recipient));
-    delivery.insert("requestedBy".into(), json!("Integrations"));
     delivery.insert("provider".into(), json!(provider.name));
     delivery.insert(
         "connection".into(),
         json!(d.get_str("name").unwrap_or_default()),
     );
-    let response = match &result {
-        Ok((sent, _, _)) => {
-            delivery.insert("status".into(), json!(sent.status));
-            delivery.insert("reference".into(), json!(sent.reference));
-            delivery.insert(
-                "sentAt".into(),
-                json!(
-                    mongodb::bson::DateTime::now()
-                        .try_to_rfc3339_string()
-                        .unwrap_or_default()
-                ),
-            );
-            if let Some(l) = &sent.link {
-                delivery.insert("link".into(), json!(l));
-            }
-            json!({ "ok": true, "message": format!("Sent ({}).", sent.status), "reference": sent.reference, "link": sent.link })
+    log_delivery(&state, &org, &user.email, delivery, &result).await?;
+    Ok(Json(match result {
+        Ok(sent) => {
+            json!({ "ok": true, "message": format!("Sent ({}).", sent.status), "reference": sent.reference, "link": sent.link, "answer": sent.detail })
         }
-        Err(e) => {
-            delivery.insert("status".into(), json!("failed"));
-            delivery.insert("error".into(), json!(crate::http::truncate(e, 400)));
-            json!({ "ok": false, "message": e })
-        }
-    };
-    let actor = portal_engine::records::Actor::person(&user.email);
-    state
-        .records
-        .create(&org, dispatch::MODULE, &delivery, None, &actor)
+        Err(e) => json!({ "ok": false, "message": e }),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadBody {
+    /// A file uploaded to this portal first (`POST /api/o/:org/files`), which checks its size and type.
+    file_id: String,
+    /// The folder in the storage, optional.
+    #[serde(default)]
+    folder: String,
+}
+
+/// Uploads a file through a storage connection and logs it as a delivery.
+async fn upload(
+    State(state): State<AppState>,
+    Extension(ext): Ext,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(b): Json<UploadBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = manager(&state, &headers, &org).await?;
+    let d = find(&state, &org, &id).await?;
+    let mut conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
+    if conn.provider.category != Category::Storage {
+        return Err(ApiError::bad_request(
+            "Only storage connections take uploads.",
+        ));
+    }
+    let db = &state.records.db;
+    let meta = portal_engine::files::lookup(db, &org, std::slice::from_ref(&b.file_id))
+        .await?
+        .remove(&b.file_id)
+        .ok_or_else(|| ApiError::not_found("Upload the file first."))?;
+    let mut stream = portal_engine::files::bucket(db)
+        .open_download_stream(Bson::String(meta.id.clone()))
         .await?;
-    Ok(Json(response))
+    let mut bytes = Vec::new();
+    futures::AsyncReadExt::read_to_end(&mut stream, &mut bytes)
+        .await
+        .map_err(|e| ApiError::internal(&e))?;
+    let folder = b.folder.trim().trim_matches('/');
+    let path = if folder.is_empty() {
+        meta.name.clone()
+    } else {
+        format!("{folder}/{}", meta.name)
+    };
+    let before = conn.secrets.clone();
+    let result = crate::storage::upload(&ext.ctx, &mut conn, &path, &meta.mime, bytes).await;
+    if conn.secrets != before {
+        store::save_secrets(db, &ext.vault, &conn).await?;
+    }
+    let mut delivery = Map::new();
+    delivery.insert("summary".into(), json!(format!("Upload {}", meta.name)));
+    delivery.insert("channel".into(), json!("upload"));
+    delivery.insert("recipient".into(), json!(path));
+    delivery.insert("provider".into(), json!(conn.provider.name));
+    delivery.insert("connection".into(), json!(conn.name));
+    let sent = result.map(|u| adapters::Sent {
+        link: Some(u.url.clone()),
+        ..adapters::Sent::new(u.path, "uploaded")
+    });
+    log_delivery(&state, &org, &user.email, delivery, &sent).await?;
+    Ok(Json(match sent {
+        Ok(s) => {
+            json!({ "ok": true, "message": "Uploaded.", "url": s.link, "path": s.reference })
+        }
+        Err(e) => json!({ "ok": false, "message": e }),
+    }))
 }
 
 /// Starts OAuth: remembers a hashed state (and the PKCE verifier, sealed) and returns the consent URL.
@@ -592,7 +876,8 @@ async fn callback(
     }
 }
 
-/// Map settings for the organization's default maps connection (nothing secret).
+/// Map settings of the organization's maps connection in use (nothing secret): the default, when active and
+/// working.
 async fn maps(
     State(state): State<AppState>,
     Extension(ext): Ext,
@@ -600,17 +885,8 @@ async fn maps(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let ids: Vec<String> = providers::registry()
-        .providers
-        .iter()
-        .filter(|p| p.category == Category::Maps)
-        .map(|p| p.id.clone())
-        .collect();
     let d = store::coll(&state.records.db)
-        .find_one(
-            doc! { "org": &org, "provider": { "$in": ids }, "status": Status::Connected.as_str() },
-        )
-        .sort(doc! { "isDefault": -1, "createdAt": 1 })
+        .find_one(doc! { "org": &org, "slot": "maps", "isDefault": true, "active": { "$ne": false }, "status": Status::Connected.as_str() })
         .await?;
     let config = d
         .and_then(|d| store::open(&ext.vault, &d).ok())

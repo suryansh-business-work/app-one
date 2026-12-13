@@ -1,45 +1,92 @@
 {
   "id": "integrations",
   "name": "Integrations",
-  "description": "Connect the organization's WhatsApp, SMS, sign-in code, calling, email, Slack, social and maps providers once; every portal sends through them.",
+  "description": "Connect the organization's storage, app stores, code hosting, team chat, email, SMS, sign-in codes, WhatsApp, calls, maps, social networks, DNS, analytics and AI providers once. In each slot only the default, switched-on connection is used.",
   "modules": [
     {
       "id": "deliveries",
       "name": "Deliveries",
       "singular": "Delivery",
-      "description": "Every message, call and post sent through a connection, with the provider's answer.",
-      "titleField": "summary", "writes": "extension",
+      "description": "Every message, call, post, prompt and upload sent through a connection, with the provider's answer.",
+      "titleField": "summary",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "summary", "label": "Summary", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }, { "value": "email", "label": "Email" }, { "value": "call", "label": "Call" }, { "value": "post", "label": "Social post" }, { "value": "slack", "label": "Slack" }, { "value": "otp", "label": "Sign-in code" }] },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }, { "value": "email", "label": "Email" }, { "value": "call", "label": "Call" }, { "value": "post", "label": "Social post" }, { "value": "slack", "label": "Team chat" }, { "value": "otp", "label": "Sign-in code" }, { "value": "ai", "label": "AI prompt" }, { "value": "upload", "label": "File upload" }] },
         { "key": "recipient", "label": "To", "type": "text", "list": true, "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "sent", "list": true, "filter": true, "options": [{ "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "initiated", "label": "Call started" }, { "value": "completed", "label": "Call completed" }, { "value": "published", "label": "Published" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "sent", "list": true, "filter": true, "options": [{ "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "initiated", "label": "Call started" }, { "value": "completed", "label": "Completed" }, { "value": "published", "label": "Published" }, { "value": "uploaded", "label": "Uploaded" }, { "value": "failed", "label": "Failed" }] },
         { "key": "provider", "label": "Provider", "type": "text", "list": true, "filter": false, "search": true },
         { "key": "connection", "label": "Connection", "type": "text", "search": true },
         { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true },
         { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message, call or post." },
         { "key": "link", "label": "Link", "type": "url" },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
+        { "key": "answer", "label": "Answer", "type": "longtext", "help": "What an AI model answered." },
         { "key": "error", "label": "Error", "type": "text", "help": "The provider's reason when it failed." }
+      ]
+    },
+    {
+      "id": "tests",
+      "name": "Test log",
+      "singular": "Test",
+      "description": "Every connection test: who ran it, what the provider answered and how long it took.",
+      "titleField": "summary",
+      "writes": "extension",
+      "boardField": "result",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "summary", "label": "Summary", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "connection", "label": "Connection", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "connectionId", "label": "Connection id", "type": "text", "search": true },
+        { "key": "provider", "label": "Provider", "type": "text", "list": true, "search": true },
+        { "key": "slot", "label": "Used for", "type": "text", "list": true, "search": true },
+        { "key": "result", "label": "Result", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "passed", "label": "Passed" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "message", "label": "Provider answer", "type": "longtext", "help": "What the provider said." },
+        { "key": "durationMs", "label": "Took (ms)", "type": "number", "list": true },
+        { "key": "testedBy", "label": "Tested by", "type": "text", "list": true, "search": true }
+      ]
+    },
+    {
+      "id": "requests",
+      "name": "Requests",
+      "singular": "Request",
+      "description": "Integrations members asked for. The platform team answers each one.",
+      "titleField": "title",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Integration", "type": "text", "required": true, "list": true, "search": true, "help": "The provider or service, for example Zoho Mail." },
+        { "key": "group", "label": "Group", "type": "select", "required": true, "list": true, "filter": true, "defaultValue": "other", "options": [{ "value": "storage", "label": "Storage" }, { "value": "stores", "label": "Mobile stores" }, { "value": "code", "label": "Code" }, { "value": "communications", "label": "Communications" }, { "value": "maps", "label": "Maps" }, { "value": "social", "label": "Social media" }, { "value": "domains", "label": "Domain control" }, { "value": "analytics", "label": "Analytics" }, { "value": "ai", "label": "AI" }, { "value": "other", "label": "Other" }] },
+        { "key": "website", "label": "Website or docs", "type": "url" },
+        { "key": "details", "label": "What you need it for", "type": "longtext" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "requested", "list": true, "filter": true, "options": [{ "value": "requested", "label": "Requested" }, { "value": "planned", "label": "Planned" }, { "value": "in-progress", "label": "In progress" }, { "value": "added", "label": "Added" }, { "value": "declined", "label": "Declined" }] },
+        { "key": "response", "label": "Answer from the platform team", "type": "longtext" },
+        { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true }
       ]
     }
   ],
   "kpis": [
     { "id": "sent", "label": "Sent", "module": "deliveries", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "initiated", "completed", "published"] }], "format": "number", "hint": "Messages, calls and posts that went out", "featured": true },
     { "id": "failed", "label": "Failed", "module": "deliveries", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Sends the provider refused or no connection could take", "featured": true },
-    { "id": "success-rate", "label": "Success rate", "module": "deliveries", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "initiated", "completed", "published"] }], "of": [], "format": "percent", "hint": "Sent ÷ all deliveries", "featured": true }
+    { "id": "success-rate", "label": "Success rate", "module": "deliveries", "kind": "ratio", "where": [{ "field": "status", "op": "in", "value": ["sent", "delivered", "read", "initiated", "completed", "published"] }], "of": [], "format": "percent", "hint": "Sent ÷ all deliveries", "featured": true },
+    { "id": "tests-failed", "label": "Failed tests", "module": "tests", "kind": "count", "where": [{ "field": "result", "op": "eq", "value": "failed" }], "format": "number", "hint": "Connection tests that failed" },
+    { "id": "open-requests", "label": "Open requests", "module": "requests", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["requested", "planned", "in-progress"] }], "format": "number", "hint": "Integrations asked for and not yet answered" }
   ],
   "widgets": [
     { "id": "per-day", "title": "Deliveries per day", "module": "deliveries", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Everything sent each day.", "featured": true },
-    { "id": "by-channel", "title": "By channel", "module": "deliveries", "kind": "group", "field": "channel", "chart": "doughnut", "description": "WhatsApp, SMS, email, calls, posts, Slack and sign-in codes." },
-    { "id": "by-status", "title": "By status", "module": "deliveries", "kind": "group", "field": "status", "chart": "bar", "description": "How sends ended." }
+    { "id": "by-channel", "title": "By channel", "module": "deliveries", "kind": "group", "field": "channel", "chart": "doughnut", "description": "WhatsApp, SMS, email, calls, posts, team chat, sign-in codes, AI prompts and uploads." },
+    { "id": "by-status", "title": "By status", "module": "deliveries", "kind": "group", "field": "status", "chart": "bar", "description": "How sends ended." },
+    { "id": "tests-by-result", "title": "Tests", "module": "tests", "kind": "group", "field": "result", "chart": "doughnut", "description": "Passed and failed connection tests." }
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "connections", "label": "Connections", "kind": "custom" },
     { "id": "deliveries", "label": "Deliveries", "kind": "module", "module": "deliveries" },
+    { "id": "tests", "label": "Test log", "kind": "module", "module": "tests" },
+    { "id": "requests", "label": "Requests", "kind": "module", "module": "requests" },
     { "id": "guide", "label": "How it works", "kind": "custom" }
   ],
   "reactions": []

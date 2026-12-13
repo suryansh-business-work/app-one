@@ -1,5 +1,5 @@
 import { MongoClient, type Db } from 'mongodb';
-import { migrateLegacyIntegrations } from './migrate.ts';
+import { migrateIntegrationDefaults, migrateLegacyIntegrations } from './migrate.ts';
 import { HttpError } from './validate.ts';
 
 export const MONGODB_URI =
@@ -57,6 +57,14 @@ export function connectDb(): void {
       await ensureCollections(db);
       await db.collection('integrationConfigs').createIndexes([{ key: { scope: 1, scopeId: 1 } }]);
       await migrateLegacyIntegrations(db);
+      await migrateIntegrationDefaults(db);
+      // Connection test runs, kept 180 days (server/testLog.ts).
+      await db.collection('integrationTests').createIndexes([
+        { key: { at: 1 }, expireAfterSeconds: 180 * 24 * 60 * 60 },
+        { key: { scope: 1, scopeId: 1, integrationId: 1, at: -1 } },
+      ]);
+      // Integration requests from organization portals (server/platform/requests.ts).
+      await db.collection('integrationRequests').createIndexes([{ key: { updatedAt: -1 } }, { key: { status: 1 } }]);
       await db.collection('portalSettings').createIndexes([{ key: { appId: 1 } }]);
       // Organization portals (server/platform/tenants.ts).
       await db.collection('platformMembers').createIndexes([{ key: { email: 1 } }, { key: { org: 1, email: 1 }, unique: true }]);

@@ -1,9 +1,10 @@
 //! A portal that needs more than its definition (the integrations portal) adds an [`Extension`]: extra API routes,
-//! extra event bindings and its own handling of events. Everything else (sign-in, tenancy, records, outbox, MCP) stays
-//! the engine's.
+//! extra event bindings, its own handling of events and MCP tools of its own features. Everything else (sign-in,
+//! tenancy, records, outbox, the generic MCP tools) stays the engine's.
 
 use crate::events::Envelope;
 use crate::http::AppState;
+use crate::mcp::McpTool;
 use crate::records::Records;
 use axum::Router;
 use std::future::Future;
@@ -48,5 +49,12 @@ pub trait Extension: Send + Sync + 'static {
     /// anonymous input, rate limited with `AppState::limiter`. Paths must not overlap `routes`.
     fn public_routes(self: Arc<Self>) -> Router<AppState> {
         Router::new()
+    }
+
+    /// MCP tools of this portal's own features (a payroll run, a lead score, a refund), served at `/mcp` next to the
+    /// engine's generic tools; build them with [`McpTool::read`] and [`McpTool::write`]. Called at startup: a name
+    /// that is not snake_case or repeats an engine tool or another of these stops the portal with an error.
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        Vec::new()
     }
 }

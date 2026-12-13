@@ -15,24 +15,30 @@ Every app has two deployed environments, **staging** and **production**, with se
 
 ## Global and app settings
 
-- **Global** (portal level): shared accounts used by every app (App Store Connect, Google Play, GitHub, Slack, Cloudflare) and default staging and production settings for services.
+- **Global** (portal level): shared accounts used by every app (store accounts, code hosting, team chat, domain registrars and DNS) and default staging and production settings for services.
 - **App** (inside each app): which services the app uses, and for each one either **inherit** the global settings or **customize** them. In a customized integration, blank fields inherit the global value per field.
 - Create apps through the portal's wizard, which records the app's services, domains and Slack channel and passes the required environment variables to the create-app skill.
 
 ## Catalog
 
-| Category | Integrations |
+Integrations are grouped into groups and slots (sub-categories). In each slot one integration per scope (global, or one app) is the **default**; the default that is also **active** is the one in use, and apps receive it as `<SLOT>_PROVIDER` (for example `EMAIL_PROVIDER=postal`) for storage, email, SMS, WhatsApp, calls, maps, analytics and AI.
+
+| Group | Integrations |
 | --- | --- |
-| Stores and builds | App Store Connect, Google Play Console (builds run in GitHub Actions with Gradle, Xcode and fastlane; see [Mobile builds, CI and releases](Build.md)) |
-| Developer tools | GitHub, Slack |
-| Email and messaging | Postal (HTTP API and SMTP, required by [Email](EMAIL.md)), MSG91 (SMS and OTP with DLT templates), AiSensy (WhatsApp) |
-| Maps and analytics | Google Maps Platform, Google Analytics 4 |
-| Social media | Facebook, Instagram, Threads, LinkedIn |
-| Infrastructure | Cloudflare, DNS configuration, MongoDB (the app database, required by [Database](DATABASE.md)), Server (SSH deploy) |
+| Storage | Bunny Storage, ImageKit, Cloudinary, S3-compatible storage |
+| Mobile stores | App Store Connect, Google Play Console, Expo (legacy; builds run in GitHub Actions with Gradle, Xcode and fastlane; see [Mobile builds, CI and releases](Build.md)) |
+| Code | GitHub, GitLab, Bitbucket |
+| Communications | Team chat: Slack, Discord, Telegram. Email: Postal (HTTP API and SMTP, required by [Email](EMAIL.md)), SMTP, Gmail, SendGrid, Resend, Mailgun, Brevo, Postmark. SMS: MSG91 (SMS and OTP with DLT templates), Twilio SMS, Fast2SMS. WhatsApp: AiSensy, Wapi, WhatsApp Cloud API, WATI. Calls: Vobiz, Twilio Voice, Exotel |
+| Maps | Google Maps Platform, Mapbox, MapTiler, HERE, TomTom |
+| Social media | Facebook, Instagram, Threads, LinkedIn, YouTube, X |
+| Domain control | Cloudflare, Hostinger, GoDaddy, DigitalOcean |
+| Analytics | Google Analytics 4, Mixpanel, PostHog, Amplitude, Microsoft Clarity, Plausible |
+| AI | OpenAI, Anthropic, Google Gemini, DeepSeek, Mistral AI, Groq, xAI, OpenRouter |
+| Infrastructure | DNS configuration, MongoDB (the app database, required by [Database](DATABASE.md)), Server (SSH deploy) |
 
 Deployment-only values, such as the SSH key, host key and server folder, go only to the app's GitHub environments for the deployment pipeline. They are never written to the app's `.env` files and app code never reads them.
 
-Add a new integration by adding a definition to the portal catalog (`core/portal/server/catalog/`) with its fields, environment variable names and, where the provider allows, a read-only connection test.
+Add a new integration by adding a definition to the portal catalog (`core/portal/server/catalog/`) with its slot, fields, environment variable names and, where the provider allows, a read-only connection test.
 
 ## Variables and secrets
 

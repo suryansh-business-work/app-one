@@ -1,17 +1,17 @@
 import { errorMessage } from '@dashapp/platform-ui';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField } from '@mui/material';
 import { useState, type FormEvent } from 'react';
 import { sendTest, type Result, type SendInput } from './api.ts';
 import type { Connection, Provider } from './types.ts';
 
 type Props = Readonly<{ org: string; connection: Connection; provider: Provider; onClose: () => void; onSent: () => void }>;
 
-const VERB: Record<string, string> = { voice: 'Call', social: 'Publish', chat: 'Post' };
+const VERB: Record<string, string> = { voice: 'Call', social: 'Publish', chat: 'Post', ai: 'Ask' };
 
 /** Providers that send one thing only: an OTP widget sends a sign-in code, never typed text. */
 const CODE_ONLY = new Set(['msg91-otp']);
 
-/** Sends one real message, call or post through a connection; it is logged under Deliveries like any other. */
+/** Sends one real message, call, post or prompt through a connection; it is logged under Deliveries like any other. */
 export function SendTestDialog({ org, connection, provider, onClose, onSent }: Props) {
   const [input, setInput] = useState<SendInput>({});
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,9 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" slotProps={{ paper: { component: 'form', onSubmit: submit } as object }}>
-      <DialogTitle>Send a test · {connection.name}</DialogTitle>
+      <DialogTitle>
+        {category === 'ai' ? 'Try a prompt' : 'Send a test'} · {connection.name}
+      </DialogTitle>
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 0.5 }}>
           {result && (
@@ -51,21 +53,30 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
               )}
             </Alert>
           )}
+          {result?.answer && (
+            <Box
+              component="pre"
+              aria-label="Answer"
+              sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', typography: 'body2', maxHeight: 280, overflow: 'auto' }}
+            >
+              {result.answer}
+            </Box>
+          )}
           {category === 'voice' ? (
             <>
               <TextField label="Your phone (rings first)" value={input.agent ?? ''} onChange={set('agent')} required type="tel" placeholder="+91 98765 43210" />
               <TextField label="Customer phone" value={input.to ?? ''} onChange={set('to')} required type="tel" placeholder="+91 98765 43210" />
             </>
+          ) : category === 'ai' ? (
+            <TextField label="Prompt" value={input.body ?? ''} onChange={set('body')} multiline minRows={4} required helperText="Sent to the connection's model; the answer shows here." />
           ) : category === 'chat' ? (
             <>
-              <TextField
-                label="Channel"
-                value={input.to ?? ''}
-                onChange={set('to')}
-                required
-                placeholder="#alerts"
-                helperText="A channel name or ID the bot has been invited to."
-              />
+              {provider.id === 'slack' && (
+                <TextField label="Channel" value={input.to ?? ''} onChange={set('to')} required placeholder="#alerts" helperText="A channel name or ID the bot has been invited to." />
+              )}
+              {provider.id === 'telegram' && (
+                <TextField label="Chat" value={input.to ?? ''} onChange={set('to')} placeholder="@channel or chat ID" helperText="Leave blank for the connection's default chat." />
+              )}
               <TextField label="Message" value={input.body ?? ''} onChange={set('body')} multiline minRows={3} required />
             </>
           ) : codeOnly ? (

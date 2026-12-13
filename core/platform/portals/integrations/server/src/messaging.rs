@@ -11,6 +11,7 @@ pub fn supported(id: &str) -> bool {
     matches!(
         id,
         "meta-whatsapp"
+            | "wapi"
             | "aisensy"
             | "wati"
             | "gupshup"
@@ -92,7 +93,8 @@ fn exotel_host(conn: &Conn) -> &'static str {
 pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
     let c = &*conn;
     match c.provider.id.as_str() {
-        "meta-whatsapp" => {
+        // Wapi sends through the organization's own WhatsApp Business account on Meta's Cloud API.
+        "meta-whatsapp" | "wapi" => {
             let v = send_json(
                 ctx.http
                     .get(ctx.url(&format!(
@@ -275,7 +277,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         } => {
             let template = template.as_deref().filter(|t| !t.trim().is_empty());
             match c.provider.id.as_str() {
-                "meta-whatsapp" => {
+                "meta-whatsapp" | "wapi" => {
                     let payload = match template {
                         Some(name) => {
                             json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": e164(to)?, "type": "template",
@@ -567,6 +569,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             }
         }
         Outbound::Post { .. } => Err("Messaging connections do not publish posts.".into()),
+        Outbound::Prompt { .. } => Err("Messaging connections do not answer prompts.".into()),
     }
 }
 

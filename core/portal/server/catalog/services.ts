@@ -7,7 +7,7 @@ const META_TOKEN = '^[A-Za-z0-9|_.-]{20,}$';
 /** App-facing services. Each has separate staging and production settings, and apps can inherit or override them. */
 export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
   {
-    id: 'postal', name: 'Postal (email)', category: 'Email and messaging', scopes: ['global', 'app'], envScoped: true, requiredBy: 'standards/EMAIL.md',
+    id: 'postal', name: 'Postal (email)', slot: 'email', scopes: ['global', 'app'], envScoped: true, requiredBy: 'standards/EMAIL.md',
     description: 'Self-hosted email through the Postal HTTP API, with SMTP for software that cannot use the API.',
     docsUrl: 'https://docs.postalserver.io/developer/api', brand: { color: '#2B3A55', monogram: 'PO' },
     fields: [
@@ -23,7 +23,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     testInputs: [{ key: 'to', label: 'Send a test email to (optional)', type: 'email', help: 'Leave blank to check credentials without sending.' }],
   },
   {
-    id: 'msg91', name: 'MSG91 (SMS)', category: 'Email and messaging', scopes: ['global', 'app'], envScoped: true,
+    id: 'msg91', name: 'MSG91 (SMS)', slot: 'sms', scopes: ['global', 'app'], envScoped: true,
     description: 'SMS and OTP for Indian and international numbers, with DLT-registered templates.',
     docsUrl: 'https://docs.msg91.com/', brand: { color: '#1F6FEB', monogram: 'M91' },
     fields: [
@@ -37,7 +37,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'aisensy', name: 'AiSensy (WhatsApp)', category: 'Email and messaging', scopes: ['global', 'app'], envScoped: true,
+    id: 'aisensy', name: 'AiSensy (WhatsApp)', slot: 'whatsapp', scopes: ['global', 'app'], envScoped: true,
     description: 'WhatsApp Business API campaigns and template messages.',
     docsUrl: 'https://wiki.aisensy.com/', brand: { color: '#00A884', monogram: 'AI' },
     fields: [
@@ -49,7 +49,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'google-maps', name: 'Google Maps Platform', category: 'Maps and analytics', scopes: ['global', 'app'], envScoped: true,
+    id: 'google-maps', name: 'Google Maps Platform', slot: 'maps', scopes: ['global', 'app'], envScoped: true,
     description: 'Maps, places and geocoding. Use a restricted client key for apps and a separate server key.',
     docsUrl: 'https://developers.google.com/maps/documentation/javascript/get-api-key', brand: { color: '#4285F4', monogram: 'GM' },
     fields: [
@@ -58,7 +58,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'google-analytics', name: 'Google Analytics 4', category: 'Maps and analytics', scopes: ['global', 'app'], envScoped: true,
+    id: 'google-analytics', name: 'Google Analytics 4', slot: 'analytics', scopes: ['global', 'app'], envScoped: true,
     description: 'Web and server-side events through GA4 and the Measurement Protocol.',
     docsUrl: 'https://developers.google.com/analytics/devguides/collection/protocol/ga4', brand: { color: '#E37400', monogram: 'GA' },
     fields: [
@@ -68,7 +68,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'facebook', name: 'Facebook', category: 'Social media', scopes: ['global', 'app'], envScoped: true,
+    id: 'facebook', name: 'Facebook', slot: 'facebook', scopes: ['global', 'app'], envScoped: true,
     description: 'Meta app for Facebook Login and posting to the brand Page.',
     docsUrl: 'https://developers.facebook.com/docs/development/create-an-app', brand: { color: '#0866FF', monogram: 'FB' },
     fields: [
@@ -79,7 +79,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'instagram', name: 'Instagram', category: 'Social media', scopes: ['global', 'app'], envScoped: true,
+    id: 'instagram', name: 'Instagram', slot: 'instagram', scopes: ['global', 'app'], envScoped: true,
     description: 'Instagram professional account for publishing and insights.',
     docsUrl: 'https://developers.facebook.com/docs/instagram-platform', brand: { color: '#FF0069', monogram: 'IG' },
     fields: [
@@ -88,7 +88,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'threads', name: 'Threads', category: 'Social media', scopes: ['global', 'app'], envScoped: true,
+    id: 'threads', name: 'Threads', slot: 'threads', scopes: ['global', 'app'], envScoped: true,
     description: 'Threads profile for publishing posts and replies.',
     docsUrl: 'https://developers.facebook.com/docs/threads', brand: { color: '#000000', monogram: 'TH' },
     fields: [
@@ -97,7 +97,7 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'linkedin', name: 'LinkedIn', category: 'Social media', scopes: ['global', 'app'], envScoped: true,
+    id: 'linkedin', name: 'LinkedIn', slot: 'linkedin', scopes: ['global', 'app'], envScoped: true,
     description: 'Sign in with LinkedIn and posting to the company page.',
     docsUrl: 'https://learn.microsoft.com/linkedin/shared/authentication/authentication', brand: { color: '#0A66C2', monogram: 'in' },
     fields: [
@@ -105,6 +105,68 @@ export const SERVICE_INTEGRATIONS: IntegrationDef[] = [
       { key: 'clientSecret', label: 'Client secret', type: 'secret', required: true, help: 'LinkedIn Developers → Auth.', envVar: 'LINKEDIN_CLIENT_SECRET' },
       { key: 'accessToken', label: 'Access token', type: 'secret', help: 'Token with openid and posting scopes, for the connection test and posting.', envVar: 'LINKEDIN_ACCESS_TOKEN' },
       { key: 'organizationId', label: 'Organization ID', type: 'text', pattern: String.raw`^\d{4,15}$`, help: 'Company page ID for posts.', envVar: 'LINKEDIN_ORGANIZATION_ID' },
+    ],
+  },
+  {
+    id: 'youtube', name: 'YouTube', slot: 'youtube', scopes: ['global', 'app'], envScoped: true,
+    description: 'YouTube Data API for channel data, and OAuth for video uploads.',
+    docsUrl: 'https://developers.google.com/youtube/v3/getting-started', brand: { color: '#FF0000', monogram: 'YT' },
+    fields: [
+      { key: 'apiKey', label: 'API key', type: 'secret', required: true, pattern: '^AIza[0-9A-Za-z_-]{35}$', patternMessage: 'Google API keys start with AIza', help: 'Google Cloud → APIs & Services → Credentials, with the YouTube Data API v3 enabled.', envVar: 'YOUTUBE_API_KEY' },
+      { key: 'channelId', label: 'Channel ID', type: 'text', pattern: '^UC[A-Za-z0-9_-]{22}$', patternMessage: 'Channel IDs start with UC', help: 'YouTube Studio → Settings → Channel → Advanced settings.', envVar: 'YOUTUBE_CHANNEL_ID' },
+      { key: 'clientId', label: 'OAuth client ID', type: 'text', pattern: String.raw`^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$`, help: 'For uploads: a web OAuth client.', envVar: 'YOUTUBE_CLIENT_ID' },
+      { key: 'clientSecret', label: 'OAuth client secret', type: 'secret', help: 'For uploads.', envVar: 'YOUTUBE_CLIENT_SECRET' },
+      { key: 'refreshToken', label: 'Refresh token', type: 'secret', help: 'For uploads: a refresh token with the youtube.upload scope for the channel’s account.', envVar: 'YOUTUBE_REFRESH_TOKEN' },
+    ],
+  },
+  {
+    id: 'x', name: 'X', slot: 'x', scopes: ['global', 'app'], envScoped: true,
+    description: 'X API v2 for posts and profile lookups.',
+    docsUrl: 'https://docs.x.com/fundamentals/authentication/oauth-2-0/application-only', brand: { color: '#000000', monogram: 'X' },
+    fields: [
+      { key: 'bearerToken', label: 'App bearer token', type: 'secret', required: true, pattern: String.raw`^\S{40,}$`, help: 'Developer Portal → your app → Keys and tokens → Bearer token.', envVar: 'X_BEARER_TOKEN' },
+      { key: 'username', label: 'Account username', type: 'text', pattern: '^@?[A-Za-z0-9_]{1,15}$', placeholder: 'yourbrand', help: 'The brand account, without @.', envVar: 'X_USERNAME' },
+      { key: 'clientId', label: 'OAuth 2.0 client ID', type: 'text', pattern: String.raw`^\S{10,}$`, help: 'For posting as the account.', envVar: 'X_CLIENT_ID', public: true },
+      { key: 'clientSecret', label: 'OAuth 2.0 client secret', type: 'secret', help: 'For posting as the account.', envVar: 'X_CLIENT_SECRET' },
+    ],
+  },
+];
+
+/** Map providers. Client keys are restricted to the app's domains and app IDs, so they are safe in bundles. */
+export const MAP_INTEGRATIONS: IntegrationDef[] = [
+  {
+    id: 'mapbox', name: 'Mapbox', slot: 'maps', scopes: ['global', 'app'], envScoped: true,
+    description: 'Vector maps, search and geocoding. Use a URL-restricted public token in apps.',
+    docsUrl: 'https://docs.mapbox.com/help/dive-deeper/access-tokens/', brand: { color: '#000000', monogram: 'MB' },
+    fields: [
+      { key: 'publicToken', label: 'Public token', type: 'text', required: true, pattern: String.raw`^pk\.[A-Za-z0-9._-]{20,}$`, patternMessage: 'Public tokens start with pk.', help: 'Account → Tokens. Restrict it to your domains.', envVar: 'MAPBOX_PUBLIC_TOKEN', public: true },
+      { key: 'secretToken', label: 'Secret token', type: 'secret', pattern: String.raw`^sk\.[A-Za-z0-9._-]{20,}$`, patternMessage: 'Secret tokens start with sk.', help: 'Only for server-side APIs that need one.', envVar: 'MAPBOX_SECRET_TOKEN' },
+      { key: 'styleUrl', label: 'Map style', type: 'text', defaultValue: 'mapbox://styles/mapbox/streets-v12', pattern: String.raw`^mapbox://styles/[\w-]+/[\w-]+$`, help: 'A Mapbox style URL.', envVar: 'MAPBOX_STYLE_URL', public: true },
+    ],
+  },
+  {
+    id: 'maptiler', name: 'MapTiler', slot: 'maps', scopes: ['global', 'app'], envScoped: true,
+    description: 'Map tiles, styles and geocoding for MapLibre.',
+    docsUrl: 'https://docs.maptiler.com/cloud/api/authentication-key/', brand: { color: '#1F2A55', monogram: 'MT' },
+    fields: [
+      { key: 'apiKey', label: 'API key', type: 'text', required: true, pattern: '^[A-Za-z0-9]{16,40}$', help: 'Account → API keys. Restrict it to your domains.', envVar: 'MAPTILER_API_KEY', public: true },
+      { key: 'mapStyle', label: 'Map style', type: 'text', defaultValue: 'streets-v2', pattern: '^[a-z0-9-]{2,40}$', help: 'A MapTiler style ID.', envVar: 'MAPTILER_MAP_STYLE', public: true },
+    ],
+  },
+  {
+    id: 'here', name: 'HERE', slot: 'maps', scopes: ['global', 'app'], envScoped: true,
+    description: 'HERE geocoding, search and routing.',
+    docsUrl: 'https://www.here.com/docs/bundle/identity-and-access-management-developer-guide/page/topics/plat-using-apikeys.html', brand: { color: '#00AFAA', monogram: 'HE' },
+    fields: [
+      { key: 'apiKey', label: 'API key', type: 'secret', required: true, pattern: '^[A-Za-z0-9_-]{30,}$', help: 'HERE platform → Access manager → Apps → API keys.', envVar: 'HERE_API_KEY' },
+    ],
+  },
+  {
+    id: 'tomtom', name: 'TomTom', slot: 'maps', scopes: ['global', 'app'], envScoped: true,
+    description: 'TomTom maps, search and routing.',
+    docsUrl: 'https://developer.tomtom.com/platform/documentation/dashboard/api-key-management', brand: { color: '#DF1B12', monogram: 'TT' },
+    fields: [
+      { key: 'apiKey', label: 'API key', type: 'text', required: true, pattern: '^[A-Za-z0-9]{32}$', help: 'Developer dashboard → Keys. Restrict it to your domains.', envVar: 'TOMTOM_API_KEY', public: true },
     ],
   },
 ];

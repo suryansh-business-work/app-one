@@ -1,30 +1,40 @@
 import type { PublicUser } from './auth.ts';
 import { buildSchema } from './catalog/schema.ts';
-import { catalogFor, envKeysFor, fieldsFor, getDef, isSecret, type EnvKey, type IntegrationDef, type Scope } from './catalog/index.ts';
+import { catalogFor, envKeysFor, fieldsFor, getDef, GROUPS, isSecret, slotInfo, slotMembers, type EnvKey, type IntegrationDef, type Scope, type SlotId } from './catalog/index.ts';
 import { getDb } from './db.ts';
+import { becomesDefaultOnEnable, inUseOf, makeDefault, repairSlot, slotStatus, type SlotMember, type SlotStatus } from './integrationDefaults.ts';
 import { decryptSecret, encryptSecret } from './secrets.ts';
 import { HttpError, parseInput } from './validate.ts';
 
 export type TestLevel = 'success' | 'warning' | 'error';
-type SecretDoc = { enc: string; hint: string };
-type EnvDoc = { values: Record<string, string>; secrets: Record<string, SecretDoc>; updatedAt: Date; updatedBy: string; lastTest?: { level: TestLevel; message: string; at: Date } | null };
+export type SecretDoc = { enc: string; hint: string };
+export type EnvDoc = { values: Record<string, string>; secrets: Record<string, SecretDoc>; updatedAt: Date; updatedBy: string; lastTest?: { level: TestLevel; message: string; at: Date } | null };
 export type Mode = 'inherit' | 'override';
-type ConfigDoc = { _id: string; scope: Scope; scopeId: string; integrationId: string; enabled: boolean; mode: Mode; envs?: Partial<Record<EnvKey, EnvDoc>>; updatedAt: Date };
+export type ConfigDoc = {
+  _id: string; scope: Scope; scopeId: string; integrationId: string; enabled: boolean; mode: Mode; envs?: Partial<Record<EnvKey, EnvDoc>>; updatedAt: Date;
+  /** The one integration of its slot this scope uses (when also enabled). See integrationDefaults.ts. */
+  isDefault?: boolean;
+  createdAt?: Date;
+};
 
 export type EnvView = {
   configured: boolean; values: Record<string, string>; secrets: Record<string, { saved: boolean; hint: string }>;
   updatedAt: number | null; updatedBy: string | null; lastTest: { level: TestLevel; message: string; at: number } | null;
 };
 export type IntegrationState = {
-  id: string; scope: Scope; enabled: boolean; mode: Mode;
+  id: string; scope: Scope; slot: SlotId; enabled: boolean; mode: Mode;
+  /** Default of its slot in this scope; in use when also enabled. */
+  isDefault: boolean; inUse: boolean;
   envs: Partial<Record<EnvKey, EnvView>>;
   /** App scope only: the global settings this app inherits. */
-  global: { enabled: boolean; envs: Partial<Record<EnvKey, EnvView>> } | null;
+  global: { enabled: boolean; isDefault: boolean; envs: Partial<Record<EnvKey, EnvView>> } | null;
 };
+/** Which integration of a slot a scope uses. */
+export type SlotUse = { group: string; slot: SlotId; inUse: string | null; defaultId: string | null; status: SlotStatus; active: string[] };
 
 export const GLOBAL_ID = 'portal';
-const configs = () => getDb().collection<ConfigDoc>('integrationConfigs');
-const docId = (scope: Scope, scopeId: string, id: string) => `${scope}:${scopeId}:${id}`;
+export const configs = () => getDb().collection<ConfigDoc>('integrationConfigs');
+export const docId = (scope: Scope, scopeId: string, id: string) => `${scope}:${scopeId}:${id}`;
 
 export function requireDef(id: string, scope: Scope): IntegrationDef {
   const def = getDef(id);
@@ -38,7 +48,7 @@ export function requireEnv(def: IntegrationDef, env: string): EnvKey {
 }
 
 /** A non-secret hint: a service account email for JSON keys, otherwise the last four characters. */
-function hintOf(secret: string): string {
+export function hintOf(secret: string): string {
   if (secret.trimStart().startsWith('{')) {
     try {
       const email = (JSON.parse(secret) as { client_email?: string }).client_email;
@@ -72,9 +82,11 @@ export async function listStates(scope: Scope, scopeId: string): Promise<Integra
   return defs.map((def) => {
     const own = docs.find((doc) => doc._id === docId(scope, scopeId, def.id)) ?? null;
     const globalDoc = scope === 'app' ? docs.find((doc) => doc._id === docId('global', GLOBAL_ID, def.id)) ?? null : null;
+    const enabled = own?.enabled ?? false;
+    const isDefault = own?.isDefault ?? false;
     return {
-      id: def.id, scope, enabled: own?.enabled ?? false, mode: own?.mode ?? 'inherit', envs: envViews(def, scope, own),
-      global: scope === 'app' ? { enabled: globalDoc?.enabled ?? false, envs: envViews(def, 'global', globalDoc) } : null,
+      id: def.id, scope, slot: def.slot, enabled, mode: own?.mode ?? 'inherit', isDefault, inUse: enabled && isDefault, envs: envViews(def, scope, own),
+      global: scope === 'app' ? { enabled: globalDoc?.enabled ?? false, isDefault: globalDoc?.isDefault ?? false, envs: envViews(def, 'global', globalDoc) } : null,
     };
   });
 }
@@ -85,18 +97,77 @@ export async function getState(scope: Scope, scopeId: string, id: string): Promi
   return state;
 }
 
-async function upsert(scope: Scope, scopeId: string, id: string, update: Record<string, unknown>): Promise<void> {
+export async function upsert(scope: Scope, scopeId: string, id: string, update: Record<string, unknown>): Promise<void> {
   await configs().updateOne(
     { _id: docId(scope, scopeId, id) },
-    { $set: { ...update, updatedAt: new Date() }, $setOnInsert: { scope, scopeId, integrationId: id, ...('enabled' in update ? {} : { enabled: true }), ...('mode' in update ? {} : { mode: scope === 'app' ? 'inherit' : 'override' }) } },
+    { $set: { ...update, updatedAt: new Date() }, $setOnInsert: { scope, scopeId, integrationId: id, createdAt: new Date(), ...('enabled' in update ? {} : { enabled: true }), ...('mode' in update ? {} : { mode: scope === 'app' ? 'inherit' : 'override' }) } },
     { upsert: true },
   );
+  const def = getDef(id);
+  if (def && update.isDefault === undefined) await repairDefault(scope, scopeId, def.slot);
 }
 
+/** Keeps a slot valid after a change: one default at most, and an active integration becomes the default when none is. */
+export async function repairDefault(scope: Scope, scopeId: string, slot: SlotId): Promise<void> {
+  const { set, clear } = repairSlot(await slotMembersOf(scope, scopeId, slot), slotMembers(slot, scope).map((def) => def.id));
+  if (clear.length) await configs().updateMany({ scope, scopeId, integrationId: { $in: clear } }, { $set: { isDefault: false } });
+  if (set) await configs().updateOne({ _id: docId(scope, scopeId, set) }, { $set: { isDefault: true } });
+}
+
+/** The integrations of one slot in a scope that have a saved setting, as the pure default rules see them. */
+export async function slotMembersOf(scope: Scope, scopeId: string, slot: SlotId): Promise<SlotMember[]> {
+  const ids = slotMembers(slot, scope).map((def) => def.id);
+  const docs = await configs().find({ scope, scopeId, integrationId: { $in: ids } }).toArray();
+  return docs.map(memberOf);
+}
+
+export function memberOf(doc: ConfigDoc): SlotMember {
+  return { id: doc.integrationId, enabled: doc.enabled, isDefault: doc.isDefault ?? false, since: (doc.createdAt ?? doc.updatedAt).getTime() };
+}
+
+/** Turns an integration on or off. Turning on in a slot without a default makes it the default. */
 export async function setEnabled(scope: Scope, scopeId: string, id: string, enabled: boolean): Promise<IntegrationState> {
-  requireDef(id, scope);
-  await upsert(scope, scopeId, id, { enabled });
+  const def = requireDef(id, scope);
+  const makeItDefault = enabled && becomesDefaultOnEnable(await slotMembersOf(scope, scopeId, def.slot), id);
+  await upsert(scope, scopeId, id, { enabled, ...(makeItDefault ? { isDefault: true } : {}) });
   return getState(scope, scopeId, id);
+}
+
+/** Makes an integration the default of its slot in this scope (and active); the others in the slot stop being default. */
+export async function setDefault(scope: Scope, scopeId: string, id: string): Promise<IntegrationState[]> {
+  const def = requireDef(id, scope);
+  const after = makeDefault(await slotMembersOf(scope, scopeId, def.slot), id);
+  const others = after.filter((member) => member.id !== id).map((member) => member.id);
+  if (others.length) await configs().updateMany({ scope, scopeId, integrationId: { $in: others } }, { $set: { isDefault: false, updatedAt: new Date() } });
+  await upsert(scope, scopeId, id, { enabled: true, isDefault: true });
+  return listStates(scope, scopeId);
+}
+
+/** Per slot of a scope: the integration in use, the default and the active ones. Slots with nothing saved are left out. */
+export async function slotUse(scope: Scope, scopeId: string): Promise<SlotUse[]> {
+  const docs = await configs().find({ scope, scopeId }).toArray();
+  const result: SlotUse[] = [];
+  for (const group of GROUPS) {
+    for (const slot of group.slots) {
+      const ids = new Set(slotMembers(slot.id, scope).map((def) => def.id));
+      if (!ids.size) continue;
+      const members = docs.filter((doc) => ids.has(doc.integrationId)).map(memberOf);
+      result.push({
+        group: group.id, slot: slot.id, inUse: inUseOf(members), defaultId: members.find((member) => member.isDefault)?.id ?? null, status: slotStatus(members),
+        active: members.filter((member) => member.enabled).map((member) => member.id),
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * The integration a slot uses: globally, or for one app (its own default, no fallback to the global one, because an
+ * app only uses integrations turned on for it).
+ */
+export async function inUse(slot: SlotId, appId?: string): Promise<string | null> {
+  slotInfo(slot);
+  return appId ? inUseOf(await slotMembersOf('app', appId, slot)) : inUseOf(await slotMembersOf('global', GLOBAL_ID, slot));
 }
 
 export async function setMode(appId: string, id: string, mode: Mode): Promise<IntegrationState> {
@@ -111,6 +182,16 @@ export async function saveEnv(scope: Scope, scopeId: string, id: string, env: st
   const key = requireEnv(def, env);
   const input = parseInput(buildSchema(def, scope, { blankSecretsAllowed: true, override: scope === 'app' }), body);
   const existing = (await configs().findOne({ _id: docId(scope, scopeId, id) }))?.envs?.[key];
+  const doc = buildEnvDoc(def, scope, input, existing, user.email);
+  await upsert(scope, scopeId, id, { [`envs.${key}`]: doc, ...(scope === 'app' ? { mode: 'override' } : {}) });
+  return getState(scope, scopeId, id);
+}
+
+/**
+ * One stored environment from validated input: secrets encrypted, blank secrets keep the saved value. Globally every
+ * required secret must end up saved.
+ */
+export function buildEnvDoc(def: IntegrationDef, scope: Scope, input: Record<string, string>, existing: EnvDoc | undefined, by: string): EnvDoc {
   const values: Record<string, string> = {};
   const secrets: Record<string, SecretDoc> = {};
   for (const field of fieldsFor(def, scope)) {
@@ -126,9 +207,7 @@ export async function saveEnv(scope: Scope, scopeId: string, id: string, env: st
     const missing = fieldsFor(def, scope).filter((f) => isSecret(f) && f.required && !secrets[f.key]);
     if (missing.length) throw new HttpError(400, missing.map((f) => `${f.key}: Enter ${f.label.toLowerCase()}`).join('; '));
   }
-  const doc: EnvDoc = { values, secrets, updatedAt: new Date(), updatedBy: user.email, lastTest: null };
-  await upsert(scope, scopeId, id, { [`envs.${key}`]: doc, ...(scope === 'app' ? { mode: 'override' } : {}) });
-  return getState(scope, scopeId, id);
+  return { values, secrets, updatedAt: new Date(), updatedBy: by, lastTest: null };
 }
 
 export async function clearEnv(scope: Scope, scopeId: string, id: string, env: string): Promise<IntegrationState> {

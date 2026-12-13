@@ -6,17 +6,19 @@ import { requireUser } from './auth.ts';
 import { ENVIRONMENTS, type Environment, type Scope } from './catalog/index.ts';
 import { listSlackChannels } from './clients/slack.ts';
 import { applyDns, planDns } from './dns.ts';
-import { clearEnv, GLOBAL_ID, listStates, saveEnv, setEnabled, setMode } from './integrations.ts';
+import { exportIntegrations, importIntegrations } from './integrationFiles.ts';
+import { clearEnv, GLOBAL_ID, listStates, saveEnv, setDefault, setEnabled, setMode, slotUse } from './integrations.ts';
 import { jobDetail } from './jobs.ts';
 import { buildInfo, getRelease, releaseRuns, saveRelease, syncRepoSecrets, triggerRelease } from './releases.ts';
 import { runTest } from './testers.ts';
+import { listTests, MAX_TEST_RUNS } from './testLog.ts';
 import { HttpError, parseInput } from './validate.ts';
 
 type Context = { req: IncomingMessage; res: ServerResponse; url: URL; params: string[]; body: unknown };
 type Route = { method: string; pattern: RegExp; handler: (context: Context) => Promise<unknown>; public?: boolean };
 
 const ID = '([0-9a-f-]{36})';
-const INT = '([a-z0-9-]{2,40})';
+const INT = '([a-z0-9-]{1,40})';
 const ENV = '(staging|production|shared)';
 
 /** Global routes live under /api/integrations, app routes under /api/projects/:id/integrations. */
@@ -49,9 +51,29 @@ function scoped(app: boolean): Route[] {
       },
     },
     { method: 'DELETE', pattern: new RegExp(`${base}/${INT}/env/${ENV}$`), handler: async ({ params }) => { const s = scopeOf(params, app); return clearEnv(s.scope, s.scopeId, s.rest[0] ?? '', s.rest[1] ?? ''); } },
-    { method: 'POST', pattern: new RegExp(`${base}/${INT}/env/${ENV}/test$`), handler: async ({ params, body }) => { const s = scopeOf(params, app); return runTest(s.scope, s.scopeId, s.rest[0] ?? '', s.rest[1] ?? '', body); } },
+    {
+      method: 'POST', pattern: new RegExp(`${base}/${INT}/env/${ENV}/test$`), handler: async ({ req, params, body }) => {
+        const s = scopeOf(params, app);
+        return runTest(s.scope, s.scopeId, s.rest[0] ?? '', s.rest[1] ?? '', body, (await requireUser(req)).email);
+      },
+    },
+    // Default of its slot (also turns it on); returns every integration of the scope, since others stop being default.
+    { method: 'PUT', pattern: new RegExp(`${base}/${INT}/default$`), handler: async ({ params }) => { const s = scopeOf(params, app); return setDefault(s.scope, s.scopeId, s.rest[0] ?? ''); } },
+    { method: 'GET', pattern: new RegExp(`${base}/in-use$`), handler: async ({ params }) => { const s = scopeOf(params, app); return slotUse(s.scope, s.scopeId); } },
+    {
+      method: 'GET', pattern: new RegExp(`${base}/${INT}/tests$`), handler: async ({ params, url }) => {
+        const s = scopeOf(params, app);
+        return listTests({ scope: s.scope, scopeId: s.scopeId, integrationId: s.rest[0] ?? '' }, limitOf(url));
+      },
+    },
+    // Globally: every run of every scope (the super-admin's full log). Per app: that app's runs.
+    { method: 'GET', pattern: new RegExp(`${base}/tests$`), handler: async ({ params, url }) => { const s = scopeOf(params, app); return listTests(app ? { scope: s.scope, scopeId: s.scopeId } : {}, limitOf(url)); } },
+    { method: 'POST', pattern: new RegExp(`${base}/export$`), handler: async ({ req, params, body }) => { const s = scopeOf(params, app); return exportIntegrations(s.scope, s.scopeId, body, await requireUser(req)); } },
+    { method: 'POST', pattern: new RegExp(`${base}/import$`), handler: async ({ req, params, body }) => { const s = scopeOf(params, app); return importIntegrations(s.scope, s.scopeId, body, await requireUser(req)); } },
   ];
 }
+
+const limitOf = (url: URL) => z.coerce.number().int().min(1).max(MAX_TEST_RUNS).catch(100).parse(url.searchParams.get('limit') ?? 100);
 
 /** Routes for integrations (global and per app), app environments, DNS, releases and analytics. */
 export const integrationRoutes: Route[] = [

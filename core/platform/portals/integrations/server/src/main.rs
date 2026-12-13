@@ -2,15 +2,26 @@
 //! and maps providers. The engine runs records, sign-in and events; this crate adds connections and sending.
 
 mod adapters;
+mod ai;
+mod analytics;
+mod chat;
+mod code;
 mod dispatch;
+mod domains;
+mod email;
 mod http;
+mod maps;
 mod messaging;
 #[cfg(test)]
 mod mock_tests;
 mod oauth;
 mod providers;
+mod requests;
 mod routes;
+mod storage;
 mod store;
+mod stores;
+mod transfer;
 mod vault;
 mod voice;
 
@@ -27,13 +38,11 @@ pub struct Integrations {
 
 impl Extension for Integrations {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move {
-            store::ensure_indexes(&records.db)
-                .await
-                .map_err(|e| e.to_string())
-        })
+        Box::pin(async move { store::init(&records.db).await.map_err(|e| e.to_string()) })
     }
 
+    /// Send requests from other portals. The super admin's answers to integration requests (`superadmin.#`) come
+    /// to every portal already.
     fn bindings(&self) -> Vec<String> {
         dispatch::bindings()
     }
@@ -43,7 +52,12 @@ impl Extension for Integrations {
         records: &'a Records,
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(dispatch::handle(self, records, ev))
+        Box::pin(async move {
+            if ev.kind == requests::ANSWER {
+                return requests::answer(records, ev).await;
+            }
+            dispatch::handle(self, records, ev).await
+        })
     }
 
     /// Map previews: OpenStreetMap-style tiles and Google or Mapbox static images come from the provider.

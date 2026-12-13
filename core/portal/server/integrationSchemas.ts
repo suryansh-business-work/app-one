@@ -33,7 +33,7 @@ export const promptSchema = z
 /** Extra create-app inputs from the wizard. */
 export const createAppExtrasSchema = z.object({
   slackChannelId: channelId,
-  integrations: z.array(z.string().regex(/^[a-z0-9-]{2,40}$/)).max(40).default([]),
+  integrations: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(40).default([]),
   domains: z.object({ staging: domainsSchema, production: domainsSchema }).optional(),
 });
 

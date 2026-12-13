@@ -1,59 +1,54 @@
 import { SectionHeader, errorMessage, useApi, usePortal } from '@dashapp/platform-ui';
-import AddIcon from '@mui/icons-material/Add';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import StarIcon from '@mui/icons-material/Star';
+import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
+import SearchIcon from '@mui/icons-material/Search';
 import {
   Alert,
   Box,
   Button,
-  Card,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
-  Link,
-  Menu,
-  MenuItem,
+  InputAdornment,
   Snackbar,
   Stack,
-  Tooltip,
+  Tab,
+  Tabs,
+  TextField,
   Typography,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { authorize, connectionsPath, deleteConnection, testConnection } from './api.ts';
+import { authorize, connectionsPath, deleteConnection, makeDefault, setActive, testConnection } from './api.ts';
 import { ConnectDialog } from './ConnectDialog.tsx';
+import type { RowAction } from './ConnectionRow.tsx';
 import { MapPreview } from './MapPreview.tsx';
-import { ProviderIcon } from './ProviderIcon.tsx';
+import { Overview } from './Overview.tsx';
+import { RequestDialog } from './RequestDialog.tsx';
 import { SendTestDialog } from './SendTestDialog.tsx';
-import type { CategoryId, Connection, ConnectionList, Provider, Registry } from './types.ts';
+import { SlotPanel } from './SlotPanel.tsx';
+import { TestLogDialog } from './TestLogDialog.tsx';
+import { ExportDialog, ImportDialog } from './TransferDialogs.tsx';
+import { slotOf, type Connection, type ConnectionList, type Group, type Provider, type Registry, type Slot } from './types.ts';
+import { UploadDialog } from './UploadDialog.tsx';
 
-const STATUS: Record<Connection['status'], { label: string; color: 'success' | 'warning' | 'error' }> = {
-  connected: { label: 'Connected', color: 'success' },
-  'needs-authorization': { label: 'Needs authorization', color: 'warning' },
-  error: { label: 'Error', color: 'error' },
-};
-
-const AUTH_LABEL: Record<Provider['auth'], string> = { oauth: 'Sign in', key: 'API key', none: 'No key' };
-
-/** The account a connection signed in as (email, page, channel), when the provider told us. */
-function accountLabel(c: Connection): string | null {
-  const a = c.account ?? {};
-  const pick = ['email', 'page_name', 'username', 'name', 'channel_title'].map((k) => a[k]).find((v) => typeof v === 'string' && v);
-  return (pick as string | undefined) ?? null;
-}
+const OVERVIEW = 'overview';
 
 type Dialogs =
   | { kind: 'connect'; provider: Provider; connection?: Connection }
-  | { kind: 'send'; provider: Provider; connection: Connection }
-  | { kind: 'delete'; connection: Connection }
+  | { kind: 'send' | 'upload'; provider: Provider; connection: Connection }
+  | { kind: 'delete' | 'log'; connection: Connection }
+  | { kind: 'export'; only?: Connection }
+  | { kind: 'import' | 'request' }
   | null;
 
+type Notice = { ok: boolean; text: string };
+
 /** Reads `?connected=` / `?error=` left by the OAuth callback, then removes them from the address bar. */
-function useReturnNotice(): { ok: boolean; text: string } | null {
+function useReturnNotice(): Notice | null {
   const [notice] = useState(() => {
     const q = new URLSearchParams(window.location.search);
     const error = q.get('error');
@@ -67,150 +62,77 @@ function useReturnNotice(): { ok: boolean; text: string } | null {
   return notice;
 }
 
-function ConnectionRow({
-  c,
-  provider,
-  canManage,
-  busy,
-  onTest,
-  onAuthorize,
-  onSend,
-  onEdit,
-  onDelete,
-}: Readonly<{
-  c: Connection;
-  provider: Provider;
-  canManage: boolean;
-  busy: boolean;
-  onTest: () => void;
-  onAuthorize: () => void;
-  onSend: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}>) {
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const status = STATUS[c.status] ?? STATUS.error;
-  const account = accountLabel(c);
-  const needsAuth = provider.auth === 'oauth' && c.status !== 'connected';
-  const canSend = provider.category !== 'maps' && c.status === 'connected';
-  const detail = c.statusMessage ?? c.lastTest?.message ?? null;
-  return (
-    <Stack direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
-      <ProviderIcon provider={provider} />
-      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-        <Stack direction="row" sx={{ alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-          <Typography variant="subtitle2" noWrap>
-            {c.name}
-          </Typography>
-          {c.isDefault && (
-            <Tooltip title="Default for this channel">
-              <StarIcon sx={{ fontSize: 15, color: 'warning.main' }} aria-label="Default" />
-            </Tooltip>
-          )}
-          <Chip size="small" label={status.label} color={status.color} variant="outlined" sx={{ height: 20 }} />
-        </Stack>
-        <Typography variant="body2" color="text.secondary" noWrap title={detail ?? undefined}>
-          {provider.name}
-          {account && ` · ${account}`}
-          {c.portals.length > 0 ? ` · ${c.portals.length} portal${c.portals.length === 1 ? '' : 's'}` : ' · every portal'}
-          {detail && c.status !== 'connected' && ` · ${detail}`}
-        </Typography>
-      </Box>
-      {busy && <CircularProgress size={16} />}
-      {canManage && (
-        <Stack direction="row" sx={{ gap: 0.5, flexShrink: 0 }}>
-          {needsAuth ? (
-            <Button size="small" variant="contained" onClick={onAuthorize} disabled={busy}>
-              Authorize
-            </Button>
-          ) : (
-            <Button size="small" variant="outlined" onClick={onTest} disabled={busy}>
-              Test
-            </Button>
-          )}
-          {canSend && (
-            <Button size="small" onClick={onSend} disabled={busy} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
-              Send test
-            </Button>
-          )}
-          <IconButton size="small" aria-label={`More for ${c.name}`} onClick={(e) => setMenu(e.currentTarget)}>
-            <MoreVertIcon fontSize="small" />
-          </IconButton>
-          <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)} onClick={() => setMenu(null)}>
-            <MenuItem onClick={onEdit}>Edit</MenuItem>
-            {canSend && <MenuItem onClick={onSend}>Send test</MenuItem>}
-            {provider.auth === 'oauth' && !needsAuth && <MenuItem onClick={onAuthorize}>Authorize again</MenuItem>}
-            <MenuItem onClick={onDelete} sx={{ color: 'error.main' }}>
-              Remove
-            </MenuItem>
-          </Menu>
-        </Stack>
-      )}
-    </Stack>
-  );
-}
+/** Vertical on wide screens, a scrolling row on phones: the same tabs, laid out by CSS. */
+const groupTabs = {
+  borderRight: { md: 1 },
+  borderBottom: { xs: 1, md: 0 },
+  borderColor: 'divider',
+  '& .MuiTabs-indicator': { display: 'none' },
+  '& .MuiTabs-scroller': { overflowX: { xs: 'auto', md: 'hidden' } },
+  '& .MuiTabs-list': { flexDirection: { xs: 'row', md: 'column' }, gap: 0.25, pr: { md: 1 }, pb: { xs: 0.5, md: 0 } },
+  '& .MuiTab-root': { alignItems: 'flex-start', textAlign: 'left', minHeight: 0, py: 0.75, px: 1.25, borderRadius: 1, textTransform: 'none', minWidth: 0, whiteSpace: 'nowrap' },
+  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'text.primary' },
+} as const;
 
-function ProviderCard({ provider, count, canManage, onConnect }: Readonly<{ provider: Provider; count: number; canManage: boolean; onConnect: () => void }>) {
+function GroupLabel({ name, ready, total }: Readonly<{ name: string; ready: number; total: number }>) {
   return (
-    <Card variant="outlined" sx={{ p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
-        <ProviderIcon provider={provider} size={26} />
-        <Typography variant="subtitle2" sx={{ flexGrow: 1, minWidth: 0 }} noWrap title={provider.name}>
-          {provider.name}
-        </Typography>
-        {count > 0 && <Chip size="small" label={count} color="success" sx={{ height: 18, fontSize: 11 }} aria-label={`${count} connected`} />}
-      </Stack>
-      <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-        {provider.summary}
+    <Box component="span" sx={{ display: 'block' }}>
+      <Typography variant="subtitle2" component="span" sx={{ display: 'block' }}>
+        {name}
       </Typography>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
-        <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-          {AUTH_LABEL[provider.auth]} ·{' '}
-          <Link href={provider.docs} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
-            Docs <OpenInNewIcon sx={{ fontSize: 12 }} />
-          </Link>
-        </Typography>
-        {canManage && (
-          <Button size="small" startIcon={<AddIcon />} onClick={onConnect}>
-            Connect
-          </Button>
-        )}
-      </Stack>
-    </Card>
+      <Typography variant="caption" color={ready === total ? 'success.main' : 'text.secondary'}>
+        {ready} of {total} in use
+      </Typography>
+    </Box>
   );
 }
 
-/** Every provider the organization can connect, and the connections it has, grouped by channel. */
+const matches = (q: string, ...texts: string[]) => texts.some((t) => t.toLowerCase().includes(q));
+
+/** Every provider the organization can connect, by group and slot; in each slot only the default, switched-on connection is used. */
 export function Connections({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const registry = useApi<Registry>('/api/integrations/providers');
   const list = useApi<ConnectionList>(connectionsPath(org.slug));
   const notice = useReturnNotice();
-  const [category, setCategory] = useState<CategoryId | 'all'>('all');
+  const [tab, setTab] = useState(OVERVIEW);
+  const [slotTab, setSlotTab] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(notice);
+  const [toast, setToast] = useState<Notice | null>(notice);
   const [mapVersion, setMapVersion] = useState(0);
 
   const providers = useMemo(() => new Map((registry.data?.providers ?? []).map((p) => [p.id, p])), [registry.data]);
-  const connections = list.data?.connections ?? [];
-  const canManage = list.data?.canManage ?? false;
-  const categories = registry.data?.categories ?? [];
-  const inCategory = (p: Provider) => category === 'all' || p.category === category;
+  const slots = useMemo(() => new Map((registry.data?.slots ?? []).map((s) => [s.id, s])), [registry.data]);
+
+  if (registry.error || list.error) {
+    return <Alert severity="error">{errorMessage(registry.error ?? list.error)}</Alert>;
+  }
+  if (!registry.data || !list.data) {
+    return (
+      <Box sx={{ display: 'grid', placeItems: 'center', py: 6 }}>
+        <CircularProgress size={24} />
+      </Box>
+    );
+  }
+
+  const { groups, redirectUri } = registry.data;
   // A connection to a provider the registry no longer lists is not shown.
-  const shownConnections = connections.flatMap((c) => {
-    const provider = providers.get(c.provider);
-    return provider && inCategory(provider) ? [{ c, provider }] : [];
-  });
-  const shownProviders = (registry.data?.providers ?? []).filter(inCategory);
-  const connectedIn = (id: CategoryId) => connections.filter((c) => providers.get(c.provider)?.category === id && c.status === 'connected').length;
+  const connections = list.data.connections.filter((c) => providers.has(c.provider));
+  const canManage = list.data.canManage;
+  const inSlot = (id: string) => connections.filter((c) => c.slot === id);
+  const offered = (id: string) => registry.data!.providers.filter((p) => slotOf(p) === id);
+  const used = (g: Group) => g.slots.filter((s) => connections.some((c) => c.slot === s && c.inUse)).length;
+  const group = groups.find((g) => g.id === tab);
+  const activeSlot = group ? (group.slots.includes(slotTab ?? '') ? slotTab! : group.slots[0]) : null;
 
   const refresh = () => {
     list.reload();
     setMapVersion((v) => v + 1);
   };
 
-  async function run(id: string, action: () => Promise<{ ok: boolean; text: string } | void>) {
+  async function run(id: string, action: () => Promise<Notice | void>) {
     setBusy(id);
     try {
       const result = await action();
@@ -230,103 +152,194 @@ export function Connections({ title }: Readonly<{ title: string }>) {
     });
   const startAuthorize = (c: Connection) => run(c.id, () => authorize(org.slug, c.id));
 
-  if (registry.error || list.error) {
-    return <Alert severity="error">{errorMessage(registry.error ?? list.error)}</Alert>;
+  function act(c: Connection, action: RowAction) {
+    const provider = providers.get(c.provider)!;
+    const slotName = slots.get(c.slot)!.name;
+    switch (action) {
+      case 'test':
+        return void test(c);
+      case 'authorize':
+        return void startAuthorize(c);
+      case 'default':
+        return void run(c.id, async () => {
+          await makeDefault(org.slug, c.id);
+          return { ok: true, text: `${c.name} is now the default for ${slotName}.` };
+        });
+      case 'on':
+      case 'off':
+        return void run(c.id, async () => {
+          await setActive(org.slug, c.id, action === 'on');
+          return { ok: true, text: action === 'on' ? `${c.name} switched on.` : `${c.name} switched off: nothing sends through it.` };
+        });
+      case 'send':
+      case 'upload':
+        return setDialog({ kind: action, provider, connection: c });
+      case 'edit':
+        return setDialog({ kind: 'connect', provider, connection: c });
+      case 'remove':
+        return setDialog({ kind: 'delete', connection: c });
+      case 'log':
+        return setDialog({ kind: 'log', connection: c });
+      case 'download':
+        return setDialog({ kind: 'export', only: c });
+    }
   }
-  if (!registry.data || !list.data) {
-    return (
-      <Box sx={{ display: 'grid', placeItems: 'center', py: 6 }}>
-        <CircularProgress size={24} />
-      </Box>
+
+  const panel = (slot: Slot, shown: Provider[]) => (
+    <SlotPanel
+      key={slot.id}
+      slot={slot}
+      providers={shown}
+      known={providers}
+      connections={inSlot(slot.id)}
+      canManage={canManage}
+      busy={busy}
+      act={act}
+      onConnect={(p) => setDialog({ kind: 'connect', provider: p })}
+    >
+      {slot.id === 'maps' && <MapPreview org={org.slug} version={mapVersion} />}
+    </SlotPanel>
+  );
+
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? groups
+        .flatMap((g) => g.slots)
+        .map((id) => {
+          const slot = slots.get(id)!;
+          const shown = offered(id).filter((p) => matches(q, p.name, p.summary, slot.name));
+          const named = inSlot(id).some((c) => matches(q, c.name));
+          return shown.length > 0 || named ? panel(slot, shown) : null;
+        })
+        .filter(Boolean)
+    : [];
+
+  let content;
+  if (q) {
+    content = results.length > 0 ? <Stack spacing={3}>{results}</Stack> : <Typography color="text.secondary">Nothing matches “{query.trim()}”. Request it with the button above.</Typography>;
+  } else if (!group) {
+    content = (
+      <Overview
+        groups={groups}
+        slots={slots}
+        providers={providers}
+        connections={connections}
+        onOpen={(g, s) => {
+          setTab(g);
+          setSlotTab(s);
+        }}
+      />
+    );
+  } else {
+    content = (
+      <Stack spacing={1.5}>
+        <Box>
+          <Typography variant="h2">{group.name}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {group.summary}
+          </Typography>
+        </Box>
+        {group.slots.length > 1 && (
+          <Tabs value={activeSlot} onChange={(_, v: string) => setSlotTab(v)} variant="scrollable" allowScrollButtonsMobile aria-label={`${group.name} kinds`} sx={{ borderBottom: 1, borderColor: 'divider', minHeight: 40 }}>
+            {group.slots.map((id) => {
+              const name = slots.get(id)!.name;
+              const ready = connections.some((c) => c.slot === id && c.inUse);
+              return (
+                <Tab
+                  key={id}
+                  value={id}
+                  label={name}
+                  aria-label={ready ? `${name}, in use` : name}
+                  icon={ready ? <CheckCircleIcon color="success" sx={{ fontSize: 16 }} /> : undefined}
+                  iconPosition="start"
+                  sx={{ minHeight: 40, textTransform: 'none' }}
+                />
+              );
+            })}
+          </Tabs>
+        )}
+        {panel(slots.get(activeSlot!)!, offered(activeSlot!))}
+      </Stack>
     );
   }
 
-  const current = dialog && 'provider' in dialog ? dialog.provider : null;
+  const editing = dialog?.kind === 'connect' ? dialog : null;
 
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Connect a provider once. Every portal in this organization sends messages, calls and posts through it." />
+      <SectionHeader
+        title={title}
+        description="Connect a provider once and every portal in this organization uses it. In each slot only the default connection, switched on and working, is used."
+        actions={
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            <Button startIcon={<AddCommentOutlinedIcon />} onClick={() => setDialog({ kind: 'request' })}>
+              Request an integration
+            </Button>
+            {canManage && (
+              <>
+                <Button startIcon={<FileUploadOutlinedIcon />} onClick={() => setDialog({ kind: 'import' })}>
+                  Upload
+                </Button>
+                <Button variant="outlined" startIcon={<FileDownloadOutlinedIcon />} onClick={() => setDialog({ kind: 'export' })} disabled={connections.length === 0}>
+                  Download all
+                </Button>
+              </>
+            )}
+          </Stack>
+        }
+      />
 
-      <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }} role="tablist" aria-label="Channel">
-        <Chip label="All" role="tab" aria-selected={category === 'all'} color={category === 'all' ? 'primary' : 'default'} variant={category === 'all' ? 'filled' : 'outlined'} onClick={() => setCategory('all')} />
-        {categories.map((cat) => {
-          const n = connectedIn(cat.id);
-          return (
-            <Tooltip key={cat.id} title={cat.summary}>
-              <Chip
-                role="tab"
-                aria-selected={category === cat.id}
-                label={n ? `${cat.name} · ${n}` : cat.name}
-                color={category === cat.id ? 'primary' : 'default'}
-                variant={category === cat.id ? 'filled' : 'outlined'}
-                onClick={() => setCategory(cat.id)}
-              />
-            </Tooltip>
-          );
-        })}
-      </Stack>
+      <TextField
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search providers and connections"
+        size="small"
+        sx={{ maxWidth: 420 }}
+        slotProps={{
+          htmlInput: { 'aria-label': 'Search providers and connections' },
+          input: {
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" />
+              </InputAdornment>
+            ),
+          },
+        }}
+      />
 
-      <Box>
-        <Typography variant="h3" component="h2" sx={{ mb: 0.75 }}>
-          Your connections
-        </Typography>
-        {shownConnections.length === 0 ? (
-          <Card variant="outlined" sx={{ px: 1.5, py: 2 }}>
-            <Typography variant="body2" color="text.secondary">
-              {canManage ? 'Nothing connected here yet. Pick a provider below.' : 'Nothing connected here yet. Ask an organization owner or admin to connect a provider.'}
-            </Typography>
-          </Card>
-        ) : (
-          <Card variant="outlined">
-            {shownConnections.map(({ c, provider }) => (
-              <ConnectionRow
-                key={c.id}
-                c={c}
-                provider={provider}
-                canManage={canManage}
-                busy={busy === c.id}
-                onTest={() => test(c)}
-                onAuthorize={() => startAuthorize(c)}
-                onSend={() => setDialog({ kind: 'send', provider, connection: c })}
-                onEdit={() => setDialog({ kind: 'connect', provider, connection: c })}
-                onDelete={() => setDialog({ kind: 'delete', connection: c })}
-              />
-            ))}
-          </Card>
-        )}
-      </Box>
-
-      {(category === 'all' || category === 'maps') && <MapPreview org={org.slug} version={mapVersion} />}
-
-      <Box>
-        <Typography variant="h3" component="h2" sx={{ mb: 0.75 }}>
-          Providers
-        </Typography>
-        <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
-          {shownProviders.map((p) => (
-            <ProviderCard
-              key={p.id}
-              provider={p}
-              count={connections.filter((c) => c.provider === p.id && c.status === 'connected').length}
-              canManage={canManage}
-              onConnect={() => setDialog({ kind: 'connect', provider: p })}
-            />
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '220px minmax(0, 1fr)' }, gap: { xs: 1.5, md: 3 }, alignItems: 'start' }}>
+        <Tabs
+          orientation="vertical"
+          value={q ? false : tab}
+          onChange={(_, v: string) => {
+            setTab(v);
+            setSlotTab(null);
+            setQuery('');
+          }}
+          aria-label="Integration groups"
+          sx={groupTabs}
+        >
+          {[{ id: OVERVIEW, name: 'In use', ready: groups.reduce((n, g) => n + used(g), 0), total: groups.reduce((n, g) => n + g.slots.length, 0) }, ...groups.map((g) => ({ id: g.id, name: g.name, ready: used(g), total: g.slots.length }))].map((t) => (
+            <Tab key={t.id} value={t.id} aria-label={`${t.name}, ${t.ready} of ${t.total} in use`} label={<GroupLabel name={t.name} ready={t.ready} total={t.total} />} />
           ))}
+        </Tabs>
+        <Box role="tabpanel" sx={{ minWidth: 0 }}>
+          {content}
         </Box>
       </Box>
 
-      {dialog?.kind === 'connect' && current && (
+      {editing && (
         <ConnectDialog
           org={org.slug}
-          provider={current}
-          category={categories.find((cat) => cat.id === current.category)}
-          redirectUri={registry.data.redirectUri}
-          connection={dialog.connection}
+          provider={editing.provider}
+          slot={slots.get(slotOf(editing.provider))}
+          redirectUri={redirectUri}
+          connection={editing.connection}
           onClose={() => setDialog(null)}
           onSaved={(saved) => {
             setDialog(null);
             // Sign-in providers go to their consent screen; everything else is checked with the provider straight away.
-            if (saved.status === 'needs-authorization' && current.auth === 'oauth') {
+            if (saved.status === 'needs-authorization' && editing.provider.auth === 'oauth') {
               void startAuthorize(saved);
             } else {
               void test(saved);
@@ -334,15 +347,18 @@ export function Connections({ title }: Readonly<{ title: string }>) {
           }}
         />
       )}
-      {dialog?.kind === 'send' && (
-        <SendTestDialog org={org.slug} connection={dialog.connection} provider={dialog.provider} onClose={() => setDialog(null)} onSent={refresh} />
-      )}
+      {dialog?.kind === 'send' && <SendTestDialog org={org.slug} connection={dialog.connection} provider={dialog.provider} onClose={() => setDialog(null)} onSent={refresh} />}
+      {dialog?.kind === 'upload' && <UploadDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} onDone={refresh} />}
+      {dialog?.kind === 'log' && <TestLogDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'export' && <ExportDialog org={org.slug} only={dialog.only} count={connections.length} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'import' && <ImportDialog org={org.slug} onClose={() => setDialog(null)} onDone={refresh} />}
+      {dialog?.kind === 'request' && <RequestDialog org={org.slug} groups={groups} initialGroup={group?.id ?? 'other'} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <Dialog open onClose={() => setDialog(null)} maxWidth="xs" fullWidth>
           <DialogTitle>Remove {dialog.connection.name}?</DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary">
-              Its keys are deleted. Portals that send through it will use another connection on the same channel, or fail until you add one. Past deliveries stay in the log.
+              Its keys are deleted. If it is the default, the oldest switched-on connection in {slots.get(dialog.connection.slot)!.name} takes over; with none, nothing there sends until you add one. Past deliveries and tests stay in the logs.
             </Typography>
           </DialogContent>
           <DialogActions>
@@ -374,4 +390,3 @@ export function Connections({ title }: Readonly<{ title: string }>) {
     </Stack>
   );
 }
-

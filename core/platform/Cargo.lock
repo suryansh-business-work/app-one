@@ -2761,6 +2761,7 @@ dependencies = [
  "futures",
  "hex",
  "hmac 0.13.0",
+ "jsonwebtoken",
  "lettre",
  "mongodb",
  "percent-encoding",

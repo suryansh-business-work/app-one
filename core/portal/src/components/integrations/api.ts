@@ -10,6 +10,16 @@ export function basePath(target: Target, id: string): string {
 
 export const ENV_LABEL: Record<EnvKey, string> = { staging: 'Staging', production: 'Production', shared: 'All environments' };
 
+/** /integrations or /projects/:id/integrations. */
+export function scopePath(target: Target): string {
+  return target.scope === 'app' ? `/projects/${target.appId}/integrations` : '/integrations';
+}
+
+export type { SlotUse } from '../../../server/integrations.ts';
+export type { TestRunView } from '../../../server/testLog.ts';
+export type { ImportResult } from '../../../server/integrationFiles.ts';
+export type { TransferFile } from '../../../server/integrationTransfer.ts';
+
 export function testIntegration(target: Target, id: string, env: EnvKey, inputs: Record<string, string> = {}): Promise<IntegrationState> {
   return api<IntegrationState>(`${basePath(target, id)}/env/${env}/test`, { method: 'POST', body: inputs });
 }

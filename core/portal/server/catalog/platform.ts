@@ -7,7 +7,7 @@ const IP_OR_HOST = String.raw`^((25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1
 /** Shared store, build, developer and infrastructure accounts. */
 export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
   {
-    id: 'apple', name: 'App Store Connect', category: 'Stores and builds', scopes: ['global'], envScoped: false,
+    id: 'apple', name: 'App Store Connect', slot: 'app-store', scopes: ['global'], envScoped: false,
     description: 'One API key for every iOS app: TestFlight and App Store uploads, build status and download reports.',
     docsUrl: 'https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api',
     brand: { color: '#0D96F6', monogram: 'AS' },
@@ -20,7 +20,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'google', name: 'Google Play Console', category: 'Stores and builds', scopes: ['global'], envScoped: false,
+    id: 'google', name: 'Google Play Console', slot: 'play-store', scopes: ['global'], envScoped: false,
     description: 'One service account for every Android app: track uploads, release status and install reports.',
     docsUrl: 'https://developers.google.com/android-publisher/getting_started',
     brand: { color: '#01875F', monogram: 'GP' },
@@ -31,7 +31,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'expo', name: 'Expo (EAS)', category: 'Stores and builds', scopes: ['global'], envScoped: false,
+    id: 'expo', name: 'Expo (EAS)', slot: 'app-builds', scopes: ['global'], envScoped: false,
     description: 'Builds every app with EAS Build and submits with EAS Submit.',
     docsUrl: 'https://docs.expo.dev/accounts/programmatic-access/',
     brand: { color: '#1C2024', monogram: 'EX' },
@@ -41,7 +41,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'github', name: 'GitHub', category: 'Developer tools', scopes: ['global'], envScoped: false,
+    id: 'github', name: 'GitHub', slot: 'code', scopes: ['global'], envScoped: false,
     description: 'Starts release workflows, reads run status and stores credentials in repository environments.',
     docsUrl: 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
     brand: { color: '#181717', monogram: 'GH' },
@@ -53,7 +53,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'slack', name: 'Slack', category: 'Developer tools', scopes: ['global'], envScoped: false,
+    id: 'slack', name: 'Slack', slot: 'chat', scopes: ['global'], envScoped: false,
     description: 'Posts create, build and release updates. Each app picks its own channel.',
     docsUrl: 'https://api.slack.com/authentication/basics',
     brand: { color: '#4A154B', monogram: 'SL' },
@@ -63,7 +63,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'cloudflare', name: 'Cloudflare', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: false,
+    id: 'cloudflare', name: 'Cloudflare', slot: 'domains', scopes: ['global', 'app'], envScoped: false,
     description: 'DNS, proxy and TLS for app domains. Apps can use their own zone.',
     docsUrl: 'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
     brand: { color: '#F38020', monogram: 'CF' },
@@ -74,7 +74,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'dns', name: 'DNS configuration', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: true,
+    id: 'dns', name: 'DNS configuration', slot: 'dns-config', scopes: ['global', 'app'], envScoped: true,
     description: 'Domains for each environment. Globally a root domain and server; per app the exact host names, applied through Cloudflare.',
     docsUrl: 'https://developers.cloudflare.com/dns/manage-dns-records/',
     brand: { color: '#5B6CFF', monogram: 'DNS' },
@@ -88,7 +88,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'mongodb', name: 'MongoDB (app database)', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: true, requiredBy: 'standards/DATABASE.md',
+    id: 'mongodb', name: 'MongoDB (app database)', slot: 'database', scopes: ['global', 'app'], envScoped: true, requiredBy: 'standards/DATABASE.md',
     description: 'The database the app’s server stores its records in, separate for staging and production.',
     docsUrl: 'https://www.mongodb.com/docs/manual/reference/connection-string/',
     brand: { color: '#00684A', monogram: 'MDB' },
@@ -98,7 +98,7 @@ export const PLATFORM_INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: 'ssh', name: 'Server (SSH deploy)', category: 'Infrastructure', scopes: ['global', 'app'], envScoped: true,
+    id: 'ssh', name: 'Server (SSH deploy)', slot: 'deploy', scopes: ['global', 'app'], envScoped: true,
     description: 'The VPS the app’s server is deployed to over SSH. Used by the deployment pipeline only, never by the app.',
     docsUrl: 'https://man.openbsd.org/ssh',
     brand: { color: '#4D4D4D', monogram: 'SSH' },

@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CATALOG, catalogFor, envKeysFor, ENVIRONMENTS, getDef, isSecret, type Environment, type IntegrationDef } from './catalog/index.ts';
+import { CATALOG, catalogFor, envKeysFor, ENVIRONMENTS, getDef, isSecret, PROVIDER_SLOTS, providerVariables, type Environment, type IntegrationDef } from './catalog/index.ts';
 import { ensureEnvironment, setRepoValues } from './clients/github.ts';
-import { enabledAppIntegrations, resolve } from './integrations.ts';
+import { enabledAppIntegrations, inUse, resolve } from './integrations.ts';
 import { jobDetail } from './jobs.ts';
 import { customVariables } from './portals/variables.ts';
 import { appEnvironment, requireRelease } from './releases.ts';
@@ -26,6 +26,7 @@ export async function buildAppEnv(appId: string, environment: Environment): Prom
   const defs = (await enabledAppIntegrations(appId)).flatMap((id) => getDef(id) ?? []);
   const configs = await Promise.all(defs.map((def) => resolve(def.id, envKeysFor(def).includes(environment) ? environment : 'shared', appId)));
   defs.forEach((def, index) => addIntegrationValues(result, def, configs[index] ?? {}));
+  Object.assign(result.variables, await providerEnv(appId));
   // Custom variables from the Tech portal come last, so a name defined there replaces the integration value.
   for (const variable of await customVariables(appId, environment)) {
     delete result.secrets[variable.name];
@@ -46,7 +47,16 @@ export async function buildDefaultEnv(environment: Environment): Promise<AppEnv 
   const configs = await Promise.all(defs.map((def) => resolve(def.id, envKeysFor(def).includes(environment) ? environment : 'shared')));
   const used = defs.filter((def, index) => configs[index] || def.requiredBy);
   for (const def of used) addIntegrationValues(result, def, configs[defs.indexOf(def)] ?? {});
+  Object.assign(result.variables, await providerEnv());
   return { ...result, integrations: used.map((def) => def.id) };
+}
+
+/**
+ * EMAIL_PROVIDER=postal, AI_PROVIDER=anthropic and so on: for each provider slot, the integration the app (or, without
+ * an app, the global settings) uses, so app code can pick its client without guessing from which keys are set.
+ */
+async function providerEnv(appId?: string): Promise<Record<string, string>> {
+  return providerVariables(Object.fromEntries(await Promise.all(PROVIDER_SLOTS.map(async (slot) => [slot, await inUse(slot, appId)] as const))));
 }
 
 function addIntegrationValues(result: AppEnv, def: IntegrationDef, config: Record<string, string>): void {

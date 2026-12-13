@@ -136,7 +136,7 @@ test('integration health uses the effective settings and the worst test result',
     configured: true, values: {}, secrets: {}, updatedAt: 1, updatedBy: 'a', lastTest: level ? { level, message: '', at: 1 } : null,
   });
   const state = (id: string, enabled: boolean, staging: ReturnType<typeof view>, production: ReturnType<typeof view>): IntegrationState => ({
-    id, scope: 'app', enabled, mode: 'override', envs: { staging, production }, global: { enabled: false, envs: {} },
+    id, scope: 'app', slot: 'email', enabled, mode: 'override', isDefault: enabled, inUse: enabled, envs: { staging, production }, global: { enabled: false, isDefault: false, envs: {} },
   });
   const health = integrationHealth([
     state('postal', true, view('success'), view('success')),
