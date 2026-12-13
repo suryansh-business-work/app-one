@@ -39,28 +39,144 @@ pub struct ImportField {
 }
 
 pub const FIELDS: &[ImportField] = &[
-    ImportField { key: "name", label: "Name", required: true, aliases: &["lead name", "business name", "full name", "title"] },
-    ImportField { key: "company", label: "Company", required: false, aliases: &["organisation", "organization", "business"] },
-    ImportField { key: "leadType", label: "Lead type", required: false, aliases: &["type", "lead type", "kind"] },
-    ImportField { key: "category", label: "Category", required: false, aliases: &["industry", "segment", "super category"] },
-    ImportField { key: "contactName", label: "Contact name", required: false, aliases: &["contact", "contact person", "person", "poc"] },
-    ImportField { key: "phone", label: "Phone", required: false, aliases: &["mobile", "phone number", "contact number", "tel", "telephone"] },
-    ImportField { key: "whatsapp", label: "WhatsApp", required: false, aliases: &["whatsapp number", "wa"] },
-    ImportField { key: "email", label: "Email", required: false, aliases: &["email address", "e-mail", "mail"] },
-    ImportField { key: "website", label: "Website", required: false, aliases: &["url", "site", "web"] },
-    ImportField { key: "socialProfile", label: "Social profile", required: false, aliases: &["instagram", "social", "profile link"] },
-    ImportField { key: "city", label: "City", required: false, aliases: &["town", "location"] },
-    ImportField { key: "area", label: "Area", required: false, aliases: &["locality", "neighbourhood", "neighborhood"] },
-    ImportField { key: "mapLink", label: "Map link", required: false, aliases: &["google maps", "maps link", "map"] },
-    ImportField { key: "platform", label: "Platform", required: false, aliases: &[] },
-    ImportField { key: "tags", label: "Tags", required: false, aliases: &["labels"] },
-    ImportField { key: "pipelineStage", label: "Stage", required: false, aliases: &["status", "lead status", "pipeline stage"] },
-    ImportField { key: "priority", label: "Priority", required: false, aliases: &[] },
-    ImportField { key: "leadSource", label: "Source", required: false, aliases: &["lead source", "channel"] },
-    ImportField { key: "assignee", label: "Assignee", required: false, aliases: &["assigned to", "owner email"] },
-    ImportField { key: "nextFollowUp", label: "Next follow-up", required: false, aliases: &["follow up", "follow-up", "next follow up"] },
-    ImportField { key: "value", label: "Value", required: false, aliases: &["deal value", "amount"] },
-    ImportField { key: "notes", label: "Notes", required: false, aliases: &["note", "comments", "description"] },
+    ImportField {
+        key: "name",
+        label: "Name",
+        required: true,
+        aliases: &["lead name", "business name", "full name", "title"],
+    },
+    ImportField {
+        key: "company",
+        label: "Company",
+        required: false,
+        aliases: &["organisation", "organization", "business"],
+    },
+    ImportField {
+        key: "leadType",
+        label: "Lead type",
+        required: false,
+        aliases: &["type", "lead type", "kind"],
+    },
+    ImportField {
+        key: "category",
+        label: "Category",
+        required: false,
+        aliases: &["industry", "segment", "super category"],
+    },
+    ImportField {
+        key: "contactName",
+        label: "Contact name",
+        required: false,
+        aliases: &["contact", "contact person", "person", "poc"],
+    },
+    ImportField {
+        key: "phone",
+        label: "Phone",
+        required: false,
+        aliases: &[
+            "mobile",
+            "phone number",
+            "contact number",
+            "tel",
+            "telephone",
+        ],
+    },
+    ImportField {
+        key: "whatsapp",
+        label: "WhatsApp",
+        required: false,
+        aliases: &["whatsapp number", "wa"],
+    },
+    ImportField {
+        key: "email",
+        label: "Email",
+        required: false,
+        aliases: &["email address", "e-mail", "mail"],
+    },
+    ImportField {
+        key: "website",
+        label: "Website",
+        required: false,
+        aliases: &["url", "site", "web"],
+    },
+    ImportField {
+        key: "socialProfile",
+        label: "Social profile",
+        required: false,
+        aliases: &["instagram", "social", "profile link"],
+    },
+    ImportField {
+        key: "city",
+        label: "City",
+        required: false,
+        aliases: &["town", "location"],
+    },
+    ImportField {
+        key: "area",
+        label: "Area",
+        required: false,
+        aliases: &["locality", "neighbourhood", "neighborhood"],
+    },
+    ImportField {
+        key: "mapLink",
+        label: "Map link",
+        required: false,
+        aliases: &["google maps", "maps link", "map"],
+    },
+    ImportField {
+        key: "platform",
+        label: "Platform",
+        required: false,
+        aliases: &[],
+    },
+    ImportField {
+        key: "tags",
+        label: "Tags",
+        required: false,
+        aliases: &["labels"],
+    },
+    ImportField {
+        key: "pipelineStage",
+        label: "Stage",
+        required: false,
+        aliases: &["status", "lead status", "pipeline stage"],
+    },
+    ImportField {
+        key: "priority",
+        label: "Priority",
+        required: false,
+        aliases: &[],
+    },
+    ImportField {
+        key: "leadSource",
+        label: "Source",
+        required: false,
+        aliases: &["lead source", "channel"],
+    },
+    ImportField {
+        key: "assignee",
+        label: "Assignee",
+        required: false,
+        aliases: &["assigned to", "owner email"],
+    },
+    ImportField {
+        key: "nextFollowUp",
+        label: "Next follow-up",
+        required: false,
+        aliases: &["follow up", "follow-up", "next follow up"],
+    },
+    ImportField {
+        key: "value",
+        label: "Value",
+        required: false,
+        aliases: &["deal value", "amount"],
+    },
+    ImportField {
+        key: "notes",
+        label: "Notes",
+        required: false,
+        aliases: &["note", "comments", "description"],
+    },
 ];
 
 fn norm(s: &str) -> String {
@@ -119,7 +235,10 @@ impl Choices {
             types: service::labelled(records, "leadType"),
             priorities: service::labelled(records, "priority"),
             sources: service::labelled(records, "leadSource"),
-            stages: stage_list.iter().map(|s| (s.key.clone(), s.name.clone())).collect(),
+            stages: stage_list
+                .iter()
+                .map(|s| (s.key.clone(), s.name.clone()))
+                .collect(),
         })
     }
 }
@@ -134,13 +253,30 @@ pub fn row_input(row: &Map<String, Value>, c: &Choices) -> Map<String, Value> {
         }
     };
     let mut out = Map::new();
-    for k in ["name", "company", "category", "website", "socialProfile", "city", "area", "mapLink", "platform", "assignee", "notes"] {
+    for k in [
+        "name",
+        "company",
+        "category",
+        "website",
+        "socialProfile",
+        "city",
+        "area",
+        "mapLink",
+        "platform",
+        "assignee",
+        "notes",
+    ] {
         let v = get(k);
         if !v.is_empty() {
             out.insert(k.into(), json!(v));
         }
     }
-    for (k, opts) in [("leadType", &c.types), ("priority", &c.priorities), ("leadSource", &c.sources), ("pipelineStage", &c.stages)] {
+    for (k, opts) in [
+        ("leadType", &c.types),
+        ("priority", &c.priorities),
+        ("leadSource", &c.sources),
+        ("pipelineStage", &c.stages),
+    ] {
         let v = get(k);
         if !v.is_empty() {
             out.insert(k.into(), json!(choice(opts, &v)));
@@ -148,12 +284,21 @@ pub fn row_input(row: &Map<String, Value>, c: &Choices) -> Map<String, Value> {
     }
     let follow = get("nextFollowUp");
     if !follow.is_empty() {
-        out.insert("nextFollowUp".into(), json!(follow.chars().take(10).collect::<String>()));
+        out.insert(
+            "nextFollowUp".into(),
+            json!(follow.chars().take(10).collect::<String>()),
+        );
     }
     let value = get("value");
     if !value.is_empty() {
-        let cleaned: String = value.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
-        out.insert("value".into(), cleaned.parse::<f64>().map_or(json!(value), |n| json!(n)));
+        let cleaned: String = value
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+            .collect();
+        out.insert(
+            "value".into(),
+            cleaned.parse::<f64>().map_or(json!(value), |n| json!(n)),
+        );
     }
     let tags = get("tags");
     if !tags.is_empty() {
@@ -165,7 +310,10 @@ pub fn row_input(row: &Map<String, Value>, c: &Choices) -> Map<String, Value> {
         out.insert("tags".into(), json!(list));
     }
     let contact = json!({ "name": get("contactName"), "phone": get("phone"), "whatsapp": get("whatsapp"), "email": get("email") });
-    if contact.as_object().is_some_and(|m| m.values().any(|v| v.as_str().is_some_and(|s| !s.is_empty()))) {
+    if contact.as_object().is_some_and(|m| {
+        m.values()
+            .any(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    }) {
         out.insert("contacts".into(), json!([contact]));
     }
     out
@@ -178,7 +326,15 @@ fn row_error(e: &ApiError) -> String {
         .and_then(|(_, v)| v.as_object())
         .map(|m| {
             m.iter()
-                .map(|(k, v)| format!("\"{k}\" {}", v.as_str().unwrap_or("is not valid").trim_end_matches('.').to_lowercase()))
+                .map(|(k, v)| {
+                    format!(
+                        "\"{k}\" {}",
+                        v.as_str()
+                            .unwrap_or("is not valid")
+                            .trim_end_matches('.')
+                            .to_lowercase()
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -199,12 +355,18 @@ pub async fn import(
     by: &str,
 ) -> ApiResult<Value> {
     if rows.is_empty() {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "The file has no rows to import."));
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The file has no rows to import.",
+        ));
     }
     if rows.len() > MAX_IMPORT {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!("This file has {} rows. Split it into files of up to {MAX_IMPORT}.", rows.len()),
+            format!(
+                "This file has {} rows. Split it into files of up to {MAX_IMPORT}.",
+                rows.len()
+            ),
         ));
     }
     let c = Choices::of(records, org).await?;
@@ -228,8 +390,13 @@ pub async fn import(
 }
 
 /// The leads as export rows (one per lead, its first contact flattened), newest first.
-pub async fn export_rows(records: &Records, org: &str, lead_type: &str) -> ApiResult<Vec<Vec<Value>>> {
-    let mut all = service::every_lead(records, org, crate::leads::insights::MAX_FUNNEL_LEADS).await?;
+pub async fn export_rows(
+    records: &Records,
+    org: &str,
+    lead_type: &str,
+) -> ApiResult<Vec<Vec<Value>>> {
+    let mut all =
+        service::every_lead(records, org, crate::leads::insights::MAX_FUNNEL_LEADS).await?;
     all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     let lt = lead_type.trim();
     Ok(all
@@ -248,11 +415,28 @@ pub async fn export_rows(records: &Records, org: &str, lead_type: &str) -> ApiRe
                 .iter()
                 .map(|f| match f.key {
                     "contactName" => json!(text(&first, "name").unwrap_or_default()),
-                    "phone" => json!(text(&l.values, "phone").or_else(|| text(&first, "phone")).unwrap_or_default()),
-                    "whatsapp" => json!(text(&l.values, "whatsapp").or_else(|| text(&first, "whatsapp")).unwrap_or_default()),
-                    "email" => json!(text(&l.values, "email").or_else(|| text(&first, "email")).unwrap_or_default()),
+                    "phone" => json!(
+                        text(&l.values, "phone")
+                            .or_else(|| text(&first, "phone"))
+                            .unwrap_or_default()
+                    ),
+                    "whatsapp" => json!(
+                        text(&l.values, "whatsapp")
+                            .or_else(|| text(&first, "whatsapp"))
+                            .unwrap_or_default()
+                    ),
+                    "email" => json!(
+                        text(&l.values, "email")
+                            .or_else(|| text(&first, "email"))
+                            .unwrap_or_default()
+                    ),
                     "tags" => match l.values.get("tags") {
-                        Some(Value::Array(a)) => json!(a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+                        Some(Value::Array(a)) => json!(
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
                         Some(v) => v.clone(),
                         None => json!(""),
                     },
@@ -338,7 +522,10 @@ pub async fn parse(records: &Records, org: &str, text_in: &str, by: &str) -> Api
     if t.is_empty() {
         e.insert("text".into(), "Paste some text first.".into());
     } else if t.chars().count() > TEXT_MAX {
-        e.insert("text".into(), format!("Keep it under {TEXT_MAX} characters."));
+        e.insert(
+            "text".into(),
+            format!("Keep it under {TEXT_MAX} characters."),
+        );
     }
     if let Some(m) = e.values().next().cloned() {
         return Err(ApiError {
@@ -391,7 +578,8 @@ async fn fields_route(State(s): State<AppState>, h: HeaderMap, Path(org): Path<S
 
 fn file(bytes: Vec<u8>, kind: &'static str, name: &str) -> Response {
     let mut r = (StatusCode::OK, bytes).into_response();
-    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    r.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
         r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
@@ -400,7 +588,11 @@ fn file(bytes: Vec<u8>, kind: &'static str, name: &str) -> Response {
 
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-async fn template_route(State(s): State<AppState>, h: HeaderMap, Path(org): Path<String>) -> ApiResult<Response> {
+async fn template_route(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Response> {
     member(&s, &h, &org).await?;
     let example: Vec<Value> = FIELDS
         .iter()
@@ -426,9 +618,16 @@ struct ImportBody {
     first_row: Option<usize>,
 }
 
-async fn import_route(State(s): State<AppState>, h: HeaderMap, Path(org): Path<String>, Json(b): Json<ImportBody>) -> Res {
+async fn import_route(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<ImportBody>,
+) -> Res {
     let by = member(&s, &h, &org).await?;
-    Ok(Json(import(&s.records, &org, &b.rows, b.first_row.unwrap_or(2), &by).await?))
+    Ok(Json(
+        import(&s.records, &org, &b.rows, b.first_row.unwrap_or(2), &by).await?,
+    ))
 }
 
 #[derive(Deserialize, Default)]
@@ -448,10 +647,12 @@ async fn export_route(
     member(&s, &h, &org).await?;
     let rows = export_rows(&s.records, &org, &q.lead_type).await?;
     if q.format == "csv" {
-        let bytes = portal_engine::sheets::write_csv(&headers(), &rows).map_err(|e| ApiError::internal(&e))?;
+        let bytes = portal_engine::sheets::write_csv(&headers(), &rows)
+            .map_err(|e| ApiError::internal(&e))?;
         Ok(file(bytes, "text/csv; charset=utf-8", "leads.csv"))
     } else {
-        let bytes = portal_engine::sheets::write_xlsx("Leads", &headers(), &rows).map_err(|e| ApiError::internal(&e))?;
+        let bytes = portal_engine::sheets::write_xlsx("Leads", &headers(), &rows)
+            .map_err(|e| ApiError::internal(&e))?;
         Ok(file(bytes, XLSX, "leads.xlsx"))
     }
 }
@@ -462,7 +663,12 @@ struct ParseBody {
     text: String,
 }
 
-async fn parse_route(State(s): State<AppState>, h: HeaderMap, Path(org): Path<String>, Json(b): Json<ParseBody>) -> Res {
+async fn parse_route(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<ParseBody>,
+) -> Res {
     let by = member(&s, &h, &org).await?;
     Ok(Json(parse(&s.records, &org, &b.text, &by).await?))
 }
@@ -473,10 +679,18 @@ mod tests {
 
     #[test]
     fn headers_are_matched_by_key_label_or_alias() {
-        let h: Vec<String> = ["Business Name", "Mobile", "E-mail", "City", "Whatever", "Lead Type", "Name"]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
+        let h: Vec<String> = [
+            "Business Name",
+            "Mobile",
+            "E-mail",
+            "City",
+            "Whatever",
+            "Lead Type",
+            "Name",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
         let m = auto_map(&h);
         assert_eq!(m.get("Business Name").map(String::as_str), Some("name"));
         assert_eq!(m.get("Mobile").map(String::as_str), Some("phone"));
@@ -514,7 +728,14 @@ mod tests {
     fn parsed_rows_need_a_name_and_are_capped() {
         let p = Parsed {
             records: (0..60)
-                .map(|i| ParsedLead { name: if i == 0 { String::new() } else { format!("L{i}") }, ..ParsedLead::default() })
+                .map(|i| ParsedLead {
+                    name: if i == 0 {
+                        String::new()
+                    } else {
+                        format!("L{i}")
+                    },
+                    ..ParsedLead::default()
+                })
                 .collect(),
         };
         let rows = clean_parsed(p);

@@ -6,12 +6,6 @@ pub mod ai;
 pub mod audience;
 mod audience_routes;
 pub mod broadcasts;
-pub mod import;
-pub mod insights;
-mod report_mcp;
-pub mod reports;
-#[cfg(test)]
-mod report_tests;
 pub mod calls;
 pub mod comms;
 pub mod detail;
@@ -19,12 +13,18 @@ mod detail_mcp;
 mod detail_routes;
 #[cfg(test)]
 mod detail_tests;
+pub mod import;
+pub mod insights;
 pub mod mcp;
 pub mod media;
 pub mod model;
 pub mod notes;
 pub mod places;
 pub mod reminders;
+mod report_mcp;
+#[cfg(test)]
+mod report_tests;
+pub mod reports;
 mod routes;
 pub mod service;
 pub mod settings;

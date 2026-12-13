@@ -104,10 +104,43 @@ pub const FIELDS: [(&str, &str, &str); 22] = [
 ];
 
 const OPS: [(&str, &[&str]); 5] = [
-    ("text", &["in", "not_in", "contains", "eq", "ne", "is_empty", "is_not_empty"]),
-    ("list", &["in", "not_in", "contains", "eq", "ne", "is_empty", "is_not_empty"]),
+    (
+        "text",
+        &[
+            "in",
+            "not_in",
+            "contains",
+            "eq",
+            "ne",
+            "is_empty",
+            "is_not_empty",
+        ],
+    ),
+    (
+        "list",
+        &[
+            "in",
+            "not_in",
+            "contains",
+            "eq",
+            "ne",
+            "is_empty",
+            "is_not_empty",
+        ],
+    ),
     ("number", &["gte", "lte", "eq", "between"]),
-    ("date", &["last_days", "older_days", "gte", "lte", "between", "is_empty", "is_not_empty"]),
+    (
+        "date",
+        &[
+            "last_days",
+            "older_days",
+            "gte",
+            "lte",
+            "between",
+            "is_empty",
+            "is_not_empty",
+        ],
+    ),
     ("boolean", &["is_true", "is_false"]),
 ];
 
@@ -204,24 +237,45 @@ impl Contact {
         for k in ["name", "city", "area", "category", "assignee"] {
             c.text.insert(k, t(k));
         }
-        for k in ["leadType", "pipelineStage", "leadSource", "priority", "platform"] {
-            c.lists.insert(k, vec![t(k)].into_iter().filter(|s| !s.is_empty()).collect());
+        for k in [
+            "leadType",
+            "pipelineStage",
+            "leadSource",
+            "priority",
+            "platform",
+        ] {
+            c.lists.insert(
+                k,
+                vec![t(k)].into_iter().filter(|s| !s.is_empty()).collect(),
+            );
         }
         let tags: Vec<String> = match v.get("tags") {
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-            Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_owned()).filter(|x| !x.is_empty()).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Some(Value::String(s)) => s
+                .split(',')
+                .map(|x| x.trim().to_owned())
+                .filter(|x| !x.is_empty())
+                .collect(),
             _ => Vec::new(),
         };
         c.lists.insert("tags", tags);
         c.lists.insert("aiTags", ai_tags.to_vec());
-        c.flags.insert("doNotContact", v.get("doNotContact").and_then(Value::as_bool) == Some(true));
+        c.flags.insert(
+            "doNotContact",
+            v.get("doNotContact").and_then(Value::as_bool) == Some(true),
+        );
         c.flags.insert("hasPhone", text(v, "phone").is_some());
         c.flags.insert("hasWhatsapp", text(v, "whatsapp").is_some());
         c.flags.insert("hasEmail", text(v, "email").is_some());
         c.flags.insert("messaged", outcomes.0);
         c.flags.insert("replied", outcomes.1);
         c.flags.insert("optedOut", outcomes.2);
-        c.dates.insert("createdAt", l.created_at.get(..10).map(str::to_owned));
+        c.dates
+            .insert("createdAt", l.created_at.get(..10).map(str::to_owned));
         c.dates.insert("nextFollowUp", text(v, "nextFollowUp"));
         c
     }
@@ -269,7 +323,10 @@ fn rule_matches(r: &Rule, c: &Contact, today: &str) -> bool {
                 "gte" => n(&value).is_some_and(|v| score >= v),
                 "lte" => n(&value).is_some_and(|v| score <= v),
                 "eq" => n(&value).is_some_and(|v| (score - v).abs() < f64::EPSILON),
-                "between" => match (values.first().and_then(|v| n(v)), values.get(1).and_then(|v| n(v))) {
+                "between" => match (
+                    values.first().and_then(|v| n(v)),
+                    values.get(1).and_then(|v| n(v)),
+                ) {
                     (Some(a), Some(b)) => score >= a.min(b) && score <= a.max(b),
                     _ => false,
                 },
@@ -321,11 +378,12 @@ fn group_matches(matching: &str, results: impl Iterator<Item = bool>) -> bool {
 
 /// Whether a contact passes the filter (an empty filter passes everyone).
 pub fn matches(tree: &Tree, c: &Contact, today: &str) -> bool {
-    let groups = tree
-        .groups
-        .iter()
-        .filter(|g| !g.rules.is_empty())
-        .map(|g| group_matches(&g.matching, g.rules.iter().map(|r| rule_matches(r, c, today))));
+    let groups = tree.groups.iter().filter(|g| !g.rules.is_empty()).map(|g| {
+        group_matches(
+            &g.matching,
+            g.rules.iter().map(|r| rule_matches(r, c, today)),
+        )
+    });
     let rules = tree.rules.iter().map(|r| rule_matches(r, c, today));
     group_matches(&tree.matching, rules.chain(groups))
 }
@@ -346,12 +404,12 @@ pub struct Selector {
 }
 
 /// The broadcast outcomes per lead: (got one, replied, asked to stop).
-pub async fn outcomes(records: &Records, org: &str) -> ApiResult<HashMap<String, (bool, bool, bool)>> {
+pub async fn outcomes(
+    records: &Records,
+    org: &str,
+) -> ApiResult<HashMap<String, (bool, bool, bool)>> {
     let mut out: HashMap<String, (bool, bool, bool)> = HashMap::new();
-    for m in records
-        .all(org, "broadcast-messages", &Map::new())
-        .await?
-    {
+    for m in records.all(org, "broadcast-messages", &Map::new()).await? {
         if let Some(lead) = text(&m.values, "lead") {
             let sent = matches!(
                 text(&m.values, "status").as_deref(),
@@ -367,7 +425,9 @@ pub async fn outcomes(records: &Records, org: &str) -> ApiResult<HashMap<String,
     )
     .await?;
     for d in docs {
-        let e = out.entry(d.get_str("lead").unwrap_or_default().to_owned()).or_default();
+        let e = out
+            .entry(d.get_str("lead").unwrap_or_default().to_owned())
+            .or_default();
         match d.get_str("outcome").unwrap_or_default() {
             "replied" => e.1 = true,
             "opted-out" => e.2 = true,
@@ -380,7 +440,9 @@ pub async fn outcomes(records: &Records, org: &str) -> ApiResult<HashMap<String,
 /// The AI's tags of every tagged lead.
 pub async fn ai_tags(records: &Records, org: &str) -> ApiResult<HashMap<String, Vec<String>>> {
     let docs: Vec<Document> = futures::TryStreamExt::try_collect(
-        store::coll(&records.db, AI_TAGS).find(doc! { "org": org }).await?,
+        store::coll(&records.db, AI_TAGS)
+            .find(doc! { "org": org })
+            .await?,
     )
     .await?;
     Ok(docs
@@ -389,7 +451,11 @@ pub async fn ai_tags(records: &Records, org: &str) -> ApiResult<HashMap<String, 
             (
                 d.get_str("lead").unwrap_or_default().to_owned(),
                 d.get_array("tags")
-                    .map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|t| t.as_str().map(str::to_owned))
+                            .collect()
+                    })
                     .unwrap_or_default(),
             )
         })
@@ -417,9 +483,11 @@ pub async fn contacts(records: &Records, org: &str) -> ApiResult<Vec<(RecordView
 fn searchable(l: &RecordView, q: &str) -> bool {
     let q = q.trim().to_lowercase();
     q.is_empty()
-        || ["name", "company", "phone", "whatsapp", "email", "city", "area"]
-            .iter()
-            .any(|k| text(&l.values, k).is_some_and(|v| v.to_lowercase().contains(&q)))
+        || [
+            "name", "company", "phone", "whatsapp", "email", "city", "area",
+        ]
+        .iter()
+        .any(|k| text(&l.values, k).is_some_and(|v| v.to_lowercase().contains(&q)))
 }
 
 /// The leads a selector picks (an unknown list is 404; a bad filter 422).
@@ -431,7 +499,10 @@ pub async fn select(
     let all = contacts(records, org).await?;
     if !sel.ids.is_empty() {
         let ids: HashSet<&str> = sel.ids.iter().map(String::as_str).collect();
-        return Ok(all.into_iter().filter(|(l, _)| ids.contains(l.id.as_str())).collect());
+        return Ok(all
+            .into_iter()
+            .filter(|(l, _)| ids.contains(l.id.as_str()))
+            .collect());
     }
     let mut trees: Vec<Tree> = Vec::new();
     let mut members: Option<HashSet<String>> = None;
@@ -441,7 +512,11 @@ pub async fn select(
             "manual" => {
                 members = Some(
                     d.get_array("members")
-                        .map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_owned)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|m| m.as_str().map(str::to_owned))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                 );
             }
@@ -493,7 +568,11 @@ pub fn sendable(l: &RecordView, c: &Contact) -> bool {
 pub async fn stats(records: &Records, org: &str) -> ApiResult<Value> {
     let all = contacts(records, org).await?;
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let won: HashSet<&str> = stage_list.iter().filter(|s| s.outcome == "won").map(|s| s.key.as_str()).collect();
+    let won: HashSet<&str> = stage_list
+        .iter()
+        .filter(|s| s.outcome == "won")
+        .map(|s| s.key.as_str())
+        .collect();
     let flag = |c: &Contact, k: &str| c.flags.get(k).copied().unwrap_or(false);
     Ok(json!({
         "total": all.len(),
@@ -526,18 +605,30 @@ pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
     }
     let labelled = |field: &str| -> Option<Vec<Value>> {
         let opts = service::labelled(records, field);
-        (!opts.is_empty()).then(|| opts.into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect())
+        (!opts.is_empty()).then(|| {
+            opts.into_iter()
+                .map(|(v, l)| json!({ "value": v, "label": l }))
+                .collect()
+        })
     };
     let fields: Vec<Value> = FIELDS
         .iter()
         .map(|(key, label, kind)| {
             let options: Option<Vec<Value>> = match *key {
-                "pipelineStage" => Some(stage_list.iter().map(|s| json!({ "value": s.key, "label": s.name })).collect()),
+                "pipelineStage" => Some(
+                    stage_list
+                        .iter()
+                        .map(|s| json!({ "value": s.key, "label": s.name }))
+                        .collect(),
+                ),
                 "leadType" | "leadSource" | "priority" | "platform" => labelled(key),
                 _ => seen.get(key).map(|m| {
                     let mut rows: Vec<(&String, &usize)> = m.iter().collect();
                     rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-                    rows.into_iter().take(200).map(|(v, n)| json!({ "value": v, "label": v, "count": n })).collect()
+                    rows.into_iter()
+                        .take(200)
+                        .map(|(v, n)| json!({ "value": v, "label": v, "count": n }))
+                        .collect()
                 }),
             };
             let mut f = json!({ "key": key, "label": label, "kind": kind });
@@ -547,7 +638,9 @@ pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
             f
         })
         .collect();
-    Ok(json!({ "fields": fields, "limits": { "rules": MAX_RULES, "groups": MAX_GROUPS, "values": MAX_VALUES } }))
+    Ok(
+        json!({ "fields": fields, "limits": { "rules": MAX_RULES, "groups": MAX_GROUPS, "values": MAX_VALUES } }),
+    )
 }
 
 /// One row of the audience table.
@@ -584,7 +677,10 @@ pub struct TableQuery {
 pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
     let mut picked = select(records, org, &q.selector).await?;
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let names: HashMap<String, String> = stage_list.iter().map(|s| (s.key.clone(), s.name.clone())).collect();
+    let names: HashMap<String, String> = stage_list
+        .iter()
+        .map(|s| (s.key.clone(), s.name.clone()))
+        .collect();
     let key = |l: &RecordView| -> String {
         match q.sort.as_deref().unwrap_or("createdAt") {
             "name" => text(&l.values, "name").unwrap_or_default().to_lowercase(),
@@ -598,7 +694,10 @@ pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Va
         let o = key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.id.cmp(&b.0.id));
         if desc { o.reverse() } else { o }
     });
-    let size = q.page_size.filter(|s| [10, 25, 50, 100].contains(s)).unwrap_or(25);
+    let size = q
+        .page_size
+        .filter(|s| [10, 25, 50, 100].contains(s))
+        .unwrap_or(25);
     let page = q.page.unwrap_or(1).max(1);
     let total = picked.len();
     let items: Vec<Value> = picked
@@ -653,16 +752,19 @@ pub async fn lists(records: &Records, org: &str) -> ApiResult<Value> {
     let items: Vec<Value> = docs
         .iter()
         .map(|d| {
-            let picked: Vec<&(RecordView, Contact)> = if d.get_str("kind").unwrap_or("manual") == "manual" {
-                let m: HashSet<&str> = d
-                    .get_array("members")
-                    .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-                    .unwrap_or_default();
-                all.iter().filter(|(l, _)| m.contains(l.id.as_str())).collect()
-            } else {
-                let t = tree_of(d);
-                all.iter().filter(|(_, c)| matches(&t, c, &today)).collect()
-            };
+            let picked: Vec<&(RecordView, Contact)> =
+                if d.get_str("kind").unwrap_or("manual") == "manual" {
+                    let m: HashSet<&str> = d
+                        .get_array("members")
+                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                        .unwrap_or_default();
+                    all.iter()
+                        .filter(|(l, _)| m.contains(l.id.as_str()))
+                        .collect()
+                } else {
+                    let t = tree_of(d);
+                    all.iter().filter(|(_, c)| matches(&t, c, &today)).collect()
+                };
             let sendable = picked.iter().filter(|(l, c)| sendable(l, c)).count();
             list_view(d, picked.len(), sendable)
         })
@@ -689,10 +791,16 @@ fn check_list(input: &ListInput) -> Result<(), FieldErrors> {
     if name.is_empty() {
         e.insert("name".into(), "Give the list a name.".into());
     } else if name.chars().count() > LIST_NAME_MAX {
-        e.insert("name".into(), format!("Keep the name under {LIST_NAME_MAX} characters."));
+        e.insert(
+            "name".into(),
+            format!("Keep the name under {LIST_NAME_MAX} characters."),
+        );
     }
     if input.description.trim().chars().count() > LIST_DESCRIPTION_MAX {
-        e.insert("description".into(), format!("Keep it under {LIST_DESCRIPTION_MAX} characters."));
+        e.insert(
+            "description".into(),
+            format!("Keep it under {LIST_DESCRIPTION_MAX} characters."),
+        );
     }
     match input.kind.as_str() {
         "manual" => {}
@@ -703,7 +811,10 @@ fn check_list(input: &ListInput) -> Result<(), FieldErrors> {
                 }
             }
             _ => {
-                e.insert("filter".into(), "A saved-filter list needs at least one rule.".into());
+                e.insert(
+                    "filter".into(),
+                    "A saved-filter list needs at least one rule.".into(),
+                );
             }
         },
         _ => {
@@ -741,7 +852,10 @@ pub async fn save_list(
     let saved_id = if let Some(id) = id {
         let d = list_doc(records, org, id).await?;
         if d.get_str("kind").unwrap_or("manual") == "manual" && input.kind != "manual" {
-            return Err(bad("kind", "A list made by hand stays a list made by hand."));
+            return Err(bad(
+                "kind",
+                "A list made by hand stays a list made by hand.",
+            ));
         }
         c.update_one(
             doc! { "_id": id, "org": org },
@@ -751,7 +865,10 @@ pub async fn save_list(
         id.to_owned()
     } else {
         if c.count_documents(doc! { "org": org }).await? >= MAX_LISTS as u64 {
-            return Err(bad("name", format!("An organization keeps up to {MAX_LISTS} lists.")));
+            return Err(bad(
+                "name",
+                format!("An organization keeps up to {MAX_LISTS} lists."),
+            ));
         }
         let new_id = uuid::Uuid::new_v4().simple().to_string();
         c.insert_one(doc! {
@@ -798,7 +915,9 @@ pub struct BulkEdit {
 fn too_many(n: usize) -> ApiError {
     bad(
         "selection",
-        format!("One action takes up to {MAX_SELECTION} leads; {n} were picked. Narrow the filter."),
+        format!(
+            "One action takes up to {MAX_SELECTION} leads; {n} were picked. Narrow the filter."
+        ),
     )
 }
 
@@ -811,7 +930,10 @@ pub async fn bulk_edit(
     by: &str,
 ) -> ApiResult<Value> {
     if !["", "exclude", "include"].contains(&edit.campaign.as_str()) {
-        return Err(bad("campaign", "campaign must be exclude, include or empty."));
+        return Err(bad(
+            "campaign",
+            "campaign must be exclude, include or empty.",
+        ));
     }
     let picked = select(records, org, sel).await?;
     if picked.len() > MAX_SELECTION {
@@ -827,17 +949,31 @@ pub async fn bulk_edit(
     {
         let d = list_doc(records, org, list).await?;
         if d.get_str("kind").unwrap_or("manual") != "manual" {
-            return Err(bad("addLists", "Leads can be added only to lists made by hand."));
+            return Err(bad(
+                "addLists",
+                "Leads can be added only to lists made by hand.",
+            ));
         }
         let change = if add {
             doc! { "$addToSet": { "members": { "$each": &ids } }, "$set": { "updatedAt": bson::DateTime::now(), "updatedBy": by } }
         } else {
             doc! { "$pullAll": { "members": &ids }, "$set": { "updatedAt": bson::DateTime::now(), "updatedBy": by } }
         };
-        lists.update_one(doc! { "_id": list, "org": org }, change).await?;
+        lists
+            .update_one(doc! { "_id": list, "org": org }, change)
+            .await?;
     }
-    let add: Vec<String> = edit.add_tags.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect();
-    let remove: HashSet<String> = edit.remove_tags.iter().map(|t| t.trim().to_lowercase()).collect();
+    let add: Vec<String> = edit
+        .add_tags
+        .iter()
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let remove: HashSet<String> = edit
+        .remove_tags
+        .iter()
+        .map(|t| t.trim().to_lowercase())
+        .collect();
     let mut changed = 0usize;
     let mut failures = Vec::new();
     if !add.is_empty() || !remove.is_empty() || !edit.campaign.is_empty() {
@@ -862,7 +998,9 @@ pub async fn bulk_edit(
             }
             match service::update(records, org, &l.id, &patch, None, by).await {
                 Ok(_) => changed += 1,
-                Err(e) => failures.push(json!({ "id": l.id, "name": text(&l.values, "name"), "message": e.message })),
+                Err(e) => failures.push(
+                    json!({ "id": l.id, "name": text(&l.values, "name"), "message": e.message }),
+                ),
             }
         }
     } else {
@@ -872,7 +1010,12 @@ pub async fn bulk_edit(
 }
 
 /// Deletes the picked leads (to the bin, so they can be restored).
-pub async fn bulk_delete(records: &Records, org: &str, sel: &Selector, by: &str) -> ApiResult<Value> {
+pub async fn bulk_delete(
+    records: &Records,
+    org: &str,
+    sel: &Selector,
+    by: &str,
+) -> ApiResult<Value> {
     let picked = select(records, org, sel).await?;
     if picked.len() > MAX_SELECTION {
         return Err(too_many(picked.len()));
@@ -889,7 +1032,11 @@ pub async fn bulk_delete(records: &Records, org: &str, sel: &Selector, by: &str)
 /// earliest). Answers what was removed and how many remain.
 pub async fn clean(records: &Records, org: &str, by: &str) -> ApiResult<Value> {
     let mut leads = service::every_lead(records, org, MAX_AUDIENCE).await?;
-    leads.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+    leads.sort_by(|a, b| {
+        a.created_at
+            .cmp(&b.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let (invalid, duplicates) = clean_plan(&leads);
     for id in invalid.iter().chain(duplicates.iter()) {
         service::delete(records, org, id, None, by).await?;
@@ -994,14 +1141,23 @@ fn fields_text(f: &Value) -> String {
                 .map(|x| {
                     let opts: Vec<String> = x["options"]
                         .as_array()
-                        .map(|o| o.iter().take(30).filter_map(|v| v["value"].as_str().map(str::to_owned)).collect())
+                        .map(|o| {
+                            o.iter()
+                                .take(30)
+                                .filter_map(|v| v["value"].as_str().map(str::to_owned))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     format!(
                         "- {}: {}, {}{}",
                         x["key"].as_str().unwrap_or_default(),
                         x["label"].as_str().unwrap_or_default(),
                         x["kind"].as_str().unwrap_or_default(),
-                        if opts.is_empty() { String::new() } else { format!(" ({})", opts.join(", ")) }
+                        if opts.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", opts.join(", "))
+                        }
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1029,14 +1185,25 @@ pub async fn ai_filter(records: &Records, org: &str, ask: &str, by: &str) -> Api
     let f = facets(records, org).await?;
     let a = AiAsk::new(FILTER_PROMPT)
         .var("fields", fields_text(&f))
-        .var("today", store::now_iso().chars().take(10).collect::<String>())
+        .var(
+            "today",
+            store::now_iso().chars().take(10).collect::<String>(),
+        )
         .var("ask", ask)
         .by(by);
     let tree: Tree = records.ai().ask_json(org, a).await?;
     if tree.is_empty() || tree.check().is_err() {
         return Err(invalid_answer());
     }
-    let n = count(records, org, &Selector { filter: Some(tree.clone()), ..Selector::default() }).await?;
+    let n = count(
+        records,
+        org,
+        &Selector {
+            filter: Some(tree.clone()),
+            ..Selector::default()
+        },
+    )
+    .await?;
     Ok(json!({ "filter": tree, "count": n["count"] }))
 }
 
@@ -1062,25 +1229,66 @@ pub async fn ai_lists(records: &Records, org: &str, by: &str) -> ApiResult<Value
             a.iter()
                 .filter_map(|x| {
                     let o = x["options"].as_array()?;
-                    let parts: Vec<String> = o.iter().take(15).filter_map(|v| Some(format!("{} ({})", v["value"].as_str()?, v["count"].as_u64().unwrap_or(0)))).collect();
-                    (!parts.is_empty() && x["options"][0]["count"].is_number()).then(|| format!("{}: {}", x["label"].as_str().unwrap_or_default(), parts.join(", ")))
+                    let parts: Vec<String> = o
+                        .iter()
+                        .take(15)
+                        .filter_map(|v| {
+                            Some(format!(
+                                "{} ({})",
+                                v["value"].as_str()?,
+                                v["count"].as_u64().unwrap_or(0)
+                            ))
+                        })
+                        .collect();
+                    (!parts.is_empty() && x["options"][0]["count"].is_number()).then(|| {
+                        format!(
+                            "{}: {}",
+                            x["label"].as_str().unwrap_or_default(),
+                            parts.join(", ")
+                        )
+                    })
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
         })
         .unwrap_or_default();
     let a = AiAsk::new(LISTS_PROMPT)
-        .var("facets", if facet_text.is_empty() { "(no leads yet)".to_owned() } else { facet_text })
+        .var(
+            "facets",
+            if facet_text.is_empty() {
+                "(no leads yet)".to_owned()
+            } else {
+                facet_text
+            },
+        )
         .var("fields", fields_text(&f))
         .by(by);
     let s: Suggested = records.ai().ask_json(org, a).await?;
     let mut out = Vec::new();
     for l in s.lists.into_iter().take(MAX_SUGGESTIONS) {
-        let input = ListInput { name: l.name.trim().chars().take(LIST_NAME_MAX).collect(), description: l.description.trim().chars().take(LIST_DESCRIPTION_MAX).collect(), kind: "ai".into(), filter: Some(l.filter) };
+        let input = ListInput {
+            name: l.name.trim().chars().take(LIST_NAME_MAX).collect(),
+            description: l
+                .description
+                .trim()
+                .chars()
+                .take(LIST_DESCRIPTION_MAX)
+                .collect(),
+            kind: "ai".into(),
+            filter: Some(l.filter),
+        };
         if check_list(&input).is_err() {
             continue;
         }
-        let n = count(records, org, &Selector { filter: input.filter.clone(), ..Selector::default() }).await?;
+        let n = count(
+            records,
+            org,
+            &Selector {
+                filter: input.filter.clone(),
+                ..Selector::default()
+            },
+        )
+        .await?;
         out.push(json!({ "name": input.name, "description": input.description, "kind": "ai", "filter": input.filter, "count": n["count"], "sendable": n["sendable"] }));
     }
     Ok(json!({ "items": out }))
@@ -1149,7 +1357,10 @@ pub async fn start_tagging(
     if picked.len() > MAX_TAGGED {
         return Err(bad(
             "selection",
-            format!("AI tags up to {MAX_TAGGED} leads at a time; {} were picked. Narrow the filter.", picked.len()),
+            format!(
+                "AI tags up to {MAX_TAGGED} leads at a time; {} were picked. Narrow the filter.",
+                picked.len()
+            ),
         ));
     }
     let ids: Vec<String> = picked.iter().map(|(l, _)| l.id.clone()).collect();
@@ -1157,9 +1368,13 @@ pub async fn start_tagging(
         .jobs()
         .start(
             org,
-            portal_engine::jobs::NewJob::new(TAG_JOB, &format!("Tag {} leads with AI", ids.len()), by)
-                .params(json!({ "ids": ids }))
-                .url("/audience"),
+            portal_engine::jobs::NewJob::new(
+                TAG_JOB,
+                &format!("Tag {} leads with AI", ids.len()),
+                by,
+            )
+            .params(json!({ "ids": ids }))
+            .url("/audience"),
         )
         .await?;
     Ok(serde_json::to_value(job).unwrap_or(Value::Null))
@@ -1200,7 +1415,11 @@ async fn tag_step(ctx: JobCtx) -> Result<Step, String> {
         .params
         .get("ids")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default();
     let at = ctx.cursor.as_ref().and_then(Value::as_u64).unwrap_or(0) as usize;
     let batch: Vec<&String> = ids.iter().skip(at).take(TAG_BATCH).collect();
@@ -1236,7 +1455,9 @@ async fn tag_step(ctx: JobCtx) -> Result<Step, String> {
     if known.is_empty() {
         return Ok(step);
     }
-    let a = AiAsk::new(TAG_PROMPT).var("leads", lines.join("\n")).by(&ctx.started_by);
+    let a = AiAsk::new(TAG_PROMPT)
+        .var("leads", lines.join("\n"))
+        .by(&ctx.started_by);
     let answer: TagAnswer = match ctx.records.ai().ask_json(&ctx.org, a).await {
         Ok(a) => a,
         Err(e) => {
@@ -1246,7 +1467,8 @@ async fn tag_step(ctx: JobCtx) -> Result<Step, String> {
             return Ok(step);
         }
     };
-    let by_id: HashMap<&str, &TaggedLead> = answer.leads.iter().map(|l| (l.id.as_str(), l)).collect();
+    let by_id: HashMap<&str, &TaggedLead> =
+        answer.leads.iter().map(|l| (l.id.as_str(), l)).collect();
     let mut tagged = 0i64;
     for id in &known {
         let Some(t) = by_id.get(id.as_str()) else {
@@ -1271,8 +1493,12 @@ async fn tag_step(ctx: JobCtx) -> Result<Step, String> {
 /// Removes what the audience keeps about a lead that is deleted for good (its tags, insight and list places).
 pub async fn forget(records: &Records, org: &str, lead: &str) -> ApiResult<()> {
     let key = format!("{org}:{lead}");
-    store::coll(&records.db, AI_TAGS).delete_one(doc! { "_id": &key }).await?;
-    store::coll(&records.db, INSIGHTS).delete_one(doc! { "_id": &key }).await?;
+    store::coll(&records.db, AI_TAGS)
+        .delete_one(doc! { "_id": &key })
+        .await?;
+    store::coll(&records.db, INSIGHTS)
+        .delete_one(doc! { "_id": &key })
+        .await?;
     store::coll(&records.db, LISTS)
         .update_many(doc! { "org": org }, doc! { "$pull": { "members": lead } })
         .await?;
@@ -1280,11 +1506,20 @@ pub async fn forget(records: &Records, org: &str, lead: &str) -> ApiResult<()> {
 }
 
 /// Sets `doNotContact` on a lead without running the whole lead form (an old lead may not pass it).
-pub async fn set_left_out(records: &Records, org: &str, id: &str, on: bool, by: &str) -> ApiResult<()> {
+pub async fn set_left_out(
+    records: &Records,
+    org: &str,
+    id: &str,
+    on: bool,
+    by: &str,
+) -> ApiResult<()> {
     let l = service::lead(records, org, id).await?;
     let mut values = l.values.clone();
     values.insert("doNotContact".into(), json!(on));
-    match records.update(org, MODULE, id, &values, l.version, &Actor::person(by)).await? {
+    match records
+        .update(org, MODULE, id, &values, l.version, &Actor::person(by))
+        .await?
+    {
         Outcome::Done(_) | Outcome::NotFound => Ok(()),
         Outcome::Conflict(r) => Err(ApiError::conflict(r.json())),
     }
@@ -1319,7 +1554,11 @@ mod tests {
     }
 
     fn contact() -> Contact {
-        let l = rv("a", json!({ "name": "Blue Cafe", "city": "Pune", "pipelineStage": "new", "tags": ["coffee"], "phone": "+91 98765 43210", "score": 72 }), "2026-12-10T10:00:00Z");
+        let l = rv(
+            "a",
+            json!({ "name": "Blue Cafe", "city": "Pune", "pipelineStage": "new", "tags": ["coffee"], "phone": "+91 98765 43210", "score": 72 }),
+            "2026-12-10T10:00:00Z",
+        );
         Contact::of(&l, &["parents".into()], (true, false, false))
     }
 
@@ -1339,7 +1578,12 @@ mod tests {
         no(rule("score", "gte", Some("80"), &[]));
         yes(rule("createdAt", "last_days", Some("7"), &[]));
         no(rule("createdAt", "older_days", Some("7"), &[]));
-        yes(rule("createdAt", "between", None, &["2026-12-31", "2026-12-01"]));
+        yes(rule(
+            "createdAt",
+            "between",
+            None,
+            &["2026-12-31", "2026-12-01"],
+        ));
         no(rule("nextFollowUp", "is_not_empty", None, &[]));
         yes(rule("hasPhone", "is_true", None, &[]));
         yes(rule("messaged", "is_true", None, &[]));
@@ -1352,32 +1596,120 @@ mod tests {
         let t = Tree {
             matching: "ALL".into(),
             rules: vec![rule("city", "in", None, &["pune"])],
-            groups: vec![Group { matching: "ANY".into(), rules: vec![rule("score", "gte", Some("90"), &[]), rule("tags", "in", None, &["coffee"])] }],
+            groups: vec![Group {
+                matching: "ANY".into(),
+                rules: vec![
+                    rule("score", "gte", Some("90"), &[]),
+                    rule("tags", "in", None, &["coffee"]),
+                ],
+            }],
         };
         assert!(matches(&t, &c, "2026-12-13"));
-        let t2 = Tree { groups: vec![Group { matching: "ALL".into(), rules: vec![rule("score", "gte", Some("90"), &[]), rule("tags", "in", None, &["coffee"])] }], ..t.clone() };
+        let t2 = Tree {
+            groups: vec![Group {
+                matching: "ALL".into(),
+                rules: vec![
+                    rule("score", "gte", Some("90"), &[]),
+                    rule("tags", "in", None, &["coffee"]),
+                ],
+            }],
+            ..t.clone()
+        };
         assert!(!matches(&t2, &c, "2026-12-13"));
-        let any = Tree { matching: "ANY".into(), ..t2 };
+        let any = Tree {
+            matching: "ANY".into(),
+            ..t2
+        };
         assert!(matches(&any, &c, "2026-12-13"));
         assert!(matches(&Tree::default(), &c, "2026-12-13"));
     }
 
     #[test]
     fn the_filter_keeps_its_limits() {
-        let many = Tree { rules: (0..21).map(|_| rule("city", "in", None, &["x"])).collect(), ..Tree::default() };
+        let many = Tree {
+            rules: (0..21).map(|_| rule("city", "in", None, &["x"])).collect(),
+            ..Tree::default()
+        };
         assert_eq!(many.check().unwrap_err(), "A filter takes up to 20 rules.");
-        let groups = Tree { groups: (0..6).map(|_| Group::default()).collect(), ..Tree::default() };
-        assert_eq!(groups.check().unwrap_err(), "A filter takes up to 5 groups.");
+        let groups = Tree {
+            groups: (0..6).map(|_| Group::default()).collect(),
+            ..Tree::default()
+        };
+        assert_eq!(
+            groups.check().unwrap_err(),
+            "A filter takes up to 5 groups."
+        );
         let values: Vec<String> = (0..101).map(|i| i.to_string()).collect();
-        let big = Tree { rules: vec![Rule { field: "city".into(), op: "in".into(), value: None, values: Some(values) }], ..Tree::default() };
+        let big = Tree {
+            rules: vec![Rule {
+                field: "city".into(),
+                op: "in".into(),
+                value: None,
+                values: Some(values),
+            }],
+            ..Tree::default()
+        };
         assert_eq!(big.check().unwrap_err(), "A rule takes up to 100 values.");
-        assert!(Tree { rules: vec![rule("planet", "in", None, &["x"])], ..Tree::default() }.check().unwrap_err().contains("not a field"));
-        assert!(Tree { rules: vec![rule("score", "contains", Some("1"), &[])], ..Tree::default() }.check().is_err());
-        assert!(Tree { rules: vec![rule("score", "gte", Some("many"), &[])], ..Tree::default() }.check().is_err());
-        assert!(Tree { rules: vec![rule("city", "in", None, &[])], ..Tree::default() }.check().unwrap_err().starts_with("Finish"));
-        assert!(Tree { matching: "SOME".into(), ..Tree::default() }.check().is_err());
-        assert!(check_list(&ListInput { name: " ".into(), kind: "filter".into(), ..ListInput::default() }).unwrap_err().len() == 2);
-        assert!(check_list(&ListInput { name: "VIP".into(), kind: "manual".into(), ..ListInput::default() }).is_ok());
+        assert!(
+            Tree {
+                rules: vec![rule("planet", "in", None, &["x"])],
+                ..Tree::default()
+            }
+            .check()
+            .unwrap_err()
+            .contains("not a field")
+        );
+        assert!(
+            Tree {
+                rules: vec![rule("score", "contains", Some("1"), &[])],
+                ..Tree::default()
+            }
+            .check()
+            .is_err()
+        );
+        assert!(
+            Tree {
+                rules: vec![rule("score", "gte", Some("many"), &[])],
+                ..Tree::default()
+            }
+            .check()
+            .is_err()
+        );
+        assert!(
+            Tree {
+                rules: vec![rule("city", "in", None, &[])],
+                ..Tree::default()
+            }
+            .check()
+            .unwrap_err()
+            .starts_with("Finish")
+        );
+        assert!(
+            Tree {
+                matching: "SOME".into(),
+                ..Tree::default()
+            }
+            .check()
+            .is_err()
+        );
+        assert!(
+            check_list(&ListInput {
+                name: " ".into(),
+                kind: "filter".into(),
+                ..ListInput::default()
+            })
+            .unwrap_err()
+            .len()
+                == 2
+        );
+        assert!(
+            check_list(&ListInput {
+                name: "VIP".into(),
+                kind: "manual".into(),
+                ..ListInput::default()
+            })
+            .is_ok()
+        );
     }
 
     #[test]
@@ -1392,6 +1724,18 @@ mod tests {
         let (invalid, dupes) = clean_plan(&leads);
         assert_eq!(invalid, vec!["c"]);
         assert_eq!(dupes, vec!["b"]);
-        assert_eq!(clean_tags(&[" Parents ".into(), "parents".into(), String::new(), "a".into(), "b".into(), "c".into(), "d".into(), "e".into()]), vec!["parents", "a", "b", "c", "d"]);
+        assert_eq!(
+            clean_tags(&[
+                " Parents ".into(),
+                "parents".into(),
+                String::new(),
+                "a".into(),
+                "b".into(),
+                "c".into(),
+                "d".into(),
+                "e".into()
+            ]),
+            vec!["parents", "a", "b", "c", "d"]
+        );
     }
 }

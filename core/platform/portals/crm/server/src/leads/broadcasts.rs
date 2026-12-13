@@ -86,9 +86,11 @@ async fn deliver(records: Records, o: Outgoing) -> Result<(), String> {
 }
 
 pub fn schedules() -> Vec<Schedule> {
-    vec![Schedule::every("crm.broadcasts", Duration::from_secs(60), |records| async move {
-        sweep(&records).await.map_err(|e| e.message)
-    })]
+    vec![Schedule::every(
+        "crm.broadcasts",
+        Duration::from_secs(60),
+        |records| async move { sweep(&records).await.map_err(|e| e.message) },
+    )]
 }
 
 // ---- Outcomes ----
@@ -110,8 +112,10 @@ pub async fn replied_leads(records: &Records, org: &str) -> ApiResult<HashSet<St
 async fn outcome_counts(records: &Records, org: &str, id: &str) -> ApiResult<(u64, u64)> {
     let c = store::coll(&records.db, OUTCOMES);
     Ok((
-        c.count_documents(doc! { "org": org, "broadcast": id, "outcome": "replied" }).await?,
-        c.count_documents(doc! { "org": org, "broadcast": id, "outcome": "opted-out" }).await?,
+        c.count_documents(doc! { "org": org, "broadcast": id, "outcome": "replied" })
+            .await?,
+        c.count_documents(doc! { "org": org, "broadcast": id, "outcome": "opted-out" })
+            .await?,
     ))
 }
 
@@ -126,16 +130,25 @@ pub async fn set_outcome(
 ) -> ApiResult<Value> {
     let b = broadcast(records, org, id).await?;
     if !matches!(outcome, "replied" | "opted-out" | "clear") {
-        return Err(field("outcome", "outcome must be replied, opted-out or clear."));
+        return Err(field(
+            "outcome",
+            "outcome must be replied, opted-out or clear.",
+        ));
     }
     let queued = store::coll(&records.db, portal_engine::sender::QUEUE)
         .count_documents(doc! { "orgId": org, "kind": SENDER, "batch": id, "key": lead })
         .await?;
     let messaged = records
-        .all(org, MESSAGES, &obj(json!({ "broadcast": id, "lead": lead })))
+        .all(
+            org,
+            MESSAGES,
+            &obj(json!({ "broadcast": id, "lead": lead })),
+        )
         .await?;
     if queued == 0 && messaged.is_empty() {
-        return Err(ApiError::not_found("This lead is not a recipient of this broadcast."));
+        return Err(ApiError::not_found(
+            "This lead is not a recipient of this broadcast.",
+        ));
     }
     let key = format!("{org}:{id}:{lead}");
     let c = store::coll(&records.db, OUTCOMES);
@@ -152,7 +165,10 @@ pub async fn set_outcome(
     if outcome == "opted-out" {
         audience::set_left_out(records, org, lead, true, by).await?;
         if let Some(q) = queue_id(records, org, id, lead).await? {
-            records.sender().skip(org, &q, "The lead asked to stop.").await?;
+            records
+                .sender()
+                .skip(org, &q, "The lead asked to stop.")
+                .await?;
         }
     }
     let (replied, opted_out) = outcome_counts(records, org, id).await?;
@@ -205,7 +221,10 @@ async fn save(
     values: Map<String, Value>,
     by: &str,
 ) -> ApiResult<RecordView> {
-    match records.update(org, MODULE, &b.id, &values, b.version, &Actor::person(by)).await? {
+    match records
+        .update(org, MODULE, &b.id, &values, b.version, &Actor::person(by))
+        .await?
+    {
         Outcome::Done(r) => Ok(r),
         Outcome::NotFound => Err(ApiError::not_found("No such broadcast.")),
         Outcome::Conflict(r) => Err(ApiError::conflict(r.json())),
@@ -283,12 +302,22 @@ pub struct Audience {
 
 fn filter_of(values: &Map<String, Value>) -> ApiResult<Option<Tree>> {
     match values.get("audienceFilter") {
-        Some(Value::String(s)) if !s.trim().is_empty() => serde_json::from_str::<Tree>(s)
-            .map(Some)
-            .map_err(|_| field("audienceFilter", "The saved filter is not valid. Set it again.")),
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            serde_json::from_str::<Tree>(s).map(Some).map_err(|_| {
+                field(
+                    "audienceFilter",
+                    "The saved filter is not valid. Set it again.",
+                )
+            })
+        }
         Some(Value::Object(o)) => serde_json::from_value::<Tree>(Value::Object(o.clone()))
             .map(Some)
-            .map_err(|_| field("audienceFilter", "The saved filter is not valid. Set it again.")),
+            .map_err(|_| {
+                field(
+                    "audienceFilter",
+                    "The saved filter is not valid. Set it again.",
+                )
+            }),
         _ => Ok(None),
     }
 }
@@ -308,8 +337,15 @@ pub async fn audience_of(records: &Records, org: &str, b: &RecordView) -> ApiRes
     let picked: Vec<(RecordView, audience::Contact)> = audience::select(records, org, &sel)
         .await?
         .into_iter()
-        .filter(|(l, _)| kind.as_ref().is_none_or(|k| text(&l.values, "leadType").as_ref() == Some(k)))
-        .filter(|(l, _)| stage.as_ref().is_none_or(|s| text(&l.values, "pipelineStage").as_ref() == Some(s)))
+        .filter(|(l, _)| {
+            kind.as_ref()
+                .is_none_or(|k| text(&l.values, "leadType").as_ref() == Some(k))
+        })
+        .filter(|(l, _)| {
+            stage
+                .as_ref()
+                .is_none_or(|s| text(&l.values, "pipelineStage").as_ref() == Some(s))
+        })
         .collect();
     if picked.len() > MAX_RECIPIENTS {
         return Err(refuse(format!(
@@ -342,7 +378,12 @@ pub async fn audience_of(records: &Records, org: &str, b: &RecordView) -> ApiRes
             *skipped.entry(r).or_default() += 1;
         }
     }
-    Ok(Audience { eligible, skipped, matched, strangers })
+    Ok(Audience {
+        eligible,
+        skipped,
+        matched,
+        strangers,
+    })
 }
 
 async fn content(records: &Records, org: &str, b: &RecordView) -> ApiResult<(String, String)> {
@@ -370,14 +411,20 @@ fn check_ready(b: &RecordView, subject: &str, body: &str) -> ApiResult<()> {
     if name.trim().is_empty() {
         e.insert("name".into(), "Give the broadcast a name.".into());
     } else if name.chars().count() > NAME_MAX {
-        e.insert("name".into(), format!("Keep the name under {NAME_MAX} characters."));
+        e.insert(
+            "name".into(),
+            format!("Keep the name under {NAME_MAX} characters."),
+        );
     }
     if body.trim().is_empty() {
         e.insert("message".into(), "Write a message first.".into());
     }
     let channel = text(&b.values, "channel").unwrap_or_else(|| "email".into());
     if channel == "email" && subject.trim().is_empty() {
-        e.insert("subject".into(), "Add a subject for an email broadcast.".into());
+        e.insert(
+            "subject".into(),
+            "Add a subject for an email broadcast.".into(),
+        );
     }
     if e.is_empty() {
         Ok(())
@@ -402,7 +449,9 @@ impl Renderer {
     async fn new(records: &Records, org: &str) -> ApiResult<Self> {
         let (stages, _) = store::stages_of(&records.db, org).await?;
         let (data, _) = store::setting(&records.db, org, "email").await?;
-        let d = data.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let d = data
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
         Ok(Self {
             stages,
             types: service::labelled(records, "leadType"),
@@ -485,7 +534,10 @@ pub async fn set_status(
     let b = broadcast(records, org, id).await?;
     let state = state_of(&b.values);
     if !["start", "pause", "resume", "cancel"].contains(&action) {
-        return Err(field("action", "action must be start, pause, resume or cancel."));
+        return Err(field(
+            "action",
+            "action must be start, pause, resume or cancel.",
+        ));
     }
     if !allowed(&state).contains(&action) {
         return Err(refuse(format!("A {state} broadcast cannot {action}.")));
@@ -502,7 +554,9 @@ pub async fn set_status(
             check_ready(&b, &subject, &body)?;
             let a = audience_of(records, org, &b).await?;
             if a.eligible.is_empty() {
-                return Err(refuse("Nobody would get this message. Change who it is for."));
+                return Err(refuse(
+                    "Nobody would get this message. Change who it is for.",
+                ));
             }
             let channel = text(&b.values, "channel").unwrap_or_else(|| "email".into());
             let r = Renderer::new(records, org).await?;
@@ -545,13 +599,20 @@ pub async fn set_status(
             // An older broadcast wrote its messages at once: stop the ones still waiting.
             let mut stopped = 0;
             for m in records
-                .all(org, MESSAGES, &obj(json!({ "broadcast": id, "status": "queued" })))
+                .all(
+                    org,
+                    MESSAGES,
+                    &obj(json!({ "broadcast": id, "status": "queued" })),
+                )
                 .await?
             {
                 let mut mv = m.values.clone();
                 mv.insert("status".into(), json!("skipped"));
                 mv.insert("error".into(), json!("Broadcast cancelled."));
-                if let Outcome::Done(_) = records.update(org, MESSAGES, &m.id, &mv, m.version, &Actor::person(by)).await? {
+                if let Outcome::Done(_) = records
+                    .update(org, MESSAGES, &m.id, &mv, m.version, &Actor::person(by))
+                    .await?
+                {
                     stopped += 1;
                 }
             }
@@ -568,7 +629,9 @@ pub async fn set_status(
 pub async fn pause_all(records: &Records, org: &str, on: bool) -> ApiResult<Value> {
     let s = records.sender();
     let p = s.policy(org, SENDER).await?;
-    let saved = s.save_policy(org, SENDER, &SendPolicy { paused: on, ..p }).await?;
+    let saved = s
+        .save_policy(org, SENDER, &SendPolicy { paused: on, ..p })
+        .await?;
     Ok(json!({ "paused": saved.paused, "policy": saved }))
 }
 
@@ -581,10 +644,17 @@ pub async fn detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> 
     let (replied, opted_out) = outcome_counts(records, org, id).await?;
     let state = state_of(&b.values);
     // An older broadcast's messages were written at once; count those too.
-    let old = records.all(org, MESSAGES, &obj(json!({ "broadcast": id }))).await?;
+    let old = records
+        .all(org, MESSAGES, &obj(json!({ "broadcast": id })))
+        .await?;
     let delivered = old
         .iter()
-        .filter(|m| matches!(text(&m.values, "status").as_deref(), Some("sent" | "delivered" | "read")))
+        .filter(|m| {
+            matches!(
+                text(&m.values, "status").as_deref(),
+                Some("sent" | "delivered" | "read")
+            )
+        })
         .count() as u64;
     let left = counts.pending + counts.paused + counts.sending;
     Ok(json!({
@@ -622,9 +692,18 @@ pub struct RecipientQuery {
 }
 
 /// The recipients table: each queued lead with its address, status, error and reply or opt-out.
-pub async fn recipients(records: &Records, org: &str, id: &str, q: &RecipientQuery) -> ApiResult<Value> {
+pub async fn recipients(
+    records: &Records,
+    org: &str,
+    id: &str,
+    q: &RecipientQuery,
+) -> ApiResult<Value> {
     broadcast(records, org, id).await?;
-    let size = if q.page_size == 0 { 25 } else { q.page_size.clamp(1, 100) };
+    let size = if q.page_size == 0 {
+        25
+    } else {
+        q.page_size.clamp(1, 100)
+    };
     let page = q.page.max(1);
     let mut filter = doc! { "orgId": org, "kind": SENDER, "batch": id };
     if !q.status.is_empty() {
@@ -713,22 +792,45 @@ pub async fn safety(records: &Records, org: &str) -> ApiResult<Value> {
     }))
 }
 
-pub async fn save_safety(records: &Records, org: &str, input: &SafetyInput, by: &str) -> ApiResult<Value> {
+pub async fn save_safety(
+    records: &Records,
+    org: &str,
+    input: &SafetyInput,
+    by: &str,
+) -> ApiResult<Value> {
     let current = records.sender().policy(org, SENDER).await?;
     let p = SendPolicy {
         daily_cap: input.daily_cap,
         hourly_cap: input.hourly_cap,
         min_gap_seconds: input.min_gap_seconds,
         max_gap_seconds: input.max_gap_seconds,
-        quiet_start: if input.quiet_start.is_empty() { current.quiet_start.clone() } else { input.quiet_start.clone() },
-        quiet_end: if input.quiet_end.is_empty() { current.quiet_end.clone() } else { input.quiet_end.clone() },
-        utc_offset_minutes: input.utc_offset_minutes.unwrap_or(current.utc_offset_minutes),
+        quiet_start: if input.quiet_start.is_empty() {
+            current.quiet_start.clone()
+        } else {
+            input.quiet_start.clone()
+        },
+        quiet_end: if input.quiet_end.is_empty() {
+            current.quiet_end.clone()
+        } else {
+            input.quiet_end.clone()
+        },
+        utc_offset_minutes: input
+            .utc_offset_minutes
+            .unwrap_or(current.utc_offset_minutes),
         paused: input.paused,
         version: input.version,
     };
     records.sender().save_policy(org, SENDER, &p).await?;
     let (_, revision) = store::setting(&records.db, org, SAFETY).await?;
-    store::save_setting(&records.db, org, SAFETY, &json!({ "autoPause": input.auto_pause }), revision, by).await?;
+    store::save_setting(
+        &records.db,
+        org,
+        SAFETY,
+        &json!({ "autoPause": input.auto_pause }),
+        revision,
+        by,
+    )
+    .await?;
     safety(records, org).await
 }
 
@@ -755,7 +857,11 @@ pub async fn sweep(records: &Records) -> ApiResult<()> {
         values.insert("failed".into(), json!(counts.failed));
         values.insert("replied".into(), json!(replied));
         values.insert("optedOut".into(), json!(opted_out));
-        let by = if b.updated_by.is_empty() { "system".to_owned() } else { b.updated_by.clone() };
+        let by = if b.updated_by.is_empty() {
+            "system".to_owned()
+        } else {
+            b.updated_by.clone()
+        };
         if counts.pending + counts.paused + counts.sending == 0 {
             values.insert("status".into(), json!("done"));
             values.insert("finishedAt".into(), json!(store::now_iso()));
@@ -764,7 +870,10 @@ pub async fn sweep(records: &Records) -> ApiResult<()> {
             values.insert("status".into(), json!("paused"));
             values.insert(
                 "pausedReason".into(),
-                json!(format!("Paused by itself: {opted_out} of {} asked to stop.", counts.sent)),
+                json!(format!(
+                    "Paused by itself: {opted_out} of {} asked to stop.",
+                    counts.sent
+                )),
             );
         }
         if values != b.values {
@@ -802,13 +911,22 @@ pub struct Written {
     pub message: String,
 }
 
-pub async fn write_message(records: &Records, org: &str, goal: &str, channel: &str, by: &str) -> ApiResult<Value> {
+pub async fn write_message(
+    records: &Records,
+    org: &str,
+    goal: &str,
+    channel: &str,
+    by: &str,
+) -> ApiResult<Value> {
     let goal = goal.trim();
     if goal.is_empty() {
         return Err(field("goal", "Say what the message is for."));
     }
     if goal.chars().count() > GOAL_MAX {
-        return Err(field("goal", format!("Keep it under {GOAL_MAX} characters.")));
+        return Err(field(
+            "goal",
+            format!("Keep it under {GOAL_MAX} characters."),
+        ));
     }
     let channel = if channel.is_empty() { "email" } else { channel };
     if !["email", "sms", "whatsapp"].contains(&channel) {
@@ -816,7 +934,13 @@ pub async fn write_message(records: &Records, org: &str, goal: &str, channel: &s
     }
     let w: Written = records
         .ai()
-        .ask_json(org, AiAsk::new(WRITE_PROMPT).var("channel", channel).var("goal", goal).by(by))
+        .ask_json(
+            org,
+            AiAsk::new(WRITE_PROMPT)
+                .var("channel", channel)
+                .var("goal", goal)
+                .by(by),
+        )
         .await?;
     let message = w.message.trim().chars().take(10_000).collect::<String>();
     if message.is_empty() {
@@ -872,6 +996,9 @@ mod tests {
     #[test]
     fn the_default_plan_is_duncits() {
         let p = default_policy();
-        assert_eq!((p.daily_cap, p.min_gap_seconds, p.max_gap_seconds), (60, 45, 120));
+        assert_eq!(
+            (p.daily_cap, p.min_gap_seconds, p.max_gap_seconds),
+            (60, 45, 120)
+        );
     }
 }

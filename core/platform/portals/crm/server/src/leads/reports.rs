@@ -62,15 +62,17 @@ fn invalid(e: insights::Errors) -> ApiError {
 
 /// Every lead as the reports read it (the status is the pipeline stage).
 pub async fn facts(records: &Records, org: &str) -> ApiResult<Vec<LeadFacts>> {
-    Ok(service::every_lead(records, org, insights::MAX_FUNNEL_LEADS + 1)
-        .await?
-        .iter()
-        .map(|l| {
-            let mut f = LeadFacts::of(&l.id, &l.values, &l.created_at);
-            f.stage = text(&l.values, "pipelineStage").unwrap_or_default();
-            f
-        })
-        .collect())
+    Ok(
+        service::every_lead(records, org, insights::MAX_FUNNEL_LEADS + 1)
+            .await?
+            .iter()
+            .map(|l| {
+                let mut f = LeadFacts::of(&l.id, &l.values, &l.created_at);
+                f.stage = text(&l.values, "pipelineStage").unwrap_or_default();
+                f
+            })
+            .collect(),
+    )
 }
 
 fn lead_types(records: &Records) -> Vec<(String, String)> {
@@ -214,7 +216,10 @@ pub async fn funnel_insights(
                 (f.offset() % 60).abs()
             ),
         )
-        .var("funnel", insights::funnel_context(&funnel, by_type.as_ref()))
+        .var(
+            "funnel",
+            insights::funnel_context(&funnel, by_type.as_ref()),
+        )
         .by(by);
     let raw: RawInsight = records.ai().ask_json(org, ask).await?;
     insights::parse_insight(&raw, &funnel, now).ok_or_else(|| {

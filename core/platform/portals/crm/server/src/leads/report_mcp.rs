@@ -154,8 +154,14 @@ fn by(call: &ToolCall) -> String {
 }
 
 /// File rows through a header → field mapping (missing headers matched automatically).
-pub fn mapped_rows(rows: &[Map<String, Value>], mapping: &Map<String, Value>) -> Vec<Map<String, Value>> {
-    let headers: Vec<String> = rows.first().map(|r| r.keys().cloned().collect()).unwrap_or_default();
+pub fn mapped_rows(
+    rows: &[Map<String, Value>],
+    mapping: &Map<String, Value>,
+) -> Vec<Map<String, Value>> {
+    let headers: Vec<String> = rows
+        .first()
+        .map(|r| r.keys().cloned().collect())
+        .unwrap_or_default();
     let mut map = import::auto_map(&headers);
     for (h, f) in mapping {
         if let Some(f) = f.as_str() {
@@ -387,10 +393,13 @@ fn import_tools() -> Vec<McpTool> {
             "crm_export_leads",
             "The leads as export rows (the import fields as columns), newest first.",
             |call: ToolCall, a: ExportArgs| async move {
-                let rows = import::export_rows(&call.state.records, &call.org, &a.lead_type).await?;
+                let rows =
+                    import::export_rows(&call.state.records, &call.org, &a.lead_type).await?;
                 let total = rows.len();
                 let limit = a.limit.unwrap_or(100).clamp(1, 500);
-                Ok(json!({ "headers": import::headers(), "rows": rows.into_iter().take(limit).collect::<Vec<_>>(), "total": total }))
+                Ok(
+                    json!({ "headers": import::headers(), "rows": rows.into_iter().take(limit).collect::<Vec<_>>(), "total": total }),
+                )
             },
         ),
         McpTool::read(

@@ -92,8 +92,7 @@ impl Window {
 
 impl LeadFilter {
     pub fn offset(&self) -> i32 {
-        self.utc_offset
-            .unwrap_or(portal_engine::ai::DEFAULT_OFFSET)
+        self.utc_offset.unwrap_or(portal_engine::ai::DEFAULT_OFFSET)
     }
 
     /// The checked window, or the fields that are wrong (Duncit's messages).
@@ -159,17 +158,31 @@ impl LeadFilter {
 
     /// WhatsApp leads carry no owner, source or priority, so a filter on one of them (or on a type) hides the block.
     pub fn counts_whatsapp(&self) -> bool {
-        [&self.lead_type, &self.assignee, &self.source, &self.priority]
-            .iter()
-            .all(|v| v.trim().is_empty())
+        [
+            &self.lead_type,
+            &self.assignee,
+            &self.source,
+            &self.priority,
+        ]
+        .iter()
+        .all(|v| v.trim().is_empty())
     }
 
     /// "Business leads · created 2026-11-01 to 2026-11-30 · source website" (the AI's scope line).
     pub fn scope_line(&self, type_label: Option<&str>) -> String {
-        let mut parts = vec![type_label.map_or_else(|| "All lead types".to_owned(), |l| format!("{l} leads"))];
+        let mut parts =
+            vec![type_label.map_or_else(|| "All lead types".to_owned(), |l| format!("{l} leads"))];
         if !self.from.trim().is_empty() || !self.to.trim().is_empty() {
-            let f = if self.from.trim().is_empty() { "any time" } else { self.from.trim() };
-            let t = if self.to.trim().is_empty() { "today" } else { self.to.trim() };
+            let f = if self.from.trim().is_empty() {
+                "any time"
+            } else {
+                self.from.trim()
+            };
+            let t = if self.to.trim().is_empty() {
+                "today"
+            } else {
+                self.to.trim()
+            };
             parts.push(format!("created {f} to {t}"));
         }
         if !self.source.trim().is_empty() {
@@ -206,10 +219,22 @@ pub fn range_window(
     let today = local_day(now_ms, offset);
     let start = |day: &str| day_start_ms(day, offset);
     let w = match range {
-        "today" => Window { from: start(&today), to: None },
-        "week" => Window { from: start(&monday_of(&today)), to: None },
-        "month" => Window { from: start(&format!("{}01", &today[..8])), to: None },
-        "year" => Window { from: start(&format!("{}-01-01", &today[..4])), to: None },
+        "today" => Window {
+            from: start(&today),
+            to: None,
+        },
+        "week" => Window {
+            from: start(&monday_of(&today)),
+            to: None,
+        },
+        "month" => Window {
+            from: start(&format!("{}01", &today[..8])),
+            to: None,
+        },
+        "year" => Window {
+            from: start(&format!("{}-01-01", &today[..4])),
+            to: None,
+        },
         "all" | "" => Window::default(),
         "custom" => {
             let f = LeadFilter {
@@ -274,12 +299,18 @@ pub fn home(leads: &[&LeadFacts], stage_list: &[Stage], types: &[(String, String
         .map(|p| json!({ "key": p, "count": leads.iter().filter(|l| l.priority == *p).count() }))
         .collect();
 
-    let mut categories: BTreeMap<String, (BTreeMap<String, usize>, Vec<&LeadFacts>)> = BTreeMap::new();
+    let mut categories: BTreeMap<String, (BTreeMap<String, usize>, Vec<&LeadFacts>)> =
+        BTreeMap::new();
     for l in leads {
         let name = l.category.trim();
         let key = name.to_lowercase();
         let c = categories.entry(key).or_default();
-        *c.0.entry(if name.is_empty() { UNCATEGORISED.to_owned() } else { name.to_owned() }).or_default() += 1;
+        *c.0.entry(if name.is_empty() {
+            UNCATEGORISED.to_owned()
+        } else {
+            name.to_owned()
+        })
+        .or_default() += 1;
         c.1.push(l);
     }
     let mut category_rows: Vec<(String, Vec<&LeadFacts>)> = categories
@@ -372,7 +403,9 @@ fn fixed(keys: &[&str], count: impl Fn(&str) -> usize) -> Vec<Slice> {
 
 /// High, Medium, Low, then any other stored value, then leads with none.
 pub fn priority_slices(leads: &[&LeadFacts]) -> Vec<Slice> {
-    let mut out = fixed(&PRIORITIES, |p| leads.iter().filter(|l| l.priority == p).count());
+    let mut out = fixed(&PRIORITIES, |p| {
+        leads.iter().filter(|l| l.priority == p).count()
+    });
     let extra: BTreeMap<&str, usize> = leads
         .iter()
         .filter(|l| !l.priority.is_empty() && !PRIORITIES.contains(&l.priority.as_str()))
@@ -380,10 +413,16 @@ pub fn priority_slices(leads: &[&LeadFacts]) -> Vec<Slice> {
             *m.entry(l.priority.as_str()).or_default() += 1;
             m
         });
-    out.extend(extra.into_iter().map(|(k, c)| Slice { key: k.to_owned(), count: c }));
+    out.extend(extra.into_iter().map(|(k, c)| Slice {
+        key: k.to_owned(),
+        count: c,
+    }));
     let blank = leads.iter().filter(|l| l.priority.is_empty()).count();
     if blank > 0 {
-        out.push(Slice { key: NONE_KEY.into(), count: blank });
+        out.push(Slice {
+            key: NONE_KEY.into(),
+            count: blank,
+        });
     }
     out
 }
@@ -408,10 +447,18 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     let stage_list = ctx.stages;
     let outcome = |l: &LeadFacts| outcome_of(stage_list, &l.stage);
     let today = local_day(ctx.now_ms, ctx.offset);
-    let open: Vec<&LeadFacts> = leads.iter().copied().filter(|l| outcome(l) == "open").collect();
+    let open: Vec<&LeadFacts> = leads
+        .iter()
+        .copied()
+        .filter(|l| outcome(l) == "open")
+        .collect();
     let won = leads.iter().filter(|l| outcome(l) == "won").count();
     let lost = leads.iter().filter(|l| outcome(l) == "lost").count();
-    let overdue = |l: &LeadFacts| l.next_follow_up.as_deref().is_some_and(|d| d < today.as_str());
+    let overdue = |l: &LeadFacts| {
+        l.next_follow_up
+            .as_deref()
+            .is_some_and(|d| d < today.as_str())
+    };
     let scores: Vec<f64> = leads.iter().filter_map(|l| l.score).collect();
 
     // Trend: from the filter's first day (or the oldest lead) to its last day (or today).
@@ -450,8 +497,17 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
         .map(|s| json!({ "key": s.key, "name": s.name, "tone": s.tone, "outcome": s.outcome, "count": leads.iter().filter(|l| l.stage == s.key).count() }))
         .collect();
     let mut unstaged: BTreeMap<String, usize> = BTreeMap::new();
-    for l in leads.iter().filter(|l| !stage_list.iter().any(|s| s.key == l.stage)) {
-        *unstaged.entry(if l.stage.is_empty() { NONE_KEY.to_owned() } else { l.stage.clone() }).or_default() += 1;
+    for l in leads
+        .iter()
+        .filter(|l| !stage_list.iter().any(|s| s.key == l.stage))
+    {
+        *unstaged
+            .entry(if l.stage.is_empty() {
+                NONE_KEY.to_owned()
+            } else {
+                l.stage.clone()
+            })
+            .or_default() += 1;
     }
     let mut unstaged: Vec<(String, usize)> = unstaged.into_iter().collect();
     unstaged.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -468,7 +524,10 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
     let mut quality_bands: Vec<Slice> = BAND_KEYS
         .iter()
         .zip(bands)
-        .map(|(k, c)| Slice { key: (*k).into(), count: c })
+        .map(|(k, c)| Slice {
+            key: (*k).into(),
+            count: c,
+        })
         .collect();
     quality_bands.push(Slice {
         key: UNSCORED_KEY.into(),
@@ -543,7 +602,11 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
         .types
         .iter()
         .map(|(value, label)| {
-            let mine: Vec<&LeadFacts> = leads.iter().copied().filter(|l| &l.lead_type == value).collect();
+            let mine: Vec<&LeadFacts> = leads
+                .iter()
+                .copied()
+                .filter(|l| &l.lead_type == value)
+                .collect();
             let w = mine.iter().filter(|l| outcome(l) == "won").count();
             let s: Vec<f64> = mine.iter().filter_map(|l| l.score).collect();
             json!({
@@ -623,7 +686,11 @@ pub fn funnel_report(
     now_ms: i64,
 ) -> (Funnel, Value) {
     let mut sorted: Vec<&LeadFacts> = leads.to_vec();
-    sorted.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.id.cmp(&b.id)));
+    sorted.sort_by(|a, b| {
+        b.created_ms
+            .cmp(&a.created_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let truncated = sorted.len() > MAX_FUNNEL_LEADS;
     sorted.truncate(MAX_FUNNEL_LEADS);
     let ids: HashSet<&str> = sorted.iter().map(|l| l.id.as_str()).collect();
@@ -724,10 +791,12 @@ pub fn parse_insight(raw: &RawInsight, f: &Funnel, now_ms: i64) -> Option<Value>
     if summary.is_empty() {
         return None;
     }
-    let computed = f
-        .bottleneck
-        .as_ref()
-        .and_then(|k| f.stages.iter().find(|s| &s.key == k).map(|s| s.name.clone()));
+    let computed = f.bottleneck.as_ref().and_then(|k| {
+        f.stages
+            .iter()
+            .find(|s| &s.key == k)
+            .map(|s| s.name.clone())
+    });
     let actions: Vec<Value> = raw
         .actions
         .iter()
@@ -765,46 +834,94 @@ mod tests {
             name: id.into(),
             lead_type: kind.into(),
             stage: stage.into(),
-            created_ms: mongodb::bson::DateTime::parse_rfc3339_str(created).unwrap().timestamp_millis(),
+            created_ms: mongodb::bson::DateTime::parse_rfc3339_str(created)
+                .unwrap()
+                .timestamp_millis(),
             ..LeadFacts::default()
         }
     }
 
     fn types() -> Vec<(String, String)> {
-        vec![("business".into(), "Business".into()), ("creator".into(), "Creator".into())]
+        vec![
+            ("business".into(), "Business".into()),
+            ("creator".into(), "Creator".into()),
+        ]
     }
 
     #[test]
     fn days_follow_the_admins_clock() {
         assert_eq!(local_day(NOW, 330), "2026-12-13");
         // 20:00 UTC on the 12th is already the 13th in India.
-        let late = mongodb::bson::DateTime::parse_rfc3339_str("2026-12-12T20:00:00Z").unwrap().timestamp_millis();
+        let late = mongodb::bson::DateTime::parse_rfc3339_str("2026-12-12T20:00:00Z")
+            .unwrap()
+            .timestamp_millis();
         assert_eq!(local_day(late, 330), "2026-12-13");
         assert_eq!(local_day(late, 0), "2026-12-12");
         assert_eq!(monday_of("2026-12-13"), "2026-12-07");
-        assert_eq!(day_start_ms("2026-12-13", 330).map(|m| local_day(m, 330)), Some("2026-12-13".into()));
+        assert_eq!(
+            day_start_ms("2026-12-13", 330).map(|m| local_day(m, 330)),
+            Some("2026-12-13".into())
+        );
     }
 
     #[test]
     fn filters_check_dates_priority_and_offset() {
-        let bad = LeadFilter { from: "2026-12-10".into(), to: "2026-12-01".into(), priority: "urgent".into(), ..LeadFilter::default() };
+        let bad = LeadFilter {
+            from: "2026-12-10".into(),
+            to: "2026-12-01".into(),
+            priority: "urgent".into(),
+            ..LeadFilter::default()
+        };
         let e = bad.window().unwrap_err();
         assert_eq!(e["from"], "from must be on or before to.");
         assert_eq!(e["priority"], "priority must be one of high, medium, low.");
-        let e = LeadFilter { to: "12/01".into(), utc_offset: Some(900), ..LeadFilter::default() }.window().unwrap_err();
+        let e = LeadFilter {
+            to: "12/01".into(),
+            utc_offset: Some(900),
+            ..LeadFilter::default()
+        }
+        .window()
+        .unwrap_err();
         assert_eq!(e["to"], "to must be a day written yyyy-MM-dd.");
         assert!(e.contains_key("utcOffset"));
-        let w = LeadFilter { from: "2026-12-01".into(), to: "2026-12-01".into(), utc_offset: Some(0), ..LeadFilter::default() }.window().unwrap();
-        assert_eq!(w.to.unwrap() - w.from.unwrap(), DAY_MS, "to covers its whole day");
-        let f = LeadFilter { city: "PUNE ".into(), assignee: "Sam@Acme.com".into(), ..LeadFilter::default() };
+        let w = LeadFilter {
+            from: "2026-12-01".into(),
+            to: "2026-12-01".into(),
+            utc_offset: Some(0),
+            ..LeadFilter::default()
+        }
+        .window()
+        .unwrap();
+        assert_eq!(
+            w.to.unwrap() - w.from.unwrap(),
+            DAY_MS,
+            "to covers its whole day"
+        );
+        let f = LeadFilter {
+            city: "PUNE ".into(),
+            assignee: "Sam@Acme.com".into(),
+            ..LeadFilter::default()
+        };
         let mut l = lead("a", "business", "new", "2026-12-01T00:00:00Z");
         l.city = "pune".into();
         l.assignee = "sam@acme.com".into();
         assert!(f.picks(&l));
         assert!(!f.counts_whatsapp());
-        assert!(LeadFilter { city: "Pune".into(), ..LeadFilter::default() }.counts_whatsapp());
+        assert!(
+            LeadFilter {
+                city: "Pune".into(),
+                ..LeadFilter::default()
+            }
+            .counts_whatsapp()
+        );
         assert_eq!(
-            LeadFilter { from: "2026-11-01".into(), source: "website".into(), assignee: "a".into(), ..LeadFilter::default() }.scope_line(Some("Business")),
+            LeadFilter {
+                from: "2026-11-01".into(),
+                source: "website".into(),
+                assignee: "a".into(),
+                ..LeadFilter::default()
+            }
+            .scope_line(Some("Business")),
             "Business leads · created 2026-11-01 to today · source website · one assignee"
         );
     }
@@ -814,19 +931,58 @@ mod tests {
         let w = range_window("today", "", "", NOW, 330).unwrap();
         assert_eq!(local_day(w.from.unwrap(), 330), "2026-12-13");
         assert_eq!(w.to, None);
-        assert_eq!(local_day(range_window("week", "", "", NOW, 330).unwrap().from.unwrap(), 330), "2026-12-07");
-        assert_eq!(local_day(range_window("month", "", "", NOW, 330).unwrap().from.unwrap(), 330), "2026-12-01");
-        assert_eq!(local_day(range_window("year", "", "", NOW, 330).unwrap().from.unwrap(), 330), "2026-01-01");
-        assert_eq!(range_window("all", "", "", NOW, 330).unwrap(), Window::default());
+        assert_eq!(
+            local_day(
+                range_window("week", "", "", NOW, 330)
+                    .unwrap()
+                    .from
+                    .unwrap(),
+                330
+            ),
+            "2026-12-07"
+        );
+        assert_eq!(
+            local_day(
+                range_window("month", "", "", NOW, 330)
+                    .unwrap()
+                    .from
+                    .unwrap(),
+                330
+            ),
+            "2026-12-01"
+        );
+        assert_eq!(
+            local_day(
+                range_window("year", "", "", NOW, 330)
+                    .unwrap()
+                    .from
+                    .unwrap(),
+                330
+            ),
+            "2026-01-01"
+        );
+        assert_eq!(
+            range_window("all", "", "", NOW, 330).unwrap(),
+            Window::default()
+        );
         let c = range_window("custom", "2026-12-01", "2026-12-02", NOW, 330).unwrap();
         assert_eq!(c.to.unwrap() - c.from.unwrap(), 2 * DAY_MS);
-        assert!(range_window("decade", "", "", NOW, 330).unwrap_err().contains_key("range"));
+        assert!(
+            range_window("decade", "", "", NOW, 330)
+                .unwrap_err()
+                .contains_key("range")
+        );
     }
 
     #[test]
     fn home_counts_types_stages_priorities_categories_and_services() {
         let stage_list = stages::defaults();
-        let won_key = stage_list.iter().find(|s| s.outcome == "won").unwrap().key.clone();
+        let won_key = stage_list
+            .iter()
+            .find(|s| s.outcome == "won")
+            .unwrap()
+            .key
+            .clone();
         let mut a = lead("a", "business", "new", "2026-12-01T00:00:00Z");
         a.priority = "high".into();
         a.category = "Cafe".into();
@@ -847,8 +1003,14 @@ mod tests {
         assert_eq!(h["categories"][1]["label"], UNCATEGORISED);
         let last = h["stages"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["name"], "Not in a stage");
-        assert_eq!(h["stages"][0]["byType"][0], json!({ "leadType": "business", "count": 1 }));
-        assert_eq!(home(&[], &stage_list, &types())["totals"]["conversionRate"], 0.0);
+        assert_eq!(
+            h["stages"][0]["byType"][0],
+            json!({ "leadType": "business", "count": 1 })
+        );
+        assert_eq!(
+            home(&[], &stage_list, &types())["totals"]["conversionRate"],
+            0.0
+        );
     }
 
     #[test]
@@ -856,17 +1018,39 @@ mod tests {
         assert_eq!(bucket_for(0, 62 * DAY_MS), "DAY");
         assert_eq!(bucket_for(0, 63 * DAY_MS), "WEEK");
         assert_eq!(bucket_for(0, 800 * DAY_MS), "MONTH");
-        assert_eq!(period_keys("2026-12-11", "2026-12-13", "DAY"), vec!["2026-12-11", "2026-12-12", "2026-12-13"]);
-        assert_eq!(period_keys("2026-12-02", "2026-12-15", "WEEK"), vec!["2026-11-30", "2026-12-07", "2026-12-14"]);
-        assert_eq!(period_keys("2026-11-20", "2027-01-02", "MONTH"), vec!["2026-11-01", "2026-12-01", "2027-01-01"]);
-        assert_eq!(period_keys("2000-01-01", "2026-01-01", "DAY").len(), MAX_POINTS);
+        assert_eq!(
+            period_keys("2026-12-11", "2026-12-13", "DAY"),
+            vec!["2026-12-11", "2026-12-12", "2026-12-13"]
+        );
+        assert_eq!(
+            period_keys("2026-12-02", "2026-12-15", "WEEK"),
+            vec!["2026-11-30", "2026-12-07", "2026-12-14"]
+        );
+        assert_eq!(
+            period_keys("2026-11-20", "2027-01-02", "MONTH"),
+            vec!["2026-11-01", "2026-12-01", "2027-01-01"]
+        );
+        assert_eq!(
+            period_keys("2000-01-01", "2026-01-01", "DAY").len(),
+            MAX_POINTS
+        );
     }
 
     #[test]
     fn the_leads_dashboard_adds_up_like_duncit() {
         let stage_list = stages::defaults();
-        let won_key = stage_list.iter().find(|s| s.outcome == "won").unwrap().key.clone();
-        let lost_key = stage_list.iter().find(|s| s.outcome == "lost").unwrap().key.clone();
+        let won_key = stage_list
+            .iter()
+            .find(|s| s.outcome == "won")
+            .unwrap()
+            .key
+            .clone();
+        let lost_key = stage_list
+            .iter()
+            .find(|s| s.outcome == "lost")
+            .unwrap()
+            .key
+            .clone();
         let mut a = lead("a", "business", "new", "2026-12-10T00:00:00Z");
         a.priority = "high".into();
         a.next_follow_up = Some("2026-12-01".into());
@@ -881,12 +1065,30 @@ mod tests {
         b.owner = "Old Owner".into();
         let mut c = lead("c", "business", &lost_key, "2026-08-01T00:00:00Z");
         c.priority = "urgent".into();
-        let names: HashMap<String, String> = [("sam@acme.com".to_owned(), "Sam".to_owned())].into_iter().collect();
+        let names: HashMap<String, String> = [("sam@acme.com".to_owned(), "Sam".to_owned())]
+            .into_iter()
+            .collect();
         let replied: HashSet<String> = ["a".to_owned()].into_iter().collect();
-        let ctx = DashboardCtx { stages: &stage_list, types: &types(), names: &names, now_ms: NOW, offset: 330, window: Window::default(), replied: Some(&replied) };
+        let ctx = DashboardCtx {
+            stages: &stage_list,
+            types: &types(),
+            names: &names,
+            now_ms: NOW,
+            offset: 330,
+            window: Window::default(),
+            replied: Some(&replied),
+        };
         let d = leads_dashboard(&[&a, &b, &c], &ctx);
         let t = &d["totals"];
-        assert_eq!((t["total"].as_u64(), t["open"].as_u64(), t["won"].as_u64(), t["lost"].as_u64()), (Some(3), Some(1), Some(1), Some(1)));
+        assert_eq!(
+            (
+                t["total"].as_u64(),
+                t["open"].as_u64(),
+                t["won"].as_u64(),
+                t["lost"].as_u64()
+            ),
+            (Some(3), Some(1), Some(1), Some(1))
+        );
         assert_eq!(t["winRate"], 0.5);
         assert_eq!(t["unassigned"], 0, "only open leads count");
         assert_eq!(t["highPriority"], 1);
@@ -894,7 +1096,10 @@ mod tests {
         assert_eq!(t["avgQualityScore"], 92.5);
         assert_eq!(d["trendBucket"], "MONTH");
         assert_eq!(d["qualityBands"][4], json!({ "key": "B4", "count": 2 }));
-        assert_eq!(d["qualityBands"][5], json!({ "key": "UNSCORED", "count": 1 }));
+        assert_eq!(
+            d["qualityBands"][5],
+            json!({ "key": "UNSCORED", "count": 1 })
+        );
         assert_eq!(d["priorities"][3], json!({ "key": "urgent", "count": 1 }));
         assert_eq!(d["priorities"][4], json!({ "key": NONE_KEY, "count": 1 }));
         assert_eq!(d["cities"][0], json!({ "key": "Pune", "count": 2 }));
@@ -910,7 +1115,10 @@ mod tests {
         let trend = d["trend"].as_array().unwrap();
         assert_eq!(trend.first().unwrap()["period"], "2026-08-01");
         assert_eq!(trend.last().unwrap()["total"], 2);
-        let no_wa = DashboardCtx { replied: None, ..ctx };
+        let no_wa = DashboardCtx {
+            replied: None,
+            ..ctx
+        };
         assert!(leads_dashboard(&[&a], &no_wa)["whatsapp"].is_null());
     }
 
@@ -926,8 +1134,21 @@ mod tests {
         let raw = RawInsight {
             summary: " Leads stall early. ".into(),
             bottleneck: Some("Nowhere".into()),
-            actions: (0..7).map(|i| RawAction { title: format!("Do {i}"), detail: "x".into(), stage: Some(stage_list[0].name.clone()), priority: "urgent".into() }).collect(),
-            risks: vec!["a".into(), String::new(), "b".into(), "c".into(), "d".into()],
+            actions: (0..7)
+                .map(|i| RawAction {
+                    title: format!("Do {i}"),
+                    detail: "x".into(),
+                    stage: Some(stage_list[0].name.clone()),
+                    priority: "urgent".into(),
+                })
+                .collect(),
+            risks: vec![
+                "a".into(),
+                String::new(),
+                "b".into(),
+                "c".into(),
+                "d".into(),
+            ],
         };
         let v = parse_insight(&raw, &f, NOW).unwrap();
         assert_eq!(v["summary"], "Leads stall early.");

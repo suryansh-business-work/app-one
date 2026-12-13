@@ -734,9 +734,17 @@ pub fn services_of(values: &Map<String, Value>) -> Vec<String> {
         .map(|rows| {
             rows.iter()
                 .filter_map(|r| {
-                    let service = r.get("service").and_then(Value::as_str).unwrap_or("").trim();
+                    let service = r
+                        .get("service")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
                     let name = if service == "Other" {
-                        let own = r.get("customName").and_then(Value::as_str).unwrap_or("").trim();
+                        let own = r
+                            .get("customName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
                         if own.is_empty() { "Other" } else { own }
                     } else {
                         service
