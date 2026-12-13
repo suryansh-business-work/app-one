@@ -147,8 +147,11 @@ describe('Payroll runs', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Hold salary' }));
     await vi.waitFor(() => expect(api.to(`POST ${HR}/payroll/lines/l1/hold`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/payroll/lines/l1/hold`)[0]!.body).toEqual({ reason: 'Absconding' });
+    // The drawer is hidden from assistive tech until the hold dialog has finished closing.
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Hold the salary of Asha Rao' })).not.toBeInTheDocument());
 
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Preview payslip' }));
+    // The drawer stays aria-hidden until the closing dialog has finished its exit.
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Preview payslip' }, { timeout: 5000 }));
     expect(await screen.findByRole('button', { name: 'Print' })).toBeInTheDocument();
   });
 
