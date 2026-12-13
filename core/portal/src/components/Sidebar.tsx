@@ -1,3 +1,4 @@
+import AdminPanelSettings from '@mui/icons-material/AdminPanelSettingsOutlined';
 import AddCircleOutline from '@mui/icons-material/AddCircleOutlineOutlined';
 import ChevronLeft from '@mui/icons-material/ChevronLeft';
 import ChevronRight from '@mui/icons-material/ChevronRight';
@@ -45,6 +46,7 @@ export const NAV: NavItem[] = [
   { to: '/config', label: 'Configuration', icon: <Settings />, admin: true, group: 'dynamic-app' },
   { to: '/integrations', label: 'Integrations', icon: <Hub />, admin: true },
   { to: '/integration-requests', label: 'Integration requests', icon: <PostAdd />, admin: true, badge: 'requests' },
+  { to: '/super-admins', label: 'Super-admins', icon: <AdminPanelSettings />, admin: true },
   { to: '/profile', label: 'Profile', icon: <Person /> },
 ];
 

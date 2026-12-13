@@ -17,6 +17,7 @@ const PortalPage = lazy(() => import('./pages/PortalPage.tsx').then((m) => ({ de
 const ConfigurationPage = lazy(() => import('./pages/Configuration.tsx').then((m) => ({ default: m.ConfigurationPage })));
 const IntegrationsPage = lazy(() => import('./pages/Integrations.tsx').then((m) => ({ default: m.IntegrationsPage })));
 const IntegrationRequestsPage = lazy(() => import('./pages/IntegrationRequests.tsx').then((m) => ({ default: m.IntegrationRequestsPage })));
+const SuperAdminsPage = lazy(() => import('./pages/SuperAdmins.tsx').then((m) => ({ default: m.SuperAdminsPage })));
 const ProfilePage = lazy(() => import('./pages/Profile.tsx').then((m) => ({ default: m.ProfilePage })));
 const SignInPage = lazy(() => import('./pages/SignIn.tsx').then((m) => ({ default: m.SignInPage })));
 const SignUpPage = lazy(() => import('./pages/SignUp.tsx').then((m) => ({ default: m.SignUpPage })));
@@ -127,6 +128,7 @@ function SignedInLayout({ mode, onToggleMode }: Readonly<{ mode: ThemeMode; onTo
                 <Route path="/integration-requests" element={<AdminOnly><IntegrationRequestsPage /></AdminOnly>} />
                 <Route path={MEMBER_HOME} element={<MyOrganizationsPage />} />
                 <Route path="/apps" element={<AppsPage />} />
+                <Route path="/super-admins" element={<AdminOnly><SuperAdminsPage /></AdminOnly>} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/signin" element={<AfterSignIn />} />
                 <Route path="/signup" element={<AfterSignIn />} />

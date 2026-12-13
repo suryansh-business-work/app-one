@@ -9,6 +9,13 @@ const RETRY_MS = 5000;
 let database: Db | null = null;
 let mongoClient: MongoClient | null = null;
 let lastError: string | null = null;
+const connectedListeners: Array<() => void> = [];
+
+/** Runs `listener` every time the database (re)connects, and now when it is already connected. */
+export function onDbConnected(listener: () => void): void {
+  connectedListeners.push(listener);
+  if (database) listener();
+}
 
 export type DbStatus = { connected: boolean; error: string | null };
 
@@ -73,6 +80,7 @@ export function connectDb(): void {
       database = db;
       lastError = null;
       console.log('Connected to MongoDB');
+      for (const listener of connectedListeners) listener();
     })
     .catch(async (error: unknown) => {
       lastError = error instanceof Error ? error.message : 'Connection failed';

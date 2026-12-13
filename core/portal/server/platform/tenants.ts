@@ -2,7 +2,8 @@
  * Client organizations and who may open which portal in them (core/platform/README.md "Sign-in"). The super-admin is
  * the source of truth; every change is sent to the portals as an event.
  *
- * Platform admins are the PORTAL_ALLOWED_EMAILS (everyone on a local, non-public super-admin). They manage every
+ * Platform admins are the PORTAL_ALLOWED_EMAILS plus the super-admins added on the Super-admins page (everyone on a
+ * local, non-public super-admin). They manage every
  * organization. Members are invited by email: they can sign up with that email and open the portals they were given
  * (owners and admins of an organization open all of them).
  */
@@ -11,6 +12,7 @@ import { z } from 'zod';
 import { getDb } from '../db.ts';
 import { PUBLIC_MODE } from '../publicMode.ts';
 import { HttpError, parseInput } from '../validate.ts';
+import { isAddedAdmin } from './adminSet.ts';
 import { appUrl, catalog, portalIds } from './catalog.ts';
 import { onSnapshotRequest, queueEvent } from './events.ts';
 
@@ -30,8 +32,12 @@ export const members = () => getDb().collection<MemberDoc>('platformMembers');
 export const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 export const LOGO_MAX_BYTES = 256 * 1024;
 
+/**
+ * Super-admins are one role with one set of data: every one of them sees and manages every organization, app,
+ * integration and request. Nothing is filtered by which super-admin made it.
+ */
 export function isPlatformAdmin(email: string): boolean {
-  return PUBLIC_MODE.origin === null || PUBLIC_MODE.allowedEmails.has(email.trim().toLowerCase());
+  return PUBLIC_MODE.origin === null || PUBLIC_MODE.allowedEmails.has(email.trim().toLowerCase()) || isAddedAdmin(email);
 }
 
 export function requirePlatformAdmin(email: string): void {

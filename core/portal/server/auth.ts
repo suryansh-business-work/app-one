@@ -117,7 +117,7 @@ export function refreshSso(res: ServerResponse, user: UserDoc): void {
 
 export async function signUp(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
   const input = parseInput(signUpSchema, body);
-  if (!signupAllowed(PUBLIC_MODE, input.email) && !(await invited(input.email))) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
+  if (!signupAllowed(PUBLIC_MODE, input.email) && !isPlatformAdmin(input.email) && !(await invited(input.email))) throw new HttpError(403, 'email: Sign-up on this portal is by invitation only');
   const now = new Date();
   const doc: UserDoc = { _id: new ObjectId(), name: input.name, email: input.email, passwordHash: await hashPassword(input.password), createdAt: now, updatedAt: now, dob: null, photoUpdatedAt: null };
   try {
