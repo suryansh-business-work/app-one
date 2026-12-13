@@ -540,6 +540,51 @@ fn gateway_event(sealer: &portal_engine::seal::Sealer, enabled: bool) -> Envelop
 }
 
 #[tokio::test]
+async fn the_newest_gateway_event_wins_whatever_its_timestamp_looks_like() {
+    use mongodb::bson::{Document, doc};
+    let sealer =
+        portal_engine::seal::Sealer::from_base64(portal_engine::seal::DEV_KEY, "PAYMENTS_KEY")
+            .unwrap();
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Client::new()))).await;
+    let db = &h.records.db;
+    let at = |enabled: bool, when: &str| {
+        let mut ev = gateway_event(&sealer, enabled);
+        ev.occurred_at = when.into();
+        ev
+    };
+    let enabled = || async {
+        db.collection::<Document>("_client_gateway")
+            .find_one(doc! { "_id": "razorpay" })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_bool("enabled")
+            .unwrap()
+    };
+    // A string `at` kept by an earlier release never blocks a later event.
+    db.collection::<Document>("_client_gateway")
+        .insert_one(doc! { "_id": "razorpay", "enabled": false, "at": "2026-12-13T07:36:39Z" })
+        .await
+        .unwrap();
+    // Trimmed fractions: as strings "…39.12Z" sorts after "…39.121Z", as times it is earlier.
+    crate::razorpay::remember(db, &at(false, "2026-12-13T07:36:39.12Z"))
+        .await
+        .unwrap();
+    crate::razorpay::remember(db, &at(true, "2026-12-13T07:36:39.121Z"))
+        .await
+        .unwrap();
+    assert!(enabled().await, "the later event is kept");
+    crate::razorpay::remember(db, &at(false, "2026-12-13T07:36:39Z"))
+        .await
+        .unwrap();
+    assert!(
+        enabled().await,
+        "an older event arriving late changes nothing"
+    );
+    h.drop().await;
+}
+
+#[tokio::test]
 async fn invoices_are_paid_online_with_razorpay_and_booked_once() {
     use crate::razorpay::hmac_hex;
     use mongodb::bson::{Document, doc};
