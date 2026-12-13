@@ -222,6 +222,116 @@ impl Harness {
         events::handle(&self.records, &ev).await.expect("event");
     }
 
+    /// One request with a raw body and its whole response (status, headers, body bytes): uploads, downloads.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        content_type: Option<&str>,
+        cookie: Option<&str>,
+    ) -> axum::response::Response<Body> {
+        let mut req = Request::builder().method(method.clone()).uri(path);
+        if method != Method::GET {
+            req = req.header("x-portal-request", "1");
+        }
+        if let Some(t) = content_type {
+            req = req.header("content-type", t);
+        }
+        if let Some(c) = cookie {
+            req = req.header("cookie", format!("{}={c}", crate::auth::COOKIE));
+        }
+        self.app
+            .clone()
+            .oneshot(req.body(body).expect("request"))
+            .await
+            .expect("response")
+    }
+
+    /// POSTs one file as the multipart part `file` and answers like [`Harness::call`].
+    pub async fn upload(
+        &self,
+        path: &str,
+        file_name: &str,
+        bytes: &[u8],
+        cookie: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let boundary = "harness-boundary-7f3a";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let res = self
+            .raw(
+                Method::POST,
+                path,
+                Body::from(body),
+                Some(&format!("multipart/form-data; boundary={boundary}")),
+                cookie,
+            )
+            .await;
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Runs every waiting background job step now (the workers of `serve` do it in production). How many ran.
+    pub async fn run_jobs(&self) -> usize {
+        crate::jobs::run_pending(&self.records).await
+    }
+
+    /// Runs the due schedules now; their names.
+    pub async fn run_schedules(&self) -> Vec<String> {
+        crate::schedule::run_due(&self.records).await
+    }
+
+    /// Answers the newest waiting AI request of `org` as Integrations would: `Ok(text)` with
+    /// `tokens` used, or `Err(why)` as a failed delivery. Waits up to five seconds for the request; its id.
+    pub async fn ai_reply(&self, org: &str, answer: Result<&str, &str>, tokens: u64) -> String {
+        use mongodb::bson::{Document, doc};
+        let coll = self.records.db.collection::<Document>(crate::ai::REQUESTS);
+        let mut row = None;
+        for _ in 0..100 {
+            row = coll
+                .find_one(doc! { "orgId": org, "status": "queued" })
+                .sort(doc! { "createdAt": -1 })
+                .await
+                .expect("reading AI requests");
+            if row.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let id = row
+            .expect("no AI request is waiting")
+            .get_str("_id")
+            .expect("id")
+            .to_owned();
+        let values = match answer {
+            Ok(text) => {
+                json!({ "channel": "ai", "status": "completed", "answer": text, "tokensIn": tokens / 2,
+                "tokensOut": tokens - tokens / 2, "model": "test-model" })
+            }
+            Err(why) => json!({ "channel": "ai", "status": "failed", "error": why }),
+        };
+        let ev = Envelope::new(
+            "integrations.deliveries.created",
+            "integrations",
+            org,
+            "integrations@dashapp.cloud",
+            1,
+            json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": "AI", "values": values, "changed": [],
+                "source": format!("{}.ai-requests:{id}", self.records.def.id) }),
+        );
+        self.send(ev).await;
+        id
+    }
+
     pub async fn drop(self) {
         self.records.db.drop().await.expect("drop");
     }

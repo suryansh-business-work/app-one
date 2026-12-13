@@ -19,7 +19,7 @@ export const stageSchema = z.object({
   targetDays: z.number().int('Whole days').min(1, 'At least 1 day').max(365, 'At most 365 days').nullable(),
 });
 
-/** The whole list: 2 to 20 stages, unique names, at least one open, one won and one lost stage. */
+/** The whole list: 2 to 20 stages and unique names (the outcome rules are `listIssues` in LeadStages). */
 export const stagesSchema = z
   .array(stageSchema)
   .min(2, 'Keep at least 2 stages')
@@ -31,9 +31,6 @@ export const stagesSchema = z
       if (k && seen.has(k)) ctx.addIssue({ code: 'custom', path: [i, 'name'], message: 'Two stages cannot share a name' });
       seen.set(k, i);
     });
-    for (const outcome of ['open', 'won', 'lost'] as const) {
-      if (!stages.some((s) => s.outcome === outcome)) ctx.addIssue({ code: 'custom', path: [], message: `Add at least one ${outcome} stage` });
-    }
   });
 
 export const fieldSchema = z

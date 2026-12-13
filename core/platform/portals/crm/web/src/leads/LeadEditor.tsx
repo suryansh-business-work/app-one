@@ -1,0 +1,356 @@
+/**
+ * The lead form (Duncit's lead editor, one form for every lead type): eight sections (Profile, Contacts, Reach and
+ * details, Website, Social, Services offered, Photo / tags / dynamic fields, Tracking), checked as you type, with a
+ * live duplicate check, Cancel / Save & Continue / Save and an error summary after a failed save.
+ */
+import {
+  ApiError, FieldInput, joinPhone, notifySuccess, PhoneInput, RepeatingRows, SectionedForm, splitPhone, StaffPicker, useApi, useDebounced, usePortal,
+  type FormSection, type SubmitIntent,
+} from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
+import Box from '@mui/material/Box';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Link from '@mui/material/Link';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Loading, Problem } from '../common.tsx';
+import { checkDuplicates, createLead, formPath, metaPath, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
+import { DynamicFieldsRenderer } from './DynamicFields.tsx';
+import { blankContact, blankLead, errorLabel, leadErrors, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
+
+/** Services offered a lead can pick (any text is accepted too). */
+export const SERVICES = ['Workshops', 'Events', 'Space rental', 'Catering', 'Photography', 'Content creation', 'Consulting', 'Training', OTHER_SERVICE];
+
+const grid = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 } as const;
+const numberOrNull = (s: string): number | null => (s.trim() === '' ? null : Number(s));
+
+/** A free-text list (niches, tags): type and press Enter. */
+function TagsInput({ label, value, onChange, name, error }: Readonly<{ label: string; value: string[]; onChange: (v: string[]) => void; name: string; error?: string }>) {
+  return (
+    <Autocomplete
+      multiple
+      freeSolo
+      options={[] as string[]}
+      value={value}
+      onChange={(_, v) => onChange(v.map((x) => String(x)))}
+      renderValue={(vals, getItemProps) => vals.map((v, i) => <Chip size="small" label={v} {...getItemProps({ index: i })} key={v} />)}
+      renderInput={(params) => <TextField {...params} size="small" label={label} name={name} error={Boolean(error)} helperText={error ?? 'Press Enter after each one'} />}
+    />
+  );
+}
+
+function MultiPick({ label, options, value, onChange }: Readonly<{ label: string; options: Array<{ value: string; label: string }>; value: string[]; onChange: (v: string[]) => void }>) {
+  return (
+    <TextField select size="small" fullWidth label={label} value={value} onChange={(e) => onChange(e.target.value as unknown as string[])} slotProps={{ select: { multiple: true } }}>
+      {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+    </TextField>
+  );
+}
+
+/** A phone kept as "+91 98765 43210": the typed number stays as typed (spaces included) while the stored value follows. */
+export function StoredPhone({ label, name, value, onChange, error }: Readonly<{ label: string; name: string; value: string; onChange: (v: string) => void; error?: string }>) {
+  const [typed, setTyped] = useState(() => splitPhone(value));
+  const shown = joinPhone(typed.dial, typed.number) === value.trim() ? typed : splitPhone(value);
+  return (
+    <PhoneInput
+      label={label}
+      name={name}
+      dial={shown.dial}
+      value={shown.number}
+      onChange={(number, dial) => {
+        setTyped({ dial, number });
+        onChange(joinPhone(dial, number));
+      }}
+      error={Boolean(error)}
+      helperText={error}
+    />
+  );
+}
+
+/** Leads that already hold one of these numbers, emails or the website (500 ms after typing stops). */
+export function DuplicateCheck({ contacts, website, exclude, sectionPath }: Readonly<{ contacts: Contact[]; website: string; exclude?: string; sectionPath: string }>) {
+  const { org } = usePortal();
+  const key = JSON.stringify([contacts.map((c) => [c.phone, c.whatsapp, c.email]), website]);
+  const debounced = useDebounced(key, 500);
+  const [items, setItems] = useState<DuplicateMatch[]>([]);
+  useEffect(() => {
+    const [rows, site] = JSON.parse(debounced) as [string[][], string];
+    const looked = rows.map(([phone = '', whatsapp = '', email = '']) => ({ ...blankContact(), phone: phone.replace(/\D/g, '').length >= 7 ? phone : '', whatsapp: whatsapp.replace(/\D/g, '').length >= 7 ? whatsapp : '', email }));
+    if (!looked.some((c) => c.phone || c.whatsapp || c.email) && !site.trim()) {
+      setItems([]);
+      return;
+    }
+    let live = true;
+    checkDuplicates(org.slug, looked, site, exclude).then((a) => live && setItems(a.items), () => live && setItems([]));
+    return () => {
+      live = false;
+    };
+  }, [debounced, org.slug, exclude]);
+  if (items.length === 0) return null;
+  return (
+    <Alert severity="warning" role="status">
+      <Typography variant="subtitle2">Possible duplicates</Typography>
+      <Stack component="ul" sx={{ m: 0, pl: 2 }}>
+        {items.map((d) => (
+          <li key={`${d.id}-${d.value}`}>
+            <Link href={`${sectionPath}/${d.id}`}>{d.name}</Link> ({d.typeLabel}) has {d.matched === 'website' ? 'this website' : `this ${d.matched}`}: {d.value}
+          </li>
+        ))}
+      </Stack>
+    </Alert>
+  );
+}
+
+export type LeadEditorProps = Readonly<{
+  id?: string;
+  /** `/o/acme/leads`: links and where to go after saving. */
+  sectionPath: string;
+  onCancel: () => void;
+  /** After Save: to the lead's page (or back). */
+  onSaved: (id: string) => void;
+  /** After Save & Continue on a new lead: its address becomes `/:id/edit`. */
+  onCreated?: (id: string) => void;
+}>;
+
+export function LeadEditor({ id, sectionPath, onCancel, onSaved, onCreated }: LeadEditorProps) {
+  const { org } = usePortal();
+  const meta = useApi<FormMeta>(id ? formPath(org.slug, id) : metaPath(org.slug));
+  if (meta.loading && !meta.data) return <Loading />;
+  if (meta.error && !meta.data) return <Problem error={meta.error} retry={meta.reload} />;
+  return <EditorForm key={meta.data!.lead?.version ?? 'new'} meta={meta.data!} id={id} sectionPath={sectionPath} onCancel={onCancel} onSaved={onSaved} onCreated={onCreated} />;
+}
+
+function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: LeadEditorProps & Readonly<{ meta: FormMeta }>) {
+  const { org } = usePortal();
+  const [v, setV] = useState<LeadValues>(() => (meta.lead ? valuesOf(meta.lead) : blankLead(meta.stages[0]?.key ?? '')));
+  const [version, setVersion] = useState(meta.lead?.version);
+  const [leadId, setLeadId] = useState(id);
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const errors = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields) }), [v, meta.fields, serverErrors]);
+  const set = (patch: Partial<LeadValues>) => {
+    setServerErrors({});
+    setV((old) => ({ ...old, ...patch }));
+  };
+  const setProfile = (patch: Partial<Profile>) => set({ profile: { ...v.profile, ...patch } });
+  const o = meta.options;
+  const text = (key: keyof LeadValues, label: string, extra: { required?: boolean; multiline?: boolean; helper?: string } = {}) => (
+    <TextField
+      size="small"
+      fullWidth
+      name={key}
+      id={key}
+      label={label}
+      required={extra.required}
+      multiline={extra.multiline}
+      minRows={extra.multiline ? 3 : undefined}
+      value={String(v[key] ?? '')}
+      onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)}
+      error={Boolean(errors[key])}
+      helperText={errors[key] ?? extra.helper}
+    />
+  );
+  const select = (key: keyof LeadValues, label: string, options: Array<{ value: string; label: string; disabled?: boolean }>, extra: { required?: boolean; none?: boolean } = {}) => (
+    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key] ?? '')} onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)} error={Boolean(errors[key])} helperText={errors[key]}>
+      {extra.none && <MenuItem value="">None</MenuItem>}
+      {options.map((x) => <MenuItem key={x.value} value={x.value} disabled={x.disabled}>{x.label}</MenuItem>)}
+    </TextField>
+  );
+  const pText = (key: 'handle' | 'rateCard' | 'communityLink', label: string, multiline = false) => (
+    <TextField size="small" fullWidth name={`profile.${key}`} id={`profile.${key}`} label={label} multiline={multiline} minRows={multiline ? 3 : undefined} value={v.profile[key]} onChange={(e) => setProfile({ [key]: e.target.value })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
+  );
+  const pNumber = (key: 'followers' | 'members' | 'engagementRate', label: string) => (
+    <TextField size="small" fullWidth type="number" name={`profile.${key}`} id={`profile.${key}`} label={label} value={v.profile[key] ?? ''} onChange={(e) => setProfile({ [key]: numberOrNull(e.target.value) })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
+  );
+  const photoField = { key: 'photo', label: 'Profile photo', type: 'file' as const, accept: ['image/png', 'image/jpeg'], maxSizeMb: 8 };
+
+  const sections: FormSection[] = [
+    {
+      id: 'profile', title: 'Profile', fields: ['name', 'company', 'leadType', 'category', 'platform', 'profile.handle', 'profile.communityType', 'profile.communityLink', 'city', 'area', 'mapLink'],
+      content: (
+        <Box sx={grid}>
+          {text('name', 'Lead name', { required: true })}
+          {text('company', 'Company')}
+          {select('leadType', 'Lead type', o.leadTypes)}
+          {text('category', 'Category', { helper: 'Cafe, studio, fitness creator…' })}
+          {select('platform', 'Primary platform', o.platforms, { none: true })}
+          {pText('handle', 'Handle')}
+          <TextField select size="small" fullWidth label="Community type" name="profile.communityType" value={v.profile.communityType} onChange={(e) => setProfile({ communityType: e.target.value })}>
+            <MenuItem value="">None</MenuItem>
+            {o.communityTypes.map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
+          </TextField>
+          {pText('communityLink', 'Community link')}
+          <Autocomplete freeSolo options={meta.cities} value={v.city} onInputChange={(_, city) => set({ city })} renderInput={(p) => <TextField {...p} size="small" label="City" name="city" />} />
+          {text('area', 'Area')}
+          {text('mapLink', 'Map link', { helper: 'A Google Maps link puts the lead on the map for Nearby.' })}
+        </Box>
+      ),
+    },
+    {
+      id: 'contacts', title: 'Contacts', fields: ['contacts'],
+      content: (
+        <RepeatingRows<Contact>
+          label="Contacts"
+          prefix="contacts"
+          rows={v.contacts}
+          onChange={(contacts) => set({ contacts })}
+          newRow={blankContact}
+          min={1}
+          max={20}
+          errors={errors}
+          error={errors.contacts}
+          addLabel="Add Another Contact"
+          rowTitle={(_, i) => (i === 0 ? 'Primary Contact' : `Contact ${i + 1}`)}
+          renderRow={(c, h) => (
+            <Box sx={grid}>
+              <TextField size="small" label="Name" name={h.nameOf('name')} value={c.name} onChange={(e) => h.set('name', e.target.value)} error={Boolean(h.errors.name)} helperText={h.errors.name} />
+              <TextField size="small" label="Role" name={h.nameOf('role')} value={c.role} onChange={(e) => h.set('role', e.target.value)} error={Boolean(h.errors.role)} helperText={h.errors.role} />
+              <StoredPhone label="Mobile" name={h.nameOf('phone')} value={c.phone} onChange={(v) => h.set('phone', v)} error={h.errors.phone} />
+              <StoredPhone label="WhatsApp" name={h.nameOf('whatsapp')} value={c.whatsapp} onChange={(v) => h.set('whatsapp', v)} error={h.errors.whatsapp} />
+              <TextField size="small" label="Email" name={h.nameOf('email')} value={c.email} onChange={(e) => h.set('email', e.target.value)} error={Boolean(h.errors.email)} helperText={h.errors.email} />
+            </Box>
+          )}
+        />
+      ),
+    },
+    {
+      id: 'reach', title: 'Reach and details', fields: ['profile.followers', 'profile.engagementRate', 'profile.rateCard', 'profile.members', 'value'],
+      content: (
+        <Box sx={grid}>
+          {pNumber('followers', 'Followers')}
+          {pNumber('engagementRate', 'Engagement rate %')}
+          <TagsInput label="Niches" name="profile.niches" value={v.profile.niches} onChange={(niches) => setProfile({ niches })} />
+          <TagsInput label="Profile links" name="profile.profileLinks" value={v.profile.profileLinks} onChange={(profileLinks) => setProfile({ profileLinks })} />
+          <MultiPick label="Collaboration types" options={o.collaborationTypes} value={v.profile.collaborationTypes} onChange={(collaborationTypes) => setProfile({ collaborationTypes })} />
+          {pText('rateCard', 'Rate card', true)}
+          {pNumber('members', 'Members')}
+          <TextField select size="small" fullWidth label="Meetup frequency" name="profile.meetupFrequency" value={v.profile.meetupFrequency} onChange={(e) => setProfile({ meetupFrequency: e.target.value })}>
+            <MenuItem value="">None</MenuItem>
+            {o.meetupFrequencies.map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
+          </TextField>
+          <TagsInput label="Interests" name="profile.interests" value={v.profile.interests} onChange={(interests) => setProfile({ interests })} />
+          <TagsInput label="Partnership interests" name="profile.partnershipInterests" value={v.profile.partnershipInterests} onChange={(partnershipInterests) => setProfile({ partnershipInterests })} />
+          <TextField size="small" fullWidth type="number" label="Value" name="value" value={v.value ?? ''} onChange={(e) => set({ value: numberOrNull(e.target.value) })} error={Boolean(errors.value)} helperText={errors.value} />
+        </Box>
+      ),
+    },
+    { id: 'website', title: 'Website', fields: ['website'], content: text('website', 'Website', { helper: 'https://… or www.…' }) },
+    {
+      id: 'social', title: 'Social', fields: ['socialProfile', 'profile.socialLinks'],
+      content: (
+        <Stack spacing={2}>
+          {text('socialProfile', 'Instagram link')}
+          <RepeatingRows<SocialLink>
+            label="Other links"
+            prefix="profile.socialLinks"
+            rows={v.profile.socialLinks}
+            onChange={(socialLinks) => setProfile({ socialLinks })}
+            newRow={() => ({ name: '', url: '' })}
+            max={20}
+            errors={errors}
+            addLabel="Add link"
+            rowTitle={(_, i) => `Link ${i + 1}`}
+            renderRow={(l, h) => (
+              <Box sx={grid}>
+                <TextField size="small" label="Name" name={h.nameOf('name')} value={l.name} onChange={(e) => h.set('name', e.target.value)} error={Boolean(h.errors.name)} helperText={h.errors.name} />
+                <TextField size="small" label="URL" name={h.nameOf('url')} value={l.url} onChange={(e) => h.set('url', e.target.value)} error={Boolean(h.errors.url)} helperText={h.errors.url} />
+              </Box>
+            )}
+          />
+        </Stack>
+      ),
+    },
+    {
+      id: 'services', title: 'Services offered', fields: ['profile.services'],
+      content: (
+        <RepeatingRows<Service>
+          label="Services"
+          prefix="profile.services"
+          rows={v.profile.services}
+          onChange={(services) => setProfile({ services })}
+          newRow={() => ({ service: '', customName: '', description: '' })}
+          errors={errors}
+          addLabel="Add service"
+          rowTitle={(s, i) => s.service || `Service ${i + 1}`}
+          renderRow={(s, h) => (
+            <Box sx={grid}>
+              <TextField select size="small" label="Service" name={h.nameOf('service')} value={s.service} onChange={(e) => h.set('service', e.target.value)} error={Boolean(h.errors.service)} helperText={h.errors.service}>
+                {[...new Set([...SERVICES, ...(s.service ? [s.service] : [])])].map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
+              </TextField>
+              {s.service === OTHER_SERVICE && <TextField size="small" label="Custom service name" name={h.nameOf('customName')} value={s.customName} onChange={(e) => h.set('customName', e.target.value)} error={Boolean(h.errors.customName)} helperText={h.errors.customName} />}
+              <TextField size="small" label="Description" multiline minRows={2} name={h.nameOf('description')} value={s.description} onChange={(e) => h.set('description', e.target.value)} error={Boolean(h.errors.description)} helperText={h.errors.description} sx={{ gridColumn: '1 / -1' }} />
+            </Box>
+          )}
+        />
+      ),
+    },
+    {
+      id: 'extras', title: 'Photo, tags and dynamic fields', fields: ['photo', 'tags', 'custom'],
+      content: (
+        <Stack spacing={2}>
+          <FieldInput field={photoField} value={(v.photo ?? '') as Parameters<typeof FieldInput>[0]['value']} onChange={(photo) => set({ photo })} org={org.slug} module="leads" />
+          <TagsInput label="Tags" name="tags" value={v.tags} onChange={(tags) => set({ tags })} />
+          <DynamicFieldsRenderer fields={meta.fields} leadType={v.leadType} values={v.customValues} onChange={(customValues) => set({ customValues })} errors={errors} />
+        </Stack>
+      ),
+    },
+    {
+      id: 'tracking', title: 'Tracking', fields: ['leadSource', 'assignee', 'pipelineStage', 'priority', 'nextFollowUp', 'notes', 'lostReason', 'doNotContact'],
+      content: (
+        <Box sx={grid}>
+          {select('leadSource', 'Lead source', o.sources, { none: true })}
+          <StaffPicker
+            label="Assigned to"
+            name="assignee"
+            value={v.assignee || null}
+            legacy={!v.assignee && v.owner ? v.owner : null}
+            onChange={(m) => set({ assignee: m?.email ?? '', owner: m?.name ?? '' })}
+            error={Boolean(errors.assignee)}
+            helperText={errors.assignee}
+          />
+          {select('pipelineStage', 'Status', meta.stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed })), { required: true })}
+          {select('priority', 'Priority', o.priorities, { required: true })}
+          <TextField size="small" fullWidth type="date" label="Next follow-up" name="nextFollowUp" value={v.nextFollowUp} onChange={(e) => set({ nextFollowUp: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
+          {meta.stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && select('lostReason', 'Lost reason', o.lostReasons, { none: true })}
+          <FormControlLabel label="Do not contact" control={<Checkbox name="doNotContact" checked={v.doNotContact} onChange={(e) => set({ doNotContact: e.target.checked })} />} />
+          <Box sx={{ gridColumn: '1 / -1' }}>{text('notes', 'Notes', { multiline: true })}</Box>
+        </Box>
+      ),
+    },
+  ];
+
+  const submit = async (intent: SubmitIntent) => {
+    const payload = toPayload(v);
+    try {
+      if (leadId) {
+        const { lead } = await updateLead(org.slug, leadId, payload, version);
+        setVersion(lead.version);
+        notifySuccess('Lead updated');
+        if (intent === 'save') onSaved(lead.id);
+      } else {
+        const { lead } = await createLead(org.slug, payload);
+        notifySuccess('Lead created');
+        setLeadId(lead.id);
+        setVersion(lead.version);
+        if (intent === 'save') onSaved(lead.id);
+        else onCreated?.(lead.id);
+      }
+    } catch (e) {
+      if (e instanceof ApiError && Object.keys(e.fields).length) setServerErrors(e.fields);
+      throw e;
+    }
+  };
+
+  const status: ReactNode = <DuplicateCheck contacts={v.contacts} website={v.website} exclude={leadId} sectionPath={sectionPath} />;
+  return (
+    <Stack spacing={2}>
+      {status}
+      <SectionedForm sections={sections} errors={errors} labelOf={errorLabel} onSubmit={submit} onFieldErrors={setServerErrors} onCancel={onCancel} showErrors={Boolean(id)} />
+    </Stack>
+  );
+}

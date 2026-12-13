@@ -1,0 +1,826 @@
+//! A lead's communication log (Duncit's `communicationLog` module): one entry per email and call sent from the lead
+//! page, with its live status (read from the outbox message or the call it placed), the call's transcript, recording
+//! and cost, and the AI summary of a call.
+//!
+//! The summary run is claimed with a 5-minute lease (a run that died is claimed again after it), the automatic run
+//! never redoes a READY summary, and at most one follow-up reminder is made per log, only for a real date ahead.
+
+use crate::leads::notes;
+use crate::rules::text;
+use crate::store;
+use futures::TryStreamExt;
+use mongodb::bson::{self, Bson, DateTime, Document, doc};
+use mongodb::options::ReturnDocument;
+use portal_engine::ai::{AiAsk, PromptDef};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::live::Audience;
+use portal_engine::records::{Actor, Records};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+pub const COMMS: &str = "crm_comm_logs";
+pub const SUMMARY_PROMPT: &str = "crm.call_summary";
+/// A summary run still PENDING after this long died mid-way and may be claimed again.
+pub const SUMMARY_LEASE_MS: i64 = 5 * 60 * 1000;
+/// Transcript characters sent to the model; a longer call keeps its most recent part.
+pub const MAX_TRANSCRIPT_CHARS: usize = 24_000;
+const MAX_POINTS: usize = 8;
+const MAX_TEXT: usize = 2000;
+const MAX_ITEM: usize = 300;
+/// A follow-up further out than this is a misread date, not a plan.
+const MAX_FOLLOW_UP_MS: i64 = 366 * 24 * 60 * 60 * 1000;
+/// Call statuses after which nothing more happens.
+pub const TERMINAL: [&str; 4] = ["COMPLETED", "NO_ANSWER", "BUSY", "FAILED"];
+pub const SENTIMENTS: [&str; 4] = ["POSITIVE", "NEUTRAL", "NEGATIVE", "MIXED"];
+
+pub fn prompts() -> Vec<PromptDef> {
+    vec![
+        PromptDef::system(
+            SUMMARY_PROMPT,
+            "CRM call summary",
+            &[
+                "You summarise a phone call between an agent and the lead \"{{lead_name}}\".",
+                "It is now {{now}}. Read relative dates such as \"tomorrow\" or \"next Monday\" against that.",
+                "Use ONLY the transcript. Never invent names, numbers, prices, dates or commitments. Transcription can mishear words; do not guess what was meant.",
+                "Return strict JSON only with shape:",
+                "{ \"summary\": string, \"key_points\": string[], \"sentiment\": \"POSITIVE\" | \"NEUTRAL\" | \"NEGATIVE\" | \"MIXED\", \"outcome\": string, \"follow_ups\": string[], \"follow_up_reminder\": { \"title\": string, \"due_at\": string, \"notes\": string } | null }",
+                "- \"summary\": two to four plain sentences on what was discussed and agreed.",
+                "- \"key_points\": at most six short points.",
+                "- \"sentiment\": the lead's overall attitude in the call.",
+                "- \"outcome\": a few words on where the call left things, such as \"Interested, wants pricing\" or \"Asked not to be called\".",
+                "- \"follow_ups\": concrete next steps for the agent, at most five.",
+                "- \"follow_up_reminder\": only when the call agreed a specific time to get back in touch; due_at is ISO 8601 with the time-zone offset. Otherwise null.",
+                "",
+                "TRANSCRIPT:",
+                "{{transcript}}",
+            ]
+            .join("\n"),
+        )
+        .describe("Reads the transcript of a finished CRM call and returns a summary, key points, sentiment, outcome, follow-ups and an optional dated follow-up reminder (Lead › Communications).")
+        .require(&["lead_name", "now", "transcript"]),
+    ]
+}
+
+fn coll(records: &Records) -> mongodb::Collection<Document> {
+    store::coll(&records.db, COMMS)
+}
+
+pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
+    store::coll(db, COMMS)
+        .create_index(
+            mongodb::IndexModel::builder()
+                .keys(doc! { "org": 1, "lead": 1, "createdAt": -1 })
+                .build(),
+        )
+        .await?;
+    Ok(())
+}
+
+fn s(d: &Document, k: &str) -> String {
+    d.get_str(k).unwrap_or_default().to_owned()
+}
+
+fn iso(d: &Document, k: &str) -> Value {
+    match d.get(k) {
+        Some(Bson::DateTime(t)) => json!(t.try_to_rfc3339_string().unwrap_or_default()),
+        _ => Value::Null,
+    }
+}
+
+fn strings(d: &Document, k: &str) -> Vec<String> {
+    d.get_array(k)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The log status of an outbox message's or a call's status.
+pub fn status_of(kind: &str, record_status: &str) -> &'static str {
+    match (kind, record_status) {
+        (_, "queued" | "draft") => "QUEUED",
+        ("EMAIL", "sent") => "SENT",
+        ("EMAIL", "delivered" | "read") => "DELIVERED",
+        ("EMAIL", "skipped") => "FAILED",
+        ("CALL", "initiated") => "INITIATED",
+        ("CALL", "ringing") => "RINGING",
+        ("CALL", "in-progress") => "IN_PROGRESS",
+        ("CALL", "completed") => "COMPLETED",
+        ("CALL", "no-answer") => "NO_ANSWER",
+        ("CALL", "busy") => "BUSY",
+        (_, "failed") => "FAILED",
+        _ => "QUEUED",
+    }
+}
+
+pub fn is_live(status: &str) -> bool {
+    !TERMINAL.contains(&status)
+}
+
+/// One finished utterance of a call.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Segment {
+    pub seq: i64,
+    /// AGENT or LEAD.
+    pub speaker: String,
+    pub text: String,
+    pub at: Option<String>,
+}
+
+fn segments(d: &Document) -> Vec<Segment> {
+    let mut list: Vec<Segment> = d
+        .get_array("segments")
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| bson::from_bson::<Segment>(x.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    list.sort_by_key(|x| x.seq);
+    list
+}
+
+/// "Agent: …" / "Lead: …" lines.
+pub fn transcript_text(list: &[Segment]) -> String {
+    list.iter()
+        .map(|x| {
+            format!(
+                "{}: {}",
+                if x.speaker == "AGENT" {
+                    "Agent"
+                } else {
+                    "Lead"
+                },
+                x.text.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What the model reads: the transcript (or the live lines), its last 24,000 characters.
+pub fn transcript_for_ai(d: &Document) -> String {
+    let full = s(d, "transcript");
+    let full = if full.trim().is_empty() {
+        transcript_text(&segments(d))
+    } else {
+        full
+    };
+    let full = full.trim();
+    let n = full.chars().count();
+    if n > MAX_TRANSCRIPT_CHARS {
+        full.chars().skip(n - MAX_TRANSCRIPT_CHARS).collect()
+    } else {
+        full.to_owned()
+    }
+}
+
+fn summary_view(d: &Document) -> Value {
+    let empty = Document::new();
+    let x = d.get_document("summary").unwrap_or(&empty);
+    json!({
+        "status": x.get_str("status").unwrap_or("NONE"),
+        "text": s(x, "text"),
+        "keyPoints": strings(x, "keyPoints"),
+        "sentiment": x.get_str("sentiment").ok(),
+        "outcome": s(x, "outcome"),
+        "followUps": strings(x, "followUps"),
+        "reminderId": x.get_str("reminderId").ok(),
+        "error": s(x, "error"),
+        "generatedAt": iso(x, "generatedAt"),
+    })
+}
+
+/// A log as the page and the MCP tools read it.
+pub fn view(d: &Document) -> Value {
+    let cost = d.get_document("cost").ok();
+    let num = |k: &str| cost.and_then(|c| c.get(k)).and_then(Bson::as_f64);
+    json!({
+        "id": s(d, "_id"),
+        "type": s(d, "type"),
+        "direction": d.get_str("direction").unwrap_or("OUTBOUND"),
+        "lead": s(d, "lead"),
+        "providerName": s(d, "providerName"),
+        "contactName": s(d, "contactName"),
+        "contactValue": s(d, "contactValue"),
+        "subject": s(d, "subject"),
+        "body": s(d, "body"),
+        "status": d.get_str("status").unwrap_or("QUEUED"),
+        "errorMessage": s(d, "error"),
+        "record": d.get_str("record").ok(),
+        "recordingUrl": s(d, "recordingUrl"),
+        "transcript": s(d, "transcript"),
+        "transcriptStatus": d.get_str("transcriptStatus").unwrap_or("NONE"),
+        "transcriptSegments": segments(d),
+        "summary": summary_view(d),
+        "fromNumber": d.get_str("fromNumber").ok().filter(|x| !x.is_empty()),
+        "callProvider": d.get_str("callProvider").ok().filter(|x| !x.is_empty()),
+        "costAmount": num("amount"),
+        "costCurrency": cost.and_then(|c| c.get_str("currency").ok()),
+        "billedSeconds": num("billedSeconds"),
+        "hangupCause": cost.and_then(|c| c.get_str("hangupCause").ok()),
+        "muted": d.get_bool("muted").unwrap_or(false),
+        "onHold": d.get_bool("onHold").unwrap_or(false),
+        "ended": d.get_bool("ended").unwrap_or(false),
+        "live": d.get_str("type").ok() == Some("CALL") && is_live(d.get_str("status").unwrap_or("QUEUED")),
+        "createdBy": s(d, "createdBy"),
+        "createdAt": iso(d, "createdAt"),
+        "updatedAt": iso(d, "updatedAt"),
+    })
+}
+
+/// A new log entry.
+#[derive(Debug, Clone, Default)]
+pub struct NewLog {
+    /// EMAIL or CALL.
+    pub kind: String,
+    pub lead: String,
+    pub contact_name: String,
+    pub contact_value: String,
+    pub subject: String,
+    pub body: String,
+    pub status: String,
+    pub error: String,
+    pub provider: String,
+    pub call_provider: String,
+    /// The outbox message or call record it follows.
+    pub record: Option<String>,
+    pub from_number: String,
+    pub by: String,
+}
+
+/// Writes a log (and the lead's EMAIL / CALL activity entry) and tells the lead page.
+pub async fn create(records: &Records, org: &str, n: NewLog) -> ApiResult<Value> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let now = DateTime::now();
+    let d = doc! {
+        "_id": &id, "org": org, "lead": &n.lead, "type": &n.kind, "direction": "OUTBOUND",
+        "contactName": &n.contact_name, "contactValue": &n.contact_value, "subject": &n.subject, "body": &n.body,
+        "status": if n.status.is_empty() { "QUEUED" } else { n.status.as_str() }, "error": &n.error,
+        "providerName": &n.provider, "callProvider": &n.call_provider,
+        "record": n.record.clone().map_or(Bson::Null, Bson::String), "fromNumber": &n.from_number,
+        "recordingUrl": "", "transcript": "", "transcriptStatus": "NONE", "segments": [],
+        "summary": { "status": "NONE" }, "createdBy": &n.by, "createdAt": now, "updatedAt": now,
+    };
+    coll(records).insert_one(d.clone()).await?;
+    let what = if n.kind == "EMAIL" {
+        format!("Email to {}: {}", n.contact_value, n.subject)
+    } else {
+        format!("Call to {}", n.contact_value)
+    };
+    notes::record_activity(records, org, &n.lead, &n.kind, &id, &what, &n.by).await?;
+    changed(records, org, &n.lead, &id).await;
+    Ok(view(&d))
+}
+
+/// Pushes "this lead's log changed" to the organization's open pages.
+pub async fn changed(records: &Records, org: &str, lead: &str, id: &str) {
+    records
+        .live()
+        .publish(
+            org,
+            "comms",
+            json!({ "lead": lead, "log": id }),
+            Audience::everyone(),
+        )
+        .await;
+}
+
+/// The log's status from the message or call it follows (stored when it moved), so a log never lags the outbox.
+async fn sync(records: &Records, org: &str, d: Document) -> ApiResult<Document> {
+    let Ok(record) = d.get_str("record") else {
+        return Ok(d);
+    };
+    let kind = s(&d, "type");
+    let module = if kind == "EMAIL" {
+        "broadcast-messages"
+    } else {
+        "calls"
+    };
+    let Some(r) = records.get(org, module, record).await? else {
+        return Ok(d);
+    };
+    let mut status = status_of(&kind, &text(&r.values, "status").unwrap_or_default()).to_owned();
+    if d.get_bool("ended").unwrap_or(false) && is_live(&status) {
+        status = "COMPLETED".into();
+    }
+    let error = text(&r.values, "error").unwrap_or_default();
+    if status == s(&d, "status") && error == s(&d, "error") {
+        return Ok(d);
+    }
+    let updated = coll(records)
+        .find_one_and_update(
+            doc! { "_id": d.get_str("_id").unwrap_or_default(), "org": org },
+            doc! { "$set": { "status": &status, "error": &error, "updatedAt": DateTime::now() } },
+        )
+        .return_document(ReturnDocument::After)
+        .await?;
+    Ok(updated.unwrap_or(d))
+}
+
+/// One log, synced.
+pub async fn get_doc(records: &Records, org: &str, id: &str) -> ApiResult<Document> {
+    let d = coll(records)
+        .find_one(doc! { "_id": id, "org": org })
+        .await?
+        .ok_or_else(|| ApiError::not_found("Log not found."))?;
+    sync(records, org, d).await
+}
+
+pub async fn get(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
+    Ok(view(&get_doc(records, org, id).await?))
+}
+
+/// What the Communications tab asks for.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Filter {
+    /// The lead's id (all leads when empty).
+    pub lead: String,
+    /// EMAIL or CALL (both when empty).
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A status, such as SENT or FAILED.
+    pub status: String,
+    /// Words in the contact, subject, body or transcript.
+    pub search: String,
+    /// 1 to 200 (default 50).
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+fn escape_regex(s: &str) -> String {
+    regex::escape(s.trim())
+}
+
+/// Logs newest first, with the total and how many are emails and calls (for the filter chips).
+pub async fn list(records: &Records, org: &str, f: &Filter) -> ApiResult<Value> {
+    let mut base = doc! { "org": org };
+    if !f.lead.is_empty() {
+        base.insert("lead", &f.lead);
+    }
+    if !f.search.trim().is_empty() {
+        let rx = doc! { "$regex": escape_regex(&f.search), "$options": "i" };
+        base.insert(
+            "$or",
+            vec![
+                doc! { "contactValue": rx.clone() },
+                doc! { "contactName": rx.clone() },
+                doc! { "subject": rx.clone() },
+                doc! { "body": rx.clone() },
+                doc! { "transcript": rx },
+            ],
+        );
+    }
+    let counts = json!({
+        "EMAIL": coll(records).count_documents({ let mut q = base.clone(); q.insert("type", "EMAIL"); q }).await?,
+        "CALL": coll(records).count_documents({ let mut q = base.clone(); q.insert("type", "CALL"); q }).await?,
+    });
+    let mut q = base;
+    if !f.kind.is_empty() {
+        q.insert("type", f.kind.to_uppercase());
+    }
+    if !f.status.is_empty() {
+        q.insert("status", f.status.to_uppercase());
+    }
+    let limit = f.limit.unwrap_or(50).clamp(1, 200);
+    let offset = f.offset.unwrap_or(0);
+    let total = coll(records).count_documents(q.clone()).await?;
+    #[allow(clippy::cast_possible_wrap)]
+    let docs: Vec<Document> = coll(records)
+        .find(q)
+        .sort(doc! { "createdAt": -1, "_id": -1 })
+        .skip(offset)
+        .limit(limit as i64)
+        .await?
+        .try_collect()
+        .await?;
+    let mut items = Vec::with_capacity(docs.len());
+    for d in docs {
+        items.push(view(&sync(records, org, d).await?));
+    }
+    Ok(json!({ "items": items, "total": total, "counts": counts }))
+}
+
+/// How many logs a lead has.
+pub async fn count(records: &Records, org: &str, lead: &str) -> ApiResult<u64> {
+    Ok(coll(records)
+        .count_documents(doc! { "org": org, "lead": lead })
+        .await?)
+}
+
+/// Asks for a call's transcript. Without a recording it waits (PENDING) for one; a recording is handed to
+/// transcription, which this organization has not connected, so the request is refused on the log.
+pub async fn request_transcript(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
+    let d = get_doc(records, org, id).await?;
+    if s(&d, "type") != "CALL" {
+        return Err(ApiError::bad_request(
+            "Transcripts are only available for call logs.",
+        ));
+    }
+    let set = if s(&d, "recordingUrl").is_empty() {
+        doc! { "transcriptStatus": "PENDING", "updatedAt": DateTime::now() }
+    } else {
+        doc! { "transcriptStatus": "FAILED", "error": "Transcribing recordings is not connected for this organization yet.", "updatedAt": DateTime::now() }
+    };
+    coll(records)
+        .update_one(doc! { "_id": id, "org": org }, doc! { "$set": set })
+        .await?;
+    changed(records, org, &s(&d, "lead"), id).await;
+    get(records, org, id).await
+}
+
+/// Stores a call's transcript (whole text, or the lines as they were spoken), then runs the automatic summary.
+pub async fn save_transcript(
+    records: &Records,
+    org: &str,
+    id: &str,
+    transcript: &str,
+    segs: &[Segment],
+) -> ApiResult<Value> {
+    let d = get_doc(records, org, id).await?;
+    if s(&d, "type") != "CALL" {
+        return Err(ApiError::bad_request(
+            "Transcripts are only available for call logs.",
+        ));
+    }
+    let text = if transcript.trim().is_empty() {
+        transcript_text(segs)
+    } else {
+        transcript.trim().to_owned()
+    };
+    if text.trim().is_empty() {
+        return Err(ApiError::bad_request("The transcript is empty."));
+    }
+    let segs = bson::to_bson(segs).map_err(|e| ApiError::internal(&e))?;
+    coll(records)
+        .update_one(
+            doc! { "_id": id, "org": org },
+            doc! { "$set": { "transcript": &text, "segments": segs, "transcriptStatus": "READY", "updatedAt": DateTime::now() } },
+        )
+        .await?;
+    changed(records, org, &s(&d, "lead"), id).await;
+    get(records, org, id).await
+}
+
+/// The model's answer, as asked for.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct RawSummary {
+    pub summary: String,
+    pub key_points: Vec<String>,
+    pub sentiment: Option<String>,
+    pub outcome: String,
+    pub follow_ups: Vec<String>,
+    pub follow_up_reminder: Option<RawReminder>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct RawReminder {
+    pub title: String,
+    pub due_at: String,
+    pub notes: String,
+}
+
+/// A summary worth storing: fields trimmed and capped, an unknown sentiment dropped, and a reminder only for a date
+/// ahead of now and within a year.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    pub text: String,
+    pub key_points: Vec<String>,
+    pub sentiment: Option<String>,
+    pub outcome: String,
+    pub follow_ups: Vec<String>,
+    pub reminder: Option<(String, String, String)>,
+}
+
+fn cap(s: &str, n: usize) -> String {
+    s.trim().chars().take(n).collect()
+}
+
+fn capped_list(list: &[String]) -> Vec<String> {
+    list.iter()
+        .map(|x| cap(x, MAX_ITEM))
+        .filter(|x| !x.is_empty())
+        .take(MAX_POINTS)
+        .collect()
+}
+
+pub fn parse_summary(raw: &RawSummary, now_ms: i64) -> Option<Parsed> {
+    let text = cap(&raw.summary, MAX_TEXT);
+    if text.is_empty() {
+        return None;
+    }
+    let sentiment = raw
+        .sentiment
+        .as_deref()
+        .map(|x| x.trim().to_uppercase())
+        .filter(|x| SENTIMENTS.contains(&x.as_str()));
+    let reminder = raw.follow_up_reminder.as_ref().and_then(|r| {
+        let title = cap(&r.title, 200);
+        let due = DateTime::parse_rfc3339_str(r.due_at.trim()).ok()?;
+        let ahead = due.timestamp_millis() - now_ms;
+        if title.is_empty() || ahead <= 0 || ahead > MAX_FOLLOW_UP_MS {
+            return None;
+        }
+        Some((
+            title,
+            due.try_to_rfc3339_string().unwrap_or_default(),
+            cap(&r.notes, MAX_TEXT),
+        ))
+    });
+    Some(Parsed {
+        text,
+        key_points: capped_list(&raw.key_points),
+        sentiment,
+        outcome: cap(&raw.outcome, MAX_ITEM),
+        follow_ups: capped_list(&raw.follow_ups),
+        reminder,
+    })
+}
+
+/// Claims the summary run: one at a time; `force` (Generate / Retry) redoes a READY one, the automatic run does not.
+async fn claim(records: &Records, org: &str, id: &str, force: bool) -> ApiResult<Option<Document>> {
+    let blocked: Vec<&str> = if force {
+        vec!["PENDING"]
+    } else {
+        vec!["PENDING", "READY"]
+    };
+    let abandoned = DateTime::from_millis(DateTime::now().timestamp_millis() - SUMMARY_LEASE_MS);
+    Ok(coll(records)
+        .find_one_and_update(
+            doc! { "_id": id, "org": org, "type": "CALL", "$or": [
+                { "summary.status": { "$nin": blocked } },
+                { "summary.status": "PENDING", "summary.claimedAt": { "$lt": abandoned } },
+            ] },
+            doc! { "$set": { "summary.status": "PENDING", "summary.error": "", "summary.claimedAt": DateTime::now() } },
+        )
+        .return_document(ReturnDocument::After)
+        .await?)
+}
+
+async fn fail_summary(records: &Records, org: &str, id: &str, why: &str) -> ApiResult<()> {
+    coll(records)
+        .update_one(
+            doc! { "_id": id, "org": org },
+            doc! { "$set": { "summary.status": "FAILED", "summary.error": cap(why, 500) } },
+        )
+        .await?;
+    Ok(())
+}
+
+/// The follow-up reminder for whoever placed the call, made once per log.
+async fn follow_up(
+    records: &Records,
+    org: &str,
+    d: &Document,
+    r: &(String, String, String),
+) -> ApiResult<()> {
+    let id = s(d, "_id");
+    let has = coll(records)
+        .find_one(doc! { "_id": &id, "org": org, "summary.reminderId": { "$type": "string" } })
+        .await?;
+    if has.is_some() {
+        return Ok(());
+    }
+    let owner = s(d, "createdBy");
+    let mut values = Map::new();
+    values.insert("title".into(), json!(r.0));
+    values.insert("dueAt".into(), json!(r.1));
+    values.insert("lead".into(), json!(s(d, "lead")));
+    values.insert("status".into(), json!("pending"));
+    if portal_engine::values::is_email(&owner) {
+        values.insert("assignedTo".into(), json!(owner));
+    }
+    if !r.2.is_empty() {
+        values.insert("notes".into(), json!(r.2));
+    }
+    let by = if owner.is_empty() {
+        "crm@system".to_owned()
+    } else {
+        owner
+    };
+    let made = records
+        .create(org, "reminders", &values, None, &Actor::person(&by))
+        .await?;
+    let set = coll(records)
+        .update_one(
+            doc! { "_id": &id, "org": org, "summary.reminderId": { "$not": { "$type": "string" } } },
+            doc! { "$set": { "summary.reminderId": &made.id } },
+        )
+        .await?;
+    if set.modified_count == 0 {
+        // Another run set one meanwhile: keep theirs.
+        records
+            .set_deleted(org, "reminders", &made.id, true, None, &Actor::person(&by))
+            .await?;
+    }
+    Ok(())
+}
+
+/// Summarises a call from its transcript. Failures are stored on the log so the page can show them and offer a retry.
+pub async fn summarize(
+    records: &Records,
+    org: &str,
+    id: &str,
+    force: bool,
+    by: Option<&str>,
+) -> ApiResult<Value> {
+    let current = get_doc(records, org, id).await?;
+    if s(&current, "type") != "CALL" {
+        return Err(ApiError::bad_request("Only calls have a summary."));
+    }
+    let Some(claimed) = claim(records, org, id, force).await? else {
+        return Ok(view(&current));
+    };
+    let transcript = transcript_for_ai(&claimed);
+    let lead = s(&claimed, "lead");
+    let failure = if transcript.is_empty() {
+        Some("There is no transcript to summarise yet.".to_owned())
+    } else {
+        let name = match crate::leads::service::lead(records, org, &lead).await {
+            Ok(l) => text(&l.values, "name").unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        let lead_name = if s(&claimed, "contactName").is_empty() {
+            name
+        } else {
+            s(&claimed, "contactName")
+        };
+        let mut ask = AiAsk::new(SUMMARY_PROMPT)
+            .var(
+                "lead_name",
+                if lead_name.is_empty() {
+                    s(&claimed, "contactValue")
+                } else {
+                    lead_name
+                },
+            )
+            .var("now", store::now_iso())
+            .var("transcript", transcript);
+        if let Some(b) = by {
+            ask = ask.by(b);
+        }
+        match records.ai().ask_json::<RawSummary>(org, ask).await {
+            Err(e) => Some(e.message),
+            Ok(raw) => match parse_summary(&raw, DateTime::now().timestamp_millis()) {
+                None => Some("The AI answer could not be read. Try again.".to_owned()),
+                Some(p) => {
+                    coll(records)
+                        .update_one(
+                            doc! { "_id": id, "org": org },
+                            doc! { "$set": {
+                                "summary.status": "READY", "summary.text": &p.text, "summary.keyPoints": &p.key_points,
+                                "summary.sentiment": p.sentiment.clone().map_or(Bson::Null, Bson::String), "summary.outcome": &p.outcome,
+                                "summary.followUps": &p.follow_ups, "summary.error": "", "summary.generatedAt": DateTime::now(),
+                            } },
+                        )
+                        .await?;
+                    if let Some(r) = &p.reminder {
+                        follow_up(records, org, &claimed, r).await?;
+                    }
+                    None
+                }
+            },
+        }
+    };
+    if let Some(why) = failure {
+        fail_summary(records, org, id, &why).await?;
+    }
+    changed(records, org, &lead, id).await;
+    get(records, org, id).await
+}
+
+/// Changes a call log's own fields (ended, muted, on hold).
+pub async fn set_flags(records: &Records, org: &str, id: &str, set: Document) -> ApiResult<()> {
+    let mut set = set;
+    set.insert("updatedAt", DateTime::now());
+    coll(records)
+        .update_one(doc! { "_id": id, "org": org }, doc! { "$set": set })
+        .await?;
+    Ok(())
+}
+
+/// The person's newest call that is still live, placed in the last 3 hours (restores the call window after a reload).
+pub async fn active_call(records: &Records, org: &str, by: &str) -> ApiResult<Option<Value>> {
+    let since = DateTime::from_millis(DateTime::now().timestamp_millis() - 3 * 60 * 60 * 1000);
+    let docs: Vec<Document> = coll(records)
+        .find(doc! { "org": org, "createdBy": by, "type": "CALL", "createdAt": { "$gte": since } })
+        .sort(doc! { "createdAt": -1 })
+        .limit(5)
+        .await?
+        .try_collect()
+        .await?;
+    for d in docs {
+        let d = sync(records, org, d).await?;
+        if is_live(&s(&d, "status")) {
+            return Ok(Some(view(&d)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn statuses_follow_the_outbox_and_the_call() {
+        assert_eq!(status_of("EMAIL", "queued"), "QUEUED");
+        assert_eq!(status_of("EMAIL", "sent"), "SENT");
+        assert_eq!(status_of("EMAIL", "read"), "DELIVERED");
+        assert_eq!(status_of("EMAIL", "failed"), "FAILED");
+        assert_eq!(status_of("CALL", "initiated"), "INITIATED");
+        assert_eq!(status_of("CALL", "completed"), "COMPLETED");
+        assert_eq!(status_of("CALL", "what"), "QUEUED");
+        assert!(is_live("INITIATED"));
+        assert!(!is_live("BUSY"));
+    }
+
+    #[test]
+    fn a_summary_keeps_only_what_can_be_trusted() {
+        let now = DateTime::parse_rfc3339_str("2026-12-13T10:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert!(parse_summary(&RawSummary::default(), now).is_none());
+        let raw = RawSummary {
+            summary: "  Talked about prices. ".into(),
+            key_points: (0..12)
+                .map(|i| format!("p{i}"))
+                .chain([String::new()])
+                .collect(),
+            sentiment: Some("positive".into()),
+            outcome: "Interested".into(),
+            follow_ups: vec!["Send menu".into()],
+            follow_up_reminder: Some(RawReminder {
+                title: "Call back".into(),
+                due_at: "2026-12-15T10:00:00+05:30".into(),
+                notes: "n".into(),
+            }),
+        };
+        let p = parse_summary(&raw, now).unwrap();
+        assert_eq!(p.text, "Talked about prices.");
+        assert_eq!(p.key_points.len(), MAX_POINTS);
+        assert_eq!(p.sentiment.as_deref(), Some("POSITIVE"));
+        assert_eq!(p.reminder.as_ref().unwrap().0, "Call back");
+        let past = RawSummary {
+            sentiment: Some("happy".into()),
+            follow_up_reminder: Some(RawReminder {
+                title: "x".into(),
+                due_at: "2026-12-01T10:00:00Z".into(),
+                notes: String::new(),
+            }),
+            ..raw.clone()
+        };
+        let p = parse_summary(&past, now).unwrap();
+        assert!(p.sentiment.is_none());
+        assert!(p.reminder.is_none());
+        let far = RawSummary {
+            follow_up_reminder: Some(RawReminder {
+                title: "x".into(),
+                due_at: "2028-12-01T10:00:00Z".into(),
+                notes: String::new(),
+            }),
+            ..raw.clone()
+        };
+        assert!(parse_summary(&far, now).unwrap().reminder.is_none());
+        let bad = RawSummary {
+            follow_up_reminder: Some(RawReminder {
+                title: "x".into(),
+                due_at: "next week".into(),
+                notes: String::new(),
+            }),
+            ..raw
+        };
+        assert!(parse_summary(&bad, now).unwrap().reminder.is_none());
+    }
+
+    #[test]
+    fn the_transcript_for_the_model_is_the_last_part() {
+        let segs = vec![
+            Segment {
+                seq: 2,
+                speaker: "LEAD".into(),
+                text: "Call me Monday".into(),
+                at: None,
+            },
+            Segment {
+                seq: 1,
+                speaker: "AGENT".into(),
+                text: "Hi".into(),
+                at: None,
+            },
+        ];
+        let d = doc! { "segments": bson::to_bson(&segs).unwrap(), "transcript": "" };
+        assert_eq!(transcript_for_ai(&d), "Agent: Hi\nLead: Call me Monday");
+        let long = doc! { "transcript": "x".repeat(MAX_TRANSCRIPT_CHARS + 10) };
+        assert_eq!(
+            transcript_for_ai(&long).chars().count(),
+            MAX_TRANSCRIPT_CHARS
+        );
+    }
+}

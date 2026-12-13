@@ -1,0 +1,216 @@
+/** The lead page's calls (`/api/o/:org/crm/leads/:id/view`, notes, comms, compose, calls) and their shapes. */
+import { request, type EmailStatus, type PortalRecord } from '@dashapp/platform-ui';
+import { crmPath, type CustomField, type Stage } from '../../api.ts';
+import type { Contact, Profile, QualitySummary } from '../api.ts';
+
+const enc = encodeURIComponent;
+
+export type HistoryEntry = { from: string; to: string; at: string; by: string; lostReason?: string | null };
+
+export type LeadView = {
+  lead: PortalRecord;
+  contacts: Contact[];
+  profile: Profile;
+  customValues: Record<string, unknown>;
+  fields: CustomField[];
+  stages: Array<Stage & { allowed: boolean }>;
+  assignee: { email: string; name: string };
+  labels: { leadType: string; priority: string; leadSource: string; platform: string; lostReason: string };
+  photoUrl: string | null;
+  quality: QualitySummary | null;
+  emailStatuses: Record<string, { status: EmailStatus }>;
+  history: HistoryEntry[];
+  variables: Record<string, string>;
+  counts: { contacts: number; social: number; services: number; notes: number; communications: number; media?: number; chats?: number; surveys?: number; formResponses?: number; websitePages?: number };
+};
+
+export type CampaignEvent = { id: string; event: 'queued' | 'sent' | 'delivered' | 'opened' | 'failed'; status: string; channel: string | null; recipient: string | null; subject: string | null; error: string | null; at: string };
+export type Campaign = { id: string; name: string; channel: string | null; status: string | null; deleted: boolean; counts: Record<string, number>; events: CampaignEvent[] };
+export type Campaigns = { items: Campaign[]; summary: { campaigns: number; messages: number; sent: number; delivered: number; opened: number; failed: number; queued: number } };
+
+export type Note = {
+  id: string;
+  summary: string;
+  bodyHtml: string;
+  bodyText: string;
+  mentions: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  deleted: boolean;
+  deletedBy: string | null;
+  deletedAt: string | null;
+  canChange: boolean;
+  version: number;
+};
+export type ActivityEntry = { id: string; type: string; target: string; summary: string; createdBy: string; createdAt: string };
+export type Notes = { logs: Note[]; history: ActivityEntry[]; activity: ActivityEntry[] };
+export type NoteInput = { summary: string; bodyHtml: string; bodyText?: string };
+
+export type Segment = { seq: number; speaker: 'AGENT' | 'LEAD' | string; text: string; at?: string | null };
+export type CallSummary = {
+  status: 'NONE' | 'PENDING' | 'READY' | 'FAILED' | string;
+  text: string;
+  keyPoints: string[];
+  sentiment: string | null;
+  outcome: string;
+  followUps: string[];
+  reminderId: string | null;
+  error: string;
+  generatedAt: string | null;
+};
+export type CommLog = {
+  id: string;
+  type: 'EMAIL' | 'CALL';
+  direction: string;
+  lead: string;
+  providerName: string;
+  contactName: string;
+  contactValue: string;
+  subject: string;
+  body: string;
+  status: string;
+  errorMessage: string;
+  record: string | null;
+  recordingUrl: string;
+  transcript: string;
+  transcriptStatus: 'NONE' | 'PENDING' | 'READY' | 'FAILED' | string;
+  transcriptSegments: Segment[];
+  summary: CallSummary;
+  fromNumber: string | null;
+  callProvider: string | null;
+  costAmount: number | null;
+  costCurrency: string | null;
+  billedSeconds: number | null;
+  hangupCause: string | null;
+  muted: boolean;
+  onHold: boolean;
+  ended: boolean;
+  live: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string | null;
+};
+export type CommPage = { items: CommLog[]; total: number; counts: { EMAIL: number; CALL: number } };
+
+export type ComposeTemplate = { id: string; name: string | null; subject: string; audience: string; placeholders: string[]; samples: Record<string, string>; attachments: number };
+export type ComposeOptions = {
+  templates: ComposeTemplate[];
+  variables: Record<string, string>;
+  providers: Array<{ id: string; name: string; isDefault: boolean }>;
+  to: string[];
+  subject: string;
+};
+export type Rendered = { subject: string; html: string; errors: string[]; attachments: unknown[] };
+export type EmailMode = 'template' | 'text' | 'rich';
+export type SendEmail = { to: string; contactName?: string; mode: EmailMode; template?: string; values?: Record<string, string>; subject: string; body: string; provider?: string };
+
+export type CallProvider = { provider: string; label: string; configured: boolean; fromNumber: string | null; recordingEnabled: boolean; liveTranscription: boolean; supportsHold: boolean; realtimeAi: boolean };
+export type CallSetup = { configured: boolean; provider: string; providers: CallProvider[]; fromNumber: string | null; agentNumber: string | null; recordingEnabled: boolean; liveTranscription: boolean; note: string };
+export type StartCall = { lead: string; to: string; contactName?: string; agentPhone: string; script?: string };
+
+const lead = (org: string, id: string) => `${crmPath(org)}/leads/${enc(id)}`;
+
+export const viewPath = (org: string, id: string) => `${lead(org, id)}/view`;
+export const campaignsPath = (org: string, id: string) => `${lead(org, id)}/campaigns`;
+export const notesPath = (org: string, id: string) => `${lead(org, id)}/notes`;
+export const composePath = (org: string, id: string) => `${lead(org, id)}/compose`;
+
+export const addNote = (org: string, id: string, input: NoteInput) => request<Note>(notesPath(org, id), { method: 'POST', body: input });
+export const changeNote = (org: string, id: string, note: string, input: NoteInput) =>
+  request<Note>(`${notesPath(org, id)}/${enc(note)}`, { method: 'PUT', body: input });
+export const deleteNote = (org: string, id: string, note: string) => request<Note>(`${notesPath(org, id)}/${enc(note)}`, { method: 'DELETE' });
+
+/** `?lead=…&type=…&search=…` for the communication log. */
+export function commsQuery(f: { lead: string; type: '' | 'EMAIL' | 'CALL'; search: string; limit?: number }): string {
+  const p = new URLSearchParams();
+  p.set('lead', f.lead);
+  if (f.type) p.set('type', f.type);
+  if (f.search.trim()) p.set('search', f.search.trim());
+  p.set('limit', String(f.limit ?? 50));
+  return `?${p.toString()}`;
+}
+export const commsPath = (org: string) => `${crmPath(org)}/comms`;
+export const listComms = (org: string, query: string, signal?: AbortSignal) => request<CommPage>(`${commsPath(org)}${query}`, { signal });
+export const requestTranscript = (org: string, log: string) => request<CommLog>(`${commsPath(org)}/${enc(log)}/transcript`, { method: 'POST', body: {} });
+export const saveTranscript = (org: string, log: string, transcript: string) =>
+  request<CommLog>(`${commsPath(org)}/${enc(log)}/transcript`, { method: 'PUT', body: { transcript } });
+export const summarize = (org: string, log: string, force: boolean) => request<CommLog>(`${commsPath(org)}/${enc(log)}/summary`, { method: 'POST', body: { force } });
+
+export const renderEmail = (org: string, id: string, template: string, values: Record<string, string>, signal?: AbortSignal) =>
+  request<Rendered>(`${composePath(org, id)}/preview`, { method: 'POST', body: { template, values }, signal });
+export const sendEmail = (org: string, id: string, email: SendEmail) =>
+  request<{ ok: boolean; message: string; log: CommLog }>(`${lead(org, id)}/email`, { method: 'POST', body: email });
+
+export const callsPath = (org: string) => `${crmPath(org)}/calls`;
+export const callSetup = (org: string) => request<CallSetup>(`${callsPath(org)}/setup`);
+export const startCall = (org: string, input: StartCall) => request<{ log: CommLog; call: PortalRecord }>(callsPath(org), { method: 'POST', body: input });
+export const callStatus = (org: string, log: string) => request<CommLog>(`${callsPath(org)}/${enc(log)}`);
+export const controlCall = (org: string, log: string, action: 'END' | 'MUTE' | 'UNMUTE' | 'HOLD' | 'RESUME') =>
+  request<CommLog>(`${callsPath(org)}/${enc(log)}/control`, { method: 'POST', body: { action } });
+export const activeCall = (org: string) => request<{ call: CommLog | null }>(`${callsPath(org)}/active`);
+
+// ---- Pure helpers ----
+
+/** Digits of a number for a `wa.me` link (no plus, no spaces); '' when there are too few. */
+export function waDigits(phone: string): string {
+  const d = phone.replace(/\D/g, '');
+  return d.length >= 7 ? d : '';
+}
+
+/** Plain text as the HTML that is sent: escaped, each line break a `<br/>`. */
+export function textToHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\r?\n/g, '<br/>');
+}
+
+/** A placeholder's starting value: the lead's own, else the template's sample, else the name or email by its slug. */
+export function seedValue(key: string, lead: Record<string, string>, samples: Record<string, string>): string {
+  if (lead[key]) return lead[key]!;
+  if (samples[key]) return samples[key]!;
+  const k = key.toLowerCase();
+  if (k.includes('email')) return lead.email ?? '';
+  if (k.includes('name')) return lead.name ?? '';
+  return '';
+}
+
+/** `m:ss` (or `h:mm:ss`) of a duration in seconds. */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+export type Range = 'all' | 'today' | '7d' | '30d';
+/** Whether an ISO time falls in the range, counted back from `now`. */
+export function inRange(at: string, range: Range, now: Date = new Date()): boolean {
+  if (range === 'all') return true;
+  const t = new Date(at).getTime();
+  if (range === 'today') {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return t >= start.getTime();
+  }
+  const days = range === '7d' ? 7 : 30;
+  return t >= now.getTime() - days * 86_400_000;
+}
+
+/** Notes grouped by local day (newest first), each with its day label key `yyyy-mm-dd`. */
+export function byDay<T extends { createdAt: string }>(items: readonly T[]): Array<{ day: string; items: T[] }> {
+  const out: Array<{ day: string; items: T[] }> = [];
+  for (const it of items) {
+    const d = new Date(it.createdAt);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const last = out[out.length - 1];
+    if (last && last.day === day) last.items.push(it);
+    else out.push({ day, items: [it] });
+  }
+  return out;
+}
+
+export const CALL_STATUS_LABEL: Record<string, string> = {
+  QUEUED: 'Connecting…', INITIATED: 'Connecting…', RINGING: 'Ringing…', IN_PROGRESS: 'In call', COMPLETED: 'Call over',
+  NO_ANSWER: 'No answer', BUSY: 'Busy', FAILED: 'Failed',
+};

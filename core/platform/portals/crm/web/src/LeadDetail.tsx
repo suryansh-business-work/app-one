@@ -103,6 +103,7 @@ export function LeadDetail({ id, onBack }: Readonly<{ id: string; onBack: () => 
               variant={s.key === stageKey ? 'contained' : 'outlined'}
               color={s.outcome === 'lost' ? 'error' : s.outcome === 'won' ? 'success' : 'inherit'}
               aria-pressed={s.key === stageKey}
+              disabled={d.stages.findIndex((x) => x.key === s.key) < d.stages.findIndex((x) => x.key === stageKey)}
               onClick={() => {
                 if (s.key === stageKey) return;
                 if (s.outcome === 'lost') setMoving(s);

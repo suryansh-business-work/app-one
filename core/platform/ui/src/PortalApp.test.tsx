@@ -108,6 +108,8 @@ describe('PortalApp sections and loading states', () => {
 
   it.each([
     ['/o/acme/report', 'Custom Report'],
+    // A section owns everything under it (detail pages and their tabs).
+    ['/o/acme/report/r42/notes', 'Custom Report'],
     ['/o/acme/missing', 'This portal has no page for “Missing page”.'],
     ['/o/acme/broken', 'This section points at a module that does not exist.'],
   ])('opens %s', async (path, text) => {

@@ -1,0 +1,686 @@
+//! The Leads section end to end against MongoDB (`TEST_MONGODB_URI`): the lead form's rules, duplicates, the
+//! forward-only status, the table with filters and Nearby, the rescore job, dynamic fields, the stage suggestion and
+//! the lead MCP tools.
+
+use crate::Crm;
+use axum::http::{Method, StatusCode};
+use portal_engine::testing::{Harness, member_event, org_event, sso};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DEFINITION: &str = include_str!("../../../portal.json");
+const ORG: &str = "acme";
+
+struct World {
+    h: Harness,
+    owner: String,
+    member: String,
+}
+
+impl World {
+    async fn call(
+        &self,
+        who: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.h
+            .call(method, &format!("/api/o/{ORG}/crm{path}"), body, Some(who))
+            .await
+    }
+
+    async fn create(&self, values: Value) -> (StatusCode, Value) {
+        self.call(
+            &self.member,
+            Method::POST,
+            "/leads",
+            Some(json!({ "values": values })),
+        )
+        .await
+    }
+
+    async fn created(&self, values: Value) -> Value {
+        let (s, body) = self.create(values).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        body["lead"].clone()
+    }
+}
+
+async fn world_with(events: bool) -> World {
+    let ext = Crm::new("http://127.0.0.1:9/dns-query");
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(ext))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "owner@acme.com", "owner", &["crm"], 1))
+        .await;
+    h.send(member_event(ORG, "sam@acme.com", "member", &["crm"], 2))
+        .await;
+    World {
+        h,
+        owner: sso("owner@acme.com", false),
+        member: sso("sam@acme.com", false),
+    }
+}
+
+async fn world() -> World {
+    world_with(false).await
+}
+
+fn cafe(name: &str, phone: &str) -> Value {
+    json!({
+        "name": name,
+        "category": "Cafe",
+        "city": "Lucknow",
+        "contacts": [{ "name": "Asha", "role": "Owner", "phone": phone, "whatsapp": "", "email": "" }],
+    })
+}
+
+#[tokio::test]
+async fn the_lead_form_checks_every_field_and_fills_defaults() {
+    let w = world().await;
+    let (s, body) = w
+        .create(json!({ "name": "A", "contacts": [{ "phone": "12", "email": "nope" }], "website": "not a site" }))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let f = &body["fields"];
+    assert_eq!(f["name"], "Lead name is too short");
+    assert_eq!(f["contacts.0.phone"], "Enter a valid number");
+    assert_eq!(f["contacts.0.email"], "Enter a valid email");
+    assert!(f["website"].is_string(), "{f}");
+
+    let (s, body) = w
+        .create(json!({ "name": "Blue Cafe", "contacts": [] }))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["fields"]["contacts"], "Add at least one contact");
+
+    let lead = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let v = &lead["values"];
+    assert_eq!(v["pipelineStage"], "new");
+    assert_eq!(v["priority"], "medium");
+    assert_eq!(v["leadType"], "business");
+    // The primary contact is copied to the plain fields.
+    assert_eq!(v["phone"], "+91 98765 43210");
+    // The member who is not in the staff directory cannot be assigned.
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{}/form", lead["id"].as_str().unwrap()),
+            Some(json!({ "values": { "assignee": "ghost@else.com" }, "version": lead["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["fields"]["assignee"], "Pick a member of the CRM team");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn duplicates_are_refused_and_found_live() {
+    let w = world().await;
+    let first = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let (s, body) = w.create(cafe("Red Cafe", "+91 98765 43210")).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["fields"]["contacts.0.phone"].is_string(), "{body}");
+
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::POST,
+            "/leads/duplicates",
+            Some(json!({ "contacts": [{ "phone": "+91 98765 43210" }] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["items"][0]["id"], first["id"]);
+    assert_eq!(body["items"][0]["name"], "Blue Cafe");
+    // The lead being edited is left out.
+    let (_, body) = w
+        .call(
+            &w.member,
+            Method::POST,
+            "/leads/duplicates",
+            Some(json!({ "contacts": [{ "phone": "+91 98765 43210" }], "exclude": first["id"] })),
+        )
+        .await;
+    assert_eq!(body["items"], json!([]));
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_lead_only_moves_forward() {
+    let w = world().await;
+    let lead = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let id = lead["id"].as_str().unwrap();
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/leads/{id}/status"),
+            Some(json!({ "stage": "qualified", "version": lead["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["lead"]["values"]["pipelineStage"], "qualified");
+    let allowed: Vec<bool> = body["status"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["allowed"].as_bool().unwrap())
+        .collect();
+    assert_eq!(&allowed[..3], &[false, false, true]);
+
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/leads/{id}/status"),
+            Some(json!({ "stage": "new" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["fields"]["pipelineStage"]
+            .as_str()
+            .unwrap()
+            .starts_with("A lead only moves forward")
+    );
+
+    // The pipeline board's move refuses it too.
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/leads/{id}/stage"),
+            Some(json!({ "stage": "contacted" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (s, body) = w
+        .call(&w.member, Method::GET, &format!("/leads/{id}/status"), None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["pipelineStage"], "qualified");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_table_searches_filters_sorts_and_finds_nearby_leads() {
+    let w = world().await;
+    w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let mut far = cafe("Mumbai Studio", "+91 98765 43211");
+    far["city"] = json!("Mumbai");
+    w.created(far).await;
+    let mut pinned = cafe("Hazratganj Bakery", "+91 98765 43212");
+    pinned["mapLink"] = json!("https://www.google.com/maps/@26.8500,80.9490,17z");
+    pinned["priority"] = json!("high");
+    w.created(pinned).await;
+
+    let (s, body) = w
+        .call(&w.member, Method::GET, "/leads?q=bakery", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["values"]["name"], "Hazratganj Bakery");
+
+    let filters =
+        urlencoding(&json!([{ "field": "priority", "op": "eq", "value": "high" }]).to_string());
+    let (_, body) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/leads?filters={filters}"),
+            None,
+        )
+        .await;
+    assert_eq!(body["total"], 1);
+
+    let (_, body) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/leads?sort=name&dir=desc&pageSize=10",
+            None,
+        )
+        .await;
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["values"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Mumbai Studio", "Hazratganj Bakery", "Blue Cafe"]);
+
+    // Nearby Lucknow's centre: the Mumbai lead is far away; nearest first.
+    let (_, body) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/leads?lat=26.8467&lng=80.9462&radiusKm=10",
+            None,
+        )
+        .await;
+    assert_eq!(body["total"], 2, "{body}");
+    assert!(
+        body["items"][0]["distanceKm"].as_f64().unwrap()
+            <= body["items"][1]["distanceKm"].as_f64().unwrap()
+    );
+
+    let (s, _) = w
+        .call(&w.member, Method::GET, "/leads?filters=nope", None)
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    w.h.drop().await;
+}
+
+fn urlencoding(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn editing_deleting_and_stale_versions() {
+    let w = world().await;
+    let lead = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let id = lead["id"].as_str().unwrap();
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{id}/form"),
+            Some(json!({ "values": { "notes": "Called" }, "version": lead["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["lead"]["values"]["notes"], "Called");
+    assert_eq!(body["lead"]["values"]["name"], "Blue Cafe");
+
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{id}/form"),
+            Some(json!({ "values": { "notes": "Old" }, "version": lead["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let (s, body) = w
+        .call(&w.member, Method::GET, &format!("/leads/{id}/form"), None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["lead"]["id"], json!(id));
+    assert!(body["stages"][0]["allowed"].is_boolean());
+    assert!(
+        body["cities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "Lucknow")
+    );
+
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::DELETE,
+            &format!("/leads/{id}/form"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = w
+        .call(&w.member, Method::GET, &format!("/leads/{id}/form"), None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn recalculating_scores_runs_as_a_job() {
+    let w = world().await;
+    w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    w.created(cafe("Red Cafe", "+91 98765 43211")).await;
+    let (s, job) = w
+        .call(&w.member, Method::POST, "/leads/rescore", None)
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{job}");
+    assert_eq!(job["kind"], "lead-rescore");
+    w.h.run_jobs().await;
+    let (_, list) =
+        w.h.call(
+            Method::GET,
+            &format!("/api/o/{ORG}/jobs/{}", job["id"].as_str().unwrap()),
+            None,
+            Some(&w.member),
+        )
+        .await;
+    assert_eq!(list["status"], "completed", "{list}");
+    assert_eq!(list["succeeded"], 2);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn dynamic_fields_change_one_at_a_time() {
+    let w = world().await;
+    let field = json!({ "label": "Seats", "kind": "number", "required": false, "leadTypes": [] });
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            "/settings/fields/new",
+            Some(field.clone()),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = w
+        .call(&w.owner, Method::PUT, "/settings/fields/new", Some(field))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let key = body["field"]["key"].as_str().unwrap().to_owned();
+    let (s, body) = w
+        .call(&w.owner, Method::PUT, "/settings/fields/new", Some(json!({ "label": "Vibe", "kind": "select", "options": [{ "value": "calm", "label": "Calm" }] })))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let vibe = body["field"]["key"].as_str().unwrap().to_owned();
+
+    let (s, body) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            "/settings/fields/reorder",
+            Some(json!({ "keys": [vibe, key] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["fields"][0]["key"], json!(vibe));
+
+    // Switching it off keeps it but hides it from the form.
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            &format!("/settings/fields/{key}"),
+            Some(json!({ "label": "Seats", "kind": "number", "active": false })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert_eq!(meta["fields"].as_array().unwrap().len(), 1);
+
+    let mut lead = cafe("Blue Cafe", "+91 98765 43210");
+    lead["customValues"] = json!({ vibe.clone(): "loud" });
+    let (s, body) = w.create(lead).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body["fields"][format!("custom.{vibe}")].is_string(),
+        "{body}"
+    );
+
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::DELETE,
+            &format!("/settings/fields/{key}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, body) = w
+        .call(&w.owner, Method::GET, "/settings/fields", None)
+        .await;
+    assert_eq!(body["fields"].as_array().unwrap().len(), 1);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn removing_a_stage_with_leads_needs_a_destination() {
+    let w = world().await;
+    w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let (_, body) = w
+        .call(&w.owner, Method::GET, "/settings/stages", None)
+        .await;
+    let kept: Vec<Value> = body["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["key"] != "new")
+        .cloned()
+        .collect();
+    let (s, err) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            "/settings/stages",
+            Some(json!({ "stages": kept, "revision": body["revision"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["issues"][0]["code"], "STAGE_HAS_LEADS");
+    let (s, saved) = w
+        .call(&w.owner, Method::PUT, "/settings/stages", Some(json!({ "stages": kept, "revision": body["revision"], "reassign": { "new": "contacted" } })))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["moved"], 1);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_ai_suggests_stages_without_saving_them() {
+    let w = world_with(true).await;
+    let (s, body) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            "/settings/stages/suggest",
+            Some(json!({ "goal": "x".repeat(601) })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body["fields"]["goal"].is_string());
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::POST,
+            "/settings/stages/suggest",
+            Some(json!({ "goal": "Cafes" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    let h = w.h.records.clone();
+    let task = tokio::spawn(async move {
+        crate::leads::settings::suggest_stages(&h, ORG, "Win cafes in Lucknow", "owner@acme.com")
+            .await
+    });
+    w.h.ai_reply(
+        ORG,
+        Ok(r#"{ "stages": [
+            { "name": "New", "description": "Just added", "exitCriteria": "Called", "phase": "marketing", "outcome": "open", "probability": 5, "targetDays": 2, "tone": "info" },
+            { "name": "Tasting booked", "description": "", "exitCriteria": "", "phase": "sales", "outcome": "open", "probability": 50, "targetDays": 7, "tone": "accent" },
+            { "name": "Won", "description": "", "exitCriteria": "", "phase": "sales", "outcome": "won", "probability": 100, "targetDays": null, "tone": "success" },
+            { "name": "Lost", "description": "", "exitCriteria": "", "phase": "sales", "outcome": "lost", "probability": 0, "targetDays": null, "tone": "error" }
+        ], "reason": "Short and simple." }"#),
+        100,
+    )
+    .await;
+    let answer = task.await.unwrap().unwrap();
+    assert_eq!(answer["stages"][0]["key"], "new");
+    assert_eq!(answer["stages"].as_array().unwrap().len(), 4);
+    assert_eq!(answer["reason"], "Short and simple.");
+    // Nothing was saved.
+    let (_, body) = w
+        .call(&w.owner, Method::GET, "/settings/stages", None)
+        .await;
+    assert_eq!(body["stages"].as_array().unwrap().len(), 7);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_lead_mcp_tools_work_leads_and_ask_before_hard_changes() {
+    let w = world().await;
+    let mut mcp = w.h.mcp().await;
+    let names: Vec<String> = mcp
+        .tools()
+        .await
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    for n in [
+        "crm_search_leads",
+        "crm_get_lead",
+        "crm_create_lead",
+        "crm_update_lead",
+        "crm_delete_lead",
+        "crm_lead_status",
+        "crm_move_lead_stage",
+        "crm_list_staff",
+        "crm_assign_lead",
+        "crm_check_duplicates",
+        "crm_email_statuses",
+        "crm_recalculate_scores",
+        "crm_job_status",
+        "crm_list_stages",
+        "crm_save_stages",
+        "crm_suggest_stages",
+        "crm_list_custom_fields",
+        "crm_save_custom_field",
+        "crm_delete_custom_field",
+        "crm_reorder_custom_fields",
+        "crm_set_lead_custom_values",
+    ] {
+        assert!(names.iter().any(|x| x == n), "missing {n}");
+    }
+
+    let made = mcp
+        .call("crm_create_lead", json!({ "org": ORG, "reason": "Adding a lead from research", "values": cafe("Blue Cafe", "+91 98765 43210") }))
+        .await
+        .unwrap();
+    let id = made["lead"]["id"].as_str().unwrap().to_owned();
+    let found = mcp
+        .call("crm_search_leads", json!({ "org": ORG, "q": "blue" }))
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 1);
+
+    let staff = mcp
+        .call("crm_list_staff", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert!(
+        staff["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["email"] == "sam@acme.com"),
+        "{staff}"
+    );
+    let assigned = mcp
+        .call("crm_assign_lead", json!({ "org": ORG, "reason": "Sam covers Lucknow", "id": id, "assignee": "sam@acme.com" }))
+        .await
+        .unwrap();
+    assert_eq!(assigned["lead"]["values"]["assignee"], "sam@acme.com");
+
+    // Moving the status needs confirm.
+    let refused = mcp
+        .call(
+            "crm_move_lead_stage",
+            json!({ "org": ORG, "reason": "They replied", "id": id, "stage": "contacted" }),
+        )
+        .await;
+    assert!(refused.is_err());
+    let moved = mcp
+        .call("crm_move_lead_stage", json!({ "org": ORG, "reason": "They replied", "confirm": true, "id": id, "stage": "contacted" }))
+        .await
+        .unwrap();
+    assert_eq!(moved["lead"]["values"]["pipelineStage"], "contacted");
+    let status = mcp
+        .call("crm_lead_status", json!({ "org": ORG, "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(status["stages"][0]["allowed"], false);
+
+    let dups = mcp
+        .call(
+            "crm_check_duplicates",
+            json!({ "org": ORG, "contacts": [{ "phone": "+91 98765 43210" }] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dups["items"][0]["id"], json!(id));
+
+    let field = mcp
+        .call("crm_save_custom_field", json!({ "org": ORG, "reason": "Track seats", "field": { "label": "Seats", "kind": "number" } }))
+        .await
+        .unwrap();
+    let key = field["field"]["key"].as_str().unwrap().to_owned();
+    let set = mcp
+        .call(
+            "crm_set_lead_custom_values",
+            json!({ "org": ORG, "reason": "Counted", "id": id, "values": { key.clone(): 40 } }),
+        )
+        .await
+        .unwrap();
+    assert!(set.to_string().contains("40"), "{set}");
+    let fields = mcp
+        .call("crm_list_custom_fields", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert_eq!(fields["fields"].as_array().unwrap().len(), 1);
+
+    let stages = mcp
+        .call("crm_list_stages", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert_eq!(stages["counts"]["contacted"], 1);
+
+    let job = mcp
+        .call(
+            "crm_recalculate_scores",
+            json!({ "org": ORG, "reason": "Model changed" }),
+        )
+        .await
+        .unwrap();
+    w.h.run_jobs().await;
+    let done = mcp
+        .call("crm_job_status", json!({ "org": ORG, "id": job["id"] }))
+        .await
+        .unwrap();
+    assert_eq!(done["status"], "completed");
+
+    let statuses = mcp
+        .call(
+            "crm_email_statuses",
+            json!({ "org": ORG, "emails": ["a@b.com"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(statuses["statuses"]["a@b.com"]["status"], "not-checked");
+
+    assert!(
+        mcp.call(
+            "crm_delete_lead",
+            json!({ "org": ORG, "reason": "Closed down", "id": id })
+        )
+        .await
+        .is_err()
+    );
+    mcp.call(
+        "crm_delete_lead",
+        json!({ "org": ORG, "reason": "Closed down", "confirm": true, "id": id }),
+    )
+    .await
+    .unwrap();
+    let found = mcp
+        .call("crm_search_leads", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 0);
+    w.h.drop().await;
+}

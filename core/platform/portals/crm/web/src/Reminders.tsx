@@ -1,21 +1,27 @@
 /**
- * Reminders: follow-ups due on leads, as a month calendar and a list coloured by how urgent each is (overdue,
- * within a day, later). Mark one done from the list; add one with an optional lead.
+ * Reminders (Duncit's CRM calendar): day, week, month, year and upcoming views with Prev / Today / Next; filters for
+ * the lead type (every type, or general reminders without a lead) and status; reminders (editable) and every lead's
+ * next follow-up date (read-only) coloured by urgency (overdue red, within a day amber, later green, done grey); a
+ * month cell shows three and "+N more". An event opens a drawer: date, lead type, status, the lead, notes, and Open
+ * lead / Mark done or pending / Edit / Delete.
  */
-import { Card, check, FieldInput, formatDateTime, FormDialog, listQuery, MonthCalendar, moduleApi, recordApi, request, SectionHeader, StatusChip, useApi, usePortal, withQuery, type CalendarEvent, type Field, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import {
+  EventCalendar, EventDrawer, formatDateTime, notifyError, notifySuccess, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
+  type CalEvent, type PortalRecord, type Tone,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { str } from './api.ts';
-import { Empty, Loading, Problem } from './common.tsx';
-import { reminderSchema } from './schemas.ts';
+import { Problem } from './common.tsx';
+import { addReminder, calendarPath, changeReminder, deleteReminder, toggleReminder, type CalendarItem, type Reminder, type ReminderFilter } from './leads/detail/tabsApi.ts';
+import { ReminderFormDialog } from './leads/reminders/ReminderForm.tsx';
 
-type List = { items: PortalRecord[]; total: number };
 const DAY = 86_400_000;
 
 /** Overdue (red), due within a day (amber) or later (green); done reminders are neutral. */
@@ -28,114 +34,125 @@ export function urgency(r: PortalRecord, now = Date.now()): { label: string; ton
   return { label: 'Upcoming', tone: 'good' };
 }
 
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+/** A calendar answer as the calendar's events. */
+export function toEvents(items: readonly CalendarItem[]): CalEvent[] {
+  return items.map((i) => ({
+    id: i.id,
+    title: i.title,
+    start: i.dueAt,
+    done: i.status === 'done',
+    subtitle: i.kind === 'followup' ? 'Lead follow-up' : i.leadName ?? 'General',
+  }));
+}
+
+export const leadPath = (org: string, lead: string) => `/o/${encodeURIComponent(org)}/leads/${encodeURIComponent(lead)}`;
 
 export function Reminders({ title }: Readonly<{ title: string }>) {
   const { org, definition } = usePortal();
-  const [status, setStatus] = useState('pending');
-  const [month, setMonth] = useState(thisMonth);
-  const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const list = useApi<List>(withQuery(moduleApi(org.slug, 'reminders'), listQuery({ filters: { status }, sort: { field: 'dueAt', dir: 'asc' }, pageSize: 100 })));
-  const items = list.data?.items ?? [];
+  const confirm = useConfirm();
+  const [type, setType] = useState('all');
+  const [status, setStatus] = useState('all');
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [open, setOpen] = useState<CalendarItem | null>(null);
+  const [editing, setEditing] = useState<Reminder | 'new' | null>(null);
   const leadField = definition.modules.find((m) => m.id === 'reminders')?.fields.find((f) => f.key === 'lead');
+  const types = definition.modules.find((m) => m.id === 'leads')?.fields.find((f) => f.key === 'leadType')?.options ?? [];
 
-  const events: CalendarEvent[] = items
-    .filter((r) => str(r.values.dueAt))
-    .map((r) => {
-      const day = str(r.values.dueAt).slice(0, 10);
-      const u = urgency(r);
-      return { id: r.id, from: day, to: day, title: str(r.values.title), tone: u.tone === 'bad' ? 'warning' : u.tone === 'good' ? 'success' : 'muted' };
-    });
+  const filter: ReminderFilter | null = range ? { from: range.from, to: range.to, status, entityType: type } : null;
+  const data = useApi<{ items: CalendarItem[] }>(filter ? calendarPath(org.slug, filter) : null);
+  const items = useMemo(() => data.data?.items ?? [], [data.data]);
+  const events = useMemo(() => toEvents(items), [items]);
+  const onRange = useCallback((r: { from: Date; to: Date }) => setRange({ from: r.from.toISOString(), to: r.to.toISOString() }), []);
+  const typeLabel = (t: string) => (t === 'general' ? 'General' : types.find((o) => o.value === t)?.label ?? t);
 
-  const toggle = async (r: PortalRecord) => {
-    setProblem(null);
+  const act = async (work: () => Promise<unknown>, done: string) => {
     try {
-      const values = { ...r.values, status: r.values.status === 'done' ? 'pending' : 'done' };
-      await request(recordApi(org.slug, 'reminders', r.id), { method: 'PUT', body: { values, version: r.version } });
-      list.reload();
+      await work();
+      notifySuccess(done);
+      setOpen(null);
+      data.reload();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : 'Saving failed');
+      notifyError(e instanceof Error ? e.message : 'Saving failed');
     }
   };
 
+  const remove = async (r: Reminder) => {
+    if (!(await confirm({ title: 'Delete reminder?', message: `"${r.title}" will be removed.`, confirmLabel: 'Delete', destructive: true }))) return;
+    await act(() => deleteReminder(org.slug, r.id), 'Reminder deleted.');
+  };
+
+  const event = open ? events.find((e) => e.id === open.id) ?? null : null;
+
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Follow-ups due on your leads." actions={<Button variant="contained" color="inherit" onClick={() => setAdding(true)}>Add reminder</Button>} />
-      <TextField select size="small" label="Show" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ maxWidth: 200 }}>
-        <MenuItem value="pending">Pending</MenuItem>
-        <MenuItem value="done">Done</MenuItem>
-        <MenuItem value="">All</MenuItem>
-      </TextField>
-      {problem && <Problem error={new Error(problem)} />}
-      {list.error && !list.data && <Problem error={list.error} retry={list.reload} />}
-      {list.loading && !list.data && <Loading />}
-      {list.data && (
-        <>
-          <Card title="List">
-            {items.length === 0 ? <Empty>No reminders here.</Empty> : (
-              <Stack component="ul" spacing={1} sx={{ listStyle: 'none', p: 0, m: 0 }}>
-                {items.map((r) => {
-                  const u = urgency(r);
-                  const leadTitle = r.refs?.lead?.title;
-                  return (
-                    <Stack component="li" key={r.id} direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                      <StatusChip label={u.label} tone={u.tone} />
-                      <Typography variant="body2" sx={{ flexGrow: 1 }}>
-                        {str(r.values.title)} · {str(r.values.dueAt) ? formatDateTime(str(r.values.dueAt)) : "—"}
-                        {leadTitle && <> · <Link component={RouterLink} to={`/o/${encodeURIComponent(org.slug)}/pipeline?lead=${encodeURIComponent(str(r.values.lead))}`}>{leadTitle}</Link></>}
-                      </Typography>
-                      <Button size="small" color="inherit" onClick={() => void toggle(r)}>{r.values.status === 'done' ? 'Reopen' : 'Mark done'}</Button>
-                    </Stack>
-                  );
-                })}
-              </Stack>
+      <SectionHeader
+        title={title}
+        description="Reminders and every lead's next follow-up, by day, week, month, year or what is coming up."
+        actions={<Button variant="contained" color="inherit" onClick={() => setEditing('new')}>Add reminder</Button>}
+      />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+        <TextField select size="small" label="Type" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
+          <MenuItem value="all">All types</MenuItem>
+          {types.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          <MenuItem value="general">General</MenuItem>
+        </TextField>
+        <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="all">All</MenuItem>
+          <MenuItem value="pending">Pending</MenuItem>
+          <MenuItem value="done">Done</MenuItem>
+        </TextField>
+      </Stack>
+      {data.error && !data.data && <Problem error={data.error} retry={data.reload} />}
+      <EventCalendar events={events} onRangeChange={onRange} loading={data.loading} onEventClick={(e) => setOpen(items.find((i) => i.id === e.id) ?? null)} />
+      <EventDrawer
+        event={event}
+        onClose={() => setOpen(null)}
+        actions={open && (
+          <>
+            {open.lead && <Button component={RouterLink} to={leadPath(org.slug, open.lead)} variant="outlined" color="inherit">Open lead</Button>}
+            {open.kind === 'reminder' && (
+              <>
+                <Button variant="outlined" color="inherit" onClick={() => void act(() => toggleReminder(org.slug, open.id), open.status === 'done' ? 'Marked pending.' : 'Marked done.')}>
+                  {open.status === 'done' ? 'Mark pending' : 'Mark done'}
+                </Button>
+                <Button variant="outlined" color="inherit" onClick={() => { setEditing(open); setOpen(null); }}>Edit</Button>
+                <Button variant="outlined" color="error" onClick={() => void remove(open)}>Delete</Button>
+              </>
             )}
-          </Card>
-          <Card title="Calendar">
-            <MonthCalendar month={month} onMonth={setMonth} events={events} />
-          </Card>
-        </>
-      )}
-      {adding && (
-        <AddReminder
-          leadField={leadField}
-          onClose={() => setAdding(false)}
-          onSave={async (values) => {
-            await request(moduleApi(org.slug, 'reminders'), { method: 'POST', body: { values: { ...values, status: 'pending' } } });
-            setAdding(false);
-            list.reload();
+          </>
+        )}
+      >
+        {open && (
+          <Stack spacing={1}>
+            <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+              <StatusChip label={typeLabel(open.entityType)} />
+              <StatusChip label={open.status === 'done' ? 'Done' : 'Pending'} tone={open.status === 'done' ? 'neutral' : 'info'} />
+              {open.kind === 'followup' && <StatusChip label="Follow-up date (read-only)" tone="info" />}
+            </Stack>
+            {open.lead && (
+              <Typography variant="body2">From <Link component={RouterLink} to={leadPath(org.slug, open.lead)}>{open.leadName || 'a lead'}</Link></Typography>
+            )}
+            {open.kind === 'reminder' && open.notes && <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{open.notes}</Typography>}
+            {open.kind === 'reminder' && open.assignedTo && <Typography variant="caption" color="text.secondary">For {open.assignedTo}</Typography>}
+            <Typography variant="caption" color="text.secondary">Due {formatDateTime(open.dueAt)}</Typography>
+          </Stack>
+        )}
+      </EventDrawer>
+      {editing && (
+        <ReminderFormDialog
+          title={editing === 'new' ? 'Add reminder' : 'Edit reminder'}
+          initial={editing === 'new' ? undefined : editing}
+          leadField={editing === 'new' ? leadField : undefined}
+          onClose={() => setEditing(null)}
+          onSave={async (input) => {
+            if (editing === 'new') await addReminder(org.slug, input);
+            else await changeReminder(org.slug, editing.id, input);
+            notifySuccess(editing === 'new' ? 'Reminder added.' : 'Reminder saved.');
+            setEditing(null);
+            data.reload();
           }}
         />
       )}
     </Stack>
-  );
-}
-
-function AddReminder({ leadField, onClose, onSave }: Readonly<{
-  leadField: Field | undefined;
-  onClose: () => void;
-  onSave: (v: { title: string; dueAt: string; notes: string; lead: string | null }) => Promise<void>;
-}>) {
-  const [draft, setDraft] = useState({ title: '', dueAt: '', notes: '' });
-  const [lead, setLead] = useState<string>('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  return (
-    <FormDialog
-      title="Add reminder"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const c = check(reminderSchema, draft);
-        if (!c.ok) return { fields: c.errors };
-        setErrors({});
-        await onSave({ ...c.value, dueAt: new Date(c.value.dueAt).toISOString(), lead: lead || null });
-      }}
-    >
-      <TextField size="small" label="What to do" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} error={Boolean(errors.title)} helperText={errors.title} />
-      <TextField size="small" label="Due" type="datetime-local" value={draft.dueAt} onChange={(e) => setDraft({ ...draft, dueAt: e.target.value })} error={Boolean(errors.dueAt)} helperText={errors.dueAt} slotProps={{ inputLabel: { shrink: true } }} />
-      {leadField && <FieldInput field={leadField} value={lead} onChange={(v) => setLead(v as string)} module="reminders" />}
-      <TextField size="small" label="Notes (optional)" multiline minRows={2} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
-    </FormDialog>
   );
 }

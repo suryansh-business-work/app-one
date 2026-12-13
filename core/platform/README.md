@@ -215,6 +215,11 @@ description, a JSON Schema of its arguments, whether it writes, and an async han
   (`name`, `description`, `writes`).
 - A name that is not snake_case, or that repeats an engine tool or another of the portal's tools, stops the portal at
   startup with an error naming the tool.
+- A change that is hard to undo (moving a lead to another type, a bulk delete) is marked `.confirmed()`: its schema
+  gets a required boolean `confirm`, and the engine refuses the call unless it is `true`, with a message telling the AI
+  client to show the user the exact change and ask first. `describe_portal` adds `"confirm": true` to such tools.
+- A portal with background jobs (`Extension::jobs`) also gets the engine's job tools: `list_jobs`, `get_job_status`,
+  `cancel_job` and `retry_job` (the last two confirmed). An extension may not use those names.
 
 ```rust
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -258,6 +263,391 @@ send `nosniff` and a sandboxing `Content-Security-Policy`, so an uploaded file c
 An hourly task deletes files uploaded more than 24 hours ago that no record's file field holds (soft-deleted records
 keep theirs, so a restore gets them back). Deleting is therefore only ever done to files nothing points at; a file
 removed from a record stays readable until the next sweep after 24 hours.
+
+## Shared building blocks (engine)
+
+Features any portal's extension turns on, so every portal gets them the same way. Each one is a module of
+`engine/src` with a small API reached from `Records` (`records.jobs()`, `records.live()`, `records.ai()`, …) and,
+where the browser needs it, the HTTP routes below. All routes follow the rules of "HTTP API" (JSON, errors, the write
+guard, `:org` access); "admins" means the organization's owners and admins and platform admins.
+
+| Building block | Module | Turned on by | HTTP |
+| --- | --- | --- | --- |
+| Background jobs (progress, cancel, retry) | `jobs.rs` | `Extension::jobs` | `/api/o/:org/jobs…` |
+| Live push (server-sent events) | `live.rs` | always | `/api/o/:org/live` |
+| Scheduled jobs, one replica per tick | `schedule.rs` | `Extension::schedules` | none |
+| AI calls (prompt keys, strict JSON, usage limits) | `ai.rs` | `Extension::ai_prompts` | `/api/o/:org/ai/…` |
+| Staff directory | `staff.rs` | always | `/api/o/:org/staff` |
+| Mail through the portal's outbox, @mention emails | `mail.rs` | `Extension::mail_outbox` | none |
+| Saved table views and dashboard layouts (per person) | `views.rs` | always | `/api/o/:org/views/…`, `/api/o/:org/layouts/…` |
+| Geo points and near search | `geo.rs` | `Extension::geo_modules` | `/api/o/:org/m/:module/near` |
+| Spreadsheets: CSV and Excel (xlsx) read and write | `sheets.rs` | always | `/api/o/:org/sheets/inspect`, `/api/o/:org/m/:module/export` |
+| Throttled sender (caps, quiet hours, random gaps) | `sender.rs` | `Extension::senders` | `/api/o/:org/sending/…` |
+| Public token pages (no sign-in, rate limited) | `links.rs` | `Extension::public_pages` | `/api/t/:token`, `/api/o/:org/links…` |
+| Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
+| MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
+
+### HTTP contracts
+
+**Background jobs.** A job is long work in steps (recalculate every score, verify a file of emails, discover leads)
+that outlives the request, the tab and the container. Members see their own jobs and every job of a kind the portal
+shares; admins see all of them.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/o/:org/jobs?kind=&status=&mine=1&dismissed=1&page=1&pageSize=25` | `{ items: Job[], total, page, pageSize }`, newest first; dismissed jobs only with `dismissed=1` |
+| GET | `/api/o/:org/jobs/:id` | `Job` |
+| POST | `/api/o/:org/jobs/:id/cancel` | `Job` (status `cancelled`); its starter or an admin; 409 when it is not running |
+| POST | `/api/o/:org/jobs/:id/retry` | 201 `Job`: a new job of the same kind, label, url and params, `retryOf` = id; 409 while running |
+| POST | `/api/o/:org/jobs/:id/dismiss` | 204: hidden from the drawer; its starter or an admin; 409 while running |
+| POST | `/api/o/:org/jobs/dismiss-finished` | `{ dismissed: number }`: the viewer's own finished jobs |
+
+```ts
+type Job = {
+  id: string; kind: string; label: string; url: string;        // url: the page it was started from
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  total: number; succeeded: number; failed: number;
+  percent: number | null;                                        // 0..1 = (succeeded + failed) / total; null while total is 0
+  failures: Array<{ id: string; message: string }>;              // the first 20
+  stats: { [key: string]: number };                              // the kind's own counters (found, saved, …)
+  params: unknown; result: unknown;                              // what it was started with; what it ended with (or null)
+  errorMessage: string;                                          // why it failed or was cancelled, else ""
+  startedBy: string; retryOf: string | null;
+  createdAt: string; updatedAt: string; finishedAt: string | null;
+  dismissed: boolean;
+  mine: boolean; canCancel: boolean;                             // for the viewer
+};
+```
+
+**Live push.** `GET /api/o/:org/live` is a `text/event-stream` (open it with `new EventSource('/api/o/acme/live')`;
+the cookie signs it in). It answers 429 when the person already has 8 streams open. Every message is
+`event: <topic>` plus `data: <JSON>`; a comment line every 15 seconds keeps proxies from closing it.
+
+| `event` | `data` | Sent to |
+| --- | --- | --- |
+| `ready` | `{ org, at }` | first, once |
+| `job` | `Job` (with `mine` and `canCancel` for the receiver) | whoever may read the job, when it starts, makes progress or ends |
+| `record` | `{ module, id, action: 'created' \| 'updated' \| 'deleted' \| 'restored', version, by }` | members who may see the record (a module with an `owner` field: its owner and admins); refetch it through the API |
+| `<portal>.<name>` | the extension's own (`crm.call`, …) | whom the extension names |
+| `resync` | `{}` | a stream that fell behind (events were skipped): reload what the page shows |
+
+Access is checked again every minute: a person removed from the organization (or the portal) has the stream closed.
+`EventSource` reconnects by itself; the page should reload its data after a reconnect, since events sent while it
+was away are not replayed. With several replicas, every replica relays its events to the others through the capped
+`_live` collection, so a stream gets the events of the whole portal.
+
+**AI.** Prompt keys are the portal's AI features (`crm.lead_funnel.insights`); each organization may edit, switch off
+and reset its prompts, and caps calls and tokens per person and per organization.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/o/:org/ai/prompts` | `{ items: AiPrompt[] }` |
+| GET | `/api/o/:org/ai/prompts/:key` | `AiPrompt`; 404 for a key the portal does not have |
+| PUT | `/api/o/:org/ai/prompts/:key` `{ content, model?, enabled?, version }` (admins) | `AiPrompt`; 422 `{ fields: { content } }` when a required `{{placeholder}}` is missing or the text is over 20 000 characters; 409 `{ current }` on a stale version |
+| POST | `/api/o/:org/ai/prompts/:key/reset` (admins) | `AiPrompt` with the shipped text |
+| POST | `/api/o/:org/ai/prompts/:key/preview` `{ vars: { name: text } }` (any member) | `{ text, missing: string[] }` (placeholders left without a value stay as `{{name}}`) |
+| GET | `/api/o/:org/ai/settings` | `AiSettings` |
+| PUT | `/api/o/:org/ai/settings` `{ …AiSettings }` (admins) | `AiSettings`; 409 on a stale version |
+| GET | `/api/o/:org/ai/usage` | `{ period, periodKey, org: Usage, me: Usage, people: Array<{ email } & Usage>, settings: AiSettings }` (`people` only for admins) |
+
+```ts
+type AiPrompt = { key: string; name: string; description: string; role: 'system' | 'user';
+  required: string[];                    // placeholders the text must keep: {{funnel}}
+  placeholders: string[];                // every {{name}} in the current text, in order
+  content: string; defaultContent: string; isDefault: boolean; model: string; enabled: boolean;
+  version: number; updatedBy: string | null; updatedAt: string | null };
+type AiSettings = { enabled: boolean; period: 'day' | 'week' | 'month'; utcOffsetMinutes: number;
+  orgCalls: number; personCalls: number; orgTokens: number; personTokens: number;   // 0 = no limit
+  timeoutSeconds: number; version: number };
+type Usage = { calls: number; tokens: number };
+```
+A call refused by a limit answers 429, a switched-off prompt or AI 403, no answer in time 504, an answer that is not
+the JSON asked for 502, a portal running without events 503.
+
+*How a call reaches a model.* Portals never hold AI keys: Integrations does, as it does for email and WhatsApp. A call
+(`records.ai().ask_*`) counts against the limits, stores a request in `_ai_requests`, and publishes through the outbox
+`<portal>.ai-requests.created` with `data = { id, title, values, changed: [], source: null }`, where `values` is
+`{ status: 'queued', channel: 'ai', feature: <prompt key>, system: <system text>, prompt: <user text>,
+responseFormat: 'text' | 'json_schema', schema: <JSON Schema as text> | null, model: <model or "">, maxTokens,
+person }`. Integrations answers with its `deliveries` record of that request (`integrations.deliveries.created` or
+`.updated`) whose `source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`,
+`tokensIn` and `tokensOut`, or `status: 'failed'` and `error`. The waiting call takes the answer (polling every
+250 ms up to `timeoutSeconds`), and the tokens are added to the usage. Integrations' side of this contract (reacting
+to `*.ai-requests.created` with the organization's AI provider) belongs to `portals/integrations`.
+
+**Staff directory.** `GET /api/o/:org/staff?q=&emails=a@x.com,b@x.com&limit=20` (any member): `{ items: Staff[] }`,
+the organization's members who may open this portal, sorted by name, matched by name or email (`limit` 1 to 50,
+default 20; with `emails`, which looks up at most 100 addresses, `limit` is 1 to 100, default 50). `type Staff = { email: string; name: string; role: 'owner' | 'admin' | 'member' }`
+(`name` is the name they last signed in with, or their email).
+
+**Saved table views** (per person and table id, such as `crm-leads`; ids `a-z 0-9 . _ -`, at most 80 characters):
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/o/:org/views/:table` | `{ items: View[] }`, the default first, then by name |
+| POST | `/api/o/:org/views/:table` `{ name, state, isDefault? }` | 201 `View`; 422 `{ fields: { name } }` for a blank, too long (60) or repeated name; at most 50 views per table |
+| PUT | `/api/o/:org/views/:table/:id` `{ name?, state?, isDefault?, version }` | `View`; 409 on a stale version |
+| DELETE | `/api/o/:org/views/:table/:id` | 204 |
+
+`type View = { id: string; table: string; name: string; state: unknown; isDefault: boolean; version: number;
+createdAt: string; updatedAt: string }`. `state` is the table's own JSON (columns, filters, sort, page size), at most
+16 KB; one view per table is the default (saving one as default clears the others).
+
+**Dashboard layouts** (per person and board id, same id rules): `GET /api/o/:org/layouts/:board` answers
+`{ board, layout: unknown | null, updatedAt: string | null }`; `PUT` with `{ layout }` (any JSON, at most 64 KB)
+answers the same; `DELETE` (reset to the default) answers 204.
+
+**Near search** (modules the extension locates, `Extension::geo_modules`; 404 for others):
+`GET /api/o/:org/m/:module/near?lat=&lng=&radiusKm=5&q=&f.<field>=&page=&pageSize=` answers
+`{ items: Array<Record & { distanceKm: number; geo: GeoPoint }>, total, page, pageSize, unlocated }`, nearest
+first. `radiusKm` is 0.5 to 50; `q`, `f.<field>` and the owner rule work as in the list; `unlocated` counts the
+records matching the same search that have no point yet. `pageSize` is 10, 25, 50 or 100, as in the list.
+`type GeoPoint = { lat: number; lng: number; precision: 'pin' | 'area' | 'city' }`.
+
+A record's point (whoever may see the record): `GET /api/o/:org/m/:module/:id/geo` answers `{ geo: GeoPoint | null }`;
+`PUT` with `{ lat, lng, precision? }` (precision defaults to `pin`) answers `{ geo }`, 400 for a point off the map or
+0,0; `DELETE` answers 204.
+
+**Spreadsheets.**
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| POST | `/api/o/:org/sheets/inspect?rows=20` multipart, one part `file` (CSV, XLSX or XLS, up to 25 MB) | `{ sheet, headers: string[], rows: string[][], total, truncated, emailColumn: number \| null }`: the first sheet, cells as text (`emailColumn` is the column of email addresses, by header or by content); `rows` returns at most that many data rows (default all), `total` counts them up to 10 000 (`truncated` beyond); 422 `{ fields: { file } }` for another type or an unreadable file |
+| GET | `/api/o/:org/m/:module/export?format=xlsx&q=&f.<field>=&sort=&dir=&deleted=` | the module's matching records as an `.xlsx` (or `format=csv`) download: one column per field (labels), links as titles, files as names, then Created and Updated; at most 10 000 rows (`X-Export-Truncated: 1` beyond) |
+
+**Throttled sending** (`:kind` is a sender the extension declares, such as `broadcast`):
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/o/:org/sending/:kind` | `SendingStatus` |
+| PUT | `/api/o/:org/sending/:kind` `{ …SendPolicy }` (admins) | `SendingStatus`; 422 with field errors; 409 on a stale version |
+| GET | `/api/o/:org/sending/:kind/batches/:batch` | `BatchCounts` |
+| POST | `/api/o/:org/sending/:kind/batches/:batch/pause` \| `resume` \| `cancel` (whoever queued it, or an admin) | `BatchCounts` after the change: pause holds the waiting messages, resume lets them go, cancel drops every one not sent yet |
+
+`type BatchCounts = { batch: string; total: number; pending: number; paused: number; sending: number; sent: number;
+failed: number; skipped: number; cancelled: number }`. A message queued twice in a batch (same key) goes once.
+
+```ts
+type SendPolicy = { dailyCap: number; hourlyCap: number;           // 0 = no cap
+  minGapSeconds: number; maxGapSeconds: number;                    // a random gap in this range between two sends
+  quietStart: string; quietEnd: string;                            // "HH:mm" local; equal = no quiet hours
+  utcOffsetMinutes: number; paused: boolean; version: number };    // paused: "Pause all"
+type SendingStatus = { kind: string; policy: SendPolicy; sentToday: number; sentThisHour: number;
+  failedToday: number; pending: number; nextSendAt: string | null; quietNow: boolean };
+```
+
+**Public token pages** (surveys and other pages for people without an account). The extension makes a link for one
+record (`subject`); it opens `https://<portal host>/s/<token>`, which the portal's web app renders without the
+sign-in gate, reading:
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/t/:token` | `{ kind, org: { name, logo: string \| null }, page: unknown }` (`page` is the kind's own); 404 unknown; 410 `{ error, status: 'used' \| 'expired' \| 'revoked', org }` |
+| POST | `/api/t/:token` `{ … }` | the kind's answer; counts one use (a link of one use then answers 410); 410 as above |
+| GET | `/api/t/:token/logo` | the organization's logo image |
+| GET | `/api/o/:org/links?kind=&subject=` (members) | `{ items: PublicLink[] }`, newest first |
+| POST | `/api/o/:org/links/:id/revoke` (its maker or an admin) | `PublicLink` |
+
+They never read the sign-in, are rate limited per address and organization (429), and POST keeps the write guard
+(`x-portal-request: 1`, same origin), since only the portal's own page calls it.
+`type PublicLink = { id: string; kind: string; subject: string; status: 'active' | 'used' | 'expired' | 'revoked';
+uses: number; maxUses: number | null; createdBy: string; createdAt: string; expiresAt: string | null;
+lastUsedAt: string | null; revokedAt: string | null; url?: string }` (`url` only in the answer that made it: the
+token is stored hashed).
+
+**Image groups per record** (modules and groups the extension declares, such as `leads` with `logo` and `image`):
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/o/:org/media/:module/:id` | `{ groups: Array<{ id, label, max, items: MediaItem[] }> }` |
+| POST | `/api/o/:org/media/:module/:id/upload?group=logo&name=` multipart, one part `file` | 201 `MediaItem`; 422 `{ fields: { file } }` (type, size, group full) |
+| POST | `/api/o/:org/media/:module/:id/attach` `{ group, fileId, name? }` | 201 `MediaItem` (a file uploaded with `POST /files`) |
+| PUT | `/api/o/:org/media/:module/:id/:item` `{ name?, group? }` | `MediaItem` (rename, move to the other group) |
+| POST | `/api/o/:org/media/:module/:id/:item/replace` multipart `file` | `MediaItem` |
+| DELETE | `/api/o/:org/media/:module/:id/:item` | 204 |
+
+`type MediaItem = { id: string; group: string; name: string; file: FileValue; url: string; createdBy: string;
+createdAt: string; updatedAt: string }` (`url` is `/api/o/<org>/files/<file id>`). Images only: PNG, JPEG, GIF and
+WebP (SVG is refused: it can carry script). Whoever may see the record may manage its images; the files are as
+private as the record.
+
+### Using them from an extension
+
+Everything is turned on by the extension's methods; a bad declaration (an unknown module, a bad name, a name used
+twice) stops the portal at startup with a message naming it. Names of job kinds, schedules, senders and page kinds
+are lowercase words joined by `-` or `.` (2 to 64 characters); schedule names starting with `engine.` are the
+engine's own.
+
+**Background jobs** (`portal_engine::jobs`). A stepped kind runs on the engine's workers (four per replica, each step
+leased to one replica and given 100 seconds); the step answers how far it got and where to go on. A manual kind is
+driven by the extension itself with `report` and `fail`.
+
+```rust
+use portal_engine::jobs::{JobCtx, JobKind, NewJob, Step};
+
+fn jobs(self: Arc<Self>) -> Vec<JobKind> {
+    vec![
+        JobKind::new("rescore", |ctx: JobCtx| async move {
+            let after = ctx.cursor.as_ref().and_then(Value::as_str).unwrap_or("").to_owned();
+            let page = next_leads(&ctx.records, &ctx.org, &after, 50).await.map_err(|e| e.to_string())?;
+            let mut step = match page.last() {
+                Some(last) => Step::more(json!(last.id)),
+                None => return Ok(Step::done()),
+            };
+            for lead in &page {
+                step = match rescore(&ctx.records, &ctx.org, lead).await {
+                    Ok(()) => step.succeeded(1),
+                    Err(e) => step.failure(&lead.id, e.to_string()),
+                };
+            }
+            Ok(step.stat("scored", page.len() as i64))
+        })
+        .max_running_per_person(2),  // a third start answers 429
+        JobKind::manual("import").shared(), // shared: every member sees it
+    ]
+}
+
+// In a route: start it and answer the job (the page follows it on the live stream).
+let job = records.jobs().start(&org, NewJob::new("rescore", "Rescore all leads", &user.email)
+    .params(json!({ "type": "venue" })).url("/leads")).await?;
+```
+
+**Live push** (`portal_engine::live`). Record changes and job progress are pushed by the engine; the extension pushes
+its own events (sent as `<portal>.<name>`):
+
+```rust
+use portal_engine::live::Audience;
+records.live().publish(&org, "call", json!({ "lead": id, "state": "ringing" }), Audience::people([email])).await;
+// Audience::everyone(), Audience::admins(), Audience::people(emails) (admins always included)
+```
+
+**Scheduled jobs** (`portal_engine::schedule`). Each runs on one replica at a time (a lease in `_schedules`), every
+`every`, for all organizations (`schedule::orgs(&records)` lists the active ones):
+
+```rust
+fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+    vec![Schedule::every("crm.follow-ups", Duration::from_secs(300), |records| async move {
+        for org in portal_engine::schedule::orgs(&records).await? {
+            send_due_follow_ups(&records, &org).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })]
+}
+```
+
+**AI** (`portal_engine::ai`). Prompts are declared with their key, name and shipped text; each organization may edit
+them. `ask_json` sends the type's JSON Schema and checks the answer against it.
+
+```rust
+fn ai_prompts(&self) -> Vec<PromptDef> {
+    vec![
+        PromptDef::system("crm.score.system", "Lead scoring rules", "You score venue leads from 0 to 100 …"),
+        PromptDef::user("crm.score.user", "Score one lead", "Score this lead:\n{{lead}}").require(&["lead"]),
+    ]
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Verdict { score: u8, reasons: Vec<String> }
+
+let v: Verdict = records.ai().ask_json(&org, AiAsk::new("crm.score.user").system("crm.score.system")
+    .var("lead", lead_json).by(&user.email)).await?;
+```
+
+**Staff directory** (`portal_engine::staff`): `records.staff().search(&org, Some("asha"), &[], 20)`,
+`records.staff().is_staff(&org, email)` (an assignee or @mention must be a colleague), `records.staff().name_of(email)`.
+
+**Mail and @mentions** (`portal_engine::mail`). The extension names its outbox module (a module with
+`"writes": "extension"` that Communications sends from, such as CRM's `broadcast-messages`) and the values every mail
+gets:
+
+```rust
+fn mail_outbox(&self) -> Option<MailOutbox> {
+    Some(MailOutbox::new("broadcast-messages", "recipient", "subject", "body")
+        .set("channel", "email").set("status", "queued"))
+}
+
+// After saving a note: email the colleagues newly @mentioned in it (best effort; returns who was emailed).
+records.mail().notify_mentions(&org, &Mention { by: &user, before: Some(&old_html), after: &new_html,
+    about: &lead_name, link: &lead_url }).await;
+records.mail().send(&org, Mail::new(to, "Weekly report", &html), &actor).await?;
+```
+
+Mentions are read from the editor's markup (`<span data-type="mention" data-id="a@x.com">`); the author and people
+who are not colleagues are never emailed. A mail is only a record of the outbox module, so whatever reacts to that
+module's events sends it; Communications currently files mails from CRM's `broadcast-messages` as marketing
+messages, so a portal that needs them filed as notifications needs Communications to tell the two apart.
+
+**Saved views and layouts** (`portal_engine::views`) need nothing from the extension; the extension may read them
+with `views::list(&records.db, &org, &email, "crm-leads")` and `views::layout(&records.db, &org, &email, board)`.
+
+**Geo** (`portal_engine::geo`). `geo_modules` names the located modules (the engine adds a 2dsphere index on their
+`geo`):
+
+```rust
+fn geo_modules(&self) -> Vec<String> { vec!["leads".into()] }
+
+if let Some((lat, lng)) = geo::parse_map_link(&maps_url) {
+    records.geo().set(&org, "leads", &id, Some(GeoPoint::new(lat, lng, Precision::Pin)?)).await?;
+}
+let (items, total, unlocated) = records.geo().near(&org, "leads", &NearQuery {
+    lat, lng, radius_km: 5.0, list: ListQuery { page: 1, page_size: 25, ..ListQuery::default() } }).await?;
+let km = geo::distance_km((lat, lng), (other_lat, other_lng));
+```
+
+**Spreadsheets** (`portal_engine::sheets`): `sheets::read(&bytes, "leads.xlsx")?` answers a `Sheet { sheet, headers,
+rows, total, truncated }` of a CSV (any of `, ; tab |`), xlsx, xls or ods file; `sheets::find_column(&s.headers,
+&["phone", "mobile"])` and `sheets::email_column(&s)` find columns; `sheets::write_xlsx("Leads", &headers, &rows)?`
+and `sheets::write_csv(&headers, &rows)?` write them (rows of JSON values).
+
+**Throttled sending** (`portal_engine::sender`). Each kind has a `deliver` function; the engine's schedule
+`engine.sending` (every 10 seconds) hands it the queued messages the organization's policy allows (at most 50 a
+tick), and marks each sent, or failed with the error's text:
+
+```rust
+fn senders(self: Arc<Self>) -> Vec<SenderKind> {
+    vec![SenderKind::new("broadcast", |records, out: Outgoing| async move {
+        queue_whatsapp(&records, &out.org, &out.key, &out.payload).await.map_err(|e| e.to_string())
+    })
+    .defaults(SendPolicy { daily_cap: 200, min_gap_seconds: 20, max_gap_seconds: 60, ..SendPolicy::default() })]
+}
+
+let queued = records.sender().enqueue(&org, "broadcast", &campaign_id,
+    leads.iter().map(|l| (l.phone.clone(), json!({ "lead": l.id }))).collect(), &user.email).await?;
+```
+
+**Public token pages** (`portal_engine::links`). A page kind answers what the page shows and, optionally, takes a
+submission; links are made for one subject:
+
+```rust
+fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+    vec![PublicPage::new("survey", |ctx: PageCtx| async move { survey_view(&ctx.records, &ctx.org, &ctx.link.subject).await })
+        .on_submit(|ctx, answers| async move { save_answers(&ctx.records, &ctx.org, &ctx.link.subject, answers).await })
+        .limit(Limit::per_minute(20, 600))]
+}
+
+let link = records.links().create(&org, NewLink::new("survey", &lead_id, &user.email)
+    .max_uses(1).expires_in(Duration::from_secs(14 * 86_400))).await?;
+// link.url: https://crm.dashapp.cloud/s/<token> (shown once)
+```
+
+An answer refused by `on_submit` (an `ApiError`) does not use the link up.
+
+**Image groups** (`portal_engine::media`):
+
+```rust
+fn media(&self) -> Vec<MediaSpec> {
+    vec![MediaSpec::new("leads").group("logo", "Logo", 1).group("image", "Images", 10).max_size_mb(8)]
+}
+let groups = records.media().list(&org, "leads", &id).await?;
+```
+
+The files sweep keeps every file used as an image, and a file used as an image is readable by whoever may see its
+record.
+
+**Tests.** The `testing` feature's `Harness` drives them without the background loops: `h.run_jobs()` runs every
+waiting job step, `h.run_schedules()` the due schedules, `h.ai_reply(org, Ok(text), tokens)` answers the newest AI
+request as Integrations would, `h.upload(path, file_name, bytes, cookie)` posts a file, and `h.raw(...)` reads a
+whole response (downloads, the live stream). `engine/src/it/blocks*.rs` covers every building block this way.
 
 ## Sign-in (SSO)
 

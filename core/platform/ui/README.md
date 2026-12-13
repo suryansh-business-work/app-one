@@ -1,0 +1,143 @@
+# @dashapp/platform-ui
+
+The shared React (MUI) library every portal's `web/` app is built from: the portal shell (`PortalApp`), the generic
+module pages, and the building blocks below. A portal imports everything from `@dashapp/platform-ui`; test helpers
+come from `@dashapp/platform-ui/testing`.
+
+```sh
+npm test            # vitest + Testing Library (jsdom)
+npm run typecheck   # tsc --noEmit
+npm run build       # vite library build of src/index.ts into dist/ (dependencies stay external)
+node ../scripts/coverage.mjs ui   # the CI gate: 100% lines, statements, functions and branches
+```
+
+## The shell
+
+`<PortalApp definition={definition} custom={{ leads: LeadsPage }} />` loads the session and routes
+`/`, `/o/:org`, `/o/:org/:section` and everything under a section (`/o/:org/:section/*`), so a custom section owns its
+own detail pages and tabs (`/o/acme/leads/l42?tab=notes`). It mounts a `ConfirmProvider` and a `ToastHost` once, so
+`useConfirm()` and `notify()` work on every page. `renderPage(ui)` from `/testing` does the same in tests.
+
+## Building blocks
+
+Every block is generic (no CRM words in it) and is used by passing data and callbacks. Blocks that talk to the engine
+say so; the routes are in "Engine contract" below.
+
+### Feedback
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Confirm dialog | `ConfirmProvider, useConfirm, useConfirmOrNative` | `if (await confirm({ title: 'Delete Asha?', destructive: true, confirmLabel: 'Delete' })) …` (`useConfirmOrNative` falls back to `window.confirm` outside a provider) |
+| Toasts | `notify, notifySuccess, notifyError, notifyWarning, useNotify, ToastHost` | `notify('Saved', { action: { label: 'Undo', onClick: undo } })`; toasts queue and show one at a time |
+| Polling | `usePolling` | `usePolling(reload, { intervalMs: 5000, enabled: running })`: pauses while the tab is hidden |
+
+### Data table
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Data table | `DataTable` | `<DataTable tableId="crm-leads" ariaLabel="Leads" columns={columns} rows={rows} getRowId={(r) => r.id} />`, or `fetchRows={(query, signal) => …}` for server paging. Search, column filters (text, number, date, enum, yes/no), sorting, column chooser, compact rows, saved views per person (default on), row tick / Shift-range / select all matching, bulk actions with confirm, CSV and Excel export |
+| Module table | `ModuleDataTable, moduleColumns, moduleListQuery, useModuleRows` | `<ModuleDataTable module={module} tableId="crm-deals" onRowClick={open} />`: a `DataTable` over a portal module's engine list |
+| Table helpers | `queryRows, matchesFilter, describeFilter, toCsv, toXlsx, downloadBlob, isViewState, …` | the table's pure logic, for tests and custom tables |
+
+Saved views keep `{ search, sort, filters, hidden, pageSize }` per person through the engine. A view marked "Open by
+default" opens with the table. A view saved by an older release has its missing parts filled from the defaults, and
+filters on columns that are gone are dropped. `tableId` follows the engine's id rule: `a-z 0-9 . _ -`, at most 80
+characters.
+
+### Layout
+
+| Block | Import | Use |
+| --- | --- | --- |
+| URL tabs | `UrlTabs, useTabParam` | `<UrlTabs items={[{ value: 'overview', label: 'Overview' }, { value: 'notes', label: 'Notes', count: 3 }]} fallback="overview">{(tab) => …}</UrlTabs>`: the tab lives in `?tab=`, so reloads and links keep it |
+| Detail page | `DetailPage, DetailHero, StatTile, ActionButton, initials` | `<DetailPage backTo="/o/acme/leads" hero={<DetailHero title="Asha Rao" chips={…} actions={…} stats={…} />} tabs={tabs} renderTab={(tab) => …} side={…} loading={loading} error={error} onRetry={reload} />` |
+| Drawers | `DetailDrawer, ShiftingDrawer, PanelSection, PanelBoundary` | `<DetailDrawer open onClose={close} title="Activity">…</DetailDrawer>`; `ShiftingDrawer` pushes the page aside and has a second `panel` |
+| Floating window | `FloatingWindow, useFloatingFrame, clampRect, initialRect` | `<FloatingWindow title="Call" onClose={end}>…</FloatingWindow>`: draggable, resizable, minimise and full screen, kept inside the window |
+
+### Forms
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Sectioned form | `SectionedForm, sectionErrorCount, coversKey` | `<SectionedForm sections={[{ id: 'basics', title: 'Basics', fields: ['name'], content: … }]} errors={errors} onSubmit={(intent) => save(intent)} />`: an error summary that focuses the field, error counts per section, Save and Save & Continue |
+| Repeating rows | `RepeatingRows, validateRows, duplicateRowErrors, rowErrorsOf` | `<RepeatingRows label="Contacts" prefix="contacts" rows={rows} onChange={setRows} newRow={() => ({ name: '' })} renderRow={(row, h) => …} reorderable />` |
+| Phone | `PhoneInput, splitPhone, joinPhone, phoneKey, COUNTRY_DIALS` | `<PhoneInput label="Phone" value={number} dial={dial} onChange={(number, dial) => …} />` |
+| Staff picker | `StaffPicker` | `<StaffPicker label="Owner" value={ownerEmail} onChange={(m) => setOwner(m?.email ?? null)} />`: searches the staff directory and shows "(removed)" for someone no longer in the organization |
+| Filter builder | `FilterBuilder, useLiveCount, emptyFilter, cleanFilter, describeFilterTree, …` | `<FilterBuilder fields={fields} value={tree} onChange={setTree} count={(tree, signal) => countMatches(tree, signal)} />`: AND rules plus OR groups, with a live match count |
+| Theme inputs | `ColorField, SliderField, HEX_COLOR` | `<ColorField label="Brand colour" value={hex} onChange={setHex} />`, `<SliderField label="Corners" value={8} min={0} max={24} onChange={…} />` |
+
+### Editors
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Rich text | `RichTextEditor, RichTextView, sanitizeHtml, mentionsOf, plainTextOf` | `<RichTextEditor label="Note" value={html} onChange={setHtml} mentions={(q, signal) => searchStaff(org, q, { signal }).then(toItems)} />` (tiptap, loaded lazily; `@` mentions); `<RichTextView html={html} />` shows saved HTML, sanitised |
+| Code | `CodeEditor, formatJson, formatMarkup` | `<CodeEditor label="Template" language="html" value={code} onChange={setCode} />` (CodeMirror, loaded lazily; html, mjml, json, text) |
+| HTML preview | `HtmlPreview, previewDocument, PREVIEW_WIDTHS` | `<HtmlPreview html={rendered} />`: a sandboxed iframe (no scripts) at desktop or phone width |
+
+### Dashboards and charts
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Dashboard grid | `DashboardGrid, isLayout, resolveLayout, downloadPng` | `<DashboardGrid dashboardId="crm-home" widgets={[{ id: 'leads', title: 'Leads', w: 6, h: 3, render: () => <LeadsChart /> }]} />`: Customise lets a person drag (handle or arrow keys) and resize widgets, then save the layout per person; export as PNG |
+| Funnel | `FunnelChart, funnelRows` | `<FunnelChart title="Lead funnel" stages={[{ key: 'new', label: 'New', count: 120 }, …]} phases={[{ label: 'Qualify', from: 'new', to: 'contacted' }]} onStageClick={…} />` |
+| Doughnut / polar | `PartsChart, partsSummary` | `<PartsChart title="By source" parts={[{ label: 'Web', value: 42 }]} kind="doughnut" />` (`kind="polar"` for a polar area); a text summary for screen readers |
+| Score ring | `ScoreRing, ScoreQuickView, scoreBand` | `<ScoreRing score={72} />`; `<ScoreQuickView score={72} classification="Warm" factors={[{ label: 'Has email', points: 10, max: 10 }]} />` opens the breakdown on click |
+
+### Calendar, surveys, media, email, jobs
+
+| Block | Import | Use |
+| --- | --- | --- |
+| Calendar | `EventCalendar, EventDrawer, dueUrgency` | `<EventCalendar events={[{ id: 't1', title: 'Call Asha', start: '2026-12-14T10:00:00Z' }]} onRangeChange={({ from, to }) => load(from, to)} onEventClick={open} />`: day, week, month, year and agenda views, overdue and due-soon colours |
+| Survey stepper | `SurveyStepper, missingAnswers` | `<SurveyStepper sections={sections} answers={answers} onChange={setAnswers} onSubmit={send} />`: one section per step, required answers checked before moving on |
+| Image library | `ImageLibrary, uploadProblem, fileSize, IMAGE_TYPES` | `<ImageLibrary images={images} groups={['Logos']} limit={20} onUpload={(file, group, progress) => …} onRename={…} onMove={…} onReplace={…} onDelete={…} />`: type and size checked uploads with progress, preview, rename, move, replace, copy link, confirmed delete; `onSelect` turns it into a picker |
+| Email status | `createEmailStatusStore, EmailStatusProvider, EmailStatusBadge, useEmailStatus` | `const store = createEmailStatusStore((emails) => lookup(emails), (email) => verify(email))`, then `<EmailStatusProvider store={store}>…<EmailStatusBadge email={row.email} /></EmailStatusProvider>`: every badge on a page shares one batched lookup (200 per call); "Check" verifies one address |
+| Jobs | `JobsDrawer, JobProgressCard, jobCounts, jobStats` | `<JobsDrawer kind="lead-rescore" />` in a page header: a badge with the running count, and a drawer listing jobs live with progress, counters, failures, Cancel, Retry, Dismiss and "Clear finished" |
+
+### Engine client hooks
+
+| Hook | Import | Use |
+| --- | --- | --- |
+| Saved layout | `useSavedLayout, loadLayout, saveLayout, resetLayout` | `const layout = useSavedLayout<Item[]>('crm-home', { validate: isItems })` → `{ value, loading, error, save, reset }`, painted from localStorage first |
+| Saved views | `useTableViews, listViews, createView, updateView, deleteView` | `const views = useTableViews<State>('crm-leads')` → `{ views, create, update, remove, reload }` |
+| Live push | `useOrgStream, useEventStream, subscribeStream` | `useOrgStream({ record: (e) => … }, { onResync: reload })`: one shared `EventSource` per URL; `onResync` runs on `resync` and after every reconnect |
+| Jobs | `useJobs, useJob, cancelJob, retryJob, dismissJob, dismissFinishedJobs` | `const jobs = useJobs({ kind: 'lead-rescore' })`; `const { job } = useJob(id, { onDone: reload })` |
+| Staff | `useStaffSearch, searchStaff, staffByEmails` | `const { items } = useStaffSearch(query)` (debounced 250 ms) |
+| Organization | `useOrgSlug, asError` | the open organization's slug (or a given one) |
+
+## Engine contract
+
+The UI calls only the engine's shared building blocks, documented in full in `core/platform/README.md` ("Shared
+building blocks"). All paths are under the open organization, with the cookie session and the write guard that
+`request()` adds.
+
+| Block / hook | Routes |
+| --- | --- |
+| `DataTable` saved views, `useTableViews` | `GET /api/o/:org/views/:table` → `{ items: View[] }` (default first); `POST …/views/:table` `{ name, state, isDefault? }` → 201 `View` (422 `{ fields: { name } }`); `PUT …/views/:table/:id` `{ name?, state?, isDefault?, version }` → `View` (409 when stale); `DELETE …/views/:table/:id` → 204 |
+| `DashboardGrid`, `useSavedLayout` | `GET /api/o/:org/layouts/:board` → `{ board, layout, updatedAt }` (`layout: null` when never saved); `PUT` `{ layout }` (64 KB at most); `DELETE` → 204 (back to the default) |
+| `useOrgStream`, `useJobs`, `useJob` | `GET /api/o/:org/live` (server-sent events): `ready`, `job` (a `Job` with `mine` and `canCancel` for the viewer), `record` `{ module, id, action, version, by }`, `resync`, and extensions' own `<portal>.<name>` events |
+| `JobsDrawer`, `useJobs`, `useJob` | `GET /api/o/:org/jobs?kind=&status=&mine=1&pageSize=` → `{ items, total, page, pageSize }`; `GET …/jobs/:id`; `POST …/jobs/:id/cancel` → `Job`; `POST …/jobs/:id/retry` → 201 new `Job`; `POST …/jobs/:id/dismiss` → 204; `POST …/jobs/dismiss-finished` → `{ dismissed }` |
+| `StaffPicker`, `useStaffSearch` | `GET /api/o/:org/staff?q=&limit=` (1 to 50) and `?emails=a,b` (100 at most) → `{ items: Array<{ email, name, role }> }` |
+| `ModuleDataTable` | the module list, `GET /api/o/:org/m/:module?q=&f.<field>=&sort=&dir=&page=&pageSize=` |
+
+```ts
+type Job = {
+  id: string; kind: string; label: string; url: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  total: number; succeeded: number; failed: number; percent: number | null;
+  failures: Array<{ id: string; message: string }>; stats: Record<string, number>;
+  params: unknown; result: unknown; errorMessage: string;
+  startedBy: string; retryOf: string | null; createdAt: string; updatedAt: string; finishedAt: string | null;
+  dismissed: boolean; mine: boolean; canCancel: boolean;
+};
+type View<S> = { id: string; table: string; name: string; state: S; isDefault: boolean; version: number; createdAt: string; updatedAt: string };
+type StaffMember = { email: string; name: string; role: 'owner' | 'admin' | 'member' };
+```
+
+The rest stays with the portal. The email status store takes the portal's own lookup and verify calls. The image
+library takes callbacks, so a portal can wire it to the engine's image groups (`/api/o/:org/media/:module/:id…`) or to
+its own store. Mentions and filter counts are also the portal's functions.
+
+## Dependencies
+
+Runtime: React 19, MUI 9, react-router-dom 7, chart.js with react-chartjs-2, date-fns, zod, tiptap 3 (rich text and
+mentions), CodeMirror 6 (code editor), DOMPurify (sanitising HTML), modern-screenshot (dashboard PNG) and
+write-excel-file (Excel export). The editors and Excel export are loaded on first use, so pages that do not use them do
+not download them. All of them are MIT, Apache-2.0 or BSD licensed.

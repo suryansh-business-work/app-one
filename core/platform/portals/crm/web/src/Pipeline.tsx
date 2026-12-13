@@ -102,7 +102,7 @@ function LeadCard({ card, stages, current, onOpen, onMove }: Readonly<{
         fullWidth
         sx={{ mt: 1 }}
       >
-        {stages.filter((s) => s.key !== current).map((s) => <MenuItem key={s.key} value={s.key}>{s.name}</MenuItem>)}
+        {stages.filter((s) => s.key !== current).map((s) => <MenuItem key={s.key} value={s.key} disabled={stages.findIndex((x) => x.key === s.key) < stages.findIndex((x) => x.key === current)}>{s.name}</MenuItem>)}
       </TextField>
     </Paper>
   );

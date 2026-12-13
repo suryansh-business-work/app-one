@@ -1,0 +1,431 @@
+//! The lead MCP tools: everything the Leads section, the lead form, the lead stages and the dynamic fields pages do,
+//! for an agent. Reads answer what the pages show; writes need a reason; a hard-to-undo write (moving a lead to a
+//! later stage, replacing the pipeline, deleting a lead or a dynamic field) also needs `confirm: true`.
+
+use crate::leads::model::Contact;
+use crate::leads::service::{self, Near};
+use crate::leads::table::{Filter, Query};
+use crate::leads::{RESCORE_JOB, settings};
+use crate::rules::CustomField;
+use crate::stages;
+use crate::store;
+use portal_engine::error::ApiError;
+use portal_engine::jobs::NewJob;
+use portal_engine::mcp::{McpTool, ToolCall};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArgs {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeadId {
+    /// The lead's id.
+    pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SearchArgs {
+    /// Words to find in the name, company, category, city, area, contacts, handle, tags or platform.
+    #[serde(default)]
+    pub q: String,
+    /// Page, from 1.
+    #[serde(default)]
+    pub page: Option<usize>,
+    /// 10, 25, 50 or 100 (default 25).
+    #[serde(default)]
+    pub page_size: Option<usize>,
+    /// A column: name, createdAt, updatedAt, nextFollowUp, score, pipelineStage, priority, assigneeName, distanceKm, …
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// asc or desc.
+    #[serde(default)]
+    pub dir: Option<String>,
+    /// Column filters: `{ field, op, value?, values? }`, op one of contains, eq, ne, in, gte, lte, between, is_true,
+    /// is_false.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    /// Nearby: latitude of the centre.
+    #[serde(default)]
+    pub lat: Option<f64>,
+    /// Nearby: longitude of the centre.
+    #[serde(default)]
+    pub lng: Option<f64>,
+    /// Nearby: radius in km, 0.5 to 50 (default 5).
+    #[serde(default)]
+    pub radius_km: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateArgs {
+    /// The lead's values: name, company, leadType, category, contacts `[{ name, role, phone, whatsapp, email }]`,
+    /// website, socialProfile, city, area, mapLink, platform, profile, tags, customValues, pipelineStage, priority,
+    /// leadSource, assignee, nextFollowUp, value, doNotContact, notes.
+    pub values: Map<String, Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateArgs {
+    /// The lead's id.
+    pub id: String,
+    /// Only the values to change (profile and customValues are merged key by key).
+    pub values: Map<String, Value>,
+    /// The version read last; a stale one is refused.
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteArgs {
+    /// The lead's id.
+    pub id: String,
+    /// The version read last.
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct StatusArgs {
+    /// The lead's id.
+    pub id: String,
+    /// The stage key to move to; read crm_lead_status first: only stages with allowed true can be picked.
+    pub stage: String,
+    /// The version read last.
+    #[serde(default)]
+    pub version: Option<i64>,
+    /// Why it was lost, for a lost stage.
+    #[serde(default)]
+    pub lost_reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssignArgs {
+    /// The lead's id.
+    pub id: String,
+    /// A CRM team member's email (crm_list_staff), or "" to unassign.
+    pub assignee: String,
+    /// The version read last.
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StaffArgs {
+    /// Part of a name or email.
+    #[serde(default)]
+    pub q: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateArgs {
+    /// The contacts to look for.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+    /// The website to look for.
+    #[serde(default)]
+    pub website: String,
+    /// A lead to leave out (the one being edited).
+    #[serde(default)]
+    pub exclude: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmailsArgs {
+    /// Up to 200 addresses.
+    pub emails: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobArgs {
+    /// The job's id.
+    pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveStagesArgs {
+    /// The whole new list (crm_list_stages shows the current one): name, description, exitCriteria, phase, outcome,
+    /// probability, targetDays, tone, and the key of a kept stage.
+    pub stages: Value,
+    /// The revision read with the stages.
+    pub revision: i64,
+    /// Removed stage key → the stage key its leads move to.
+    #[serde(default)]
+    pub reassign: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuggestArgs {
+    /// What the team wants from the pipeline, at most 600 characters.
+    #[serde(default)]
+    pub goal: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FieldArgs {
+    /// The field; leave key empty to add one. kind: text, longtext, number, date, boolean, select, multiselect, url,
+    /// email, phone.
+    pub field: Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FieldKey {
+    /// The field's key.
+    pub key: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReorderArgs {
+    /// Every field key, in the new order.
+    pub keys: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CustomValuesArgs {
+    /// The lead's id.
+    pub id: String,
+    /// Field key → value (null clears it).
+    pub values: Map<String, Value>,
+    /// The version read last.
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+fn by(call: &ToolCall) -> String {
+    call.actor.email.clone()
+}
+
+pub fn tools() -> Vec<McpTool> {
+    let mut list = vec![
+        McpTool::read(
+            "crm_search_leads",
+            "Lists leads like the Leads section: search, column filters, sort, pages, and Nearby (lat, lng, radiusKm). Each row has its values, quality summary, duplicate flag and assignee name.",
+            |call: ToolCall, a: SearchArgs| async move {
+                let q = Query {
+                    q: a.q,
+                    page: a.page.unwrap_or(1),
+                    page_size: a.page_size.unwrap_or(25),
+                    sort: a.sort,
+                    dir: a.dir,
+                    filters: a.filters,
+                };
+                let near = match (a.lat, a.lng) {
+                    (Some(lat), Some(lng)) => Some(Near { lat, lng, radius_km: a.radius_km.unwrap_or(5.0) }),
+                    _ => None,
+                };
+                service::table(&call.state.records, &call.org, &q, near).await
+            },
+        ),
+        McpTool::read(
+            "crm_get_lead",
+            "Reads one lead in full: the lead form's choices (its stages with allowed ones, dynamic fields, options and cities) and, under detail, what the lead page shows (contacts, social, services, assignee name, quality summary, stage history, tab counts).",
+            |call: ToolCall, a: LeadId| async move {
+                let mut meta = service::form_meta(&call.state.records, &call.org, Some(&a.id)).await?;
+                let detail = super::detail::view(&call.state.records, &call.org, &a.id).await?;
+                if let Some(m) = meta.as_object_mut() {
+                    m.insert("detail".into(), detail);
+                }
+                Ok(meta)
+            },
+        ),
+        McpTool::write(
+            "crm_create_lead",
+            "Adds a lead through the lead form's rules (name, at least one contact, valid numbers and links, duplicates refused). Answers the saved lead.",
+            |call: ToolCall, a: CreateArgs| async move {
+                let saved = service::create(&call.state.records, &call.org, &a.values, &by(&call)).await?;
+                Ok(json!({ "lead": saved.json() }))
+            },
+        ),
+        McpTool::write(
+            "crm_update_lead",
+            "Changes a lead's values through the lead form's rules. The status only moves forward; use crm_move_lead_stage to change it.",
+            |call: ToolCall, a: UpdateArgs| async move {
+                if a.values.contains_key("pipelineStage") {
+                    return Err(ApiError::bad_request("Change the status with crm_move_lead_stage."));
+                }
+                let saved = service::update(&call.state.records, &call.org, &a.id, &a.values, a.version, &by(&call)).await?;
+                Ok(json!({ "lead": saved.json() }))
+            },
+        ),
+        McpTool::write(
+            "crm_delete_lead",
+            "Deletes a lead (it can be restored from the records bin). Ask the user first.",
+            |call: ToolCall, a: DeleteArgs| async move {
+                service::delete(&call.state.records, &call.org, &a.id, a.version, &by(&call)).await?;
+                Ok(json!({ "deleted": a.id }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "crm_lead_status",
+            "A lead's current stage and every stage with allowed (a lead only moves forward).",
+            |call: ToolCall, a: LeadId| async move {
+                service::status(&call.state.records, &call.org, &a.id).await
+            },
+        ),
+        McpTool::write(
+            "crm_move_lead_stage",
+            "Moves a lead to a later stage. It cannot be moved back: show the user the current and the new stage and ask first.",
+            |call: ToolCall, a: StatusArgs| async move {
+                let (saved, status) = service::set_status(
+                    &call.state.records,
+                    &call.org,
+                    &a.id,
+                    &a.stage,
+                    a.version,
+                    a.lost_reason.as_deref(),
+                    &by(&call),
+                )
+                .await?;
+                Ok(json!({ "lead": saved.json(), "status": status }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "crm_list_staff",
+            "The CRM team members a lead can be assigned to (name, email, role).",
+            |call: ToolCall, a: StaffArgs| async move {
+                let items = call.state.records.staff().search(&call.org, a.q.as_deref(), &[], 50).await?;
+                Ok(json!({ "items": items }))
+            },
+        ),
+        McpTool::write(
+            "crm_assign_lead",
+            "Assigns a lead to a CRM team member (crm_list_staff), or unassigns it with an empty assignee.",
+            |call: ToolCall, a: AssignArgs| async move {
+                let mut values = Map::new();
+                values.insert("assignee".into(), json!(a.assignee));
+                let saved = service::update(&call.state.records, &call.org, &a.id, &values, a.version, &by(&call)).await?;
+                Ok(json!({ "lead": saved.json() }))
+            },
+        ),
+        McpTool::read(
+            "crm_check_duplicates",
+            "Finds leads that already have one of these phone numbers, WhatsApp numbers, emails or the website.",
+            |call: ToolCall, a: DuplicateArgs| async move {
+                let items = service::duplicates_check(&call.state.records, &call.org, &a.contacts, &a.website, a.exclude.as_deref()).await?;
+                Ok(json!({ "items": items }))
+            },
+        ),
+        McpTool::read(
+            "crm_email_statuses",
+            "The latest verification status of each email address (verified, risky, invalid, unknown or not-checked).",
+            |call: ToolCall, a: EmailsArgs| async move {
+                let statuses = service::email_statuses(&call.state.records, &call.org, &a.emails).await?;
+                Ok(json!({ "statuses": statuses }))
+            },
+        ),
+        McpTool::write(
+            "crm_recalculate_scores",
+            "Starts a job that recalculates every lead's quality score; follow it with crm_job_status.",
+            |call: ToolCall, _a: NoArgs| async move {
+                call.state
+                    .records
+                    .jobs()
+                    .start(&call.org, NewJob::new(RESCORE_JOB, "Recalculate lead quality scores", &by(&call)).url("/leads"))
+                    .await
+            },
+        ),
+        McpTool::read(
+            "crm_job_status",
+            "How far a job is (status, total, succeeded, failed, failures).",
+            |call: ToolCall, a: JobArgs| async move {
+                call.state
+                    .records
+                    .jobs()
+                    .get(&call.org, &a.id)
+                    .await?
+                    .ok_or_else(|| ApiError::not_found("No such job."))
+            },
+        ),
+        McpTool::read(
+            "crm_list_stages",
+            "The lead stages in order with how many leads sit in each, and the revision to save with.",
+            |call: ToolCall, _a: NoArgs| async move {
+                settings::list_stages(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_save_stages",
+            "Replaces the whole pipeline. Show the user the old and new list and where the leads of removed stages go (reassign), and ask first.",
+            |call: ToolCall, a: SaveStagesArgs| async move {
+                let sent = stages::from_value(&a.stages)
+                    .ok_or_else(|| ApiError::bad_request("Send the stages as a list."))?;
+                settings::save_stages(&call.state.records, &call.org, &sent, a.revision, &a.reassign, &by(&call)).await
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "crm_suggest_stages",
+            "Asks the AI for a pipeline from the team's goal. Nothing is saved; save it with crm_save_stages after the user approves.",
+            |call: ToolCall, a: SuggestArgs| async move {
+                settings::suggest_stages(&call.state.records, &call.org, &a.goal, &by(&call)).await
+            },
+        ),
+        McpTool::read(
+            "crm_list_custom_fields",
+            "The dynamic lead fields in order (key, label, kind, options, required, lead types, active) and the revision.",
+            |call: ToolCall, _a: NoArgs| async move {
+                let (fields, revision) = store::fields_of(&call.state.records.db, &call.org).await?;
+                Ok(json!({ "fields": fields, "revision": revision }))
+            },
+        ),
+        McpTool::write(
+            "crm_save_custom_field",
+            "Adds a dynamic lead field (empty key) or changes one, including switching it on or off (active).",
+            |call: ToolCall, a: FieldArgs| async move {
+                let field: CustomField = serde_json::from_value(a.field)
+                    .map_err(|e| ApiError::bad_request(format!("The field is not valid: {e}")))?;
+                let saved = settings::save_field(&call.state.records, &call.org, field, &by(&call)).await?;
+                Ok(json!({ "field": saved }))
+            },
+        ),
+        McpTool::write(
+            "crm_delete_custom_field",
+            "Deletes a dynamic lead field; values already saved on leads stay but are no longer shown. Ask first.",
+            |call: ToolCall, a: FieldKey| async move {
+                settings::delete_field(&call.state.records, &call.org, &a.key, &by(&call)).await?;
+                Ok(json!({ "deleted": a.key }))
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "crm_reorder_custom_fields",
+            "Puts the dynamic lead fields in a new order (every key once).",
+            |call: ToolCall, a: ReorderArgs| async move {
+                let fields = settings::reorder_fields(&call.state.records, &call.org, &a.keys, &by(&call)).await?;
+                Ok(json!({ "fields": fields }))
+            },
+        ),
+        McpTool::write(
+            "crm_set_lead_custom_values",
+            "Sets a lead's dynamic field values (checked against each field's kind, options and required).",
+            |call: ToolCall, a: CustomValuesArgs| async move {
+                settings::set_custom_values(&call.state.records, &call.org, &a.id, &a.values, a.version, &by(&call)).await
+            },
+        ),
+    ];
+    list.extend(super::detail_mcp::tools());
+    list.extend(super::tab_mcp::tools());
+    list.extend(super::report_mcp::tools());
+    list
+}

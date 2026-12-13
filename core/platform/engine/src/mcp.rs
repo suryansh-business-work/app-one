@@ -74,6 +74,9 @@ pub struct McpTool {
     pub input_schema: Value,
     /// It changes data: callers must give a reason, saved in the audit log.
     pub writes: bool,
+    /// It changes something hard to undo: callers must also pass `confirm: true`, after asking the user
+    /// ([`McpTool::confirmed`]).
+    pub confirm: bool,
     handler: Handler,
 }
 
@@ -84,6 +87,7 @@ impl std::fmt::Debug for McpTool {
             .field("description", &self.description)
             .field("input_schema", &self.input_schema)
             .field("writes", &self.writes)
+            .field("confirm", &self.confirm)
             .finish_non_exhaustive()
     }
 }
@@ -129,6 +133,7 @@ impl McpTool {
             description: description.to_owned(),
             input_schema,
             writes,
+            confirm: false,
             handler: Arc::new(move |call, args| -> BoxFuture<'static, ApiResult<Value>> {
                 Box::pin(handler(call, args))
             }),
@@ -164,6 +169,14 @@ impl McpTool {
         )
     }
 
+    /// Calls must carry `confirm: true`: for a change that is hard to undo (moving a lead to another type,
+    /// replacing a pipeline), which the model may only make after the user said yes to it. Without it the tool
+    /// refuses and says to ask.
+    pub fn confirmed(mut self) -> Self {
+        self.confirm = true;
+        self
+    }
+
     /// The schema `tools/list` shows: the tool's own arguments plus `org` (and `reason` for a write tool).
     fn full_schema(&self) -> Result<Map<String, Value>, String> {
         let bad = |why: String| format!("MCP tool \"{}\": {why}", self.name);
@@ -183,6 +196,12 @@ impl McpTool {
             engine.push((
                 "reason",
                 json!({ "type": "string", "description": "One sentence on why, saved in the audit log." }),
+            ));
+        }
+        if self.confirm {
+            engine.push((
+                "confirm",
+                json!({ "type": "boolean", "description": "true only after the user said yes to this exact change. Ask first, every time." }),
             ));
         }
         let props = schema
@@ -256,7 +275,7 @@ pub fn extension_tools(ext: Option<&Arc<dyn Extension>>) -> Result<Vec<McpTool>,
                 t.name
             ));
         }
-        if engine.has_route(&t.name) {
+        if engine.has_route(&t.name) || crate::jobs::MCP_TOOLS.contains(&t.name.as_str()) {
             return Err(format!(
                 "MCP tool \"{}\" of this portal's extension clashes with the engine's tool of that name; rename it",
                 t.name
@@ -281,6 +300,7 @@ pub fn extension_tools(ext: Option<&Arc<dyn Extension>>) -> Result<Vec<McpTool>,
 struct Scope {
     org: String,
     reason: Option<String>,
+    confirm: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -420,7 +440,11 @@ fn outcome(o: Outcome) -> Result<RecordView, McpError> {
 impl PortalMcp {
     /// The engine's tools and the extension's ([`extension_tools`], an error when they are not valid).
     pub fn new(state: AppState) -> Result<Self, String> {
-        let ext_tools = extension_tools(state.records.ext.as_ref())?;
+        let mut ext_tools = extension_tools(state.records.ext.as_ref())?;
+        // A portal with background jobs gets the engine's job tools next to its own.
+        if !state.records.hooks.jobs.is_empty() {
+            ext_tools.extend(crate::jobs::mcp_tools());
+        }
         let mut tool_router = Self::tool_router();
         for t in &ext_tools {
             tool_router.add_route(t.route()?);
@@ -440,17 +464,24 @@ impl PortalMcp {
         mut args: Map<String, Value>,
     ) -> Result<CallToolResult, McpError> {
         let mut scope = Map::new();
-        let engine_args: &[&str] = if tool.writes {
-            &["org", "reason"]
-        } else {
-            &["org"]
-        };
-        for key in engine_args {
+        let mut engine_args = vec!["org"];
+        if tool.writes {
+            engine_args.push("reason");
+        }
+        if tool.confirm {
+            engine_args.push("confirm");
+        }
+        for key in &engine_args {
             if let Some(v) = args.remove(*key) {
                 scope.insert((*key).to_owned(), v);
             }
         }
         let scope: Scope = parse_json_object(scope)?;
+        if tool.confirm && scope.confirm != Some(true) {
+            return Err(invalid(
+                "This change is hard to undo. Show the user exactly what will change, ask them, and call again with                  confirm: true only after they say yes.",
+            ));
+        }
         let why = match (tool.writes, scope.reason) {
             (false, _) => None,
             (true, Some(r)) => Some(reason(&r)?.to_owned()),
@@ -552,7 +583,14 @@ impl PortalMcp {
         let tools: Vec<Value> = self
             .ext_tools
             .iter()
-            .map(|t| json!({ "name": t.name, "description": t.description, "writes": t.writes }))
+            .map(|t| {
+                let mut d =
+                    json!({ "name": t.name, "description": t.description, "writes": t.writes });
+                if t.confirm {
+                    d["confirm"] = json!(true);
+                }
+                d
+            })
             .collect();
         json_result(
             &json!({ "id": def.id, "name": def.name, "description": def.description, "modules": modules,

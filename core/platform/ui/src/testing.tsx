@@ -9,6 +9,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import { PortalContext } from './context.ts';
 import { ColorModeProvider, type ColorChoice } from './colorMode.tsx';
+import { ConfirmProvider } from './feedback/confirm.tsx';
+import { ToastHost } from './feedback/notify.tsx';
 import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
 import type { OrgRole, PortalDefinition, Session } from './types.ts';
 
@@ -32,9 +34,12 @@ export function renderPage(ui: ReactElement, { definition = sampleDefinition, se
   const org = session.orgs[0]!;
   return render(
     <ColorModeProvider initial={mode}>
-      <MemoryRouter initialEntries={[path]}>
-        <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
-      </MemoryRouter>
+      <ConfirmProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
+        </MemoryRouter>
+        <ToastHost />
+      </ConfirmProvider>
     </ColorModeProvider>,
   );
 }

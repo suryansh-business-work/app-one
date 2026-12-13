@@ -16,6 +16,8 @@ import { OverviewSection } from './sections/OverviewSection.tsx';
 import { BareShell, Shell, visibleSections } from './shell/Shell.tsx';
 import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { ColorModeProvider } from './colorMode.tsx';
+import { ConfirmProvider } from './feedback/confirm.tsx';
+import { ToastHost } from './feedback/notify.tsx';
 import type { PortalDefinition, Section, Session } from './types.ts';
 
 /** Pages a portal supplies itself, by section id (sections of kind `custom`). */
@@ -69,7 +71,7 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
   }
 }
 
-/** `/o/:org` and `/o/:org/:section`. */
+/** `/o/:org`, `/o/:org/:section` and anything under a section (`/o/:org/:section/*`). */
 function OrgPage({ definition, session, custom }: SessionProps) {
   const params = useParams();
   // Both routes that render this page have `:org`, so it is always set.
@@ -130,7 +132,8 @@ function SessionGate({ definition, custom }: DefinitionProps) {
     <Routes>
       <Route path="/" element={<Home definition={definition} session={session} />} />
       <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} />} />
-      <Route path="/o/:org/:section" element={<OrgPage definition={definition} session={session} custom={custom} />} />
+      {/* A section owns everything under it (a record at /o/acme/leads/123 opens inside the Leads section). */}
+      <Route path="/o/:org/:section/*" element={<OrgPage definition={definition} session={session} custom={custom} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -140,9 +143,12 @@ function SessionGate({ definition, custom }: DefinitionProps) {
 export function PortalApp({ definition, custom }: DefinitionProps) {
   return (
     <ColorModeProvider>
-      <BrowserRouter>
-        <SessionGate definition={definition} custom={custom} />
-      </BrowserRouter>
+      <ConfirmProvider>
+        <BrowserRouter>
+          <SessionGate definition={definition} custom={custom} />
+        </BrowserRouter>
+        <ToastHost />
+      </ConfirmProvider>
     </ColorModeProvider>
   );
 }

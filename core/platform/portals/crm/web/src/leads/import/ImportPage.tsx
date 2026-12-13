@@ -1,0 +1,255 @@
+/**
+ * Lead import, export and "Fill with AI" (Duncit ExcelImportDialog, ColumnMappingStep, ImportResultView,
+ * FillWithAiDialog): a file (.xlsx, .xls or .csv) is read on the server, its columns are matched to the import fields
+ * (the person can change them; required fields must be mapped), each row is created like the lead form creates one,
+ * and the result lists an error per row. The template and the export download as Excel; Fill with AI reads pasted
+ * text into rows to fix in a grid and create at once.
+ */
+import { orgApi, request, SectionHeader, UrlTabs, useApi, usePortal } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { crmPath } from '../../api.ts';
+import { Loading, Problem } from '../../common.tsx';
+
+export type ImportField = { key: string; label: string; required: boolean; aliases: string[] };
+export type Sheet = { sheet: string; headers: string[]; rows: string[][]; total: number; truncated: boolean };
+export type ImportResult = { inserted: number; failed: number; errors: Array<{ row: number; message: string }>; ids: string[] };
+type Row = Record<string, string>;
+
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** Matches each header to a field by its key, label or another usual name; each field once. */
+export function autoMap(headers: string[], fields: ImportField[]): Record<number, string> {
+  const out: Record<number, string> = {};
+  const used = new Set<string>();
+  headers.forEach((h, i) => {
+    const n = norm(h);
+    const f = fields.find((x) => !used.has(x.key) && (norm(x.key) === n || norm(x.label) === n || x.aliases.some((a) => norm(a) === n)));
+    if (n && f) {
+      out[i] = f.key;
+      used.add(f.key);
+    }
+  });
+  return out;
+}
+
+/** The required fields no column fills. */
+export const missingRequired = (map: Record<number, string>, fields: ImportField[]) =>
+  fields.filter((f) => f.required && !Object.values(map).includes(f.key)).map((f) => f.label);
+
+export const mappedRows = (sheet: Sheet, map: Record<number, string>): Row[] =>
+  sheet.rows.map((r) => Object.fromEntries(Object.entries(map).filter(([, f]) => f).map(([i, f]) => [f, r[Number(i)] ?? ''])));
+
+const importRows = (org: string, rows: Row[], firstRow = 2) => request<ImportResult>(`${crmPath(org)}/leads/import`, { method: 'POST', body: { rows, firstRow } });
+
+async function inspect(org: string, file: File): Promise<Sheet> {
+  const body = new FormData();
+  body.append('file', file);
+  const res = await fetch(`${orgApi(org)}/sheets/inspect`, { method: 'POST', body, headers: { 'x-portal-request': '1', accept: 'application/json' } });
+  const data = (await res.json().catch(() => ({}))) as Sheet & { error?: string; fields?: Record<string, string> };
+  if (!res.ok) throw new Error(data.fields?.file ?? data.error ?? 'The file could not be read.');
+  return data;
+}
+
+function Result({ r, onAgain }: Readonly<{ r: ImportResult; onAgain: () => void }>) {
+  return (
+    <Stack spacing={1} aria-label="Import result">
+      <Alert severity={r.failed === 0 ? 'success' : r.inserted === 0 ? 'error' : 'warning'}>Imported {r.inserted} leads. {r.failed} rows failed.</Alert>
+      {r.errors.length > 0 && (
+        <Table size="small" aria-label="Row errors">
+          <TableHead><TableRow><TableCell>Row</TableCell><TableCell>Problem</TableCell></TableRow></TableHead>
+          <TableBody>{r.errors.map((e) => <TableRow key={`${e.row}-${e.message}`}><TableCell>{e.row}</TableCell><TableCell>{e.message}</TableCell></TableRow>)}</TableBody>
+        </Table>
+      )}
+      <Button onClick={onAgain} sx={{ alignSelf: 'flex-start' }}>Import another</Button>
+    </Stack>
+  );
+}
+
+function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
+  const { org } = usePortal();
+  const [step, setStep] = useState<'file' | 'map' | 'done'>('file');
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [map, setMap] = useState<Record<number, string>>({});
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const base = `${crmPath(org.slug)}/leads`;
+
+  const pickFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name)) { setError('Use an .xlsx, .xls or .csv file.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const s = await inspect(org.slug, file);
+      if (s.rows.length === 0) throw new Error('The file has no rows to import.');
+      setSheet(s);
+      setMap(autoMap(s.headers, fields));
+      setStep('map');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const missing = missingRequired(map, fields);
+  const run = async () => {
+    if (!sheet || missing.length > 0) return;
+    setBusy(true);
+    setError('');
+    try {
+      setResult(await importRows(org.slug, mappedRows(sheet, map)));
+      setStep('done');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Stack spacing={2}>
+      <Typography variant="overline">Step {step === 'file' ? 1 : step === 'map' ? 2 : 3} of 3: {step === 'file' ? 'File' : step === 'map' ? 'Match columns' : 'Done'}</Typography>
+      {error && <Alert severity="error">{error}</Alert>}
+      {step === 'file' && (
+        <Stack spacing={1} direction={{ xs: 'column', sm: 'row' }}>
+          <Button variant="contained" component="label" disabled={busy}>
+            {busy ? 'Reading…' : 'Choose a file'}
+            <input hidden type="file" accept=".xlsx,.xls,.csv" aria-label="Lead file" onChange={(e) => void pickFile(e.target.files?.[0])} />
+          </Button>
+          <Button href={`${base}/import-template`}>Download template</Button>
+          <Button href={`${base}/export?format=xlsx`}>Export leads to Excel</Button>
+          <Button href={`${base}/export?format=csv`}>Export as CSV</Button>
+        </Stack>
+      )}
+      {step === 'map' && sheet && (
+        <Stack spacing={1}>
+          <Typography>{sheet.rows.length} rows in “{sheet.sheet}”.{sheet.truncated ? ' Only the first rows were read.' : ''}</Typography>
+          <Table size="small" aria-label="Column matches">
+            <TableHead><TableRow><TableCell>Column</TableCell><TableCell>First value</TableCell><TableCell>Fills</TableCell></TableRow></TableHead>
+            <TableBody>
+              {sheet.headers.map((h, i) => (
+                <TableRow key={`${h}-${i}`}>
+                  <TableCell>{h || `Column ${i + 1}`}</TableCell>
+                  <TableCell>{sheet.rows[0]?.[i] ?? ''}</TableCell>
+                  <TableCell>
+                    <TextField select size="small" label={`Field for ${h || `column ${i + 1}`}`} value={map[i] ?? ''} sx={{ minWidth: 200 }}
+                      onChange={(e) => setMap((m) => { const next = { ...m }; if (e.target.value) next[i] = e.target.value; else delete next[i]; return next; })}>
+                      <MenuItem value="">Skip this column</MenuItem>
+                      {fields.map((f) => <MenuItem key={f.key} value={f.key} disabled={Object.entries(map).some(([j, k]) => k === f.key && Number(j) !== i)}>{f.label}{f.required ? ' *' : ''}</MenuItem>)}
+                    </TextField>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {missing.length > 0 && <Alert severity="warning">Match a column to {missing.join(', ')} first.</Alert>}
+          <Stack direction="row" spacing={1}>
+            <Button onClick={() => { setStep('file'); setSheet(null); }}>Back</Button>
+            <Button variant="contained" disabled={busy || missing.length > 0} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${sheet.rows.length} rows`}</Button>
+          </Stack>
+        </Stack>
+      )}
+      {step === 'done' && result && <Result r={result} onAgain={() => { setStep('file'); setSheet(null); setResult(null); }} />}
+    </Stack>
+  );
+}
+
+const GRID = ['name', 'company', 'contactName', 'phone', 'email', 'city', 'leadType'] as const;
+
+function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
+  const { org } = usePortal();
+  const [text, setText] = useState('');
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const label = (k: string) => fields.find((f) => f.key === k)?.label ?? k;
+  const read = async () => {
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const r = await request<{ records: Row[] }>(`${crmPath(org.slug)}/leads/parse`, { method: 'POST', body: { text } });
+      setRows(r.records);
+      if (r.records.length === 0) setError('The AI found no leads in this text.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const create = async () => {
+    if (!rows) return;
+    setBusy(true);
+    try {
+      setResult(await importRows(org.slug, rows, 1));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack spacing={2}>
+      <TextField label="Paste text" helperText="A list, a page or notes. The AI picks out the leads; nothing is saved until you create them." multiline minRows={5} value={text} onChange={(e) => setText(e.target.value)} slotProps={{ htmlInput: { maxLength: 20000 } }} />
+      <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || !text.trim()} onClick={() => void read()}>{busy && !rows ? 'Reading…' : 'Read with AI'}</Button>
+      {error && <Alert severity="error">{error}</Alert>}
+      {rows && rows.length > 0 && !result && (
+        <Stack spacing={1}>
+          <Table size="small" aria-label="AI rows">
+            <TableHead><TableRow><TableCell>#</TableCell>{GRID.map((k) => <TableCell key={k}>{label(k)}</TableCell>)}<TableCell /></TableRow></TableHead>
+            <TableBody>
+              {rows.map((r, i) => (
+                <TableRow key={i}>
+                  <TableCell>{i + 1}</TableCell>
+                  {GRID.map((k) => (
+                    <TableCell key={k}>
+                      <TextField size="small" variant="standard" value={r[k] ?? ''} slotProps={{ htmlInput: { 'aria-label': `${label(k)} ${i + 1}` } }}
+                        onChange={(e) => setRows((all) => all!.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} />
+                    </TableCell>
+                  ))}
+                  <TableCell><Button size="small" onClick={() => setRows((all) => all!.filter((_, j) => j !== i))}>Remove</Button></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void create()}>Create {rows.length} leads</Button>
+        </Stack>
+      )}
+      {result && <Result r={result} onAgain={() => { setRows(null); setResult(null); setText(''); }} />}
+    </Stack>
+  );
+}
+
+export function ImportPage({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const f = useApi<{ fields: ImportField[]; maxRows: number }>(`${crmPath(org.slug)}/leads/import-fields`);
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Bring leads in from a spreadsheet or from text, and take them out to Excel." />
+      {f.error && !f.data && <Problem error={f.error} retry={f.reload} />}
+      {f.loading && !f.data && <Loading />}
+      {f.data && (
+        <UrlTabs
+          label="Import"
+          items={[
+            { value: 'file', label: 'From a file', content: <FileImport fields={f.data.fields} /> },
+            { value: 'ai', label: 'Fill with AI', content: <FillWithAi fields={f.data.fields} /> },
+          ]}
+        />
+      )}
+    </Stack>
+  );
+}
