@@ -59,4 +59,46 @@ describe('ProfitCalculator', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Calculate' }));
     expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
   });
+
+  it('starts from the built-in deductions when the settings fail to load', async () => {
+    mockApi(routes({ [`GET ${FIN}/settings`]: { status: 500, body: { error: 'Settings are down.' } } }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    expect(await screen.findByLabelText('Tax (%)')).toHaveValue(18);
+    await userEvent.click(screen.getByRole('button', { name: 'Add offering' }));
+    expect(screen.getAllByLabelText('Tax (%)').map((x) => (x as HTMLInputElement).value)).toEqual(['18', '18']);
+  });
+
+  it('edits several offerings and their expenses, and totals them', async () => {
+    const two = { batches: 2, collectionTotal: 58000, businessNet: 7187.86, partnerNet: 38043.68, supplierNet: 520, expenseTotal: 2000 };
+    const api = mockApi(routes({ [`POST ${FIN}/profit/calculate`]: { results: [result, result], totals: two } }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    await screen.findByLabelText('Tax (%)');
+    await userEvent.click(screen.getByRole('button', { name: 'Add offering' }));
+    expect(screen.getAllByLabelText('Tax (%)').map((x) => (x as HTMLInputElement).value)).toEqual(['12', '12']);
+    const name = screen.getAllByLabelText('Name')[0]!;
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Pottery');
+    const first = screen.getByText('Pottery', { selector: '.MuiTypography-root' }).closest('.MuiPaper-root') as HTMLElement;
+    await userEvent.click(within(first).getByRole('button', { name: 'Add expense' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Add expense' }));
+    await userEvent.type(within(first).getAllByLabelText('What')[0]!, 'Clay');
+    await userEvent.type(within(first).getAllByLabelText('Amount (₹)')[1]!, '250');
+    await userEvent.type(within(first).getAllByLabelText('Amount (₹)')[0]!, '5');
+    await userEvent.clear(within(first).getAllByLabelText('Amount (₹)')[0]!);
+    await userEvent.click(within(first).getAllByLabelText('Paid by')[1]!);
+    await userEvent.click(await screen.findByRole('option', { name: 'The partner' }));
+    await userEvent.click(within(first).getAllByRole('button', { name: 'Remove' })[1]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    expect(await screen.findByText(/^All offerings, 2 batches: collected /)).toBeInTheDocument();
+    const body = api.to(`POST ${FIN}/profit/calculate`)[0]?.body as { entries: Array<Record<string, unknown>> };
+    expect(body.entries).toHaveLength(2);
+    expect(body.entries[0]).toMatchObject({ label: 'Pottery', expenses: [{ key: '', label: '', amount: 250, borneBy: 'partner' }] });
+    expect(body.entries[1]).toMatchObject({ label: 'Offering 2', expenses: [] });
+
+    const second = screen.getByText('Offering 2', { selector: '.MuiTypography-root' }).closest('.MuiPaper-root') as HTMLElement;
+    await userEvent.click(within(second).getByRole('button', { name: 'Remove' }));
+    expect(screen.getAllByLabelText('Name')).toHaveLength(1);
+    expect(screen.queryByRole('table', { name: 'Results' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+  }, 30_000);
 });

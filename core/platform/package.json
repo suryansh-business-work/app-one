@@ -4,16 +4,21 @@
   "type": "module",
   "workspaces": [
     "ui",
+    "sdui/web",
     "portals/*/web"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
+    "coverage": "node scripts/coverage.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "check": "node scripts/check-portals.mjs",
     "gen:web": "node scripts/gen-web.mjs"
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2"
   }
 }

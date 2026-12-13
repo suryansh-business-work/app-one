@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ExpenseDashboard } from './ExpenseDashboard.tsx';
@@ -46,6 +46,14 @@ describe('Startup', () => {
     renderPage(<Startup title="Startup dashboard" />, { session: member, definition });
     expect(await screen.findByText('You are not a member of this organization.')).toBeInTheDocument();
   });
+
+  it('shows no bars and no hand-entered figures when there are none', async () => {
+    mockApi({ [`GET ${FIN}/startup`]: { ...startup, metrics: { mrr: { value: 5 } }, settings: { ...startup.settings, manual: {} } }, [`GET ${FIN}/settings`]: settingsAnswer() });
+    renderPage(<Startup title="Startup dashboard" />, { session: admin, definition });
+    expect(await screen.findByText('Revenue by month')).toBeInTheDocument();
+    expect(screen.getAllByText('Nothing in this period.')).toHaveLength(2);
+    expect(screen.queryByText('Other figures')).not.toBeInTheDocument();
+  });
 });
 
 describe('ExpenseDashboard', () => {
@@ -67,6 +75,25 @@ describe('ExpenseDashboard', () => {
     expect(screen.getByText('Still owed back')).toBeInTheDocument();
     expect(screen.getAllByText('Nothing in this period.')).toHaveLength(1);
   });
+
+  it('shows a key no option names as it is, and follows the range', async () => {
+    const dashboard = {
+      count: 1, total: 10, byStatus: {}, totalCompensation: 0, pendingCompensation: 0, currentMonth: 0, previousMonth: 0,
+      byCategory: [{ key: 'GADGETS', total: 10, count: 1 }], byRelatedType: [], byCompensationMethod: [],
+    };
+    const api = mockApi({ [`GET ${FIN}/ledger/dashboard`]: { summary: { count: 1, gross: 10, refunds: 0, net: 10, byCategory: [] }, dashboard }, [`GET ${FIN}/expense-options`]: {} });
+    renderPage(<ExpenseDashboard title="Expense dashboard" />, { session: admin, definition });
+    expect(await screen.findByText('GADGETS')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-31' } });
+    await screen.findByText('GADGETS');
+    expect(api.to(`GET ${FIN}/ledger/dashboard`).at(-1)?.query.get('to')).toBe('2026-12-31');
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${FIN}/ledger/dashboard`]: { status: 500, body: { error: 'The ledger is down.' } }, [`GET ${FIN}/expense-options`]: {} });
+    renderPage(<ExpenseDashboard title="Expense dashboard" />, { session: admin, definition });
+    expect(await screen.findByText('The ledger is down.')).toBeInTheDocument();
+  });
 });
 
 describe('RoundOffs', () => {
@@ -81,5 +108,20 @@ describe('RoundOffs', () => {
     mockApi({ [`GET ${FIN}/round-offs`]: { count: 0, total: 0, rows: [] } });
     renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
     expect(await screen.findByText('No payment was rounded in this period.')).toBeInTheDocument();
+  });
+
+  it('shows a dash for a payment with no reference or customer, and follows the range', async () => {
+    const api = mockApi({ [`GET ${FIN}/round-offs`]: { count: 1, total: 0.2, rows: [{ id: 'p2', day: '2026-12-03', reference: null, customer: null, total: 99.8, roundOff: 0.2 }] } });
+    renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
+    expect(await screen.findAllByText('—')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
+    await screen.findAllByText('—');
+    expect(api.to(`GET ${FIN}/round-offs`).at(-1)?.query.get('from')).toBe('2026-11-01');
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${FIN}/round-offs`]: { status: 500, body: { error: 'Payments are not answering.' } } });
+    renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
+    expect(await screen.findByText('Payments are not answering.')).toBeInTheDocument();
   });
 });

@@ -303,7 +303,7 @@ export function DoneDialog({ task, onClose, onDone }: Readonly<{ task: PortalRec
       onFieldErrors={setErrors}
       onSubmit={async () => {
         const checked = check(noteSchema, note);
-        if (!checked.ok) return { fields: { note: checked.errors._ ?? 'Keep the note under 500 characters.' } };
+        if (!checked.ok) return { fields: { note: checked.errors._! } };
         setErrors({});
         await completeTask(org.slug, task.id, checked.value);
         onDone();

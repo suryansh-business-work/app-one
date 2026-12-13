@@ -1,3 +1,4 @@
+import { formatMoney } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -32,6 +33,23 @@ describe('Calls dashboard', () => {
     renderPage(<CallsDashboard title="Calls dashboard" />, { definition, session: member });
     expect(await screen.findByText('No call was placed in the last 30 days.')).toBeInTheDocument();
     expect(screen.getByText('No AI call turns in this period.')).toBeInTheDocument();
+  });
+
+  it('says when a carrier placed nothing or has no prices yet', async () => {
+    const idle = { ...carrier, provider: 'Exotel', calls: 0, answered: 0, failed: 0, ai_calls: 0, talk_seconds: 0, cost: 0, currency: '', costed_calls: 0, avg_cost_per_call: null };
+    mockApi({ [`GET ${PATH}`]: { ...stats, providers: [idle] } });
+    renderPage(<CallsDashboard title="Calls dashboard" />, { definition, session: member });
+    expect(await screen.findByRole('heading', { name: 'Exotel' })).toBeInTheDocument();
+    expect(screen.getByText('Answered').nextElementSibling).toHaveTextContent(/^0$/);
+    expect(screen.getByText('Not priced yet')).toBeInTheDocument();
+    expect(screen.getByText('Average per answered call').nextElementSibling).toHaveTextContent('—');
+  });
+
+  it('prices calls in rupees when the carrier names no currency', async () => {
+    mockApi({ [`GET ${PATH}`]: { ...stats, providers: [{ ...carrier, currency: '' }] } });
+    renderPage(<CallsDashboard title="Calls dashboard" />, { definition, session: member });
+    await screen.findByRole('heading', { name: 'Vobiz' });
+    expect(screen.getByText('Cost').nextElementSibling).toHaveTextContent(formatMoney(6, 'INR'));
   });
 
   it('shows a refusal', async () => {

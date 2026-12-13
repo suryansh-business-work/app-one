@@ -43,9 +43,8 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const save = async (event: FormEvent) => {
+  const save = async (event: FormEvent, form: SettingsForm) => {
     event.preventDefault();
-    if (!form) return;
     const c = check(settingsSchema, form);
     setErrors(c.errors);
     setStatus(null);
@@ -75,11 +74,11 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
     }
   };
 
-  const field = (key: keyof SettingsForm, label: string, help?: string) => (
-    <TextField label={label} value={String(form?.[key] ?? '')} onChange={(e) => form && setForm({ ...form, [key]: e.target.value })} error={!!errors[key]} helperText={errors[key] ?? help} />
+  const field = (form: SettingsForm, key: 'defaultPersonUsd' | 'defaultPersonTokens' | 'defaultChannelUsd' | 'exemptFeatures' | 'alertEmails' | 'utcOffsetMinutes', label: string, help?: string) => (
+    <TextField label={label} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} error={!!errors[key]} helperText={errors[key] ?? help} />
   );
-  const toggle = (key: 'enabled' | 'emailAdmins' | 'emailPeople', label: string) => (
-    <FormControlLabel control={<Switch checked={!!form?.[key]} onChange={(e) => form && setForm({ ...form, [key]: e.target.checked })} />} label={label} />
+  const toggle = (form: SettingsForm, key: 'enabled' | 'emailAdmins' | 'emailPeople', label: string) => (
+    <FormControlLabel control={<Switch checked={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />} label={label} />
   );
 
   return (
@@ -87,21 +86,21 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="The defaults every person and channel gets, and how periods are counted." />
       {!admin ? <AdminsOnly what="limit settings" /> : error ? <Problem error={error} retry={reload} /> : !form ? <Loading /> : (
         <Card>
-          <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e)} noValidate sx={{ maxWidth: 560 }}>
-            {toggle('enabled', 'Stop calls when an allowance is used up')}
+          <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e, form)} noValidate sx={{ maxWidth: 560 }}>
+            {toggle(form, 'enabled', 'Stop calls when an allowance is used up')}
             <TextField select label="Period" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value as SettingsForm['period'] })}>
               <MenuItem value="day">Day</MenuItem>
               <MenuItem value="week">Week (Monday to Sunday)</MenuItem>
               <MenuItem value="month">Month</MenuItem>
             </TextField>
-            {field('defaultPersonUsd', 'USD per person', 'Everyone without a limit of their own.')}
-            {field('defaultPersonTokens', 'Tokens per person', 'Empty: no token limit.')}
-            {field('defaultChannelUsd', 'USD for web, mobile and portals, each')}
-            {field('exemptFeatures', 'Features never stopped', 'Feature keys separated by commas, e.g. support.reply')}
-            {toggle('emailAdmins', 'Email admins when someone is stopped')}
-            {toggle('emailPeople', 'Email people when they are stopped')}
-            {field('alertEmails', 'Also alert', 'Email addresses separated by commas.')}
-            {field('utcOffsetMinutes', 'Minutes from UTC', 'When days start: 330 for India, 0 for UTC, -300 for New York in winter.')}
+            {field(form, 'defaultPersonUsd', 'USD per person', 'Everyone without a limit of their own.')}
+            {field(form, 'defaultPersonTokens', 'Tokens per person', 'Empty: no token limit.')}
+            {field(form, 'defaultChannelUsd', 'USD for web, mobile and portals, each')}
+            {field(form, 'exemptFeatures', 'Features never stopped', 'Feature keys separated by commas, e.g. support.reply')}
+            {toggle(form, 'emailAdmins', 'Email admins when someone is stopped')}
+            {toggle(form, 'emailPeople', 'Email people when they are stopped')}
+            {field(form, 'alertEmails', 'Also alert', 'Email addresses separated by commas.')}
+            {field(form, 'utcOffsetMinutes', 'Minutes from UTC', 'When days start: 330 for India, 0 for UTC, -300 for New York in winter.')}
             {status && <Alert severity={status.ok ? 'success' : 'error'}>{status.text}</Alert>}
             <Button type="submit" variant="contained" disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Saving…' : 'Save settings'}</Button>
           </Stack>

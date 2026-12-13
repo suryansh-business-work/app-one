@@ -2,7 +2,7 @@
  * Learnings: short help videos by topic. The table with how each one is doing, and the form that adds or changes
  * one; the server checks it against the rules on the Settings page (length, formats, thumbnail, description).
  */
-import { Card, check, FormDialog, SectionHeader, uploadFile, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, SectionHeader, uploadFile, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -51,7 +51,7 @@ export function Learnings({ title }: Readonly<{ title: string }>) {
         <SelectField label="Status" value={status} onChange={setStatus} options={STATUSES} all="All" />
       </Box>
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No learnings yet.</Empty>
         ) : (
           <Table size="small" aria-label="Learnings">
@@ -136,7 +136,7 @@ export function LearningDialog({ learning, topics, onClose, onDone }: Readonly<{
       setThumbnail(await uploadFile(org.slug, file, { module: 'learnings', field: 'thumbnail' }));
       setErrors((e) => ({ ...e, thumbnail: '' }));
     } catch (error) {
-      setErrors((e) => ({ ...e, thumbnail: error instanceof Error ? error.message : 'The upload failed.' }));
+      setErrors((e) => ({ ...e, thumbnail: errorMessage(error) }));
     } finally {
       setUploading(false);
     }

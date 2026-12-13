@@ -1,7 +1,8 @@
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { formatDateTime } from '@dashapp/platform-ui';
+import { jsonResponse, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { draftVariables, EmailTemplates, usageLine } from './EmailTemplates.tsx';
 import { API, definition, M, member, page } from './fixtures.ts';
 
@@ -110,8 +111,125 @@ describe('Email templates', () => {
     expect(await screen.findByText('The database is not answering.')).toBeInTheDocument();
   });
 
+  it('edits a switched-off template with no fragment and no variables, even when the fragments fail to load', async () => {
+    const notice = record({ name: 'notice', channel: 'email', category: 'service', subject: 'Notice', body: '<p>Hello</p>', footerNote: '', active: false, variables: '[{"key":"x"}]' }, { id: 't3', version: 1 });
+    const api = mockApi({
+      ...routes([notice]),
+      [`GET ${M}/fragments`]: { status: 500, body: { error: 'down' } },
+      [`PUT ${M}/templates/t3`]: ({ body }: { body: unknown }) => ({ ...notice, values: (body as { values: object }).values, version: 2 }),
+    });
+    open();
+    const list = await screen.findByRole('list', { name: 'Email templates' });
+    expect(within(list).getByText('notice (off)')).toBeInTheDocument();
+    expect(within(list).getByText('Service updates · 0 sends recorded')).toBeInTheDocument();
+    await userEvent.click(within(list).getByText('notice (off)'));
+    expect(screen.getByText('Never used')).toBeInTheDocument();
+    expect(screen.getByText(/A switched-off template sends nothing/)).toBeInTheDocument();
+    expect(screen.getByText('No {{variables}} in the subject, body or footer note.')).toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${API}/email/render`).length).toBeGreaterThan(0));
+    expect((api.to(`POST ${API}/email/render`)[0]?.body as { fragment: unknown }).fragment).toBeNull();
+    await userEvent.click(screen.getByRole('combobox', { name: /Header \/ footer/ }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['None']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('switch', { name: 'Active' }));
+    expect(screen.queryByText(/A switched-off template sends nothing/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to(`PUT ${M}/templates/t3`)).toHaveLength(1));
+    expect((api.to(`PUT ${M}/templates/t3`)[0]?.body as { values: Record<string, unknown> }).values).toMatchObject({ active: true, fragment: null, variables: '[]' });
+  });
+
+  it('marks a switched-off fragment in the header / footer choice', async () => {
+    mockApi({ ...routes(), [`GET ${M}/fragments`]: page([general, record({ name: 'Old', active: false }, { id: 'f2' })]) });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    await userEvent.click(screen.getByRole('combobox', { name: /Header \/ footer/ }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['None', 'General', 'Old (off)']);
+  });
+
+  it("shows the preview's errors and warnings, and a failed save", async () => {
+    mockApi({
+      ...routes(),
+      [`POST ${API}/email/render`]: { ...rendered, errors: ['{{code}} is not filled'], warnings: ['There is no unsubscribe link'] },
+      [`PUT ${M}/templates/t1`]: { status: 409, body: { error: 'Someone saved this template first.' } },
+    });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    expect(await screen.findByText('{{code}} is not filled')).toBeInTheDocument();
+    expect(screen.getByText('There is no unsubscribe link')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/{{company}}/), 'Acme');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Someone saved this template first.')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  it('says when the preview fails', async () => {
+    mockApi({ ...routes(), [`POST ${API}/email/render`]: { status: 422, body: { error: 'The fragment is switched off.' } } });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    expect(await screen.findByText('The fragment is switched off.')).toBeInTheDocument();
+    expect(screen.queryByTitle('Email preview')).not.toBeInTheDocument();
+  });
+
+  it('drops a preview that arrives after another template was opened', async () => {
+    const other = record({ ...welcome.values, name: 'farewell', subject: 'Bye', body: '<p>Bye</p>', footerNote: '', variables: '[]' }, { id: 't4' });
+    const api = mockApi(routes([welcome, other]));
+    const base = globalThis.fetch;
+    const held: Array<{ subject: string; answer: (r: Response) => void; fail: (e: Error) => void }> = [];
+    vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => {
+      if (!input.endsWith('/email/render')) return base(input, init);
+      void base(input, init);
+      const { subject } = JSON.parse(String(init.body)) as { subject: string };
+      return new Promise<Response>((answer, fail) => held.push({ subject, answer, fail }));
+    });
+    open();
+    const list = await screen.findByRole('list', { name: 'Email templates' });
+    await userEvent.click(within(list).getByText('welcome'));
+    await waitFor(() => expect(held).toHaveLength(1));
+    await userEvent.click(within(list).getByText('farewell'));
+    await waitFor(() => expect(held).toHaveLength(2));
+    held[0]!.answer(jsonResponse({ ...rendered, subject: 'Late welcome' }));
+    held[1]!.answer(jsonResponse({ ...rendered, subject: 'Bye' }));
+    expect(await screen.findByText('Subject: Bye')).toBeInTheDocument();
+    expect(screen.queryByText('Subject: Late welcome')).not.toBeInTheDocument();
+
+    await userEvent.click(within(list).getByText('welcome'));
+    await waitFor(() => expect(held).toHaveLength(3));
+    await userEvent.click(within(list).getByText('farewell'));
+    await waitFor(() => expect(held).toHaveLength(4));
+    held[2]!.fail(new Error('Late failure'));
+    held[3]!.answer(jsonResponse({ ...rendered, subject: 'Bye again' }));
+    expect(await screen.findByText('Subject: Bye again')).toBeInTheDocument();
+    expect(screen.queryByText('Late failure')).not.toBeInTheDocument();
+    expect(api.to(`POST ${API}/email/render`)).toHaveLength(4);
+  });
+
+  it("shows the server's word on the test address, and closes the test on Cancel", async () => {
+    mockApi({ ...routes(), [`POST ${API}/email/templates/t1/test`]: { status: 422, body: { error: 'Check the address.', fields: { to: 'That address opted out of email.' } } } });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    await userEvent.click(screen.getByRole('button', { name: 'Send test email' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/To/), 'ravi@acme.com');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send test' }));
+    expect(await within(dialog).findByText('That address opted out of email.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('closes the new-template form on Cancel without creating anything', async () => {
+    const api = mockApi(routes());
+    open();
+    await screen.findByText('welcome');
+    await userEvent.click(screen.getByRole('button', { name: 'New email template' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M}/templates`)).toHaveLength(0);
+  });
+
   it('words the use of a template and finds its variables', () => {
     expect(usageLine(undefined)).toBe('Never used');
+    expect(usageLine({ slug: 'x', sent: 0, skipped: 0, failed: 1, total: 1, last_sent_at: null, last_attempt_at: '2026-12-11T10:00:00Z' }))
+      .toBe(`Sent 0 · Skipped 0 · Failed 1 · Never sent, last attempt ${formatDateTime('2026-12-11T10:00:00Z')}`);
     expect(usageLine({ slug: 'x', sent: 0, skipped: 2, failed: 0, total: 2, last_sent_at: null, last_attempt_at: null })).toBe('Sent 0 · Skipped 2 · Failed 0 · Never sent, last attempt —');
     expect(draftVariables({ subject: 'Hi {{name}}', body: '{{ code }} {{name}}', footerNote: '{{footer_note}}', fragment: '', active: true, samples: { code: '1234' } })).toEqual([
       { key: 'name', sample: '' },

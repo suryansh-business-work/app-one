@@ -41,6 +41,15 @@ describe('Email dashboard', () => {
     expect(screen.getByText('No address failed more than once.')).toBeInTheDocument();
   });
 
+  it('words a one-day window, and fills in a missing reason or time', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { ...empty, range_days: 1, repeat_failures: [{ address: 'gone@example.com', failures: 3, last_reason: '', last_failed_at: null }] } });
+    renderPage(<EmailDashboard title="Email dashboard" />, { definition, session: member });
+    expect(await screen.findByText('No email was attempted in the last day.')).toBeInTheDocument();
+    const row = within(screen.getByRole('table', { name: 'Repeat failures' })).getByText('gone@example.com').closest('tr')!;
+    expect(within(row).getAllByText('—')).toHaveLength(2);
+    expect(api.calls).toHaveLength(1);
+  });
+
   it('shows the refusal of someone without access', async () => {
     mockApi({ [`GET ${PATH}`]: forbidden });
     renderPage(<EmailDashboard title="Email dashboard" />, { definition, session: member });

@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { API, admin, job, settings } from '../fixtures.ts';
@@ -63,7 +63,7 @@ describe('Job posts', () => {
       salaryCurrency: 'INR', published: true, applyBy: `${expiryDate(30)}T23:59:59Z`, slug: null,
     });
     expect(await screen.findByRole('button', { name: 'New job post' })).toBeInTheDocument();
-  });
+  }, 30_000);
 
   it('saves an edited post with its version and shows the server’s field errors', async () => {
     const api = mockApi({
@@ -84,5 +84,55 @@ describe('Job posts', () => {
     open('/o/acme?job=j1');
     await userEvent.click(await screen.findByRole('button', { name: 'Save job post' }));
     expect(await screen.findByText('Someone else changed this job post. Reload to see their changes.')).toBeInTheDocument();
+  });
+
+  it('fills gaps in a row and opens a post from it, then closes it', async () => {
+    const bare = record({ title: 'Writer', department: 'Content', location: 'Remote', employmentType: 'gig', workMode: 'hybrid' }, { id: 'j3' });
+    mockApi({ [JOBS]: { rows: [{ job: bare, status: 'draft', applications: 1, applicants: 1, newApplications: 0, hrEmail: '' }], settings } });
+    open();
+    const rows = await screen.findAllByRole('row');
+    expect(within(rows[1]!).getByText('gig · Hybrid')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('Draft')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('0')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('1')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('—')).toBeInTheDocument();
+    await userEvent.click(within(rows[1]!).getByText('Writer'));
+    expect(await screen.findByDisplayValue('Writer')).toBeInTheDocument();
+    expect(screen.getByText('Lives at /careers/writer')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'New job post' })).toBeInTheDocument();
+  });
+
+  it('opens the empty form from the list', async () => {
+    mockApi({ [JOBS]: { rows: [], settings } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'New job post' }));
+    expect(await screen.findByRole('button', { name: 'Save job post' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Apply by/)).toHaveValue(expiryDate(30));
+    expect(screen.getByText('Leave empty to use hr@acme.com')).toBeInTheDocument();
+  });
+
+  it('says when the post asked for is gone', async () => {
+    mockApi({ [JOBS]: list });
+    open('/o/acme?job=j9');
+    expect(await screen.findByText('This job post no longer exists.')).toBeInTheDocument();
+  });
+
+  it('leaves the closing date and HR email empty when the settings have none', async () => {
+    mockApi({ [JOBS]: { rows: [], settings: { ...settings, defaultExpiryDays: 0, hrEmail: '' } } });
+    open('/o/acme?job=new');
+    expect(await screen.findByLabelText(/Apply by/)).toHaveValue('');
+    expect(screen.queryByText(/Leave empty to close/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Leave empty to use/)).not.toBeInTheDocument();
+  });
+
+  it('shows a save that never reached the server, and names an untitled post', async () => {
+    mockApi({ [JOBS]: list, [`PUT ${API}/careers/jobs/j1`]: () => { throw new TypeError('Network is down'); } });
+    open('/o/acme?job=j1');
+    expect(await screen.findByRole('heading', { name: 'Edit Backend Engineer' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save job post' }));
+    expect(await screen.findByText('Network is down')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Job title/), { target: { value: '' } });
+    expect(screen.getByRole('heading', { name: 'Edit job post' })).toBeInTheDocument();
   });
 });

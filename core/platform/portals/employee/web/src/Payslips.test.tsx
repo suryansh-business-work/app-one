@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { member, ME } from './fixtures.ts';
@@ -39,5 +39,35 @@ describe('Payslips', () => {
     expect(print).toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'All payslips' }));
     expect(screen.getByRole('button', { name: 'View' })).toBeInTheDocument();
+  });
+
+  it('shows a failed load with a retry', async () => {
+    const api = mockApi({ [`GET ${ME}/records/payslips`]: { status: 500, body: { error: 'The server is down.' } } });
+    page();
+    expect(await screen.findByText('The server is down.')).toBeInTheDocument();
+    api.set(`GET ${ME}/records/payslips`, { items: [slip] });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'View' })).toBeInTheDocument();
+  });
+
+  it('shows a deduction adjustment as taken off', async () => {
+    const withDeduction = record({ ...slip.values, adjustments: JSON.stringify([{ label: 'Advance', kind: 'deduction', amount: 1000 }]) }, { id: 's3' });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [withDeduction] } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'View' }));
+    expect(screen.getByText('Advance (taken off)')).toBeInTheDocument();
+    expect(screen.queryByText(/HR sent no line-by-line breakdown/)).not.toBeInTheDocument();
+  });
+
+  it('shows dashes for what HR left out, and says when there is no breakdown', async () => {
+    const bare = record({ month: '2026-10', employee: 'asha@acme.com', gross: 30000, deductions: 0, net: 30000 }, { id: 's2' });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [bare] } });
+    page();
+    const row = (await screen.findByRole('button', { name: 'View' })).closest('tr')!;
+    expect(within(row).getAllByText('—')).toHaveLength(2);
+    await userEvent.click(within(row).getByRole('button', { name: 'View' }));
+    expect(screen.getByText('HR sent no line-by-line breakdown for this month.')).toBeInTheDocument();
+    expect(screen.queryByText('Earnings')).not.toBeInTheDocument();
+    expect(screen.queryByText('Adjustments')).not.toBeInTheDocument();
   });
 });

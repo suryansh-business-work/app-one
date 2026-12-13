@@ -1,3 +1,4 @@
+import { formatDate } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -10,7 +11,7 @@ const overview = (patch: Partial<Overview> = {}): Overview => ({
   upcomingExits: [{ id: 'e9', name: 'Meera Shah', jobTitle: 'Designer', date: '2026-12-31' }],
   upcomingJoiners: [],
   probationEnding: [],
-  holidays: [{ id: 'h1', name: 'Christmas', date: '2026-12-25' }],
+  holidays: [{ id: 'h1', name: 'Christmas', date: '2026-12-25' }, { id: 'h2', name: 'New Year', date: '2027-01-01', optional: true }],
   payroll: { id: 'run1', month: '2026-12', status: 'draft', payOn: '2026-12-30', net: 450000, blocking: 2 },
   dueMonths: [],
   ...patch,
@@ -29,6 +30,8 @@ describe('HR desk', () => {
     expect(screen.getByRole('link', { name: 'Meera Shah' })).toHaveAttribute('href', '/o/acme/people?employee=e9');
     expect(screen.getByText('Nobody joins in the next 30 days.')).toBeInTheDocument();
     expect(screen.getByText('Christmas')).toBeInTheDocument();
+    expect(screen.getByText(`${formatDate('2026-12-25')}`)).toBeInTheDocument();
+    expect(screen.getByText(`${formatDate('2027-01-01')} · Optional`)).toBeInTheDocument();
   });
 
   it('says when nothing waits and payroll is due', async () => {

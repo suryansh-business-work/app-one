@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AppealDetail, AppealForm, Appeals } from './Appeals.tsx';
@@ -79,5 +79,58 @@ describe('Appeals', () => {
     renderPage(<AppealDetail appeal={appeal} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
     expect(screen.queryByRole('button', { name: 'Decide' })).not.toBeInTheDocument();
     expect(screen.getByText('Only owners and admins decide appeals.')).toBeInTheDocument();
+  });
+});
+
+describe('Appeals, more', () => {
+  it('logs an appeal from the list, opens it, decides it there and closes it', async () => {
+    const accepted = record({ ...appeal.values, status: 'accepted' }, { id: 'ap1', version: 2 });
+    const api = mockApi({ [`GET ${M}/appeals`]: page([appeal]), [`POST ${LEGAL}/appeals`]: appeal, [`POST ${LEGAL}/appeals/ap1/decide`]: accepted });
+    renderPage(<Appeals title="Appeals" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Log appeal' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Log appeal' }));
+    const form = screen.getByRole('dialog');
+    fireEvent.change(within(form).getByLabelText('What is being appealed'), { target: { value: 'Suspended' } });
+    fireEvent.change(within(form).getByLabelText('Email'), { target: { value: 'c@x.com' } });
+    fireEvent.change(within(form).getByLabelText('Account'), { target: { value: 'ACC-9' } });
+    fireEvent.change(within(form).getByLabelText('Date of the action'), { target: { value: '2026-11-30' } });
+    fireEvent.change(within(form).getByLabelText('Why it should be reversed'), { target: { value: 'Wrong person' } });
+    await userEvent.click(within(form).getByText('Customer'));
+    await userEvent.click(await screen.findByText('Partner', { selector: 'li' }));
+    await userEvent.click(within(form).getByText('Points deduction'));
+    await userEvent.click(await screen.findByText('Suspension', { selector: 'li' }));
+    await userEvent.click(within(form).getByRole('combobox', { name: /Appeal reason/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Something else' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Log appeal' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${LEGAL}/appeals`)[0]?.body).toMatchObject({ accountType: 'partner', action: 'suspension', reason: 'other', points: null, actionDate: '2026-11-30', account: 'ACC-9' });
+    await userEvent.click(screen.getByText('Late cancellation'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    let decision = screen.getAllByRole('dialog').at(-1)!;
+    expect(within(decision).getByLabelText('Note (optional)')).toBeInTheDocument();
+    await userEvent.click(within(decision).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Decide' }));
+    decision = screen.getAllByRole('dialog').at(-1)!;
+    await userEvent.click(within(decision).getByRole('button', { name: 'Accept appeal' }));
+    expect(await screen.findByText('Accepted by someone.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows a bare appeal with dashes and a full one with its account and date', async () => {
+    mockApi({});
+    const bare = record({ subject: 'Bare', status: 'pending' }, { id: 'ap2' });
+    const { unmount } = renderPage(<AppealDetail appeal={bare} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(7);
+    unmount();
+    const full = record({ ...appeal.values, account: 'ACC-1', accountType: 'vendor', actionDate: '2026-11-30', remark: 'Late', status: 'accepted', decidedBy: 'boss@acme.com' }, { id: 'ap1' });
+    renderPage(<AppealDetail appeal={full} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
+    expect(screen.getByText('ACC-1 · Vendor')).toBeInTheDocument();
+    expect(screen.getByText('-5')).toBeInTheDocument();
+    expect(screen.getByText('Late')).toBeInTheDocument();
+    expect(screen.getByText('Accepted by boss@acme.com.')).toBeInTheDocument();
   });
 });

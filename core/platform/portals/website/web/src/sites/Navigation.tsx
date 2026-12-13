@@ -32,7 +32,6 @@ export function Navigation({ title }: Readonly<{ title: string }>) {
 
   const reorder = async (items: Rec[], from: number, by: -1 | 1) => {
     const next = move(items, from, by);
-    if (next === items) return;
     setProblem(null);
     try {
       await post(org, 'navigation/reorder', { ids: next.map((i) => i.id) });

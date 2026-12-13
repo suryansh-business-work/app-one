@@ -4,7 +4,7 @@ import type { SessionApp } from '../types.ts';
 
 /** "crm.deals:<id>" → "CRM" (the portal's name when known), for records another portal's event created. */
 export function sourceName(source: string, apps: readonly SessionApp[]): string {
-  const portal = source.split(/[.:]/)[0] ?? source;
+  const portal = source.replace(/[.:][\s\S]*$/, '');
   return apps.find((app) => app.id === portal)?.name ?? portal;
 }
 

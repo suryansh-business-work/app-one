@@ -12,6 +12,7 @@ describe('the logs file', () => {
     expect(file.logs[0]).not.toHaveProperty('count');
     expect(logExportFilename('error', '2026-12-12T09:00:00Z')).toBe('logs-error-2026-12-12.json');
     expect(logExportFilename('', '2026-12-12T09:00:00Z')).toBe('logs-all-2026-12-12.json');
+    expect(buildLogExport([], '', '2026-12-12T09:00:00Z').level).toBe('all');
   });
 
   it('reads a file back, or says why it cannot', () => {

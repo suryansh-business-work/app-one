@@ -269,8 +269,6 @@ export const saveRecord = (org: string, module: string, values: Record<string, u
     ? request<PortalRecord>(recordApi(org, module, base.id), { method: 'PUT', body: { values: { ...base.values, ...values }, version: base.version } })
     : request<PortalRecord>(moduleApi(org, module), { method: 'POST', body: { values } });
 
-export const validateFlow = (org: string, id: string) =>
-  request<{ issues: FlowIssue[]; kinds: string[]; triggers: string[] }>(`${api(org)}/flows/${encodeURIComponent(id)}/validate`, { method: 'POST', body: {} });
 export const saveGraph = (org: string, id: string, graph: FlowGraph, trigger?: string) =>
   request<{ flow: PortalRecord; issues: FlowIssue[] }>(`${api(org)}/flows/${encodeURIComponent(id)}/graph`, { method: 'POST', body: { graph, trigger } });
 export const setFlowStatus = (org: string, id: string, status: 'draft' | 'active' | 'paused') =>

@@ -53,10 +53,10 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose, crea
     setDirty(true);
   };
 
-  const reloadConflict = () => {
-    if (!conflict) return;
-    setBase(conflict);
-    setForm(initialFormValues(module.fields, conflict));
+  /** Only offered while there is a conflict (the Reload button of its alert). */
+  const reloadConflict = (current: PortalRecord) => {
+    setBase(current);
+    setForm(initialFormValues(module.fields, current));
     setConflict(null);
     setErrors({});
     setDirty(false);
@@ -96,7 +96,7 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose, crea
         </DialogTitle>
         <DialogContent dividers>
           {conflict && (
-            <Alert severity="warning" sx={{ mb: 1.5 }} action={<Button color="inherit" onClick={reloadConflict}>Reload</Button>}>
+            <Alert severity="warning" sx={{ mb: 1.5 }} action={<Button color="inherit" onClick={() => reloadConflict(conflict)}>Reload</Button>}>
               Someone else changed this record. Reload to see their version (your changes here will be lost).
             </Alert>
           )}

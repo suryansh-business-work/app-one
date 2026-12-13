@@ -8,7 +8,6 @@ export type Rec = PortalRecord;
 
 export const hrApi = (org: string, path: string) => `${orgApi(org)}/hr/${path}`;
 
-export const hrGet = <T>(org: string, path: string) => request<T>(hrApi(org, path));
 export const hrPost = <T>(org: string, path: string, body?: unknown) => request<T>(hrApi(org, path), { method: 'POST', body: body ?? {} });
 export const hrPut = <T>(org: string, path: string, body: unknown) => request<T>(hrApi(org, path), { method: 'PUT', body });
 export const hrDelete = (org: string, path: string) => request<null>(hrApi(org, path), { method: 'DELETE' });
@@ -54,7 +53,6 @@ export const num = (rec: Rec | null | undefined, key: string): number | null => 
   const v = rec?.values[key];
   return typeof v === 'number' ? v : null;
 };
-export const bool = (rec: Rec | null | undefined, key: string): boolean => rec?.values[key] === true;
 
 // ---- Answers ----
 

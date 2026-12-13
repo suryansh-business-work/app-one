@@ -1,6 +1,6 @@
 import { dates } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
@@ -60,5 +60,24 @@ describe('Payroll', () => {
     page();
     expect((await screen.findAllByText('Database unavailable')).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
+  });
+
+  it('starts on a planned pay date still ahead, shows a run with no counts, and Cancel closes', async () => {
+    const later = dates.addDays(dates.todayKey(), 5);
+    const bare = record({ month: '2027-01', status: 'awaiting-release', payOn: later, net: 0 }, { id: 'r2' });
+    const api = mockApi({ [`GET ${M('payroll')}`]: byStatus({ 'awaiting-release': [bare] }) });
+    page();
+    const table = await screen.findByRole('table', { name: 'Awaiting release' });
+    const row = within(table).getByText('2027-01').closest('tr')!;
+    const cells = within(row).getAllByRole('cell');
+    expect(cells[1]).toHaveTextContent('—');
+    expect(cells[2]).toHaveTextContent('0');
+    await userEvent.click(within(row).getByRole('button', { name: 'Release' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/for 0 people\.$/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Pay on')).toHaveValue(later);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 });

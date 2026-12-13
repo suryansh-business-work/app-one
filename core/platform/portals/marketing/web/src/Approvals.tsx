@@ -89,7 +89,7 @@ export function DecisionDialog({ approval, onClose, onDone }: Readonly<{ approva
     <FormDialog
       title="Decide"
       description="Approve to let it continue. Reject it or ask for changes to stop it, and say why in the note."
-      submitLabel={labels[decision] ?? 'Save'}
+      submitLabel={labels[decision]!}
       busyLabel="Saving…"
       onClose={onClose}
       onFieldErrors={setErrors}

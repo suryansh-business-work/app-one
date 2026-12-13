@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { API, admin, M, page, site } from '../fixtures.ts';
+import { API, admin, M, page, R, site } from '../fixtures.ts';
 import { Navigation, ordered } from './Navigation.tsx';
 
 const about = record({ label: 'About', url: '/about', area: 'header', sortOrder: 1, active: true, site: 's1' }, { id: 'n1', createdAt: '2026-12-01T00:00:00Z' });
@@ -64,5 +64,75 @@ describe('Navigation', () => {
     mockApi({ ...routes, [`GET ${M('nav-items')}`]: { status: 500, body: { error: 'Links are unavailable' } } });
     open();
     expect(await screen.findByText('Links are unavailable')).toBeInTheDocument();
+  });
+
+  it('puts links without a number last, whichever side they are on', () => {
+    const late = record({ label: 'Late', url: '/late' }, { id: 'n4', createdAt: '2026-12-05T00:00:00Z' });
+    expect(ordered([loose, late, about]).map((r) => r.id)).toEqual(['n1', 'n3', 'n4']);
+    expect(ordered([about, late, loose]).map((r) => r.id)).toEqual(['n1', 'n3', 'n4']);
+  });
+
+  it('shows a link’s group, edits it and saves the change', async () => {
+    const grouped = record({ label: 'Press', url: '/press', area: 'footer', group: 'Company', sortOrder: 2, active: true }, { id: 'n5', version: 4 });
+    const api = mockApi({ ...routes, [`GET ${M('nav-items')}`]: page([grouped]), [`PUT ${R('nav-items', 'n5')}`]: grouped });
+    open();
+    expect(await screen.findByText('· Company')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Edit link')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Order')).toHaveValue(2);
+    await userEvent.click(within(dialog).getByLabelText('Open in a new tab'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(api.to(`PUT ${R('nav-items', 'n5')}`)).toHaveLength(1));
+    expect(api.to(`PUT ${R('nav-items', 'n5')}`)[0]!.body).toEqual({
+      values: { label: 'Press', url: '/press', area: 'footer', group: 'Company', sortOrder: 2, newTab: true, active: true }, version: 4,
+    });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('adds a link for every site and can cancel', async () => {
+    const api = mockApi({ ...routes, [`GET ${M('nav-items')}`]: page([]), [`POST ${M('nav-items')}`]: about });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Add link' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Add link' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/^Label/), 'Home');
+    await userEvent.type(within(dialog).getByLabelText(/^Link/), '/');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(api.to(`POST ${M('nav-items')}`)).toHaveLength(1));
+    expect(api.to(`POST ${M('nav-items')}`)[0]!.body).toEqual({ values: { label: 'Home', url: '/', area: 'header', group: null, sortOrder: null, newTab: false, active: true } });
+  });
+
+  it('chooses a site and goes back to every site', async () => {
+    const api = mockApi(routes);
+    open();
+    await screen.findByText('Blog');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Site' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Acme' }));
+    await vi.waitFor(() => expect(api.to(`GET ${M('nav-items')}`).at(-1)!.query.get('f.site')).toBe('s1'));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Site' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Every site' }));
+    await vi.waitFor(() => expect(api.to(`GET ${M('nav-items')}`).at(-1)!.query.get('f.site')).toBeNull());
+  });
+
+  it('removes a link, and shows why a remove or a move failed', async () => {
+    const api = mockApi({
+      ...routes,
+      [`DELETE ${R('nav-items', 'n2')}`]: { status: 204 },
+      [`DELETE ${R('nav-items', 'n1')}`]: { status: 409, body: { error: 'Someone else changed this link' } },
+      [`POST ${API}/navigation/reorder`]: { status: 500, body: { error: 'Could not reorder' } },
+    });
+    open();
+    await screen.findByText('Blog');
+    const removes = screen.getAllByRole('button', { name: 'Remove' });
+    await userEvent.click(removes[0]!);
+    await vi.waitFor(() => expect(api.to(`DELETE ${R('nav-items', 'n2')}`)).toHaveLength(1));
+    expect(api.to(`DELETE ${R('nav-items', 'n2')}`)[0]!.query.get('version')).toBe('1');
+    await userEvent.click(removes[1]!);
+    expect(await screen.findByText('Someone else changed this link')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Move Blog down' }));
+    expect(await screen.findByText('Could not reorder')).toBeInTheDocument();
   });
 });

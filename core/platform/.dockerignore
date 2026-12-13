@@ -3,3 +3,8 @@
 target
 **/*.log
 .git
+# The Kotlin app and SDUI runtime build with Gradle, not in the portal images.
+portals/client/app
+sdui/kotlin
+**/build
+**/.gradle

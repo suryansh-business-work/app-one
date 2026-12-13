@@ -29,7 +29,6 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
     const issues = jobIssues(form);
     setErrors(issues);
     setProblem(null);

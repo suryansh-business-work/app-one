@@ -15,6 +15,7 @@ import { RecordTable } from '../records/RecordTable.tsx';
 import type { Board, Module, PortalRecord, RecordPage, Sort } from '../types.ts';
 import { useDebounced } from '../hooks.ts';
 import { SectionHeader } from './SectionHeader.tsx';
+import { palettes } from '../theme.ts';
 
 
 type Notice = { message: string; undo?: PortalRecord };
@@ -66,9 +67,10 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
     await request(withQuery(recordApi(org.slug, module.id, record.id), `version=${record.version}`), { method: 'DELETE' });
     setNotice({ message: `Deleted “${name(record)}”.`, undo: record });
   });
+  const undo = notice?.undo;
   const move = (record: PortalRecord, value: string) => run(() => request(recordApi(org.slug, module.id, record.id), {
     method: 'PUT',
-    body: { version: record.version, values: { ...record.values, [module.boardField ?? '']: value } },
+    body: { version: record.version, values: { ...record.values, [module.boardField as string]: value } },
   }));
 
   return (
@@ -106,10 +108,10 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
         />
       )}
       <Snackbar
-        open={!!notice} autoHideDuration={notice?.undo ? 8000 : 4000} onClose={(_, reason) => reason !== 'clickaway' && setNotice(null)}
+        open={!!notice} autoHideDuration={undo ? 8000 : 4000} onClose={(_, reason) => reason !== 'clickaway' && setNotice(null)}
         message={notice?.message}
-        action={notice?.undo ? (
-          <Button size="small" sx={{ color: '#ff7d9f' }} onClick={() => { const record = notice.undo; setNotice(null); if (record) void restore(record); }}>Undo</Button>
+        action={undo ? (
+          <Button size="small" sx={{ color: (t) => palettes[t.palette.mode === 'dark' ? 'light' : 'dark'].accentText }} onClick={() => { setNotice(null); void restore(undo); }}>Undo</Button>
         ) : undefined}
       />
     </Stack>

@@ -2,7 +2,7 @@
  * Roles and permissions: the organization's roles, each with a level per portal (no access, view, edit, manage).
  * Pick a role on the left, set its levels in the matrix, save. System roles keep their names and cannot be deleted.
  */
-import { Card, check, FormDialog, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
@@ -50,16 +50,14 @@ export function Roles({ title }: Readonly<{ title: string }>) {
   if (roles.loading && !roles.data) return <Loading />;
   if (roles.error && !roles.data) return <Problem error={roles.error} retry={roles.reload} />;
 
-  const set = (portal: string, level: Level) => {
-    if (!role) return;
+  const set = (role: PortalRecord, portal: string, level: Level) => {
     setSaved(false);
     const next = { ...draft };
     if (level === 'none') delete next[portal];
     else next[portal] = level;
     setEdits({ id: role.id, matrix: next });
   };
-  const save = async () => {
-    if (!role) return;
+  const save = async (role: PortalRecord) => {
     setBusy(true);
     setProblem(null);
     try {
@@ -68,7 +66,7 @@ export function Roles({ title }: Readonly<{ title: string }>) {
       setSaved(true);
       roles.reload();
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Saving failed');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -119,7 +117,7 @@ export function Roles({ title }: Readonly<{ title: string }>) {
               </Card>
               <Card
                 title="Permissions"
-                action={manager && <Button variant="contained" color="inherit" size="small" disabled={!dirty || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save permissions'}</Button>}
+                action={manager && <Button variant="contained" color="inherit" size="small" disabled={!dirty || busy} onClick={() => void save(role)}>{busy ? 'Saving…' : 'Save permissions'}</Button>}
               >
                 {problem && <Alert severity="error" sx={{ mb: 1 }}>{problem}</Alert>}
                 {saved && !dirty && <Alert severity="success" sx={{ mb: 1 }}>Permissions saved.</Alert>}
@@ -144,7 +142,7 @@ export function Roles({ title }: Readonly<{ title: string }>) {
                                 aria-label={`${app.name}: ${l.label}`}
                                 checked={current === l.value}
                                 disabled={!manager}
-                                onChange={() => set(app.id, l.value)}
+                                onChange={() => set(role, app.id, l.value)}
                               />
                             </TableCell>
                           ))}

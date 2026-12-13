@@ -362,7 +362,7 @@ export function BenefitDialog({ benefit, plans, groups, onClose, onDone }: Reado
           <TextField
             key={p.id}
             label={str(p.values.name)}
-            value={cells[key] ?? ''}
+            value={cells[key]}
             onChange={text((c) => setCells((old) => ({ ...old, [key]: c })))}
             error={Boolean(errors[`cells.${key}`])}
             helperText={errors[`cells.${key}`] ?? 'Empty: not included'}

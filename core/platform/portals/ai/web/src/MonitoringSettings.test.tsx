@@ -67,4 +67,44 @@ describe('Monitoring settings', () => {
     expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
     expect(screen.getByText('Use 80 characters at most.')).toBeInTheDocument();
   });
+
+  it('previews the defaults for blank fields and the footnote when there is one', async () => {
+    mockApi({ [`GET ${API}/monitoring/settings`]: {
+      ...view, values: { chipEnabled: true, chipLabel: '', dialogTitle: '', dialogIntro: '', dialogPoints: '', dialogFootnote: 'Ask support if unsure.', dismissLabel: '', scanModel: null },
+    } });
+    renderPage(<MonitoringSettings title="Settings" />, { session: admin });
+    const preview = await screen.findByRole('region', { name: 'Preview' });
+    expect(within(preview).getByText('AI checks uploads')).toBeInTheDocument();
+    expect(within(preview).getByText('How uploaded images are checked')).toBeInTheDocument();
+    expect(within(preview).getByText('Ask support if unsure.')).toBeInTheDocument();
+    expect(within(preview).getByRole('button', { name: 'Got it' })).toBeInTheDocument();
+    expect(within(preview).queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('sends the model when one is set', async () => {
+    const prompt = 'Rate this image as low, medium or high risk.';
+    const api = mockApi({ [`GET ${API}/monitoring/settings`]: { ...view, imagePromptText: prompt }, [`PUT ${API}/monitoring/settings`]: { ...view, imagePromptText: prompt } });
+    renderPage(<MonitoringSettings title="Settings" />, { session: admin });
+    await userEvent.type(await screen.findByLabelText('Model'), 'gpt-4o-mini');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Monitoring settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/monitoring/settings`)[0]?.body).toMatchObject({ scanModel: 'gpt-4o-mini' });
+  });
+
+  it('says when the save never reached the server', async () => {
+    mockApi({
+      [`GET ${API}/monitoring/settings`]: { ...view, imagePromptText: 'Rate this image as low, medium or high risk.' },
+      [`PUT ${API}/monitoring/settings`]: () => { throw new TypeError('Failed to fetch'); },
+    });
+    renderPage(<MonitoringSettings title="Settings" />, { session: admin });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${API}/monitoring/settings`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
+    renderPage(<MonitoringSettings title="Settings" />, { session: admin });
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
 });

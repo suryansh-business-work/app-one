@@ -95,23 +95,24 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
   const width = Math.max(640, ...graph.nodes.map((n) => n.x + FLOW_NODE_WIDTH + 40));
   const height = Math.max(320, ...graph.nodes.map((n) => n.y + FLOW_NODE_HEIGHT + 40));
 
+  // The palette (the only caller) shows only while editable, so onChange is set.
   const add = (kind: string) => {
-    if (!onChange) return;
     const next = addFlowNode(graph, kind, selected);
-    onChange(next.graph);
+    onChange!(next.graph);
     onSelect?.(next.id);
   };
 
   const pointerDown = (event: PointerEvent, node: FlowNode) => {
     onSelect?.(node.id);
-    if (!editable || !canvas.current) return;
-    const box = canvas.current.getBoundingClientRect();
+    if (!editable) return;
+    const box = canvas.current!.getBoundingClientRect();
     setDrag({ id: node.id, dx: event.clientX - box.left - node.x, dy: event.clientY - box.top - node.y });
   };
   const pointerMove = (event: PointerEvent) => {
-    if (!drag || !canvas.current || !onChange) return;
-    const box = canvas.current.getBoundingClientRect();
-    onChange(moveFlowNode(graph, drag.id, event.clientX - box.left - drag.dx, event.clientY - box.top - drag.dy));
+    // A drag starts only while editable (onChange set), on a card inside the canvas.
+    if (!drag) return;
+    const box = canvas.current!.getBoundingClientRect();
+    onChange!(moveFlowNode(graph, drag.id, event.clientX - box.left - drag.dx, event.clientY - box.top - drag.dy));
   };
   const keyDown = (event: KeyboardEvent, node: FlowNode) => {
     const step: Record<string, [number, number]> = { ArrowLeft: [-GRID, 0], ArrowRight: [GRID, 0], ArrowUp: [0, -GRID], ArrowDown: [0, GRID] };
@@ -171,7 +172,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
             onPointerUp={() => setDrag(null)}
             onPointerLeave={() => setDrag(null)}
             onClick={(event) => { if (event.target === event.currentTarget) onSelect?.(null); }}
-            sx={{ position: 'relative', width, height, backgroundImage: `radial-gradient(${tokens.textSecondary}22 1px, transparent 1px)`, backgroundSize: `${GRID * 2}px ${GRID * 2}px` }}
+            sx={{ position: 'relative', width, height, backgroundImage: `radial-gradient(color-mix(in srgb, ${tokens.textSecondary} 14%, transparent) 1px, transparent 1px)`, backgroundSize: `${GRID * 2}px ${GRID * 2}px` }}
           >
             {graph.nodes.length === 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
@@ -181,15 +182,15 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
             <svg width={width} height={height} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
               <defs>
                 <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill={tokens.textSecondary} />
+                  <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: tokens.textSecondary }} />
                 </marker>
               </defs>
               {arrows.map((a) => {
                 const mid = (a.y1 + a.y2) / 2;
                 return (
                   <g key={a.key}>
-                    <path d={`M ${a.x1} ${a.y1} C ${a.x1} ${mid}, ${a.x2} ${mid}, ${a.x2} ${a.y2}`} fill="none" stroke={tokens.textSecondary} strokeWidth={1.5} markerEnd="url(#flow-arrow)" />
-                    {a.name && <text x={(a.x1 + a.x2) / 2 + 4} y={mid} fontSize={11} fill={tokens.textSecondary}>{a.name}</text>}
+                    <path d={`M ${a.x1} ${a.y1} C ${a.x1} ${mid}, ${a.x2} ${mid}, ${a.x2} ${a.y2}`} fill="none" style={{ stroke: tokens.textSecondary }} strokeWidth={1.5} markerEnd="url(#flow-arrow)" />
+                    {a.name && <text x={(a.x1 + a.x2) / 2 + 4} y={mid} fontSize={11} style={{ fill: tokens.textSecondary }}>{a.name}</text>}
                   </g>
                 );
               })}

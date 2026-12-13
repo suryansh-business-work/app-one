@@ -91,3 +91,70 @@ describe('Approvals', () => {
     expect(screen.getByText('Only organization owners and admins can change this. You can look but not edit.')).toBeInTheDocument();
   });
 });
+
+describe('Approvals, more cases', () => {
+  const reviewed = record(
+    {
+      title: 'Conference trip', type: 'expense', status: 'approved', requestedBy: 'ravi@acme.com', sourcePortal: 'hr', subjectName: 'Ravi', subjectEmail: 'ravi@acme.com',
+      dueDate: '2026-04-10', reviewedBy: 'owner@acme.com', reviewedAt: '2026-04-02T10:00:00Z', reviewNotes: 'Enjoy', summary: 'Two days in Pune',
+      details: 'Hotel: Taj\nbring receipts', attachment: { id: 'f1', name: 'quote.pdf', mime: 'application/pdf', size: 10 },
+    },
+    { id: 'a4' },
+  );
+  const odd = record({ title: 'Odd one', type: 'travel', status: 'parked' }, { id: 'a5', createdBy: 'system@acme.com' });
+  const blank = record({ title: 'No status', subjectEmail: 'x@acme.com' }, { id: 'a6' });
+
+  it('shows a failed list', async () => {
+    mockApi({ [`GET ${M}/approvals`]: { status: 500, body: { error: 'Approvals are down' } } });
+    page();
+    expect(await screen.findByText('Approvals are down')).toBeInTheDocument();
+  });
+
+  it('shows everything about a reviewed request, and closes it', async () => {
+    mockApi({ [`GET ${M}/approvals`]: pageOf([reviewed]) });
+    page();
+    const row = (await screen.findByRole('button', { name: 'Conference trip' })).closest('tr')!;
+    expect(within(row).getByText('Expense')).toBeInTheDocument();
+    expect(within(row).getByText('Approved')).toBeInTheDocument();
+    expect(within(row).queryByText('—')).not.toBeInTheDocument();
+    await userEvent.click(within(row).getByRole('button', { name: 'Conference trip' }));
+    const dialog = screen.getByRole('dialog');
+    for (const t of ['Ravi · ravi@acme.com', 'Two days in Pune', 'Taj', 'bring receipts', 'Note', 'Enjoy', 'owner@acme.com', 'Reviewed on', 'Due']) {
+      expect(within(dialog).getByText(t)).toBeInTheDocument();
+    }
+    expect(within(dialog).getByRole('link', { name: 'quote.pdf' })).toHaveAttribute('href', expect.stringContaining('f1'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a denial note as a warning', async () => {
+    mockApi({ [`GET ${M}/approvals`]: pageOf([denied, record({ title: 'Quiet denial', status: 'denied' }, { id: 'a7' })]) });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Old request' }));
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Over budget');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quiet denial' }));
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows unknown types and statuses as they are, and who made the record', async () => {
+    mockApi({ [`GET ${M}/approvals`]: pageOf([odd, blank]) });
+    page();
+    const row = (await screen.findByRole('button', { name: 'Odd one' })).closest('tr')!;
+    expect(within(row).getByText('travel')).toBeInTheDocument();
+    expect(within(row).getByText('parked')).toBeInTheDocument();
+    expect(within(row).getByText('system@acme.com')).toBeInTheDocument();
+    const blankRow = screen.getByRole('button', { name: 'No status' }).closest('tr')!;
+    expect(within(blankRow).getByText('Pending')).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole('button', { name: 'Odd one' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('travel')).toBeInTheDocument();
+    expect(within(dialog).getByText('system@acme.com')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'No status' }));
+    expect(within(screen.getByRole('dialog')).getByText('x@acme.com')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve request' })).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});

@@ -57,7 +57,7 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
 
   if (flags.loading && !flags.data) return <Loading />;
   if (flags.error && !flags.data) return <Problem error={flags.error} retry={flags.reload} />;
-  const items = flags.data?.items ?? [];
+  const items = flags.data!.items;
 
   const toggle = async (f: FlagRow, enabled: boolean) => {
     try {
@@ -192,6 +192,8 @@ export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: F
   const [draft, setDraft] = useState<FlagDraft>(() => draftOf(flag));
   const [domains, setDomains] = useState(() => draftOf(flag).includeDomains.join(', '));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // A bad domain is reported at its place in the list ("includeDomains.1"); the server may name the whole field.
+  const domainError = errors.includeDomains ?? Object.entries(errors).find(([k]) => k.startsWith('includeDomains.'))?.[1];
   const set = <K extends keyof FlagDraft>(key: K, value: FlagDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const text = (key: 'key' | 'name' | 'description' | 'includeEmails' | 'excludeEmails' | 'owner', label: string, extra: object = {}) => (
     <TextField label={label} value={draft[key]} onChange={(e) => set(key, e.target.value)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
@@ -236,7 +238,8 @@ export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: F
         select
         label="Environments"
         value={draft.environments}
-        onChange={(e) => set('environments', (typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value) as FlagDraft['environments'])}
+        // A multiple select always answers with the list of values.
+        onChange={(e) => set('environments', e.target.value as unknown as FlagDraft['environments'])}
         slotProps={{ select: { multiple: true } }}
         helperText="Leave empty for every environment."
         size="small"
@@ -245,7 +248,7 @@ export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: F
         {ENVIRONMENTS.map((e) => <MenuItem key={e} value={e}>{ENVIRONMENT_LABELS[e]}</MenuItem>)}
       </TextField>
       {text('includeEmails', 'Always on for', { multiline: true, minRows: 2, helperText: errors.includeEmails ?? 'One email per line.' })}
-      <TextField label="Always on for domains" value={domains} onChange={(e) => setDomains(e.target.value)} error={Boolean(errors.includeDomains ?? errors['includeDomains.0'])} helperText={errors.includeDomains ?? errors['includeDomains.0'] ?? 'Such as example.com, separated by commas.'} size="small" fullWidth />
+      <TextField label="Always on for domains" value={domains} onChange={(e) => setDomains(e.target.value)} error={Boolean(domainError)} helperText={domainError ?? 'Such as example.com, separated by commas.'} size="small" fullWidth />
       {text('excludeEmails', 'Always off for', { multiline: true, minRows: 2, helperText: errors.excludeEmails ?? 'Wins over everything else.' })}
       {text('owner', 'Owner')}
       <TextField label="Remove by" type="date" value={draft.removeBy} onChange={(e) => set('removeBy', e.target.value)} error={Boolean(errors.removeBy)} helperText={errors.removeBy} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
@@ -263,7 +266,7 @@ function Evaluate() {
   const run = async () => {
     const checked = check(evaluateSchema, { email, environment });
     if (!checked.ok) {
-      setError(checked.errors.email ?? '');
+      setError(checked.errors.email);
       return;
     }
     setError('');

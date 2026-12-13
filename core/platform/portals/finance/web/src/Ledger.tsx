@@ -47,9 +47,8 @@ export function Ledger({ title }: Readonly<{ title: string }>) {
   };
   const label = (kind: string, key: unknown) => options.data?.[kind]?.find((o) => o.key === key)?.label ?? str(key);
 
-  if (list.loading && !list.data) return <Loading />;
-  if (list.error && !list.data) return <Problem error={list.error} retry={list.reload} />;
-  const items = list.data?.items ?? [];
+  if (!list.data) return list.loading || !list.error ? <Loading /> : <Problem error={list.error} retry={list.reload} />;
+  const items = list.data.items;
   const s = totals.data?.summary;
 
   return (

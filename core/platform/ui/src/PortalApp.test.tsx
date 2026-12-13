@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortalApp } from './PortalApp.tsx';
 import { definition, jsonResponse, record, session } from './test/fixtures.ts';
-import type { Session } from './types.ts';
+import type { PortalDefinition, SectionKind, Session } from './types.ts';
 
 type Call = { url: string; init: RequestInit };
 
@@ -82,5 +82,105 @@ describe('PortalApp', () => {
     expect(calls.some((c) => c.init.method === 'DELETE' && c.url === '/api/o/acme/m/deals/r1?version=1')).toBe(true);
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Restored “Big deal”.')).toBeInTheDocument();
+  });
+});
+
+describe('PortalApp sections and loading states', () => {
+  beforeEach(() => goTo('/'));
+
+  const wide: PortalDefinition = {
+    ...definition,
+    sections: [
+      { id: 'overview', label: 'Overview', kind: 'overview' },
+      { id: 'deals', label: 'Deals', kind: 'module', module: 'deals' },
+      { id: 'report', label: 'Report', kind: 'custom' },
+      { id: 'missing', label: 'Missing page', kind: 'custom' },
+      { id: 'broken', label: 'Broken', kind: 'module', module: 'nope' },
+      { id: 'members', label: 'Members', kind: 'members' },
+      { id: 'logs', label: 'Logs', kind: 'events' },
+      { id: 'activity', label: 'Activity', kind: 'activity' },
+      { id: 'future', label: 'Future', kind: 'later' as SectionKind },
+    ],
+  };
+  const custom = {
+    report: ({ title }: { title: string }) => <h2>{`Custom ${title}`}</h2>,
+  };
+
+  it.each([
+    ['/o/acme/report', 'Custom Report'],
+    ['/o/acme/missing', 'This portal has no page for “Missing page”.'],
+    ['/o/acme/broken', 'This section points at a module that does not exist.'],
+  ])('opens %s', async (path, text) => {
+    mockServer();
+    goTo(path);
+    render(<PortalApp definition={wide} custom={custom} />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it.each([['/o/acme/members', 'Members'], ['/o/acme/logs', 'Logs'], ['/o/acme/activity', 'Activity']])('opens the built-in page %s', async (path, title) => {
+    mockServer();
+    goTo(path);
+    render(<PortalApp definition={wide} />);
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · Acme Corp · CRM · DashApp`);
+  });
+
+  it('shows nothing for a section kind it does not know', async () => {
+    mockServer();
+    goTo('/o/acme/future');
+    render(<PortalApp definition={wide} />);
+    await screen.findByRole('button', { name: 'Switch organization' });
+    expect(document.title).toBe('Future · Acme Corp · CRM · DashApp');
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+  });
+
+  it('lets a portal draw its own overview', async () => {
+    mockServer();
+    render(<PortalApp definition={wide} custom={{ overview: ({ title }) => <h2>{`Own ${title}`}</h2> }} />);
+    expect(await screen.findByText('Own Overview')).toBeInTheDocument();
+    expect(document.title).toBe('Acme Corp · CRM · DashApp');
+  });
+
+  it('goes to the overview for a section it does not have, and home for other paths', async () => {
+    mockServer();
+    goTo('/o/acme/nowhere');
+    render(<PortalApp definition={definition} />);
+    expect(await screen.findByText('Open deals')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/o/acme');
+  });
+
+  it('sends unknown paths home', async () => {
+    mockServer();
+    goTo('/somewhere/else');
+    render(<PortalApp definition={definition} />);
+    expect(await screen.findByText('Open deals')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/o/acme');
+  });
+
+  it('asks a user with no organizations to be invited when the address names one', async () => {
+    mockServer({ ...session, orgs: [] });
+    goTo('/o/acme');
+    render(<PortalApp definition={definition} />);
+    expect(await screen.findByText('You have no organizations yet. Ask your administrator to invite you.')).toBeInTheDocument();
+  });
+
+  it('says it is going to sign in on 401', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'Sign in' }, 401)));
+    render(<PortalApp definition={definition} />);
+    expect(await screen.findByText('Taking you to sign in…')).toBeInTheDocument();
+  });
+
+  it('shows a loading spinner, then an error that can be retried', async () => {
+    let fail = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/session') return fail ? jsonResponse({ error: 'Down for maintenance' }, 503) : jsonResponse(session);
+      return jsonResponse({ kpis: [], charts: [] });
+    }));
+    render(<PortalApp definition={definition} />);
+    expect(screen.getByRole('progressbar', { name: 'Loading CRM' })).toBeInTheDocument();
+    expect(await screen.findByText('Could not open CRM: Down for maintenance')).toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Switch organization' })).toBeInTheDocument();
   });
 });

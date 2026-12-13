@@ -131,7 +131,6 @@ export const updateRecord = (org: string, module: string, record: PortalRecord, 
   request<PortalRecord>(recordApi(org, module, record.id), { method: 'PUT', body: { values: { ...record.values, ...changes }, version: record.version } });
 
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** A template's variables (its JSON list), or none when absent or broken. */
 export type Variable = { key: string; description?: string; sample?: string };

@@ -98,7 +98,7 @@ export function SiteDialog({ site, onClose, onSaved }: Readonly<{ site: Rec | nu
         const checked = check(siteSchema, form);
         setErrors(checked.errors);
         if (!checked.ok) return { fields: checked.errors };
-        const pathValues = Object.fromEntries(COLLECTIONS.filter(([c]) => collections.includes(c)).map(([, , key]) => [key, paths[key]?.trim() || null]));
+        const pathValues = Object.fromEntries(COLLECTIONS.filter(([c]) => collections.includes(c)).map(([, , key]) => [key, paths[key].trim() || null]));
         const values = { ...checked.value, collections, ...pathValues };
         const saved = site ? await updateRecord(org, 'sites', site, values) : await createRecord(org, 'sites', values);
         onSaved(saved);
@@ -113,7 +113,7 @@ export function SiteDialog({ site, onClose, onSaved }: Readonly<{ site: Rec | nu
       {COLLECTIONS.map(([c, label, key]) => (
         <Stack key={c} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <FormControlLabel sx={{ minWidth: 170 }} label={label} control={<Checkbox checked={collections.includes(c)} onChange={(e) => setCollections((list) => (e.target.checked ? [...list, c] : list.filter((x) => x !== c)))} />} />
-          {collections.includes(c) && <Field label={`${label} address`} value={paths[key] ?? ''} onChange={(v) => setPaths((p) => ({ ...p, [key]: v }))} error={errors[key]} />}
+          {collections.includes(c) && <Field label={`${label} address`} value={paths[key]} onChange={(v) => setPaths((p) => ({ ...p, [key]: v }))} error={errors[key]} />}
         </Stack>
       ))}
       <Field label="Favicon address" value={form.faviconUrl} onChange={set('faviconUrl')} error={errors.faviconUrl} />

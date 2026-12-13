@@ -123,7 +123,7 @@ export function ReplyDialog({ item, onClose, onDone }: Readonly<{ item: PortalRe
       onFieldErrors={setErrors}
       onSubmit={async () => {
         const checked = check(replySchema(network), text);
-        if (!checked.ok) return { fields: { text: checked.errors._ ?? 'Write the reply first.' } };
+        if (!checked.ok) return { fields: { text: checked.errors._! } };
         setErrors({});
         await replyTo(org.slug, item.id, checked.value);
         onDone();

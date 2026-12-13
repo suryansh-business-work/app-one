@@ -38,7 +38,7 @@ function RunList({ title, org, onOpen }: Readonly<{ title: string; org: string; 
         {(data) => (
           <Stack spacing={1.5}>
             {data.dueMonths.length > 0 && (
-              <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => setPreparing(data.dueMonths[0] ?? null)}>Prepare</Button>}>
+              <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => setPreparing(data.dueMonths[0]!)}>Prepare</Button>}>
                 Time to prepare payroll for {data.dueMonths.map(dates.formatMonth).join(', ')}.
               </Alert>
             )}

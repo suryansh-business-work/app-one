@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage, type ApiCall } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Approvals } from './Approvals.tsx';
@@ -42,5 +42,23 @@ describe('Approvals', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reject' }));
     await screen.findByText('Post: Launch');
     expect(api.to(`POST ${API}/approvals/a1/decide`)[0]?.body).toEqual({ decision: 'rejected', note: 'Wrong picture' });
+  });
+});
+
+describe('Approvals, more', () => {
+  it('shows unknown kinds, due dates, no median and closes the dialog', async () => {
+    const odd = record({ title: 'Flyer', kind: 'flyer', status: 'pending', requestedBy: 'sam@acme.com', reviewer: 'boss@acme.com', dueDate: '2026-12-20' }, { id: 'a2' });
+    mockApi({ [`GET ${API}/approvals/summary`]: { ...summary, medianDecisionHours: null }, [`GET ${API}/m/approvals`]: list([odd]) });
+    renderPage(<Approvals title="Approvals" />, { definition, session: owner });
+    expect(await screen.findByText('flyer')).toBeInTheDocument();
+    expect(screen.getByText('boss@acme.com')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.queryByText('For Monday')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Decide' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Request changes'));
+    expect(within(dialog).getByRole('button', { name: 'Request changes' })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

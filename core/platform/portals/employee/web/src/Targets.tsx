@@ -16,7 +16,7 @@ export function Targets({ title }: Readonly<{ title: string }>) {
 
   if (mine.loading && !mine.data) return <Loading />;
   if (mine.error && !mine.data) return <Problem error={mine.error} retry={mine.reload} />;
-  const items = mine.data?.items ?? [];
+  const items = mine.data!.items;
   const open = items.filter((t) => t.values.status === 'assigned').length;
 
   return (

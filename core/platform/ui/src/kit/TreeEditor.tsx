@@ -77,7 +77,8 @@ export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, em
     const id = event.dataTransfer.getData('text/plain') || dragging;
     setDragging(null);
     setOver(null);
-    if (id && onMove && canMove(nodes, id, parentId) && nodes.find((n) => n.id === id)?.parentId !== parentId) onMove(id, parentId);
+    // Drop targets exist only with onMove.
+    if (id && canMove(nodes, id, parentId) && nodes.find((n) => n.id === id)?.parentId !== parentId) onMove!(id, parentId);
   };
   const target = (key: string, parentId: string | null) => onMove ? {
     onDragOver: (event: DragEvent) => {

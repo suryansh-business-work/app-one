@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tile } from './fixtures.ts';
-import { changeLine, changeOf, formatDuration, formatFigure, personLabel } from './format.ts';
+import { changeLine, changeOf, formatDuration, formatFigure, personLabel, when } from './format.ts';
 
 describe('figures', () => {
   it('writes durations in the largest short unit', () => {
@@ -17,6 +17,7 @@ describe('figures', () => {
     expect(formatFigure(75, 'seconds')).toBe('75 sec');
     expect(formatFigure(1500, 'currency')).toContain('1,500');
     expect(formatFigure(null, 'number')).toBe('—');
+    expect(formatFigure(90_000, 'duration')).toBe('1.5 min');
   });
 
   it('reads a change against the period before, and whether it is good news', () => {
@@ -25,10 +26,18 @@ describe('figures', () => {
     expect(changeLine(tile('a', 'A', 12, 10))).toEqual({ text: '+20% vs the period before', tone: 'good' });
     expect(changeLine(tile('a', 'A', 12, 10, 'percent', false)).tone).toBe('bad');
     expect(changeLine(tile('a', 'A', 5, null)).text).toBe('No earlier figure to compare');
+    expect(changeLine(tile('a', 'A', 10, 10))).toEqual({ text: 'Same as the period before', tone: 'neutral' });
+    expect(changeLine(tile('a', 'A', 5, 10))).toEqual({ text: '-50% vs the period before', tone: 'bad' });
   });
 
   it('names visitors by their device', () => {
     expect(personLabel('d:abcdef123456')).toBe('Visitor abcdef12');
     expect(personLabel('u-1')).toBe('u-1');
+  });
+
+  it('writes times, and leaves a time it cannot read as it came', () => {
+    expect(when(null)).toBe('—');
+    expect(when('not a time')).toBe('not a time');
+    expect(when('2026-12-01T10:00:00Z')).toContain('2026');
   });
 });

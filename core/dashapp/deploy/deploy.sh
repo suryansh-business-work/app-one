@@ -76,7 +76,7 @@ if [ -f portal-allowed-emails ]; then
 fi
 
 # ---- Organization portals (core/platform): SSO key pair, RabbitMQ, their MongoDB and one env file per portal ----
-PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee"
+PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee client"
 install -d -m 0755 sso platform
 if [ ! -f sso/private.pem ]; then
   # The super-admin signs the dashapp_sso cookie with the private key; the portals only verify it.
@@ -122,6 +122,15 @@ fi
 if ! grep -q '^HR_SEAL_KEY=' platform/hr.env; then
   printf 'HR_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/hr.env
 fi
+# Tech seals the Razorpay secrets with PAYMENTS_KEY and Client opens them: the same line in both files, nowhere else.
+# Losing it means pasting the Razorpay secrets into Tech → Payments again.
+if ! grep -q '^PAYMENTS_KEY=' platform/tech.env; then
+  printf 'PAYMENTS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/tech.env
+fi
+grep -v '^PAYMENTS_KEY=' platform/client.env > platform/client.env.tmp || true
+grep '^PAYMENTS_KEY=' platform/tech.env >> platform/client.env.tmp
+install -m 600 platform/client.env.tmp platform/client.env
+rm -f platform/client.env.tmp
 if ! grep -q '^PORTAL_AMQP_PASSWORD=' portal.env; then
   ap=$(rand 40)
   cat >> portal.env <<ENV
@@ -131,6 +140,17 @@ PORTAL_AMQP_PASSWORD=$ap
 PORTAL_AMQP_URL=amqp://superadmin:$ap@rabbitmq:5672/%2f
 ENV
 fi
+# The server's keys for platform admins in the Tech portal (Server keys): every generated password, key and token, one
+# "<file>:<NAME>=<value>" per line, rewritten on each deploy and readable only by the Tech container (distroless nonroot).
+{
+  for f in mongo.env api.env mailflare.env portal-mongo.env portal.env platform-mongo.env rabbitmq.env platform/*.env; do
+    [ -f "$f" ] || continue
+    grep -E '^[A-Z0-9_]*(PASSWORD|_KEY|TOKEN|_PASS)=' "$f" | sed "s|^|$f:|" || true
+  done
+  printf 'sso/private.pem:SSO_PRIVATE_KEY=%s\n' "$(base64 -w0 sso/private.pem)"
+} > platform/tech-secrets.list.tmp
+install -m 400 -o 65532 -g 65532 platform/tech-secrets.list.tmp platform/tech-secrets.list
+rm -f platform/tech-secrets.list.tmp
 umask 022
 
 # ---- Certificates (HTTP-01 via webroot; Nginx keeps serving the challenge path) ----
@@ -239,3 +259,30 @@ if [ -z "${SERVICES:-}" ]; then
 fi
 docker compose up -d ${SERVICES:+--no-deps} ${SERVICES:-}
 docker compose ps
+
+# ---- Organization portals: wait for every one to answer /health ----
+# A portal listens only after building its indexes, which a release with new modules makes slow on the first start.
+# Each portal gets up to 10 minutes; one still not answering has its last log lines printed (they land in the deploy
+# workflow's output, masked) and the deploy carries on, so ci-deploy.sh decides whether to roll back.
+if [ -z "${SERVICES:-}" ]; then
+  waiting=""
+  for svc in $(docker compose config --services | grep '^portal-'); do
+    port=$(docker compose port "$svc" 8080 2>/dev/null | awk -F: '{print $NF}')
+    [ -n "$port" ] && waiting="$waiting $svc:$port"
+  done
+  for _ in $(seq 1 120); do
+    still=""
+    for sp in $waiting; do
+      curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${sp##*:}/health" || still="$still $sp"
+    done
+    waiting=$still
+    [ -z "$waiting" ] && break
+    sleep 5
+  done
+  for sp in $waiting; do
+    echo "== ${sp%%:*} is not answering /health; its last log lines:" >&2
+    # The workflow output is public: passwords in URLs and email addresses are masked.
+    docker compose logs --no-color --tail 40 "${sp%%:*}" 2>&1 |
+      sed -E 's#://[^/@ ]+@#://***@#g; s#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<email>#g' >&2 || true
+  done
+fi

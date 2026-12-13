@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { M, member, owner } from './fixtures.ts';
@@ -110,5 +110,161 @@ describe('Membership benefits', () => {
     expect(body.version).toBe(2);
     expect(body.values.label).toBe('Member events');
     expect(JSON.parse(body.values.cells as string)).toEqual({ plus: '✓' });
+  });
+});
+
+describe('Membership plans, more cases', () => {
+  const gold = record(
+    { name: 'Gold', key: 'gold', billing: 'lifetime', price: 9000, active: false, accentColor: '#F59E0B', priceNote: 'Billed once', tagline: 'For keeps' },
+    { id: 'p3', version: 1 },
+  );
+  const alpha = record({ name: 'Alpha', key: 'alpha', billing: 'one-time', price: 100, active: true }, { id: 'p4' });
+
+  it('words a one-time price without a period', () => {
+    expect(priceText(alpha.values)).toMatch(/100/);
+    expect(priceText(alpha.values)).not.toMatch(/\//);
+  });
+
+  it('shows a failed load, and an empty answer as no plans', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: { status: 500, body: { error: 'Plans are down' } } });
+    const { unmount } = renderPage(<Plans title="Plans" />, { session: owner });
+    expect(await screen.findByText('Plans are down')).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${M}/membership-plans`]: null });
+    renderPage(<Plans title="Plans" />, { session: member });
+    expect(await screen.findByText('No plans yet.')).toBeInTheDocument();
+    expect(screen.getByText('Only organization owners and admins can change this. You can look but not edit.')).toBeInTheDocument();
+  });
+
+  it('shows the whole card and sorts plans of the same order by name', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: pageOf([gold, alpha]) });
+    renderPage(<Plans title="Plans" />, { session: owner });
+    expect(await screen.findByText('Billed once')).toBeInTheDocument();
+    expect(screen.getByText('For keeps')).toBeInTheDocument();
+    expect(screen.getByText('Hidden')).toBeInTheDocument();
+    expect(screen.getByText('Key: gold · Not set')).toBeInTheDocument();
+    const shown = document.body.textContent ?? '';
+    expect(shown.indexOf('Key: alpha')).toBeLessThan(shown.indexOf('Key: gold'));
+  });
+
+  it('edits a plan and saves it at its version', async () => {
+    const api = mockApi({ [`GET ${M}/membership-plans`]: pageOf([plus]), [`PUT ${M}/membership-plans/p2`]: plus });
+    renderPage(<Plans title="Plans" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Plus' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.clear(within(dialog).getByLabelText('Price (INR)'));
+    await userEvent.clear(within(dialog).getByLabelText('Order'));
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' Plus');
+    expect(within(dialog).getByLabelText('Key')).toHaveValue('plus');
+    await userEvent.click(within(dialog).getByLabelText('Shown to people'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const body = api.to(`PUT ${M}/membership-plans/p2`)[0]?.body as { values: Record<string, unknown>; version: number };
+    expect(body.version).toBe(5);
+    expect(body.values).toMatchObject({ name: 'Plus Plus', key: 'plus', price: null, sortOrder: 0, active: false });
+  });
+
+  it('keeps a key typed by hand, and cancels', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: pageOf([]) });
+    renderPage(<Plans title="Plans" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'New plan' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Key'), 'vip');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Very important');
+    expect(within(dialog).getByLabelText('Key')).toHaveValue('vip');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('deletes a plan, or keeps it on cancel', async () => {
+    const api = mockApi({ [`GET ${M}/membership-plans`]: pageOf([plus]), [`DELETE ${M}/membership-plans/p2`]: null });
+    renderPage(<Plans title="Plans" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Plus' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Plus' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${M}/membership-plans/p2`)[0]?.query.get('version')).toBe('5');
+  });
+});
+
+describe('Membership benefits, more cases', () => {
+  const quiet = record({ label: 'Badge', cells: '{"free":false,"plus":3}', active: false }, { id: 'b3' });
+  const also = record({ label: 'Album', cells: '{}', active: true }, { id: 'b4' });
+
+  it('reads cells that are neither ticks nor notes as empty, and groups the rest under Other', () => {
+    expect(cellsOf(quiet)).toEqual({ free: '', plus: '' });
+    expect(grouped([quiet, also]).map(([g, items]) => [g, items.map((b) => b.values.label)])).toEqual([['Other', ['Album', 'Badge']]]);
+  });
+
+  it('shows failed loads of plans and of benefits', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: { status: 500, body: { error: 'Plans are down' } }, [`GET ${M}/membership-benefits`]: pageOf([]) });
+    const { unmount } = renderPage(<Benefits title="Benefits" />, { session: owner });
+    expect(await screen.findByText('Plans are down')).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${M}/membership-plans`]: pageOf([free]), [`GET ${M}/membership-benefits`]: { status: 500, body: { error: 'Benefits are down' } } });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    expect(await screen.findByText('Benefits are down')).toBeInTheDocument();
+  });
+
+  it('treats empty answers as nothing yet', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: null, [`GET ${M}/membership-benefits`]: null });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    expect(await screen.findByText('Add a plan first: each plan is a column here.')).toBeInTheDocument();
+  });
+
+  it('adds the first benefit in a new group', async () => {
+    const api = mockApi({ [`GET ${M}/membership-plans`]: pageOf([free, plus]), [`GET ${M}/membership-benefits`]: pageOf([]), [`POST ${M}/membership-benefits`]: events });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    expect(await screen.findByText('No benefits yet.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'New benefit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Group')).toHaveValue('');
+    expect(within(dialog).queryByText(/Existing:/)).not.toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Benefit'), 'Events');
+    await userEvent.type(within(dialog).getByLabelText('Group'), 'Access');
+    await userEvent.clear(within(dialog).getByLabelText('Order'));
+    await userEvent.type(within(dialog).getByLabelText('Plus'), '✓');
+    await userEvent.click(within(dialog).getByLabelText('Shown in the table'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add benefit' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M}/membership-benefits`)[0]?.body).toEqual({
+      values: { label: 'Events', group: 'Access', sortOrder: 0, active: false, cells: '{"plus":"✓"}' },
+    });
+  });
+
+  it('starts a new benefit in the first group and cancels it', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: pageOf([free, plus]), [`GET ${M}/membership-benefits`]: pageOf([events, lounge]) });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'New benefit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Group')).toHaveValue('Access');
+    expect(within(dialog).getByText('Existing: Access, Perks')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows hidden rows and empty cells, and edits a benefit a plan lacks', async () => {
+    mockApi({ [`GET ${M}/membership-plans`]: pageOf([free, plus]), [`GET ${M}/membership-benefits`]: pageOf([lounge, quiet]) });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    const row = (await screen.findByText('Badge')).closest('tr')!;
+    expect(row).toHaveStyle({ opacity: '0.5' });
+    expect(within(row).getAllByText('—')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Lounge' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Free')).toHaveValue('');
+  });
+
+  it('deletes a benefit, or keeps it on cancel', async () => {
+    const api = mockApi({ [`GET ${M}/membership-plans`]: pageOf([free]), [`GET ${M}/membership-benefits`]: pageOf([events]), [`DELETE ${M}/membership-benefits/b1`]: null });
+    renderPage(<Benefits title="Benefits" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Events' }));
+    expect(within(screen.getByRole('dialog')).getByText('Delete “Events” from every plan?')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Events' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${M}/membership-benefits/b1`)[0]?.query.get('version')).toBe('2');
   });
 });

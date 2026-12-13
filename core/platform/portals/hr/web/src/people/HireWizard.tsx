@@ -1,5 +1,5 @@
 /** Hire someone in steps: personal details, job, pay, bank and IDs, then a review. */
-import { KeyValues, SectionHeader, Wizard, check, dates, formatMoney, type WizardStep } from '@dashapp/platform-ui';
+import { KeyValues, SectionHeader, Wizard, check, formatMoney, type WizardStep } from '@dashapp/platform-ui';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
@@ -13,9 +13,6 @@ import { PayFields } from './PayLines.tsx';
 import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
 
 type Props = Readonly<{ org: string; onDone: (employee: Rec) => void; onCancel: () => void }>;
-
-/** Errors of one group, by the group's own keys ("personal.name" → "name" with prefix "personal."). */
-const within = (errors: Record<string, string>, prefix: string) => Object.keys(errors).some((k) => k.startsWith(prefix));
 
 export function HireWizard({ org, onDone, onCancel }: Props) {
   const settings = useSettings(org);
@@ -48,9 +45,9 @@ export function HireWizard({ org, onDone, onCancel }: Props) {
         </Stack>
       ),
       validate: () => {
-        const code = stepCheck('', () => {
-          const r = check(codeSchema, values.employeeCode);
-          return r.ok ? {} as Record<string, string> : { employeeCode: Object.values(r.errors)[0] ?? '' };
+        const code = stepCheck('', (): Record<string, string> => {
+          const [message] = Object.values(check(codeSchema, values.employeeCode).errors);
+          return message ? { employeeCode: message } : {};
         })();
         const personal = stepCheck('personal.', () => check(personalSchema(), values.personal).errors)();
         return code && personal;
@@ -92,17 +89,12 @@ export function HireWizard({ org, onDone, onCancel }: Props) {
     {
       label: 'Review',
       content: <Review values={values} managerName={managers.find((m) => m.id === values.job.managerId)?.values.name as string | undefined} />,
-      validate: () => !within(errors, ''),
     },
   ];
 
   const submit = async () => {
-    const r = check(hireSchema(), values);
-    if (!r.ok) {
-      setErrors(r.errors);
-      throw new Error('Some details need fixing. Go back to the step marked in red.');
-    }
-    const answer = await hrPost<{ employee: Rec }>(org, 'hire', r.value);
+    // Every step checked its own group before the review, so the whole hire parses here.
+    const answer = await hrPost<{ employee: Rec }>(org, 'hire', hireSchema().parse(values));
     onDone(answer.employee);
   };
 
@@ -127,7 +119,7 @@ function Review({ values, managerName }: Readonly<{ values: HireValues; managerN
         ['Department', values.job.department],
         ['Reports to', managerName ?? ''],
         ['Employment type', label(EMPLOYMENT, values.job.employmentType)],
-        ['Date of joining', values.job.joinDate && dates.isDay(values.job.joinDate) ? values.job.joinDate : ''],
+        ['Date of joining', values.job.joinDate],
         ['Pay', values.includePay ? `${formatMoney(totals.gross)} gross a month, from ${values.pay.effectiveFrom}` : 'No pay yet'],
         ['Bank account', values.bank.accountNumber ? `${values.bank.accountName} · ${values.bank.ifsc.toUpperCase()}` : 'No bank details yet'],
       ]} />

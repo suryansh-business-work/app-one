@@ -194,7 +194,7 @@ function VersionsDialog({ doc, onClose, onRestore }: Readonly<{ doc: DesignDocum
   const [chosen, setChosen] = useState<number | null>(doc.versions[0]?.version ?? null);
   return (
     <FormDialog title="Published versions" description="Bring an earlier version back into the draft." submitLabel="Restore" onClose={onClose} disabled={chosen === null}
-      onSubmit={() => (chosen === null ? undefined : onRestore(chosen))}>
+      onSubmit={() => onRestore(chosen as number /* Restore stays disabled until a version is chosen */)}>
       {doc.versions.length === 0 ? <Typography color="text.secondary">Nothing has been published yet.</Typography> : (
         <List dense>
           {doc.versions.map((v) => (

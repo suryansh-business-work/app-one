@@ -276,6 +276,9 @@ pub struct Section {
     pub module: Option<String>,
     /// A heading the navigation puts this section under (sections of one group sit together).
     pub group: Option<String>,
+    /// Shown only to platform admins (the DashApp team): records the organization's own people never need to browse.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

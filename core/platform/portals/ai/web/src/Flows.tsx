@@ -211,7 +211,6 @@ export function Flows({ title }: Readonly<{ title: string }>) {
   const { data, error, reload } = useApi<RecordPage>(admin ? listPath(org.slug, 'flows') : null);
   const [open, setOpen] = useState<PortalRecord | null>(null);
   const [creating, setCreating] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
 
   if (open) return <FlowBuilder key={open.id} flow={open} onBack={() => { setOpen(null); reload(); }} />;
   return (
@@ -221,7 +220,6 @@ export function Flows({ title }: Readonly<{ title: string }>) {
         description="Answer WhatsApp messages and emails automatically: draw the steps, test them on a sample message, then switch the flow on."
         actions={admin && <Button variant="contained" size="small" onClick={() => setCreating(true)}>New flow</Button>}
       />
-      {problem && <Alert severity="error" onClose={() => setProblem(null)}>{problem}</Alert>}
       {!admin ? <AdminsOnly what="automation flows" /> : error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : data.items.length === 0 ? (
         <Empty>No flows yet. Create one to answer messages automatically.</Empty>
       ) : (
@@ -254,7 +252,7 @@ export function Flows({ title }: Readonly<{ title: string }>) {
       {creating && (
         <NewFlowDialog
           onClose={() => setCreating(false)}
-          onDone={(flow) => { setCreating(false); setProblem(null); setOpen(flow); }}
+          onDone={(flow) => { setCreating(false); setOpen(flow); }}
         />
       )}
     </Stack>

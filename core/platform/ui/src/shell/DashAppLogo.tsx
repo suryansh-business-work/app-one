@@ -6,11 +6,11 @@ export function DashAppLogo({ height = 16 }: Readonly<{ height?: number }>) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 48" height={height} width={(height * 340) / 48} role="img" aria-label="dashapp.cloud" style={{ display: 'block' }}>
       <g transform="translate(0 4) scale(2)" shapeRendering="crispEdges">
-        <path fill="#141218" d={INK} />
+        <path style={{ fill: "var(--dash-logo-ink, #141218)" }} d={INK} />
         <path fill="#d10f49" d={ACCENT} />
       </g>
-      <text x="110" y="35" fontFamily="Inter, 'Segoe UI', Arial, sans-serif" fontSize="30" fontWeight="700" letterSpacing="-1.2" fill="#141218">
-        dashapp<tspan fill="#d10f49">.</tspan><tspan fontWeight="500" fill="#5d5866">cloud</tspan>
+      <text x="110" y="35" fontFamily="Inter, 'Segoe UI', Arial, sans-serif" fontSize="30" fontWeight="700" letterSpacing="-1.2" style={{ fill: "var(--dash-logo-ink, #141218)" }}>
+        dashapp<tspan fill="#d10f49">.</tspan><tspan fontWeight="500" style={{ fill: "var(--dash-logo-muted, #5d5866)" }}>cloud</tspan>
       </text>
     </svg>
   );

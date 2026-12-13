@@ -247,6 +247,12 @@ services:
     <<: *portal
     image: suryanshbusiness/dashapp-portal-tech:${IMAGE_TAG:-latest}
     env_file: platform/tech.env
+    # The server's keys for platform admins (Tech → Server keys); written by deploy.sh, readable only by this container.
+    environment:
+      TECH_SECRETS_FILE: /run/dashapp/secrets.list
+    volumes:
+      - ./sso/public.pem:/run/sso/public.pem:ro
+      - ./platform/tech-secrets.list:/run/dashapp/secrets.list:ro
     ports:
       - "127.0.0.1:9112:8080"
 
@@ -277,6 +283,13 @@ services:
     env_file: platform/integrations.env
     ports:
       - "127.0.0.1:9116:8080"
+
+  portal-client:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-client:${IMAGE_TAG:-latest}
+    env_file: platform/client.env
+    ports:
+      - "127.0.0.1:9117:8080"
 
 networks:
   backend:

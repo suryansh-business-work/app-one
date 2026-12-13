@@ -3,7 +3,7 @@
  * chat, and one request's page (`?callback=<id>`) where the agent records the call: how long it took, what was
  * agreed, then marks it contacted or closes it.
  */
-import { Card, check, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -55,7 +55,7 @@ function CallbackList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: 
         <SelectField label="Status" value={status} onChange={setStatus} options={STATUSES} all="All" />
       </Box>
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No callback requests here.</Empty>
         ) : (
           <Table size="small" aria-label="Callback requests">
@@ -131,9 +131,7 @@ export function CallbackPage({ id, onBack }: Readonly<{ id: string; onBack: () =
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cb = fresh ?? loaded.data;
-  if (loaded.loading && !cb) return <Loading />;
-  if (loaded.error && !cb) return <Problem error={loaded.error} retry={loaded.reload} />;
-  if (!cb) return null;
+  if (!cb) return loaded.error && !loaded.loading ? <Problem error={loaded.error} retry={loaded.reload} /> : <Loading />;
   const v = cb.values;
   const status = str(v.status);
 
@@ -156,7 +154,7 @@ export function CallbackPage({ id, onBack }: Readonly<{ id: string; onBack: () =
       setMinutes('');
       setConclusion('');
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

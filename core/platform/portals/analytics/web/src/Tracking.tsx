@@ -1,4 +1,4 @@
-import { canManage, Card, check, FormDialog, moduleApi, request, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
+import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -60,7 +60,7 @@ function Keys() {
     try {
       await request(analyticsApi(org.slug, `keys/${encodeURIComponent(k.id)}/revoke`), { method: 'POST' });
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Could not revoke the key');
+      setProblem(errorMessage(error));
     }
     keys.reload();
   };

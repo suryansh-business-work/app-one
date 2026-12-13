@@ -3,7 +3,7 @@
  * down for someone (with the categories and minimum length from Settings), and one report's page
  * (`?problem=<id>`): the message, the device it came from, the screenshots, its status and a follow-up ticket.
  */
-import { Card, check, fileUrl, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, fileUrl, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -61,7 +61,7 @@ function ProblemList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: s
         <SelectField label="Status" value={status} onChange={setStatus} options={PROBLEM_STATUSES} all="All statuses" />
       </Box>
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No reports here.</Empty>
         ) : (
           <Table size="small" aria-label="Reported problems">
@@ -141,9 +141,7 @@ export function ProblemPage({ id, onBack }: Readonly<{ id: string; onBack: () =>
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const p = fresh ?? loaded.data;
-  if (loaded.loading && !p) return <Loading />;
-  if (loaded.error && !p) return <Problem error={loaded.error} retry={loaded.reload} />;
-  if (!p) return null;
+  if (!p) return loaded.error && !loaded.loading ? <Problem error={loaded.error} retry={loaded.reload} /> : <Loading />;
   const v = p.values;
 
   const run = async (work: () => Promise<PortalRecord>) => {
@@ -152,7 +150,7 @@ export function ProblemPage({ id, onBack }: Readonly<{ id: string; onBack: () =>
     try {
       setFresh(await work());
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

@@ -60,10 +60,10 @@ export function Categories({ title }: Readonly<{ title: string }>) {
     if (!parent || !level) return setNotice('A sub-category is the last level: it cannot have children.');
     setAdding({ parent, level });
   };
-  const done = (r?: PortalRecord) => {
+  const done = (r: PortalRecord) => {
     setAdding(null);
     setEditing(null);
-    if (r) setSelected(r.id);
+    setSelected(r.id);
     list.reload();
   };
 

@@ -132,7 +132,8 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
     if (f.key === module.titleField) return <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{displayValue(f, value)}</Typography>;
     return <FieldValue field={f} value={value} link={record.refs?.[f.key]} />;
   };
-  const items = list.data?.items ?? [];
+  const data = list.data;
+  const items = data?.items ?? [];
 
   return (
     <Stack spacing={1.5}>
@@ -167,7 +168,7 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
       {list.loading && <LinearProgress aria-label="Loading" />}
       {list.error && <Alert severity="error" action={<Button color="inherit" onClick={list.reload}>Retry</Button>}>{list.error.message}</Alert>}
       {!list.loading && !list.error && items.length === 0 && <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography>}
-      {items.length > 0 && (
+      {data && items.length > 0 && (
         <Box sx={{ overflowX: 'auto' }}>
           <Table size="small" aria-label={module.name}>
             <TableHead>
@@ -182,7 +183,7 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
             </TableBody>
           </Table>
           <TablePagination
-            component="div" count={list.data?.total ?? 0} page={paging.page - 1} rowsPerPage={paging.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
+            component="div" count={data.total} page={paging.page - 1} rowsPerPage={paging.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
             onPageChange={(_, page) => setPaging((p) => ({ ...p, page: page + 1 }))}
             onRowsPerPageChange={(e) => setPaging({ page: 1, pageSize: Number(e.target.value) })}
           />

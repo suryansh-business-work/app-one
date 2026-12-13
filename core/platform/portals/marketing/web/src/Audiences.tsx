@@ -112,6 +112,17 @@ function AudienceList({ title, onNew, onOpen }: Readonly<{ title: string; onNew:
 
 const newRule = (): Rule => ({ field: 'city', op: 'contains', value: '' });
 
+const splitValues = (text: string) => text.split(',').map((s) => s.trim()).filter(Boolean);
+
+/** Free values separated by commas; keeps what is being typed (a trailing comma) while the rule holds the parsed list. */
+function ListValues({ label, values, onChange }: Readonly<{ label: string; values: string[]; onChange: (values: string[]) => void }>) {
+  const [text, setText] = useState(values.join(', '));
+  const shownText = splitValues(text).join('\n') === values.join('\n') ? text : values.join(', ');
+  return (
+    <TextField label={label} value={shownText} onChange={(e) => { setText(e.target.value); onChange(splitValues(e.target.value)); }} helperText="Separate with commas" size="small" />
+  );
+}
+
 /** One group of filters: field, how, value. */
 export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; onChange: (g: Group[]) => void }>) {
   const total = filterCount(groups);
@@ -137,7 +148,7 @@ export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; o
               const at = `Group ${g + 1} filter ${r + 1}`;
               return (
                 <Stack key={r} direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                  <TextField select label={`${at} field`} value={rule.field} onChange={(e) => { const f = fieldOf(e.target.value); setRule(g, r, { field: e.target.value, op: OPS[f?.kind ?? 'text'][0]![0], value: '', values: [] }); }} size="small" sx={{ minWidth: 170 }}>
+                  <TextField select label={`${at} field`} value={rule.field} onChange={(e) => setRule(g, r, { field: e.target.value, op: OPS[fieldOf(e.target.value)!.kind][0]![0], value: '', values: [] })} size="small" sx={{ minWidth: 170 }}>
                     {FIELDS.map((f) => <MenuItem key={f.key} value={f.key}>{f.label}</MenuItem>)}
                   </TextField>
                   <TextField select label={`${at} how`} value={rule.op} onChange={(e) => setRule(g, r, { ...rule, op: e.target.value, value: '', values: [] })} size="small" sx={{ minWidth: 170 }}>
@@ -151,7 +162,7 @@ export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; o
                       {field.options.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
                     </TextField>
                   ) : (
-                    <TextField label={`${at} values`} value={(rule.values ?? []).join(', ')} onChange={(e) => setRule(g, r, { ...rule, values: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} helperText="Separate with commas" size="small" />
+                    <ListValues label={`${at} values`} values={rule.values ?? []} onChange={(values) => setRule(g, r, { ...rule, values })} />
                   ))}
                   {need === 'pair' && (
                     <>
@@ -405,7 +416,7 @@ function DuplicateDialog({ list, onClose, onDone }: Readonly<{ list: PortalRecor
       onFieldErrors={setErrors}
       onSubmit={async () => {
         const c = check(audienceNameSchema.pick({ name: true }), { name });
-        if (!c.ok) return { fields: { name: c.errors.name ?? 'Give the list a name' } };
+        if (!c.ok) return { fields: c.errors };
         const r = await duplicateAudience(org.slug, list.id, c.value.name);
         onDone(r.list.id);
       }}

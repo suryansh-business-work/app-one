@@ -2,7 +2,7 @@
  * Branding: the organization's name, logos, colours, font and contact links, with a preview of how they look
  * together. One record per organization; it is created on the first save.
  */
-import { Card, check, fileUrl, SectionHeader, uploadFile, useApi, usePortal, type FileValue } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, fileUrl, SectionHeader, uploadFile, useApi, usePortal, type FileValue } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -99,7 +99,7 @@ function BrandingForm({ title, answer }: Readonly<{ title: string; answer: Setti
     } catch (error) {
       const fields = (error as { fields?: Record<string, string> }).fields;
       if (fields && Object.keys(fields).length) setErrors(fields);
-      setProblem(error instanceof Error ? error.message : 'Saving failed');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

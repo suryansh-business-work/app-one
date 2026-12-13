@@ -40,7 +40,27 @@ Engineering issues, releases and incidents, plus the technical records an organi
 | `GET environments` | Keys by service and environment: set, missing or not used. |
 | `GET/POST/DELETE table-token`, `GET /api/tech/table/{org}/{module}?token=` | A personal token (stored hashed, shown once) that reads a module's records as its owner. |
 
+| `GET secrets`, `POST secrets/{id}/reveal` | The server's keys (Server keys page): name, service, file, fingerprint; the value only on reveal. Platform admins only. |
+
 Settings live in `tech_settings` (one document per organization) and tokens in `tech_table_tokens`.
+
+## Server keys
+
+Every password, key and token `deploy.sh` generated (database and RabbitMQ passwords, MCP tokens, `INTEGRATIONS_KEY`, `PAYMENTS_KEY`,
+`HR_SEAL_KEY`, the sign-in signing key) for dashapp's platform admins. The keys belong to the whole server, so
+organization owners and admins get 403. `deploy.sh` rewrites them on every deploy into `platform/tech-secrets.list`
+(mode 400, owned by the container's user), mounted read-only at `TECH_SECRETS_FILE`. Values are read from that file
+only when revealed and are never stored in the database; each reveal is logged in `_secret_reveals` and shown on the
+page. Fingerprints (the first 12 hex characters of the value's SHA-256) let you match a key against a backup.
+
+## Payments
+
+The Razorpay account clients pay their invoices with in the Client portal, set by dashapp's platform admins only
+(`GET/PUT /api/o/{org}/tech/payments`, module `payment-gateways`). The key secret and webhook secret are sealed with
+`PAYMENTS_KEY` (AES-256-GCM) before they are saved, so the record, its events and the audit log hold only ciphertext,
+and the page only says whether each is set. `deploy.sh` creates the key in `platform/tech.env` and copies the same line
+into `platform/client.env`; the Client portal opens the secrets from the `tech.payment-gateways.*` events. In Razorpay,
+add the webhook `https://client.dashapp.cloud/api/client/razorpay/webhook` with the event `payment_link.paid`.
 
 ## Tests
 

@@ -12,8 +12,8 @@ const HEIGHT = 220;
 function LeafletMap({ tileUrl, attribution }: Readonly<{ tileUrl: string; attribution: string }>) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!ref.current) return undefined;
-    const map = L.map(ref.current, { scrollWheelZoom: false }).setView([CENTER.lat, CENTER.lng], 11);
+    // The box is mounted before effects run.
+    const map = L.map(ref.current!, { scrollWheelZoom: false }).setView([CENTER.lat, CENTER.lng], 11);
     // The attribution is plain text: Leaflet would otherwise insert it as HTML.
     const text = document.createElement('span');
     text.textContent = attribution;

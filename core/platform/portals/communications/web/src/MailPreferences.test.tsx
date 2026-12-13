@@ -80,6 +80,74 @@ describe('Mail preferences', () => {
     await waitFor(() => expect(api.to(`GET ${SUMMARY}`).length).toBeGreaterThan(1));
   });
 
+  it("words each person's history, and says when one cannot be read", async () => {
+    const person = (email: string, history: unknown[]) => ({ email, channel: 'email', history, categories: [{ category: 'marketing', optional: true, subscribed: true, changedAt: null }] });
+    mockApi({
+      ...routes,
+      [`GET ${PERSON}`]: ({ query }: { query: URLSearchParams }) => {
+        const email = query.get('email');
+        if (email === 'gone@acme.com') return { status: 404, body: { error: 'No such person.' } };
+        return person(email!, email === 'ravi@acme.com' ? [change, change] : []);
+      },
+    });
+    open();
+    const lookUp = async (email: string) => {
+      await userEvent.clear(screen.getByLabelText('Email'));
+      await userEvent.type(screen.getByLabelText('Email'), email);
+      await userEvent.click(screen.getByRole('button', { name: 'Look up' }));
+    };
+    await screen.findByText('People opted out now');
+    await lookUp('gone@acme.com');
+    expect(await screen.findByText('No such person.')).toBeInTheDocument();
+    await lookUp('asha@acme.com');
+    expect(await screen.findByText('No change on record: this person receives everything.')).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Preferences of asha@acme.com' })).toHaveTextContent('Receives');
+    await lookUp('ravi@acme.com');
+    expect(await screen.findByText('2 changes on record.')).toBeInTheDocument();
+  });
+
+  it('says when no change came in, and names an unknown source as it is', async () => {
+    const api = mockApi({ ...routes, [`GET ${SUMMARY}`]: { ...summary, by_source: [] } });
+    const view = open();
+    expect(await screen.findByText('No change in this period.')).toBeInTheDocument();
+    view.unmount();
+    api.set(`GET ${SUMMARY}`, { ...summary, by_source: [{ key: 'crm', count: 2 }] });
+    open();
+    expect(within(await screen.findByRole('list', { name: 'Where changes came from' })).getByText('crm')).toBeInTheDocument();
+  });
+
+  it('records a switch back on for the person looked up, with no reason', async () => {
+    const api = mockApi({
+      ...routes,
+      [`GET ${PERSON}`]: { email: 'ravi@acme.com', channel: 'email', history: [change], categories: [] },
+      [`POST ${API}/preferences`]: { status: 201, body: change },
+    });
+    open();
+    await userEvent.type(await screen.findByLabelText('Email'), 'ravi@acme.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Look up' }));
+    await screen.findByText('1 change on record.');
+    await userEvent.click(screen.getByRole('button', { name: 'Record a change' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText(/Email/)).toHaveValue('ravi@acme.com');
+    await userEvent.click(within(dialog).getByLabelText(/Reason/));
+    await userEvent.click(await screen.findByRole('option', { name: 'Privacy' }));
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Switched off' }));
+    expect(within(dialog).getByRole('switch', { name: 'Receives this kind of email' })).toBeChecked();
+    expect(within(dialog).queryByLabelText(/Reason/)).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${API}/preferences`)[0]?.body).toMatchObject({ email: 'ravi@acme.com', subscribed: true, reason: '' });
+  });
+
+  it('closes the change form on Cancel without saving', async () => {
+    const api = mockApi(routes);
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Record a change' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${API}/preferences`)).toHaveLength(0);
+  });
+
   it('shows a failed summary', async () => {
     mockApi({ ...routes, [`GET ${SUMMARY}`]: { status: 500, body: { error: 'The database is not answering.' } } });
     open();

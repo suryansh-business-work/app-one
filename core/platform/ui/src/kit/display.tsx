@@ -30,9 +30,9 @@ export function KeyValues({ items, columns = 2 }: Readonly<{ items: Array<[strin
 export type Tone = 'neutral' | 'good' | 'warn' | 'bad' | 'info';
 const TONE: Record<Tone, { bg: string; fg: string }> = {
   neutral: { bg: tokens.raised, fg: tokens.textSecondary },
-  good: { bg: 'rgb(6 118 71 / 0.1)', fg: tokens.success },
-  warn: { bg: 'rgb(138 90 0 / 0.12)', fg: tokens.warning },
-  bad: { bg: 'rgb(180 35 24 / 0.1)', fg: tokens.error },
+  good: { bg: 'color-mix(in srgb, var(--dash-success) 12%, transparent)', fg: tokens.success },
+  warn: { bg: 'color-mix(in srgb, var(--dash-warning) 14%, transparent)', fg: tokens.warning },
+  bad: { bg: 'color-mix(in srgb, var(--dash-error) 12%, transparent)', fg: tokens.error },
   info: { bg: tokens.violetSoft, fg: tokens.violet },
 };
 

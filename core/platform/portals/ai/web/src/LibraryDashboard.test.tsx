@@ -45,6 +45,24 @@ describe('Prompt library dashboard', () => {
     expect(screen.getByText('No prompts here yet.')).toBeInTheDocument();
   });
 
+  it('shows unset and unknown values as they are, and says when nothing is in the library', async () => {
+    mockApi({ [`GET ${API}/prompts/dashboard`]: {
+      ...library,
+      byCategory: [{ key: '', feature: 1, library: 0 }, { key: 'labs', feature: 1, library: 0 }],
+      byModel: [],
+      prompts: [prompt({ category: 'labs', status: 'retired' }), prompt({ id: 'p4', title: 'No status', status: '' })],
+    } });
+    renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });
+    const byCategory = await screen.findByRole('table', { name: 'Prompts by category' });
+    expect(byCategory).toHaveTextContent('Not set');
+    expect(byCategory).toHaveTextContent('labs');
+    expect(screen.getByText('No prompts yet.')).toBeInTheDocument();
+    const rows = within(screen.getByRole('table', { name: 'Prompts' })).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('labs');
+    expect(within(rows[1]!).getByText('retired')).toBeInTheDocument();
+    expect(within(rows[2]!).getAllByRole('cell')[2]).toHaveTextContent('—');
+  });
+
   it('shows a failed load', async () => {
     mockApi({ [`GET ${API}/prompts/dashboard`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
     renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });

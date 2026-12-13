@@ -20,18 +20,18 @@ export function Balances({ title }: Readonly<{ title: string }>) {
   const state = useApi<BalanceRows>(canAct ? hrApi(org, year === null ? 'leave/balances' : `leave/balances?year=${year}`) : null);
   const employees = useEmployees(org, adjusting);
   if (!canAct) return <Stack spacing={2}><SectionHeader title={title} /><NoAccess /></Stack>;
-  const shown = state.data?.year ?? year;
+  const data = state.data;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Granted, carried in, adjusted by HR, taken and waiting, per leave type."
         actions={<Button variant="contained" color="inherit" onClick={() => setAdjusting(true)} disabled={!state.data}>Adjust balance</Button>} />
-      {shown !== null && (
+      {data && (
         <Stack direction="row" sx={{ alignItems: 'center' }}>
-          <IconButton aria-label="Previous year" onClick={() => setYear(shown - 1)}><ChevronLeft /></IconButton>
+          <IconButton aria-label="Previous year" onClick={() => setYear(data.year - 1)}><ChevronLeft /></IconButton>
           <Typography sx={{ minWidth: 220, textAlign: 'center' }}>
-            {state.data ? `${formatDate(state.data.from)} to ${formatDate(state.data.to)}` : shown}
+            {formatDate(data.from)} to {formatDate(data.to)}
           </Typography>
-          <IconButton aria-label="Next year" onClick={() => setYear(shown + 1)}><ChevronRight /></IconButton>
+          <IconButton aria-label="Next year" onClick={() => setYear(data.year + 1)}><ChevronRight /></IconButton>
         </Stack>
       )}
       <Loaded state={state}>

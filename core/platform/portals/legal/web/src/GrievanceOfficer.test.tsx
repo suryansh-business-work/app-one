@@ -58,4 +58,20 @@ describe('Grievance officer', () => {
     expect(await screen.findByText('Something broke')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
+
+  it('shows the server’s refusal, with its field errors when it names any', async () => {
+    const api = mockApi({
+      [`GET ${PATH}`]: { officer },
+      [`PUT ${PATH}`]: { status: 422, body: { error: 'Check the highlighted fields', fields: { email: 'This email is already taken' } } },
+    });
+    show();
+    await screen.findByDisplayValue('Meera Iyer');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Check the highlighted fields')).toBeInTheDocument();
+    expect(screen.getByText('This email is already taken')).toBeInTheDocument();
+    api.set(`PUT ${PATH}`, { status: 409, body: { error: 'Someone else saved first' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Someone else saved first')).toBeInTheDocument();
+    expect(screen.queryByText('This email is already taken')).not.toBeInTheDocument();
+  });
 });

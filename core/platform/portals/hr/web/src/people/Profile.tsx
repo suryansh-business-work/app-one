@@ -1,5 +1,5 @@
 /** One employee: overview, job, pay, bank, leave, targets and history, with the actions HR takes on the record. */
-import { Card, KeyValues, StatusChip, dates, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -151,7 +151,7 @@ function PayTab({ org, profile, canAct, reload }: Readonly<{ org: string; profil
       await hrDelete(org, `compensation/${encodeURIComponent(rec.id)}`);
       reload();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'That did not save. Try again.');
+      setProblem(errorMessage(err));
     }
   };
   const c = profile.current;

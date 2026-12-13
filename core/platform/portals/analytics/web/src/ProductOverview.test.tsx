@@ -52,4 +52,12 @@ describe('ProductOverview', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(api.to(`GET ${API}/product`)).toHaveLength(2);
   });
+
+  it('names platforms it does not know as sent, and one with no name as not given', async () => {
+    const busy = answer({ ...zero, events: 5, sessions: 1 });
+    mockApi({ [`GET ${API}/product`]: { ...busy, overview: { ...busy.overview, platforms: [{ key: 'tv', count: 2 }, { key: '', count: 1 }] } } });
+    show(<ProductOverview title="Product overview" />);
+    expect(await screen.findByText('tv')).toBeInTheDocument();
+    expect(screen.getByText('Not given')).toBeInTheDocument();
+  });
 });

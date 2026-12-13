@@ -77,6 +77,9 @@ export default defineConfig({
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="${escapeHtml(app.summary)}" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f6f5f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d0c10" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f6f5f8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>${escapeHtml(app.name)} · DashApp</title>

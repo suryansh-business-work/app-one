@@ -45,4 +45,30 @@ describe('Error pages', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Create 404 page' }));
     expect(await screen.findByText('A page already has this address')).toBeInTheDocument();
   });
+
+  it('switches site, opens a draft error page’s design and comes back', async () => {
+    const shop = record({ name: 'Shop', key: 'shop' }, { id: 's2' });
+    const failure = record({ title: 'Oops', path: '/500', site: 's2', kind: 'page', status: 'draft' }, { id: 'p500' });
+    const doc = {
+      record: failure, draft: { blocks: '[]', html: '', css: '', js: '' }, published: null, updatedAt: null, versions: [],
+      site: { css: '', fontsHref: null, fontUrls: [] }, components: [], canEditCode: true,
+    };
+    const api = mockApi({
+      [`GET ${M('sites')}`]: page([site, shop]),
+      [`GET ${M('pages')}`]: (call: { query: URLSearchParams }) => page(call.query.get('f.site') === 's2' ? [failure] : []),
+      [`GET ${API}/documents/pages/p500`]: doc,
+    });
+    open();
+    expect(await screen.findByRole('button', { name: 'Create 500 page' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Site' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Shop' }));
+    expect(await screen.findByText('Oops')).toBeInTheDocument();
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.getAllByText('Not made')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('button', { name: 'Design 500 page' }));
+    expect(await screen.findByRole('heading', { name: 'Oops' })).toBeInTheDocument();
+    expect(api.to(`GET ${API}/documents/pages/p500`)).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: '← Back' }));
+    expect(await screen.findByRole('button', { name: 'Design 500 page' })).toBeInTheDocument();
+  });
 });

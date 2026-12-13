@@ -8,7 +8,6 @@ export type Rec = PortalRecord;
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 
 export const siteApi = (org: string, path: string) => `${orgApi(org)}/${path}`;
-export const get = <T>(org: string, path: string) => request<T>(siteApi(org, path));
 export const post = <T>(org: string, path: string, body?: unknown) => request<T>(siteApi(org, path), { method: 'POST', body: body ?? {} });
 export const put = <T>(org: string, path: string, body: unknown) => request<T>(siteApi(org, path), { method: 'PUT', body });
 
@@ -66,7 +65,6 @@ export const txt = (rec: Rec | null | undefined, key: string): string => {
   const v = rec?.values[key];
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 };
-export const bool = (rec: Rec | null | undefined, key: string): boolean => rec?.values[key] === true;
 export const num = (rec: Rec | null | undefined, key: string): number | null => {
   const v = rec?.values[key];
   return typeof v === 'number' ? v : null;

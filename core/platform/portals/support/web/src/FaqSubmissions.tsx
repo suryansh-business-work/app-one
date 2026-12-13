@@ -2,7 +2,7 @@
  * FAQ submissions: questions people asked from the help pages. A new one is answered and published as an FAQ in one
  * step, or set aside.
  */
-import { Card, check, formatDateTime, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -39,7 +39,7 @@ export function FaqSubmissions({ title }: Readonly<{ title: string }>) {
       await ignoreQuestion(org.slug, s.id);
       list.reload();
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setProblem(errorMessage(error));
     }
   };
 
@@ -51,7 +51,7 @@ export function FaqSubmissions({ title }: Readonly<{ title: string }>) {
       </Box>
       {problem && <Alert severity="error">{problem}</Alert>}
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No questions here.</Empty>
         ) : (
           <Table size="small" aria-label="Questions">

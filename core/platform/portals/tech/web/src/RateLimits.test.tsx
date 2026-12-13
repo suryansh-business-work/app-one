@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { emptyPage, M, options, TECH } from './fixtures.ts';
@@ -80,5 +80,146 @@ describe('Systems and blocked clients', () => {
     const table = await screen.findByRole('table', { name: 'Blocked now' });
     await userEvent.click(within(table).getByRole('button', { name: 'Lift' }));
     expect(api.to(`POST ${TECH}/blocked/b1/lift`)).toHaveLength(1);
+  });
+});
+
+describe('Rate limits: every state', () => {
+  const RULES = `GET ${M}/rate-limit-rules`;
+  const fail = { status: 500, body: { error: 'The limiter is unavailable.' } };
+
+  it('shows each page’s load failure', async () => {
+    mockApi({ [RULES]: fail, [`GET ${TECH}/rate-limits/systems`]: fail, [`GET ${M}/blocked-clients`]: fail });
+    for (const page of [<RateLimits key="r" title="Rate-limit rules" />, <Systems key="s" title="Systems" />, <BlockedClients key="b" title="Blocked clients" />]) {
+      const { unmount } = renderPage(page, options());
+      expect(await screen.findByText('The limiter is unavailable.')).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('says when there are no rules', async () => {
+    mockApi({ [RULES]: emptyPage });
+    renderPage(<RateLimits title="Rate-limit rules" />, options());
+    expect(await screen.findByText('No rules yet: nothing is limited.')).toBeInTheDocument();
+  });
+
+  it('shows a rule with nothing set, and saves it with the defaults filled in', async () => {
+    const bare = record({}, { id: 'r2', version: 4 });
+    const monitor = record({ name: 'Search', enabled: false, mode: 'monitor', priority: 5, surface: 'website', app: '', channel: 'rest', keyBy: 'cookie', limit: 9, windowSeconds: 1 }, { id: 'r3' });
+    const api = mockApi({ [RULES]: { ...emptyPage, items: [bare, monitor] }, [`PUT ${TECH}/rate-limits/rules/r2`]: { rule: bare } });
+    renderPage(<RateLimits title="Rate-limit rules" />, options());
+    const table = await screen.findByRole('table', { name: 'Rules' });
+    const search = within(table).getByText('Search').closest('tr')!;
+    expect(within(search).getByText('Off')).toBeInTheDocument();
+    expect(within(search).getByText('Monitor')).toBeInTheDocument();
+    expect(within(search).getByText('website · * · rest')).toBeInTheDocument();
+    expect(within(search).getByText('9 per 1 s by cookie')).toBeInTheDocument();
+    const rows = within(table).getAllByRole('row');
+    expect(within(rows[1]!).getByText('—')).toBeInTheDocument();
+
+    await userEvent.click(within(rows[1]!).getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Everything' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to(`PUT ${TECH}/rate-limits/rules/r2`)).toHaveLength(1));
+    expect(api.to(`PUT ${TECH}/rate-limits/rules/r2`)[0]?.body).toEqual({ ...NEW_RULE, name: 'Everything', version: 4 });
+  });
+
+  it('edits every part of a rule and shows the server’s field problems', async () => {
+    const full = record({
+      name: 'Login', description: 'Slow down guessing', enabled: true, mode: 'enforce', priority: 10, surface: 'website', app: 'shop', channel: 'rest',
+      audience: 'anonymous', operations: '', operationType: 'all', paths: '/login', methods: ['post'], keyBy: 'ip', algorithm: 'token-bucket',
+      limit: 5, windowSeconds: 60, burst: 2, blockSeconds: 30, exemptRoles: ['owner'], exemptIps: '10.0.0.1', message: 'Wait a minute.', notifyTeam: true,
+    }, { id: 'r1', version: 2 });
+    const api = mockApi({
+      [RULES]: { ...emptyPage, items: [full] },
+      [`PUT ${TECH}/rate-limits/rules/r1`]: { status: 422, body: { error: 'Check the rule.', fields: { operations: 'Unknown operation.', paths: 'Bad path.', message: 'Too rude.' } } },
+    });
+    renderPage(<RateLimits title="Rate-limit rules" />, options());
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Edit Login')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'On' }));
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Notify the team' }));
+    await userEvent.click(within(dialog).getByLabelText('Mode'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Monitor only' }));
+    await userEvent.click(within(dialog).getByLabelText('Methods'));
+    await userEvent.click(await screen.findByRole('option', { name: 'GET' }));
+    await userEvent.keyboard('{Escape}');
+    const native = within(dialog).getByLabelText('Methods').parentElement!.querySelector('input')!;
+    fireEvent.change(native, { target: { value: 'put' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Unknown operation.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Bad path.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Too rude.')).toBeInTheDocument();
+    expect(api.to(`PUT ${TECH}/rate-limits/rules/r1`)[0]?.body).toMatchObject({ enabled: false, notifyTeam: false, mode: 'monitor', methods: ['put'], burst: 2, version: 2 });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows skipped and monitored rules, an empty trace and a failed test', async () => {
+    const api = mockApi({
+      [RULES]: rules,
+      [`POST ${TECH}/rate-limits/test`]: { outcome: 'counted', message: 'Counted.', rules: [
+        { id: 'r1', name: 'Login', matches: false, exempt: false, key: null, mode: 'enforce', skipped: 'Another path.' },
+        { id: 'r2', name: 'Search', matches: true, exempt: false, key: 'ip:1', mode: 'monitor', skipped: null },
+      ] },
+    });
+    renderPage(<RateLimits title="Rate-limit rules" />, options());
+    fireEvent.change(await screen.findByLabelText('Path'), { target: { value: '/search' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+    const trace = await screen.findByRole('table', { name: 'Rule trace' });
+    expect(within(trace).getByText('Skipped')).toBeInTheDocument();
+    expect(within(trace).getByText('Another path.')).toBeInTheDocument();
+    expect(within(trace).getByText('Counts (monitor)')).toBeInTheDocument();
+    expect(api.to(`POST ${TECH}/rate-limits/test`)[0]?.body).toMatchObject({ path: '/search', roles: [] });
+    api.set(`POST ${TECH}/rate-limits/test`, { outcome: 'off', message: 'Rate limiting is off.', rules: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('Rate limiting is off.')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Rule trace' })).not.toBeInTheDocument();
+    api.set(`POST ${TECH}/rate-limits/test`, { status: 500, body: { error: 'Tester down.' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('Tester down.')).toBeInTheDocument();
+  });
+
+  it('simulates a monitored rule with a cool-off, and shows a failed simulation', async () => {
+    const api = mockApi({
+      [RULES]: rules,
+      [`POST ${TECH}/rate-limits/simulate`]: { monitor: true, allowed: 0, refused: 1, steps: [{ at: 0, allowed: false, cooling: true, count: 1, remaining: 0, retryAfter: 30 }] },
+    });
+    renderPage(<RateLimits title="Rate-limit rules" />, options());
+    await userEvent.click(await screen.findByLabelText('Rule'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Login' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Simulate' }));
+    expect(await screen.findByText('0 allowed, 1 refused (monitor mode: nobody is actually blocked).')).toBeInTheDocument();
+    expect(screen.getByText('Cooling off')).toBeInTheDocument();
+    api.set(`POST ${TECH}/rate-limits/simulate`, { status: 404, body: { error: 'That rule is gone.' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Simulate' }));
+    expect(await screen.findByText('That rule is gone.')).toBeInTheDocument();
+  });
+
+  it('says when there are no systems, and dates the last block', async () => {
+    mockApi({ [`GET ${TECH}/rate-limits/systems`]: { systems: [] } });
+    const { unmount } = renderPage(<Systems title="Systems" />, options());
+    expect(await screen.findByText('No system has a rule of its own or a blocked client yet.')).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${TECH}/rate-limits/systems`]: { systems: [{ surface: 'api', app: 'partners', breaches: 1, blocked: 0, ruleCount: 1, lastBlockedAt: '2026-12-12T10:00:00Z' }] } });
+    renderPage(<Systems title="Systems" />, options());
+    const row = (await screen.findByText('partners')).closest('tr')!;
+    expect(within(row).queryByText('—')).not.toBeInTheDocument();
+  });
+
+  it('says when nobody is blocked, shows how long a block lasts, and a failed lift', async () => {
+    const timed = record({ client: '10.0.0.2', surface: 'api', app: '', status: 'blocked', expiresAt: '2026-12-12T11:00:00Z' }, { id: 'b2' });
+    const api = mockApi({ [`GET ${M}/blocked-clients`]: emptyPage, [`POST ${TECH}/blocked/b2/lift`]: { status: 409, body: { error: 'Already lifted.' } } });
+    const { unmount } = renderPage(<BlockedClients title="Blocked clients" />, options());
+    expect(await screen.findByText('Nobody is blocked.')).toBeInTheDocument();
+    unmount();
+    api.set(`GET ${M}/blocked-clients`, (call: { query: URLSearchParams }) => (call.query.get('f.status') === 'blocked' ? { ...emptyPage, items: [timed], total: 1 } : emptyPage));
+    renderPage(<BlockedClients title="Blocked clients" />, options());
+    const table = await screen.findByRole('table', { name: 'Blocked now' });
+    expect(within(table).getByText('api · —')).toBeInTheDocument();
+    expect(within(table).getByText(/^Until /)).not.toHaveTextContent('Until lifted');
+    await userEvent.click(within(table).getByRole('button', { name: 'Lift' }));
+    expect(await screen.findByText('Already lifted.')).toBeInTheDocument();
   });
 });

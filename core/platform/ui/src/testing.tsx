@@ -3,14 +3,12 @@
  * renderer that puts a page inside an open organization, as `PortalApp` does. Used by this package's tests and by
  * every portal's `web/` tests (their vitest setup imports `@dashapp/platform-ui/test/setup`).
  */
-import CssBaseline from '@mui/material/CssBaseline';
-import { ThemeProvider } from '@mui/material/styles';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import { PortalContext } from './context.ts';
-import { theme } from './theme.ts';
+import { ColorModeProvider, type ColorChoice } from './colorMode.tsx';
 import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
 import type { OrgRole, PortalDefinition, Session } from './types.ts';
 
@@ -27,18 +25,17 @@ export function sessionAs(portal: string, role: OrgRole = 'admin', email = 'asha
   };
 }
 
-type Options = { definition?: PortalDefinition; session?: Session; path?: string };
+type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice };
 
 /** Renders `ui` inside the theme, a router and the organization "acme" of `session`. */
-export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme' }: Options = {}) {
+export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light' }: Options = {}) {
   const org = session.orgs[0]!;
   return render(
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <ColorModeProvider initial={mode}>
       <MemoryRouter initialEntries={[path]}>
         <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
       </MemoryRouter>
-    </ThemeProvider>,
+    </ColorModeProvider>,
   );
 }
 

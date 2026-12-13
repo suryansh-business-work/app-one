@@ -88,3 +88,59 @@ describe('Upload settings', () => {
     expect(screen.queryByRole('button', { name: 'Save upload settings' })).not.toBeInTheDocument();
   });
 });
+
+describe('Upload settings, more cases', () => {
+  it('shows no tabs for an empty answer, and an unknown surface by its name', async () => {
+    mockApi({ [`GET ${PATH}`]: null });
+    const { unmount } = page();
+    expect(await screen.findByRole('tablist', { name: 'Surface' })).toBeEmptyDOMElement();
+    unmount();
+    mockApi({ [`GET ${PATH}`]: { items: [item('portals', 1), item('kiosk')] } });
+    page();
+    expect(await screen.findByRole('tab', { name: 'kiosk' })).toBeInTheDocument();
+  });
+
+  it('refuses sizes outside 1 to 8192', async () => {
+    mockApi({ [`GET ${PATH}`]: all });
+    page();
+    await userEvent.type(await screen.findByLabelText('New preset'), 'Huge');
+    await userEvent.type(screen.getByLabelText('Width'), '9000');
+    await userEvent.type(screen.getByLabelText('Height'), '10');
+    await userEvent.click(screen.getByRole('button', { name: 'Add preset' }));
+    expect(screen.getByText('Width and height are whole pixels from 1 to 8192')).toBeInTheDocument();
+  });
+
+  it('changes formats and switches, removes a preset and asks for empty numbers', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: all, [`PUT ${PATH}/portals`]: item('portals', 3) });
+    page();
+    const formatsField = await screen.findByLabelText('Image formats');
+    await userEvent.clear(formatsField);
+    await userEvent.type(formatsField, 'png, .GIF');
+    await userEvent.click(screen.getByRole('switch', { name: 'Compress images' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Square (1080×1080)' }));
+    expect(screen.queryByText('1080 × 1080')).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Quality'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save upload settings' }));
+    expect(await screen.findByText('Use 1 to 100')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Quality'), '70');
+    await userEvent.click(screen.getByRole('button', { name: 'Save upload settings' }));
+    expect(await screen.findByText('Upload settings saved.')).toBeInTheDocument();
+    const body = api.to(`PUT ${PATH}/portals`)[0]?.body as { values: Settings };
+    expect(body.values).toMatchObject({ imageFormats: ['png', 'gif'], imageCompression: false, imageQuality: 70 });
+    expect(body.values.cropPresets.map((p) => p.key)).toEqual(['NO_CROP']);
+  });
+
+  it('shows a refused save with field errors, and a failed one without', async () => {
+    const api = mockApi({
+      [`GET ${PATH}`]: all,
+      [`PUT ${PATH}/portals`]: { status: 422, body: { error: 'Some fields need attention', fields: { videoCrf: 'Too high for this server' } } },
+    });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save upload settings' }));
+    expect(await screen.findByText('Too high for this server')).toBeInTheDocument();
+    expect(screen.getByText('Some fields need attention')).toBeInTheDocument();
+    api.set(`PUT ${PATH}/portals`, { status: 500, body: { error: 'Uploads are down' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save upload settings' }));
+    expect(await screen.findByText('Uploads are down')).toBeInTheDocument();
+  });
+});

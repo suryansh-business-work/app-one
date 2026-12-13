@@ -2,7 +2,7 @@ import { dates } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { API, definition, member } from './fixtures.ts';
 import { OtpAnalytics } from './OtpAnalytics.tsx';
 import { otpWindowSchema } from './schemas.ts';
@@ -37,6 +37,22 @@ describe('OTP analytics', () => {
     expect(api.to(`GET ${PATH}`)).toHaveLength(1);
   });
 
+  it('loads the window chosen', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: analytics });
+    renderPage(<OtpAnalytics title="OTP analytics" />, { definition, session: member });
+    await screen.findByText('67% of requests');
+    const today = dates.todayKey();
+    const [start, end] = [dates.addDays(today, -3), dates.addDays(today, -1)];
+    await userEvent.clear(screen.getByLabelText('From'));
+    await userEvent.type(screen.getByLabelText('From'), start);
+    await userEvent.clear(screen.getByLabelText('To'));
+    await userEvent.type(screen.getByLabelText('To'), end);
+    await userEvent.click(screen.getByRole('button', { name: 'Load' }));
+    await vi.waitFor(() => expect(api.to(`GET ${PATH}`)).toHaveLength(2));
+    const q = api.to(`GET ${PATH}`)[1]!.query;
+    expect([q.get('start'), q.get('end')]).toEqual([start, end]);
+  });
+
   it('says when no code was asked for, and shows a refused window', async () => {
     const empty = { days: [], total: day('total', 0, 0), verify_rate: null };
     const api = mockApi({ [`GET ${PATH}`]: empty });
@@ -57,5 +73,7 @@ describe('OTP analytics', () => {
     const future = rule.safeParse({ start: '2026-12-12', end: '2026-12-13' });
     expect(future.success ? '' : future.error.issues[0]?.message).toBe('The last day cannot be in the future');
     expect(rule.safeParse({ start: '', end: '2026-12-12' }).success).toBe(false);
+    const noEnd = rule.safeParse({ start: '2026-12-01', end: '' });
+    expect(noEnd.success ? [] : noEnd.error.issues.map((i) => i.message)).toEqual(['Choose the last day']);
   });
 });

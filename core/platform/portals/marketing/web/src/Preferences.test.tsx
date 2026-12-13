@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { PreferenceSummary } from './api.ts';
@@ -53,5 +53,54 @@ describe('Preferences', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('1 contact changed')).toBeInTheDocument();
     expect(api.to(`POST ${API}/preferences/set`)[0]?.body).toEqual({ email: 'asha@example.com', category: 'marketing', enabled: false, reason: 'Asked on the phone' });
+  });
+});
+
+describe('Preferences, more', () => {
+  it('names unknown sources and categories, team changes and reasons', async () => {
+    const odd: PreferenceSummary = {
+      ...empty,
+      bySource: [{ source: 'import', optOuts: 1, optIns: 0 }],
+      log: [{ at: '2026-12-11T10:00:00Z', email: 'ravi@example.com', name: '', category: 'billing', action: 'opt-in', via: 'team', by: 'sam@acme.com', reason: 'Asked by phone' },
+        { at: '2026-12-12T10:00:00Z', email: 'cy@example.com', name: 'Cy', category: 'support', action: 'opt-out', via: 'api', by: 'crm-sync', reason: null }],
+    };
+    mockApi({ [`GET ${API}/preferences/summary`]: odd });
+    renderPage(<Preferences title="Mail preferences" />, { definition, session: member });
+    expect(await screen.findByText('ravi@example.com')).toBeInTheDocument();
+    expect(screen.getByText('import')).toBeInTheDocument();
+    expect(screen.getByText('billing')).toBeInTheDocument();
+    expect(screen.getByText('Opt-in')).toBeInTheDocument();
+    expect(screen.getByText('By the team')).toBeInTheDocument();
+    expect(screen.getByText('sam@acme.com')).toBeInTheDocument();
+    expect(screen.getByText('Asked by phone')).toBeInTheDocument();
+    expect(screen.getByText('api')).toBeInTheDocument();
+    expect(screen.getByText('crm-sync')).toBeInTheDocument();
+  });
+
+  it('renders nothing for an empty answer', async () => {
+    const api = mockApi({ [`GET ${API}/preferences/summary`]: null });
+    renderPage(<Preferences title="Mail preferences" />, { definition, session: owner });
+    await waitFor(() => expect(api.calls).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Change a preference' })).toBeNull();
+  });
+
+  it('opts a contact back in for another kind, without a reason, and closes the note', async () => {
+    const api = mockApi({ [`GET ${API}/preferences/summary`]: empty, [`POST ${API}/preferences/set`]: { changed: 3 } });
+    renderPage(<Preferences title="Mail preferences" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Change a preference' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'Change a preference' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Email'), 'asha@example.com');
+    await userEvent.click(within(dialog).getByLabelText('Kind of mail'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Service updates' }));
+    await userEvent.click(within(dialog).getByLabelText('Opt back in'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('3 contacts changed')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/preferences/set`)[0]?.body).toEqual({ email: 'asha@example.com', category: 'service', enabled: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('3 contacts changed')).toBeNull();
   });
 });

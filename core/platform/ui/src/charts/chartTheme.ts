@@ -7,7 +7,11 @@ import type { ChartSpec } from '../types.ts';
  */
 export const SERIES_COLORS = ['#d10f49', '#4a1fb8', '#f0789a', '#8f74e0', '#7d0a2d', '#2a1170', '#6a6573', '#b8b3c0'] as const;
 
-export function seriesColor(index: number): string {
+/** The same slots for dark surfaces: the dark mode's brand accent and violet, then their steps and neutrals. */
+export const SERIES_COLORS_DARK = ['#ff4d7d', '#b49cff', '#ff9db8', '#7d5ce6', '#c21a4f', '#d9ccff', '#aaa5b3', '#5f5a68'] as const;
+
+export function seriesColor(index: number, mode: 'light' | 'dark' = 'light'): string {
+  if (mode === 'dark') return SERIES_COLORS_DARK[index % SERIES_COLORS_DARK.length] ?? SERIES_COLORS_DARK[0];
   return SERIES_COLORS[index % SERIES_COLORS.length] ?? SERIES_COLORS[0];
 }
 

@@ -25,10 +25,10 @@ import {
 import { EmbeddedModule, Empty, Loading, message, Problem, Status } from './common.tsx';
 import { ALGORITHMS, CHANNELS, KEYS, METHODS, ruleSchema, simulateSchema, SURFACES, type RuleDraft } from './schemas.ts';
 
-const KEY_LABELS: Record<string, string> = {
+const KEY_LABELS: Record<RuleDraft['keyBy'], string> = {
   ip: 'IP address', user: 'User', device: 'Device', 'ip-user': 'IP and user', 'api-key': 'API key', system: 'Calling system', global: 'Everyone together',
 };
-const ALGORITHM_LABELS: Record<string, string> = { 'fixed-window': 'Fixed window', 'sliding-window': 'Sliding window', 'token-bucket': 'Token bucket' };
+const ALGORITHM_LABELS: Record<RuleDraft['algorithm'], string> = { 'fixed-window': 'Fixed window', 'sliding-window': 'Sliding window', 'token-bucket': 'Token bucket' };
 
 export const NEW_RULE: RuleDraft = {
   name: '', description: '', enabled: true, mode: 'enforce', priority: 100, surface: 'all', app: '*', channel: 'all', audience: 'all',
@@ -60,7 +60,7 @@ export function RateLimits({ title }: Readonly<{ title: string }>) {
   const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
   if (rules.loading && !rules.data) return <Loading />;
   if (rules.error && !rules.data) return <Problem error={rules.error} retry={rules.reload} />;
-  const items = rules.data?.items ?? [];
+  const items = rules.data!.items;
   return (
     <Stack spacing={2}>
       <SectionHeader
@@ -87,7 +87,7 @@ export function RateLimits({ title }: Readonly<{ title: string }>) {
                   <TableCell>{num(r.values.priority) ?? '—'}</TableCell>
                   <TableCell>{str(r.values.name)}{r.values.enabled === false && <> <StatusChip label="Off" /></>}</TableCell>
                   <TableCell>{str(r.values.surface)} · {str(r.values.app) || '*'} · {str(r.values.channel)}</TableCell>
-                  <TableCell>{num(r.values.limit)} per {num(r.values.windowSeconds)} s by {KEY_LABELS[str(r.values.keyBy)] ?? str(r.values.keyBy)}</TableCell>
+                  <TableCell>{num(r.values.limit)} per {num(r.values.windowSeconds)} s by {KEY_LABELS[str(r.values.keyBy) as RuleDraft['keyBy']] ?? str(r.values.keyBy)}</TableCell>
                   <TableCell>{r.values.mode === 'monitor' ? <StatusChip label="Monitor" tone="info" /> : <StatusChip label="Enforce" tone="warn" />}</TableCell>
                   <TableCell align="right"><Button size="small" color="inherit" onClick={() => setEditing(r)}>Edit</Button></TableCell>
                 </TableRow>
@@ -178,7 +178,8 @@ export function RuleDialog({ rule, onClose, onDone }: Readonly<{ rule: PortalRec
         select
         label="Methods"
         value={draft.methods}
-        onChange={(e) => set('methods', (typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value) as RuleDraft['methods'])}
+        // A multiple select always answers with the list of values.
+        onChange={(e) => set('methods', e.target.value as unknown as RuleDraft['methods'])}
         slotProps={{ select: { multiple: true } }}
         helperText="Leave empty for every method."
         size="small"
@@ -187,8 +188,8 @@ export function RuleDialog({ rule, onClose, onDone }: Readonly<{ rule: PortalRec
         {METHODS.map((m) => <MenuItem key={m} value={m}>{m.toUpperCase()}</MenuItem>)}
       </TextField>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        {choice('keyBy', 'Count per', KEYS.map((k): [string, string] => [k, KEY_LABELS[k] ?? k]))}
-        {choice('algorithm', 'Algorithm', ALGORITHMS.map((a): [string, string] => [a, ALGORITHM_LABELS[a] ?? a]))}
+        {choice('keyBy', 'Count per', KEYS.map((k): [string, string] => [k, KEY_LABELS[k]]))}
+        {choice('algorithm', 'Algorithm', ALGORITHMS.map((a): [string, string] => [a, ALGORITHM_LABELS[a]]))}
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         {number('limit', 'Requests')}
@@ -273,7 +274,7 @@ function Simulator({ rules }: Readonly<{ rules: PortalRecord[] }>) {
       return;
     }
     if (!checked.ok) {
-      setError(Object.values(checked.errors)[0] ?? '');
+      setError(Object.values(checked.errors)[0]);
       return;
     }
     setError('');
@@ -328,7 +329,7 @@ export function Systems({ title }: Readonly<{ title: string }>) {
   const data = useApi<{ systems: System[] }>(systemsPath(org.slug));
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
-  const systems = data.data?.systems ?? [];
+  const systems = data.data!.systems;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="The surfaces and apps that call in, from the rules that name them and the clients they blocked." />
@@ -371,7 +372,7 @@ export function BlockedClients({ title }: Readonly<{ title: string }>) {
   const [error, setError] = useState('');
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
-  const items = data.data?.items ?? [];
+  const items = data.data!.items;
   const lift = async (r: PortalRecord) => {
     setError('');
     try {

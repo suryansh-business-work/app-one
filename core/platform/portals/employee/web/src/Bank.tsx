@@ -2,7 +2,7 @@
  * Bank account: the salary account on my HR record, and asking HR to change it. A change needs proof (a cancelled
  * cheque or the first page of the passbook) and waits for HR; one change waits at a time.
  */
-import { Card, check, FormDialog, type FileValue, formatDateTime, KeyValues, SectionHeader, uploadFile, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, type FileValue, formatDateTime, KeyValues, SectionHeader, uploadFile, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import LinearProgress from '@mui/material/LinearProgress';
@@ -115,7 +115,7 @@ export function BankChangeDialog({ onClose, onDone }: Readonly<{ onClose: () => 
     try {
       setProof(await uploadFile(org.slug, file, { module: 'bank-changes', field: 'proof' }, setProgress));
     } catch (error) {
-      setErrors((e) => ({ ...e, proof: error instanceof Error ? error.message : 'The upload failed' }));
+      setErrors((e) => ({ ...e, proof: errorMessage(error) }));
     } finally {
       setProgress(null);
     }

@@ -42,4 +42,12 @@ describe('Events', () => {
     show(<Events title="Events" />);
     expect(await screen.findByText('No events in this period.')).toBeInTheDocument();
   });
+
+  it('writes a dash for a send with no platform or screen', async () => {
+    mockApi({ [`GET ${API}/events`]: (c: { query: URLSearchParams }) => (c.query.get('name') ? { ...list, recent: [{ ...sent, platform: '', screenName: '' }] } : list) });
+    show(<Events title="Events" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'purchase' }));
+    expect(await screen.findByText('Latest purchase')).toBeInTheDocument();
+    expect(screen.getAllByRole('cell', { name: '—' })).toHaveLength(2);
+  });
 });

@@ -81,3 +81,52 @@ describe('Branding', () => {
     expect(screen.queryByRole('button', { name: 'Save branding' })).not.toBeInTheDocument();
   });
 });
+
+describe('Branding, more cases', () => {
+  beforeEach(() => upload.mockReset());
+
+  it('treats an empty answer as nothing saved and creates the record', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: null, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    expect(await screen.findByLabelText('App name')).toHaveValue('Acme Corp');
+    await userEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(await screen.findByText('Branding saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ version: null });
+  });
+
+  it('previews the accent, the system font, the logo and the footer', async () => {
+    const logo = { id: 'f7', name: 'mark.png', mime: 'image/png', size: 1 };
+    mockApi({ [`GET ${PATH}`]: { record: { ...stored, values: { ...stored.values, accentColor: '#F59E0B', fontFamily: 'system', emailFooter: 'Sent by Acme', logo } } } });
+    page();
+    const preview = await screen.findByRole('figure', { name: 'Preview' });
+    expect(within(preview).getByText('Sent by Acme')).toBeInTheDocument();
+    expect(within(preview).getByText('Hello')).toBeInTheDocument();
+    expect(preview.querySelector('img')?.getAttribute('src')).toContain('f7');
+    expect(screen.getByText('Logo: mark.png')).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('App name'));
+    expect(within(preview).getByText('App name')).toBeInTheDocument();
+  });
+
+  it('refuses a file that is not an image, ignores an empty pick and shows failed uploads', async () => {
+    upload.mockRejectedValueOnce(new Error('Too large')).mockRejectedValueOnce('offline');
+    mockApi({ [`GET ${PATH}`]: { record: stored } });
+    page();
+    const favicon = await screen.findByLabelText('Favicon');
+    fireEvent.change(favicon, { target: { files: [] } });
+    fireEvent.change(favicon, { target: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
+    expect(await screen.findByText('Upload an image')).toBeInTheDocument();
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.change(favicon, { target: { files: [new File(['x'], 'f.png', { type: 'image/png' })] } });
+    expect(await screen.findByText('Too large')).toBeInTheDocument();
+    fireEvent.change(favicon, { target: { files: [new File(['x'], 'f.png', { type: 'image/png' })] } });
+    expect(await screen.findByText('The upload failed')).toBeInTheDocument();
+  });
+
+  it('shows a failed save without field errors', async () => {
+    mockApi({ [`GET ${PATH}`]: { record: stored }, [`PUT ${PATH}`]: { status: 500, body: { error: 'Branding is down' } } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save branding' }));
+    expect(await screen.findByText('Branding is down')).toBeInTheDocument();
+    expect(screen.queryByText('Branding saved.')).not.toBeInTheDocument();
+  });
+});

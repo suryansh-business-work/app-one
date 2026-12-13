@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, owner, settings } from './fixtures.ts';
@@ -59,5 +59,55 @@ describe('Support settings', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Allow at least one video format')).toBeInTheDocument();
     expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
+  });
+
+  it('shows when the settings cannot be loaded', async () => {
+    mockApi({ [`GET ${API}/settings`]: { status: 500, body: { error: 'Settings are down' } } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    expect(await screen.findByText('Settings are down')).toBeInTheDocument();
+  });
+
+  it('keeps at least one category', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: { ...settings, canEdit: true } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    await screen.findByLabelText('Category 1');
+    for (let i = 0; i < 3; i++) await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!);
+    expect(screen.queryByLabelText('Category 1')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Keep at least one category')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/settings`)).toHaveLength(0);
+  });
+
+  it('sends every changed field, the formats in their order, and leaves out blank categories', async () => {
+    const loose = { ...settings, canEdit: true, learning: { ...settings.learning, formats: ['mp4', 'webm'], vertical: undefined as unknown as boolean } };
+    const api = mockApi({ [`GET ${API}/settings`]: loose, [`PUT ${API}/settings`]: { ...settings, canEdit: true } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    const vertical = await screen.findByLabelText('Videos must be vertical');
+    expect(vertical).not.toBeChecked();
+    await userEvent.click(vertical);
+    await userEvent.click(screen.getByLabelText('Insights'));
+    await userEvent.click(screen.getByLabelText('mov'));
+    await userEvent.click(screen.getByLabelText('webm'));
+    await userEvent.click(screen.getByLabelText('Allow screenshots'));
+    await userEvent.click(screen.getAllByLabelText('Shown')[2]!);
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: ' What broke? ' } });
+    fireEvent.change(screen.getByLabelText('Hint under the message box'), { target: { value: ' Be specific. ' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add category' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    const body = api.to(`PUT ${API}/settings`)[0]?.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      learningFormats: ['mp4', 'mov'], learningVertical: true, learningInsights: false, problemScreenshots: false, problemQuestion: 'What broke?', problemHint: 'Be specific.',
+    });
+    expect(body.problemCategories).toHaveLength(3);
+    expect((body.problemCategories as Array<{ active: boolean }>)[2]?.active).toBe(true);
+  });
+
+  it('shows a network failure without field errors', async () => {
+    mockApi({ [`GET ${API}/settings`]: { ...settings, canEdit: true }, [`PUT ${API}/settings`]: () => { throw new TypeError('Failed to fetch'); } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
   });
 });

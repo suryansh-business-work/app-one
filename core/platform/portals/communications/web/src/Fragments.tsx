@@ -2,7 +2,7 @@
  * Fragments: reusable email headers and footers. A template names one and its body is sent between them; editing a
  * fragment changes every template that uses it, so the page says which ones do.
  */
-import { check, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { check, errorMessage, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -51,7 +51,7 @@ function Editor({ org, fragment, usedBy, onSaved }: Readonly<{ org: string; frag
     try {
       onSaved(await updateRecord(org, 'fragments', fragment, { ...c.value, description: draft.description.trim(), active: draft.active }));
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : 'The fragment was not saved');
+      setProblem(errorMessage(e));
     } finally {
       setSaving(false);
     }

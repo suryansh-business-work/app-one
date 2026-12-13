@@ -91,7 +91,8 @@ export type Widget = {
 
 export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
 /** `group`: the navigation heading the section sits under. */
-export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string };
+/** `admin`: shown only to platform admins (the DashApp team). */
+export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean };
 
 export type PortalDefinition = {
   id: string;

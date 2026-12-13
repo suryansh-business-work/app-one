@@ -1,0 +1,10 @@
+[package]
+name = "dashapp-sdui"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "DashApp server-driven UI: typed builders for the screens every DashApp client (React web, Kotlin app) renders, and their checks."
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

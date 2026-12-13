@@ -175,7 +175,8 @@ export function checkPortal(portal, app) {
     if (s.kind === 'custom' && s.module !== undefined && !moduleOf(s.module)) fail(where, `section ${s.id} points at unknown module`);
     if (!['module', 'custom'].includes(s.kind) && s.module !== undefined) fail(where, `section ${s.id}: only module and custom sections name a module`);
     if (s.group !== undefined && (typeof s.group !== 'string' || !s.group.trim())) fail(where, `section ${s.id}: group must be a label`);
-    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
+    if (s.admin !== undefined && typeof s.admin !== 'boolean') fail(where, `section ${s.id}: admin must be true or false`);
+    for (const k of Object.keys(s)) if (!['id', 'label', 'kind', 'module', 'group', 'admin'].includes(k)) fail(where, `section ${s.id}: unknown property ${k}`);
     if (!SLUG.test(s.id ?? '') || !s.label) fail(where, `section ${s.id} needs a kebab id and a label`);
   }
   for (const m of portal.modules ?? []) if (!sections.some((s) => ['module', 'custom'].includes(s.kind) && s.module === m.id)) fail(where, `module ${m.id} has no section`);

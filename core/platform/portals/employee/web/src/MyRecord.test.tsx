@@ -58,4 +58,34 @@ describe('My record', () => {
     expect(await screen.findByText('Your employment has ended, so your record is read-only.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
   });
+
+  it('falls back for missing or unknown job details and shows no balances without a leave year', async () => {
+    const values = { email: 'asha@acme.com', employmentType: 'apprentice', status: 'suspended' };
+    mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values }, balances: null }) });
+    page();
+    expect(await screen.findByRole('heading', { name: 'My record' })).toBeInTheDocument();
+    expect(screen.getByText('suspended')).toBeInTheDocument();
+    expect(screen.getByText('apprentice')).toBeInTheDocument();
+    expect(screen.getByText('Leave balances')).toBeInTheDocument();
+    expect(screen.getByText('HR has not set up leave types yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/days$/)).not.toBeInTheDocument();
+  });
+
+  it('shows a notice period and no status chip when HR has not set a status', async () => {
+    const { status: _status, ...rest } = profile.values;
+    mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values: rest } }) });
+    page();
+    expect(await screen.findByText('30 days')).toBeInTheDocument();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+  });
+
+  it('marks someone on notice, and closes the contact form without saving', async () => {
+    const api = mockApi({ [`GET ${ME}`]: meAnswer({ profile: { ...profile, values: { ...profile.values, status: 'on-notice' } } }) });
+    page();
+    expect(await screen.findByText('On notice')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.to(`PUT ${ME}/contact`)).toHaveLength(0);
+  });
 });

@@ -3,7 +3,7 @@
  * composer on the right. A message is queued here and posted by the organization's Slack connection in
  * Integrations, which writes back whether Slack took it and the link to it.
  */
-import { check, FormDialog, formatDateTime, SectionHeader, Stat, StatusChip, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { check, errorMessage, FormDialog, formatDateTime, SectionHeader, Stat, StatusChip, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -27,7 +27,7 @@ export const channelTarget = (c: PortalRecord) => str(c.values.channelId) || `#$
 
 /** A log title for a message: its first line, shortened. */
 export function titleOf(text: string): string {
-  const line = text.trim().split('\n')[0] ?? '';
+  const line = text.trim().replace(/\n[\s\S]*/, '');
   return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
@@ -70,7 +70,7 @@ function Conversation({ org, channel }: Readonly<{ org: string; channel: PortalR
       setText('');
       log.reload();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'The message was not queued');
+      setProblem(errorMessage(err));
     } finally {
       setBusy(false);
     }

@@ -1,10 +1,10 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Settings as All } from './api.ts';
-import { member, options, TECH } from './fixtures.ts';
-import { parseExpiry, Settings } from './Settings.tsx';
+import { definition, member, options, TECH } from './fixtures.ts';
+import { parseExpiry, Settings, TableApi } from './Settings.tsx';
 
 const settings: All = {
   'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.' },
@@ -88,5 +88,99 @@ describe('Settings', () => {
     await screen.findByText(/Issued/);
     await userEvent.click(within(card).getByRole('button', { name: 'Revoke' }));
     expect(api.to(`DELETE ${TECH}/table-token`)).toHaveLength(1);
+  });
+});
+
+describe('Settings: every tab', () => {
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${TECH}/settings`]: { status: 500, body: { error: 'Settings are unavailable.' } } });
+    renderPage(<Settings title="Settings" />, options());
+    expect(await screen.findByText('Settings are unavailable.')).toBeInTheDocument();
+  });
+
+  it('switches rate limiting to monitor only and shows a refused save', async () => {
+    const api = mockApi({
+      [`GET ${TECH}/settings`]: { settings, canManage: true },
+      [`PUT ${TECH}/settings/rate-limits`]: { status: 409, body: { error: 'Someone else saved first.' } },
+    });
+    renderPage(<Settings title="Settings" />, options());
+    await userEvent.click(await screen.findByRole('switch', { name: 'Rate limiting on' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Monitor only: count, but block nobody' }));
+    fireEvent.change(screen.getByLabelText('Exempt roles'), { target: { value: 'owner, admin,' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Someone else saved first.')).toBeInTheDocument();
+    expect(api.to(`PUT ${TECH}/settings/rate-limits`)[0]?.body).toMatchObject({ enabled: false, monitorOnly: true, exemptRoles: ['owner', 'admin'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Someone else saved first.')).not.toBeInTheDocument();
+  });
+
+  it('saves a token lifetime in days', async () => {
+    const api = mockApi({ [`GET ${TECH}/settings`]: { settings, canManage: true }, [`PUT ${TECH}/settings/authentication`]: { settings } });
+    renderPage(<Settings title="Settings" />, options());
+    await userEvent.click(await screen.findByRole('tab', { name: 'Authentication' }));
+    fireEvent.change(screen.getByLabelText('Duration'), { target: { value: '0' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use 1 or more.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Duration'), { target: { value: '3' } });
+    await userEvent.click(screen.getByLabelText('Unit'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Days' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Settings saved.');
+    expect(api.to(`PUT ${TECH}/settings/authentication`)[0]?.body).toEqual({ jwtNoExpiry: false, jwtExpiresIn: '3d' });
+  });
+
+  it('checks and saves a weekly backup schedule', async () => {
+    const api = mockApi({ [`GET ${TECH}/settings`]: { settings, canManage: true }, [`PUT ${TECH}/settings/backups`]: { settings } });
+    renderPage(<Settings title="Settings" />, options());
+    await userEvent.click(await screen.findByRole('tab', { name: 'Backups' }));
+    expect(screen.queryByLabelText('Day')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('switch', { name: 'Scheduled backups on' }));
+    await userEvent.click(screen.getByLabelText('How often'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Weekly' }));
+    await userEvent.click(screen.getByLabelText('Day'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Friday' }));
+    fireEvent.change(screen.getByLabelText('Keep'), { target: { value: '120' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Keep from 1 to 90 scheduled backups.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Keep'), { target: { value: '14' } });
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '02:30' } });
+    fireEvent.change(screen.getByLabelText('UTC offset'), { target: { value: '+05:30' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Settings saved.');
+    expect(api.to(`PUT ${TECH}/settings/backups`)[0]?.body).toEqual({ enabled: true, frequency: 'weekly', weekday: 5, timeOfDay: '02:30', utcOffset: '+05:30', keepLast: 14 });
+  });
+});
+
+describe('Table API', () => {
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${TECH}/table-token`]: { status: 500, body: { error: 'Tokens are unavailable.' } } });
+    renderPage(<TableApi />, options());
+    expect(await screen.findByText('Tokens are unavailable.')).toBeInTheDocument();
+  });
+
+  it('says when a token was last used, copies a new one and shows a failed rotation', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const api = mockApi({
+      [`GET ${TECH}/table-token`]: { hasToken: true, createdAt: '2026-12-01T10:00:00Z', lastUsedAt: '2026-12-11T10:00:00Z' },
+      [`POST ${TECH}/table-token`]: { hasToken: true, createdAt: '2026-12-12T10:00:00Z', lastUsedAt: null, token: 'tt_new' },
+    });
+    renderPage(<TableApi />, options());
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    expect(await screen.findByText(/last used/)).toBeInTheDocument();
+    expect(screen.getByTestId('table-api-token')).toHaveTextContent('A token is active.');
+    await user.click(screen.getByRole('button', { name: 'Rotate token' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith('tt_new');
+
+    api.set(`POST ${TECH}/table-token`, { status: 500, body: { error: 'Could not rotate the token.' } });
+    await user.click(screen.getByRole('button', { name: 'Rotate token' }));
+    expect(await screen.findByText('Could not rotate the token.')).toBeInTheDocument();
+  });
+
+  it('builds the sample URL for a portal without modules', async () => {
+    mockApi({ [`GET ${TECH}/table-token`]: { hasToken: false, createdAt: null, lastUsedAt: null } });
+    renderPage(<TableApi />, { ...options(), definition: { ...definition, modules: [] } });
+    expect(await screen.findByText(/\/api\/tech\/table\/acme\/issues\?token=<your token>/)).toBeInTheDocument();
   });
 });

@@ -1,0 +1,42 @@
+import { jsonResponse, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { custom, safeRoute, sectionOf } from './custom.tsx';
+
+const dashboard = {
+  schema: 1, id: 'dashboard', title: 'Dashboard', state: {},
+  root: { type: 'column', children: [
+    { type: 'text', text: 'Welcome back, Asha', style: 'title' },
+    { type: 'kpi', label: 'Open tickets', value: '2', onClick: [{ type: 'navigate', route: 'ticket/t1' }] },
+  ] },
+};
+
+describe('client screens', () => {
+  it('maps routes to their sections and refuses odd routes', () => {
+    expect(sectionOf('project/abc')).toBe('projects');
+    expect(sectionOf('invoice/1')).toBe('payments');
+    expect(sectionOf('payment/1')).toBe('payments');
+    expect(sectionOf('ticket/new')).toBe('support');
+    expect(sectionOf('insights')).toBe('insights');
+    expect(sectionOf('dashboard')).toBe('dashboard');
+    expect(safeRoute('ticket/new/p1')).toBe('ticket/new/p1');
+    expect(safeRoute('../admin')).toBeNull();
+    expect(safeRoute('https://evil')).toBeNull();
+    expect(safeRoute(null)).toBeNull();
+  });
+
+  it('renders the dashboard screen of the open organization and follows its links', async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url === '/api/o/acme/client/screens/dashboard') return jsonResponse(dashboard);
+      if (url.startsWith('/api/o/acme/client/signals')) return new Promise<Response>(() => {});
+      return jsonResponse({ error: 'not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const Dashboard = custom.dashboard!;
+    renderPage(<Dashboard title="Dashboard" />, { session: sessionAs('client', 'owner'), path: '/o/acme/dashboard' });
+    expect(await screen.findByRole('heading', { name: 'Welcome back, Asha' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/o/acme/client/signals', expect.anything());
+    await userEvent.click(screen.getByRole('button', { name: /Open tickets/ }));
+  });
+});

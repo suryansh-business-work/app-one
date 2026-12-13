@@ -27,8 +27,8 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
 
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
-  const domains = data.data?.domains ?? [];
-  const c = domain ? data.data?.compare : null;
+  const domains = data.data!.domains;
+  const c = domain ? data.data!.compare : null;
 
   const sync = async (p: Pair) => {
     setBusy(p.id);
@@ -103,7 +103,7 @@ export function PortMapping({ title }: Readonly<{ title: string }>) {
   const data = useApi<{ routes: Route[] }>(routesPath(org.slug));
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
-  const routes = data.data?.routes ?? [];
+  const routes = data.data!.routes;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Every DNS record with a proxy target: the host people open and the address the web server sends it to." />

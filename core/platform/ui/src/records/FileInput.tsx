@@ -52,17 +52,17 @@ export function FileInput({ field, files, onChange, label, help, error, org: org
       return;
     }
     const uploaded: FileValue[] = [];
-    try {
-      for (const [index, file] of chosen.entries()) {
-        setProgress(index / chosen.length);
-        const target = module ? { module, field: field.key } : null;
+    const target = module ? { module, field: field.key } : null;
+    for (const [index, file] of chosen.entries()) {
+      setProgress(index / chosen.length);
+      try {
         uploaded.push(await uploadFile(org, file, target, (fraction) => setProgress((index + fraction) / chosen.length)));
+      } catch (err) {
+        setProblem(`${file.name}: ${errorMessage(err)}`);
+        break;
       }
-    } catch (err) {
-      setProblem(`${chosen[uploaded.length]?.name ?? 'The file'}: ${errorMessage(err)}`);
-    } finally {
-      setProgress(null);
     }
+    setProgress(null);
     if (uploaded.length > 0) onChange(field.multiple ? [...files, ...uploaded] : uploaded.slice(-1));
   };
 

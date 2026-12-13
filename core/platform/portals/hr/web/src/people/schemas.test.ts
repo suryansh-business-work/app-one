@@ -89,6 +89,10 @@ describe('pay', () => {
     });
   });
 
+  it('keeps a written note, trimmed', () => {
+    expect(check(paySchema(), pay([earning('100')], { note: ' Annual review ' })).value).toMatchObject({ note: 'Annual review' });
+  });
+
   it('adds up fixed, variable, deductions, employer, net and the yearly cost', () => {
     expect(payTotals([
       { kind: 'earning', amount: '50000' }, { kind: 'earning', amount: '5000', targetLinked: true },
@@ -112,6 +116,11 @@ describe('bank and IDs', () => {
   it('checks the account number, IFSC, PAN and UAN', () => {
     const errors = check(bankSchema(true), { accountName: 'A', accountNumber: '12345', ifsc: 'HDFC1001234', bankName: '', pan: 'ABCDE12345', uan: '123' }).errors;
     expect(errors).toEqual({ accountNumber: MSG.accountNumberInvalid, ifsc: MSG.ifscInvalid, pan: MSG.panInvalid, uan: MSG.uanInvalid });
+  });
+
+  it('keeps the bank name and UAN when given', () => {
+    const bank = { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: ' HDFC Bank ', pan: '', uan: '123456789012' };
+    expect(check(bankSchema(true), bank).value).toEqual({ accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank', uan: '123456789012' });
   });
 
   it('upper-cases the IFSC and PAN and needs a reason for a change', () => {
@@ -143,6 +152,11 @@ describe('hire', () => {
     expect(check(hireSchema(TODAY), hire({ employeeCode: 'emp-0007' })).value).toEqual({
       name: 'Asha Rao', email: 'asha@acme.com', jobTitle: 'Engineer', employmentType: 'full-time', joinDate: '2026-12-01', noticePeriodDays: 30, employeeCode: 'EMP-0007',
     });
+  });
+
+  it('sends the bank account when one is given', () => {
+    const bank = { ...EMPTY_BANK, accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'hdfc0001234' };
+    expect(check(hireSchema(TODAY), hire({ bank })).value).toMatchObject({ bank: { accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'HDFC0001234' } });
   });
 
   it('sends the pay as a hire and checks it against the joining date', () => {

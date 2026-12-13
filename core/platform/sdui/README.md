@@ -1,0 +1,84 @@
+# Server-driven UI (SDUI)
+
+A portal's server builds a screen as JSON; the web portal and the mobile app render it with their own components. One
+format, three runtimes:
+
+| Package | Path | Use |
+| --- | --- | --- |
+| `dashapp-sdui` (Rust) | `rust/` | Builders (`ui.rs`), the types, and `check()`, which finds mistakes before a screen is sent |
+| `@dashapp/sdui` (React + MUI) | `web/` | `SduiScreen`, the component registry, signals, the action runner and the signal feed |
+| `sdui-core` (Kotlin Multiplatform) | `kotlin/sdui-core` | Parsing, signals, templates, conditions, the action runner and the signal feed |
+| `sdui-compose` (Compose Multiplatform) | `kotlin/sdui-compose` | The Compose renderer and the website theme (light and dark) |
+
+## Screen
+
+```jsonc
+{
+  "schema": 1,
+  "id": "project-42",
+  "title": "Website rebuild",
+  "state": { "tab": "milestones", "ms.title": "", "ms.busy": false, "ms.errors": {} },  // state signals
+  "root": { "type": "column", "children": [ … ] },
+  "on": { "project.updated": [{ "type": "reload" }] }   // server signals: exact, "family.*" or "*"
+}
+```
+
+Every node has `type` and may have `id`, `children`, `visibleWhen` and `enabledWhen` (a condition). Unknown types render
+nothing, so an older app keeps working when the server adds a component.
+
+## Components
+
+| Type | Props |
+| --- | --- |
+| `column`, `row` | `children`, `gap`; a row may `wrap`, and a child with `grow` takes the free space |
+| `grid` | `children`, `min` (column width in px), `gap` |
+| `card` | `title?`, `children` |
+| `section` | `title`, `children`, `actions` (nodes on the right of the title) |
+| `text` | `text`, `style`: title, heading, body, caption, label, mono |
+| `badge` | `text`, `tone` |
+| `kpi` | `label`, `value` (formatted), `hint?`, `tone?`, `onClick?` |
+| `progress` | `value` 0–1, `label?` |
+| `keyValue` | `items`: `[{ label, value }]` |
+| `chart` | `kind` bar or line, `labels`, `series`: `[{ label, data }]`, `format` number, currency (`currency`) or percent |
+| `funnel` | `steps`: `[{ label, value, note? }]` |
+| `timeline` | `items`: `[{ title, subtitle?, done?, tone?, actionLabel?, onClick? }]` |
+| `list` | `source { url, params }` answering `{ items, total, page, pageSize }`, `pageSize`, `empty`, `refreshOn`, `search { bind, placeholder }`, `filters [{ bind, label, options }]` |
+| `textField` | `bind`, `label`, `errors` (signal), `field`, `multiline?`, `inputType?` text, number, date, email |
+| `select` | `bind`, `label`, `options [{ value, label }]`, `errors`, `field` |
+| `button` | `label`, `variant` primary, secondary, text or danger, `onClick`, `busy?` (signal) |
+| `tabs` | `bind`, `tabs [{ id, label }]`; panels use `visibleWhen: { signal, op: "eq", value }` |
+| `chat` | `source { url }` answering `{ messages, canSend }`, `send { url, bind, busy }`, `refreshOn`, `placeholder` |
+| `banner` | `text`, `tone` |
+| `empty` | `title`, `text` |
+| `divider`, `link` | `link`: `text`, `onClick` |
+
+Tones: `neutral`, `accent`, `info`, `success`, `warning`, `error`.
+
+A list item: `{ id, title, subtitle?, meta?, badge? { text, tone }, progress?, trailing?, onClick? }`.
+
+## Signals, templates and conditions
+
+- **State signals** hold what the person typed or picked (`bind`), busy flags and field errors. Reloading the same
+  screen keeps their current values.
+- **Event signals** come from the server's long poll (`GET …/signals?after=<cursor>&wait=25` →
+  `{ cursor, items: [{ name, data }] }`; the first call without `after` only returns the cursor) or an `emit` action.
+  A screen's `on` handlers and a list's or chat's `refreshOn` react to them.
+- **Templates**: in a request body, list params or a navigate route, `"$signal:name"` is the signal's value, `"$event"`
+  the action's event (a request's answer) and `"$event.a.b"` a path inside it.
+- **Conditions**: `{ signal, op, value }` with `op` truthy (default), falsy, eq, ne, in, empty, notEmpty; and `all`,
+  `any`, `not`.
+
+## Actions
+
+`navigate { route }`, `back`, `reload`, `request { method, url, body?, busy?, errors?, into?, onSuccess?, onError? }`,
+`emit { signal, value? }`, `set { signal, value }`, `toast { text, tone }`, `openUrl { url }`, `switchOrg { org }`,
+`confirm { title, text?, confirmLabel, then }`.
+
+A list stops at the first action that fails or a cancelled confirm. A request sets `busy` while it runs and ignores
+repeat clicks; a 422 answer's `fields` go to the `errors` signal; another failure shows its `error` as a toast unless
+`onError` is given. URLs must start with `/api/`.
+
+## Tests
+
+`cargo test -p dashapp-sdui`; `npx vitest run --root sdui/web` (from `core/platform`); in `portals/client/app`,
+`./gradlew :sdui-core:jvmTest :sdui-compose:jvmTest`.

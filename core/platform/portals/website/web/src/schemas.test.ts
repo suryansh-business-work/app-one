@@ -110,3 +110,31 @@ describe('design system', () => {
     expect(check(designSchema, { ...design, tokens: [{ name: '--color-primary', value: '#4f46e5', group: 'color' }], fontUrls: ['/fonts.css'] }).ok).toBe(true);
   });
 });
+
+describe('the rest of the rules', () => {
+  it('refuses a web address with no letters or digits', () => {
+    expect(jobIssues({ ...valid, slug: '!!!' }).slug).toBe('Use letters and digits in the web address');
+  });
+
+  it('keeps a set phone and sends a blank closing period as none', () => {
+    const base = { hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: '+919876543210', countryCode: '', defaultExpiryDays: '', showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true };
+    expect(check(settingsSchema, base).value).toMatchObject({ hrName: 'Meera', hrPhone: '+919876543210', countryCode: null, defaultExpiryDays: null });
+  });
+
+  it('takes a link order as a whole number and refuses others', () => {
+    const link = { label: 'About', url: '/about', area: 'header', group: 'Company', sortOrder: '3', newTab: false, active: true };
+    expect(check(navSchema, link).value).toMatchObject({ group: 'Company', sortOrder: 3 });
+    expect(check(navSchema, { ...link, sortOrder: '1.5' }).errors).toEqual({ sortOrder: 'Enter a whole number' });
+    expect(check(navSchema, { ...link, sortOrder: '-1' }).errors).toEqual({ sortOrder: 'Enter a whole number' });
+  });
+
+  it('keeps a site’s favicon link', () => {
+    const form = { name: 'Acme', key: 'acme', domains: '', active: true, faviconUrl: 'https://acme.com/icon.png', seoTitle: 'Acme', seoDescription: 'Shop' };
+    expect(check(siteSchema, form).value).toMatchObject({ domains: [], faviconUrl: 'https://acme.com/icon.png', seoTitle: 'Acme', seoDescription: 'Shop' });
+  });
+
+  it('takes a well-formed custom font', () => {
+    const font = { family: 'Brand Sans', source: 'custom', weights: [400], italic: false, role: 'body', fallback: 'sans-serif', url: 'https://cdn.acme.com/brand.woff2' };
+    expect(check(designSchema, { tokens: [], fonts: [font], fontUrls: [], baseCss: '' }).ok).toBe(true);
+  });
+});

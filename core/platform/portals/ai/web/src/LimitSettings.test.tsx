@@ -54,4 +54,48 @@ describe('Limit settings', () => {
     expect(body.version).toBe(3);
     expect(body.values).toMatchObject({ period: 'week', defaultPersonUsd: 10, emailPeople: false, utcOffsetMinutes: 0 });
   });
+
+  it('changes the period, the switches and the token default', async () => {
+    const withTokens = record({ ...saved.values, defaultPersonTokens: 50000 }, { id: 's1', version: 3 });
+    const api = mockApi({ [`GET ${LIST}`]: { items: [withTokens], total: 1, page: 1, pageSize: 100 }, [`PUT ${LIST}/s1`]: withTokens });
+    renderPage(<LimitSettings title="Settings" />, { session: admin });
+    expect(await screen.findByLabelText('Tokens per person')).toHaveValue('50000');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Period' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Day' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Stop calls when an allowance is used up' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Email people when they are stopped' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect((api.to(`PUT ${LIST}/s1`)[0]?.body as { values: Record<string, unknown> }).values).toMatchObject({
+      period: 'day', enabled: false, emailPeople: true, defaultPersonTokens: 50000,
+    });
+  });
+
+  it('shows what the server refuses, by field', async () => {
+    mockApi({
+      [`GET ${LIST}`]: { items: [saved], total: 1, page: 1, pageSize: 100 },
+      [`PUT ${LIST}/s1`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { defaultChannelUsd: 'Too high for this plan.' } } },
+    });
+    renderPage(<LimitSettings title="Settings" />, { session: admin });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Too high for this plan.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Check the highlighted fields.');
+  });
+
+  it('says when the save never reached the server', async () => {
+    mockApi({
+      [`GET ${LIST}`]: { items: [saved], total: 1, page: 1, pageSize: 100 },
+      [`PUT ${LIST}/s1`]: () => { throw new TypeError('Failed to fetch'); },
+    });
+    renderPage(<LimitSettings title="Settings" />, { session: admin });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${LIST}`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
+    renderPage(<LimitSettings title="Settings" />, { session: admin });
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
 });

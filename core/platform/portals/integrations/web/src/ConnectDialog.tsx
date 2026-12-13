@@ -119,7 +119,7 @@ export function ConnectDialog({ org, provider, category, redirectUri, connection
     event.preventDefault();
     const problems: Record<string, string> = {};
     for (const field of provider.fields) {
-      const problem = fieldProblem(field, values[field.key] ?? '');
+      const problem = fieldProblem(field, values[field.key]);
       if (problem) problems[field.key] = problem;
     }
     setError(null);
@@ -201,7 +201,7 @@ export function ConnectDialog({ org, provider, category, redirectUri, connection
             <FieldInput
               key={field.key}
               field={field}
-              value={values[field.key] ?? ''}
+              value={values[field.key]}
               saved={!!connection?.secretKeys.includes(field.key)}
               error={errors[field.key]}
               onChange={(value) => setValues((v) => ({ ...v, [field.key]: value }))}

@@ -1,8 +1,8 @@
 import { check } from '@dashapp/platform-ui';
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Insights } from './api.ts';
 import { agent, API, M, page, settings } from './fixtures.ts';
 import { LearningInsights, windowSchema } from './LearningInsights.tsx';
@@ -55,5 +55,32 @@ describe('Learning insights', () => {
     render();
     expect(await screen.findByText('Insights are switched off on the Settings page.')).toBeInTheDocument();
     expect(api.to(`GET ${API}/insights`).length).toBeLessThanOrEqual(1);
+  });
+
+  it('loads a new window for one learning', async () => {
+    const quiet: Insights = { ...insights, top: [], byTopic: [], byLanguage: [] };
+    const api = mockApi({
+      [`GET ${API}/settings`]: settings,
+      [`GET ${M('learnings')}`]: page([record({ title: 'Getting started' }, { id: 'l1' })]),
+      [`GET ${API}/insights`]: quiet,
+    });
+    render();
+    expect(await screen.findByText('No views in this window.')).toBeInTheDocument();
+    expect(screen.getAllByText('Nothing yet.')).toHaveLength(2);
+    await userEvent.click(screen.getByLabelText('Learning'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Getting started' }));
+    await vi.waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('learning')).toBe('l1'));
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-30' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    await vi.waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('to')).toBe('2026-11-30'));
+    const last = api.to(`GET ${API}/insights`).at(-1);
+    expect([last?.query.get('from'), last?.query.get('learning')]).toEqual(['2026-11-01', 'l1']);
+  });
+
+  it('shows when the figures cannot be loaded', async () => {
+    mockApi({ [`GET ${API}/settings`]: settings, [`GET ${M('learnings')}`]: page([]), [`GET ${API}/insights`]: { status: 500, body: { error: 'Insights are down' } } });
+    render();
+    expect(await screen.findByText('Insights are down')).toBeInTheDocument();
   });
 });

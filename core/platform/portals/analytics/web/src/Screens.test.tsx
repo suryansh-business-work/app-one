@@ -57,4 +57,12 @@ describe('Clickstream', () => {
     show(<Clickstream title="Clickstream" />);
     expect(await screen.findByText(/Send an element_click event/)).toBeInTheDocument();
   });
+
+  it('names an element by its id when it has no name, and writes a dash for a missing screen', async () => {
+    mockApi({ [`GET ${API}/elements`]: { ...elements, elements: [{ ...elements.elements[0]!, elementName: '', elementType: '', screenName: '' }] } });
+    show(<Clickstream title="Clickstream" />);
+    expect(await screen.findByRole('cell', { name: 'pay' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '—' })).toBeInTheDocument();
+    expect(screen.queryByText(/· button/)).not.toBeInTheDocument();
+  });
 });

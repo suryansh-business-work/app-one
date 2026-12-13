@@ -222,7 +222,7 @@ function Editor({ banner, media, mediaProblem, onClose, onSaved }: Readonly<{ ba
         setErrors({});
         const design = { version: 1, size: form.size, style: form.style, headline: form.headline.trim(), ctaText: form.ctaText.trim(), background: form.background || null, photo: form.photo || null, logo: form.logo || null };
         const png = await render(form, { background: url(form.background), photo: url(form.photo), logo: url(form.logo) });
-        const image = png ? await uploadFile(org.slug, new File([png], `${form.name.trim() || 'banner'}.png`, { type: 'image/png' }), { module: 'banners', field: 'image' }) : undefined;
+        const image = png ? await uploadFile(org.slug, new File([png], `${form.name.trim()}.png`, { type: 'image/png' }), { module: 'banners', field: 'image' }) : undefined;
         const values = {
           name: form.name.trim(), size: form.size, style: form.style, headline: form.headline.trim(), ctaText: form.ctaText.trim() || null,
           background: form.background || null, photo: form.photo || null, logo: form.logo || null, campaign: form.campaign || null,

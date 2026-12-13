@@ -26,7 +26,7 @@ const MAX_LENGTH: Partial<Record<FieldType, number>> = { text: LIMITS.text, emai
 
 function currencySymbol(code = 'USD'): string {
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).formatToParts(0).find((part) => part.type === 'currency')?.value ?? code;
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).formatToParts(0).filter((part) => part.type === 'currency').map((part) => part.value).join('');
   } catch {
     return code;
   }

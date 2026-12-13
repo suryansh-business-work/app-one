@@ -2,10 +2,8 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
-import CssBaseline from '@mui/material/CssBaseline';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
-import { ThemeProvider } from '@mui/material/styles';
 import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { ApiError, useApi } from './api.ts';
@@ -17,7 +15,7 @@ import { ModuleSection } from './sections/ModuleSection.tsx';
 import { OverviewSection } from './sections/OverviewSection.tsx';
 import { BareShell, Shell, visibleSections } from './shell/Shell.tsx';
 import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
-import { theme } from './theme.ts';
+import { ColorModeProvider } from './colorMode.tsx';
 import type { PortalDefinition, Section, Session } from './types.ts';
 
 /** Pages a portal supplies itself, by section id (sections of kind `custom`). */
@@ -55,7 +53,11 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
       const Page = custom?.[section.id];
       return Page ? <Page title={section.label} /> : <Alert severity="error">This portal has no page for “{section.label}”.</Alert>;
     }
-    case 'overview': return <OverviewSection />;
+    case 'overview': {
+      // A portal may draw its own overview (the Client portal's dashboard) by giving a page under the overview's id.
+      const Page = custom?.[section.id];
+      return Page ? <Page title={section.label} /> : <OverviewSection />;
+    }
     case 'members': return <MembersSection title={section.label} />;
     case 'events': return <EventsSection title={section.label} />;
     case 'activity': return <ActivitySection title={section.label} />;
@@ -70,7 +72,8 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
 /** `/o/:org` and `/o/:org/:section`. */
 function OrgPage({ definition, session, custom }: SessionProps) {
   const params = useParams();
-  const slug = params.org ?? '';
+  // Both routes that render this page have `:org`, so it is always set.
+  const slug = params.org!;
   const org = session.orgs.find((o) => o.slug === slug) ?? null;
   const sections = org ? visibleSections(definition, session, org) : [];
   const section = params.section ? sections.find((s) => s.id === params.section) : sections[0];
@@ -136,11 +139,10 @@ function SessionGate({ definition, custom }: DefinitionProps) {
 /** A whole portal web app, built from its definition (portal.json). */
 export function PortalApp({ definition, custom }: DefinitionProps) {
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <ColorModeProvider>
       <BrowserRouter>
         <SessionGate definition={definition} custom={custom} />
       </BrowserRouter>
-    </ThemeProvider>
+    </ColorModeProvider>
   );
 }

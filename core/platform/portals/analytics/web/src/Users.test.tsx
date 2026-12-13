@@ -38,4 +38,29 @@ describe('Users', () => {
     show(<Users title="Users" />);
     expect(await screen.findByText('Nobody in this period.')).toBeInTheDocument();
   });
+
+  it('says how many people it left out, and closes a profile with gaps', async () => {
+    const bare = { ...users.users[0]!, lastPlatform: '' };
+    mockApi({
+      [`GET ${API}/users`]: { ...users, total: 1200, users: [bare] },
+      [`GET ${API}/users/u-1`]: { ...profile, appTime: { ...profile.appTime, firstDay: null } },
+    });
+    show(<Users title="Users" />);
+    expect(await screen.findByText(/^The latest 1 of 1.200$/)).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '—' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'u-1' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('First seen')).toBeInTheDocument();
+    expect(within(dialog).getByText('—')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('says when nobody matches a search', async () => {
+    const api = mockApi({ [`GET ${API}/users`]: { ...users, total: 0, users: [] } });
+    show(<Users title="Users" />);
+    await userEvent.type(screen.getByLabelText('Find a person by id'), 'zz');
+    expect(await screen.findByText('Nobody matches.')).toBeInTheDocument();
+    expect(api.calls.at(-1)?.query.get('q')).toBe('zz');
+  });
 });

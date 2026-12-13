@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Badges, ruleText } from './Badges.tsx';
@@ -86,5 +86,114 @@ describe('Badges', () => {
     fireEvent.change(within(dialog).getByLabelText('Image'), { target: { files: [new File(['x'], 'star.png', { type: 'image/png' })] } });
     expect(await within(dialog).findByText('Image: star.png')).toBeInTheDocument();
     expect(upload.mock.calls[0]?.[2]).toEqual({ module: 'badges', field: 'image' });
+  });
+});
+
+describe('Badges, more cases', () => {
+  beforeEach(() => upload.mockReset());
+  const potter = record(
+    { title: 'Potter', description: 'Busy at the wheel', condition: 'category-activity', threshold: 5, category: 'c1', active: false, image: { id: 'f9', name: 'pot.png', mime: 'image/png', size: 1 } },
+    { id: 'g2', version: 6, refs: { category: { id: 'c1', title: 'Pottery', deleted: false } } },
+  );
+  const pottery = record({ name: 'Pottery' }, { id: 'c1' });
+
+  it('words unknown and category rules', () => {
+    expect(ruleText({ condition: 'mystery' })).toBe('mystery');
+    expect(ruleText(potter.values, { category: 'Pottery' })).toBe('Activity in a category: Pottery: 5 times');
+    expect(ruleText({ condition: 'category-activity' })).toBe('Activity in a category');
+  });
+
+  it('shows a failed load, and an empty answer as no badges', async () => {
+    mockApi({ [`GET ${M}/badges`]: { status: 500, body: { error: 'Badges are down' } } });
+    const { unmount } = page();
+    expect(await screen.findByText('Badges are down')).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${M}/badges`]: null });
+    page();
+    expect(await screen.findByText('No badges yet.')).toBeInTheDocument();
+  });
+
+  it('shows the image, the description and a badge that is off', async () => {
+    mockApi(routes([potter]));
+    page();
+    expect(await screen.findByText('Activity in a category: Pottery: 5 times')).toBeInTheDocument();
+    expect(screen.getByText('Busy at the wheel')).toBeInTheDocument();
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(document.querySelector('img')?.getAttribute('src')).toContain('f9');
+  });
+
+  it('edits a category badge and saves it at its version', async () => {
+    const api = mockApi({ ...routes([potter]), [`GET ${M}/categories`]: pageOf([pottery]), [`PUT ${M}/badges/g2`]: potter });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Potter' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Image: pot.png')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText('Category'));
+    expect(await screen.findByRole('option', { name: 'Pottery' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('option', { name: 'Pottery' }));
+    await userEvent.type(within(dialog).getByLabelText('Description'), '!');
+    await userEvent.click(within(dialog).getByLabelText('Members can earn it'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`PUT ${M}/badges/g2`)[0]?.body).toEqual({
+      values: {
+        title: 'Potter', description: 'Busy at the wheel!', condition: 'category-activity', threshold: 5, role: null, category: 'c1', active: true,
+        image: { id: 'f9', name: 'pot.png', mime: 'image/png', size: 1 },
+      },
+      version: 6,
+    });
+  });
+
+  it('needs a category for a category badge', async () => {
+    mockApi(routes([]));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'New badge' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Title'), 'Regular');
+    await userEvent.click(within(dialog).getByLabelText('Earned by'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Activity in a category' }));
+    await userEvent.type(within(dialog).getByLabelText('Times'), '3');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add badge' }));
+    expect(await within(dialog).findByText('Choose the category')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('offers no roles when they cannot be loaded', async () => {
+    mockApi({ ...routes([]), [`GET ${M}/roles`]: { status: 500, body: { error: 'Roles are down' } } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'New badge' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Earned by'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Is given a role' }));
+    await userEvent.click(within(dialog).getByLabelText('Role'));
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
+  it('shows failed uploads and ignores an empty pick', async () => {
+    upload.mockRejectedValueOnce(new Error('File too large')).mockRejectedValueOnce('offline');
+    mockApi(routes([]));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'New badge' }));
+    const input = within(screen.getByRole('dialog')).getByLabelText('Image');
+    fireEvent.change(input, { target: { files: [] } });
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { files: [new File(['x'], 'big.png', { type: 'image/png' })] } });
+    expect(await screen.findByText('File too large')).toBeInTheDocument();
+    fireEvent.change(input, { target: { files: [new File(['x'], 'big.png', { type: 'image/png' })] } });
+    expect(await screen.findByText('The upload failed')).toBeInTheDocument();
+  });
+
+  it('deletes a badge, or keeps it on cancel', async () => {
+    const api = mockApi({ ...routes([veteran]), [`DELETE ${M}/badges/g1`]: null });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Veteran' }));
+    expect(within(screen.getByRole('dialog')).getByText('Delete “Veteran”? Members stop earning it.')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Veteran' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${M}/badges/g1`)[0]?.query.get('version')).toBe('2');
   });
 });

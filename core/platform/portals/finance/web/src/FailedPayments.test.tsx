@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { FailedPayments } from './FailedPayments.tsx';
@@ -52,4 +52,21 @@ describe('FailedPayments', () => {
     await screen.findByRole('table', { name: 'To review' });
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
+
+  it('rejects a case with a note, and Cancel leaves it open', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/failed-payments/f1/review`]: { record: open } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'To review' });
+    await userEvent.click(within(table).getAllByRole('button', { name: 'Review' })[0]!);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(table).getAllByRole('button', { name: 'Review' })[0]!);
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Decision'));
+    await userEvent.click(screen.getByRole('option', { name: 'Reject' }));
+    await userEvent.type(within(dialog).getByLabelText('Note to the customer'), 'The bank shows no debit');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/failed-payments/f1/review`)[0]?.body).toEqual({ decision: 'rejected', note: 'The bank shows no debit' });
+  }, 20_000);
 });

@@ -2,7 +2,7 @@
  * Leave: my requests with my balances, asking for leave (the days it costs shown as you pick the dates), taking a
  * request back, and, for a manager, the team's leave.
  */
-import { Card, check, dates, formatDate, FormDialog, SectionHeader, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -183,11 +183,12 @@ export function ApplyLeaveDialog({ me, onClose, onDone }: Readonly<{ me: Me; onC
   const { org } = usePortal();
   const types = typeOptions(me);
   const today = dates.todayKey();
-  const [draft, setDraft] = useState<Draft>({ summary: '', leaveType: types[0]?.code ?? '', startDate: today, endDate: today, halfDay: null, handover: '' });
+  const [draft, setDraft] = useState<Draft>({ summary: '', leaveType: types[0]!.code, startDate: today, endDate: today, halfDay: null, handover: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const type = types.find((t) => t.code === draft.leaveType);
+  // The select offers only these types, so the chosen one is always among them.
+  const type = types.find((t) => t.code === draft.leaveType)!;
   const oneDay = draft.startDate === draft.endDate;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((old) => ({ ...old, [key]: value }));
 
@@ -208,7 +209,7 @@ export function ApplyLeaveDialog({ me, onClose, onDone }: Readonly<{ me: Me; onC
       .catch((e: unknown) => {
         if (!live) return;
         setPreview(null);
-        setPreviewError(e instanceof Error ? e.message : 'The days could not be counted');
+        setPreviewError(errorMessage(e));
       });
     return () => {
       live = false;
@@ -240,7 +241,7 @@ export function ApplyLeaveDialog({ me, onClose, onDone }: Readonly<{ me: Me; onC
         <TextField label="From" type="date" value={draft.startDate} onChange={(e) => set('startDate', e.target.value)} error={Boolean(errors.startDate)} helperText={errors.startDate} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
         <TextField label="To" type="date" value={draft.endDate} onChange={(e) => set('endDate', e.target.value)} error={Boolean(errors.endDate)} helperText={errors.endDate} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
       </Stack>
-      {(type?.halfDay ?? true) && oneDay && (
+      {type.halfDay && oneDay && (
         <TextField select label="Half day" value={draft.halfDay ?? ''} onChange={(e) => set('halfDay', e.target.value || null)} error={Boolean(errors.halfDay)} helperText={errors.halfDay} size="small" fullWidth>
           <MenuItem value="">The whole day</MenuItem>
           <MenuItem value="first-half">First half</MenuItem>

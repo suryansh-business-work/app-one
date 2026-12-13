@@ -83,14 +83,3 @@ export function Confirm({ title, children, confirmLabel, danger, onConfirm, onCl
   );
 }
 
-/** Field errors on a draft: a TextField's props for one key. */
-export function fieldProps<D extends Record<string, unknown>>(draft: D, errors: Record<string, string>, set: (key: keyof D, value: string) => void, key: keyof D & string) {
-  return {
-    value: (draft[key] as string | undefined) ?? '',
-    onChange: (e: { target: { value: string } }) => set(key, e.target.value),
-    error: Boolean(errors[key]),
-    helperText: errors[key],
-    size: 'small' as const,
-    fullWidth: true,
-  };
-}

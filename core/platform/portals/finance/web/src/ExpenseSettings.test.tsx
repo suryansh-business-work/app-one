@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ExpenseSettings } from './ExpenseSettings.tsx';
@@ -56,5 +56,29 @@ describe('ExpenseSettings', () => {
     await screen.findByRole('table', { name: 'Categories' });
     expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
+  it('needs a whole number for the order, and Cancel closes without saving', async () => {
+    const api = mockApi({ [`GET ${FIN}/expense-options`]: options });
+    page();
+    const card = (await screen.findByRole('table', { name: 'Categories' })).closest('.MuiPaper-root') as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Add' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Label'), 'Snacks');
+    await userEvent.type(within(dialog).getByLabelText('Key'), 'snacks');
+    const order = within(dialog).getByLabelText('Order');
+    await userEvent.clear(order);
+    await userEvent.type(order, '1.5');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Use a whole number.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M('expense-options')}`)).toHaveLength(0);
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${FIN}/expense-options`]: { status: 500, body: { error: 'Options are not answering.' } } });
+    page();
+    expect(await screen.findByText('Options are not answering.')).toBeInTheDocument();
   });
 });

@@ -70,7 +70,7 @@ export function PeriodBar({ value, onChange, platforms = false }: Props) {
     const parsed = rangeSchema.safeParse(range);
     if (!parsed.success) {
       const next: Record<string, string> = {};
-      for (const issue of parsed.error.issues) next[String(issue.path[0] ?? 'to')] ??= issue.message;
+      for (const issue of parsed.error.issues) next[String(issue.path[0])] ??= issue.message;
       setErrors(next);
       return;
     }

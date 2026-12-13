@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { ChatDetail } from './api.ts';
@@ -89,5 +89,80 @@ describe('Live chat', () => {
     mockApi({ [`GET ${M('chats')}`]: page([]), [`GET ${API}/chats/h1`]: { status: 404, body: { error: 'Chat not found' } } });
     inbox('/o/acme?chat=h1');
     expect(await screen.findByText('Chat not found')).toBeInTheDocument();
+  });
+
+  it('opens a chat from the list, shows its agent, and closes it', async () => {
+    const taken = record({ visitor: 'Kiran', status: 'active', agent: 'agent@acme.com', lastMessage: 'Thanks' }, { id: 'h2' });
+    const api = mockApi({
+      [`GET ${M('chats')}`]: page([taken]),
+      [`GET ${API}/chats/h2`]: { chat: taken, messages: [record({ author: 'Kiran', role: 'visitor', body: '' }, { id: 'm1' }), record({ author: 'Sam', authorEmail: 'sam@acme.com', role: 'agent', body: 'On it' }, { id: 'm2' })] },
+      [`POST ${API}/chats/h2/close`]: { chat: { ...taken, values: { ...taken.values, status: 'closed' } }, messages: [] },
+    });
+    inbox();
+    expect(await screen.findByText('Thanks · agent@acme.com')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Kiran'));
+    const messages = await screen.findByLabelText('Messages');
+    expect(screen.getByText('Chat · Kiran')).toBeInTheDocument();
+    expect(within(messages).getByText('Attachment')).toBeInTheDocument();
+    expect(within(messages).getByText(/^Sam ·/)).toBeInTheDocument();
+    expect(screen.queryByText('Answering picks the chat up for you.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pick up' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(await screen.findByText('No messages yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+    expect(api.to(`POST ${API}/chats/h2/close`)).toHaveLength(1);
+    expect(api.to(`GET ${M('chats')}`).length).toBeGreaterThan(1);
+  });
+
+  it('shows when the inbox cannot be loaded', async () => {
+    mockApi({ [`GET ${M('chats')}`]: { status: 500, body: { error: 'Chats are down' } } });
+    inbox();
+    expect(await screen.findByText('Chats are down')).toBeInTheDocument();
+  });
+
+  it('keeps the chat when marking it read fails, and shows a refused action', async () => {
+    const api = mockApi({
+      [`GET ${M('chats')}`]: page([]),
+      [`GET ${API}/chats/h1`]: answer({ ticket: 't9' }),
+      [`POST ${API}/chats/h1/read`]: { status: 500 },
+      [`POST ${API}/chats/h1/claim`]: { status: 409, body: { error: 'Someone else picked it up' } },
+    });
+    inbox('/o/acme?chat=h1');
+    expect(await screen.findByText('Followed up as a ticket.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Make a ticket' })).not.toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${API}/chats/h1/read`)).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Pick up' }));
+    expect(await screen.findByText('Someone else picked it up')).toBeInTheDocument();
+  });
+
+  it('keeps the message when sending fails', async () => {
+    mockApi({
+      [`GET ${M('chats')}`]: page([]),
+      [`GET ${API}/chats/h1`]: answer({ unread: 0 }),
+      [`POST ${API}/chats/h1/messages`]: { status: 503, body: { error: 'Chat is down' } },
+    });
+    inbox('/o/acme?chat=h1');
+    fireEvent.change(await screen.findByLabelText('Message'), { target: { value: 'Hi Neha' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Chat is down')).toBeInTheDocument();
+    expect(screen.getByLabelText('Message')).toHaveValue('Hi Neha');
+  });
+
+  it('reopens a closed chat, or leaves it on Cancel', async () => {
+    const closed = answer({ unread: 0, status: 'closed', agent: 'agent@acme.com' });
+    const api = mockApi({
+      [`GET ${M('chats')}`]: page([]),
+      [`GET ${API}/chats/h1`]: closed,
+      [`POST ${API}/chats/h1/reopen`]: answer({ unread: 0, status: 'active', agent: 'agent@acme.com' }),
+    });
+    inbox('/o/acme?chat=h1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Reopen' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(api.to(`POST ${API}/chats/h1/reopen`)[0]?.body).toEqual({ reason: '' });
   });
 });

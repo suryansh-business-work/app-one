@@ -152,7 +152,7 @@ export function NewBroadcast({ onClose, onDone }: Readonly<{ onClose: () => void
         const v = c.value;
         const values = {
           name: v.name.trim(), channel: v.channel, template: v.template || null, subject: v.subject.trim() || null, message: v.message.trim() || null,
-          audienceType: v.audienceType || 'any', audienceStage: v.audienceStage || null, status: 'draft',
+          audienceType: v.audienceType, audienceStage: v.audienceStage || null, status: 'draft',
         };
         await request(moduleApi(org.slug, 'broadcasts'), { method: 'POST', body: { values } });
         onDone();

@@ -14,6 +14,9 @@ describe('describeEvent', () => {
     expect(describeEvent(ev({ screenName: 'Checkout', previousScreen: 'Home' }))).toBe('Opened Checkout from Home');
     expect(describeEvent(ev({ name: 'element_click', elementName: 'Pay', screenName: 'Checkout' }))).toBe('Clicked Pay on Checkout');
     expect(describeEvent(ev({ name: 'sign_up' }))).toBe('sign up');
+    expect(describeEvent(ev({}))).toBe('Opened a screen');
+    expect(describeEvent(ev({ name: 'element_click', elementId: 'pay-button' }))).toBe('Clicked pay-button');
+    expect(describeEvent(ev({ name: 'element_click' }))).toBe('Clicked an element');
   });
 });
 
@@ -38,5 +41,21 @@ describe('Sessions', () => {
     mockApi({ [`GET ${API}/sessions`]: { window: window2, total: 0, sessions: [] } });
     show(<Sessions title="Sessions" />);
     expect(await screen.findByText('No sessions in this period.')).toBeInTheDocument();
+  });
+
+  it('says how many sessions it left out, and writes dashes for what a session did not send', async () => {
+    const bare = { ...session, platform: '', appVersion: '', entryScreen: '', exitScreen: '' };
+    mockApi({
+      [`GET ${API}/sessions`]: { window: window2, total: 1200, sessions: [bare] },
+      [`GET ${API}/sessions/s1`]: { session: bare, events: [] },
+    });
+    show(<Sessions title="Sessions" />);
+    expect(await screen.findByText(/^The newest 1 of 1.200 sessions$/)).toBeInTheDocument();
+    expect(screen.getByText('— → —')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '—' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Open the session started/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Platform')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('—').length).toBeGreaterThan(0);
   });
 });

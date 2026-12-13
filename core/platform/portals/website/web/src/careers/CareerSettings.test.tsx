@@ -53,4 +53,25 @@ describe('Careers settings', () => {
     open();
     expect(await screen.findByText('Settings are unavailable')).toBeInTheDocument();
   });
+
+  it('writes the country code in capitals', async () => {
+    mockApi({ [GET]: { settings: { ...settings, countryCode: '' }, record: null } });
+    open();
+    await userEvent.type(await screen.findByLabelText(/Country code/), 'us');
+    expect(screen.getByLabelText(/Country code/)).toHaveValue('US');
+  });
+
+  it('says when someone else changed the settings', async () => {
+    mockApi({ [GET]: { settings, record: null }, [PUT]: { status: 409, body: { error: 'Conflict' } } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Someone else changed the settings. Reload to see their changes.')).toBeInTheDocument();
+  });
+
+  it('shows a save that never reached the server', async () => {
+    mockApi({ [GET]: { settings, record: null }, [PUT]: () => { throw new TypeError('Network is down'); } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Network is down')).toBeInTheDocument();
+  });
 });
