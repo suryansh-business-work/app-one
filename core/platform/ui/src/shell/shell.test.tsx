@@ -10,6 +10,7 @@ import { DashAppLogo } from './DashAppLogo.tsx';
 import { Footer } from './Footer.tsx';
 import { OrgAvatar } from './OrgAvatar.tsx';
 import { OrgSwitcher } from './OrgSwitcher.tsx';
+import { sectionIcon } from './sectionIcon.tsx';
 import { BareShell, Shell, visibleSections } from './Shell.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import { UserMenu } from './UserMenu.tsx';
@@ -87,6 +88,82 @@ describe('Shell', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(screen.getByRole('presentation'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument());
+  });
+
+  it('keeps the header and footer in place: only the page and the menu scroll', () => {
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    const main = screen.getByRole('main');
+    expect(getComputedStyle(main).overflowY).toBe('auto');
+    const frame = main.parentElement!.parentElement!;
+    expect(getComputedStyle(frame).overflow).toBe('hidden');
+    expect(frame.firstElementChild).toBe(screen.getByRole('banner'));
+    expect(frame.lastElementChild).toBe(screen.getByRole('contentinfo'));
+    expect(getComputedStyle(screen.getByRole('contentinfo')).flexShrink).toBe('0');
+  });
+
+  it('filters the menu by a search and says when nothing matches', async () => {
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search menu' }), 'quo');
+    expect(within(nav).getByRole('link', { name: 'Quotes' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Deals' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Overview' })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search menu' }), 'zzz');
+    expect(within(nav).getByText(/Nothing matches/)).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search menu' }), { key: 'Escape' });
+    expect(within(nav).getByRole('link', { name: 'Deals' })).toBeInTheDocument();
+  });
+
+  it('closes and opens a group, keeping the current page visible, and remembers it', async () => {
+    const { unmount } = renderPage(<Shell definition={grouped} session={session} org={acme} section="quotes"><p>Body</p></Shell>);
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    const sales = within(nav).getByRole('button', { name: 'Sales' });
+    expect(sales).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(sales);
+    expect(sales).toHaveAttribute('aria-expanded', 'false');
+    expect(within(nav).queryByRole('link', { name: 'Deals' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Quotes' })).toBeInTheDocument();
+    unmount();
+
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    const again = screen.getByRole('navigation', { name: 'Sections' });
+    expect(within(again).queryByRole('link', { name: 'Quotes' })).not.toBeInTheDocument();
+    await userEvent.click(within(again).getByRole('button', { name: 'Sales' }));
+    expect(within(again).getByRole('link', { name: 'Quotes' })).toBeInTheDocument();
+  });
+
+  it('collapses to icons with labels on the links, and expands again from the search button', async () => {
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="deals"><p>Body</p></Shell>);
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse menu to icons' }));
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    expect(screen.queryByRole('textbox', { name: 'Search menu' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Deals' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).queryByText('Deals')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('dashapp.nav.mode')).toBe('"icon"');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Search menu' }));
+    expect(screen.getByRole('textbox', { name: 'Search menu' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse menu to icons' })).toBeInTheDocument();
+  });
+
+  it('starts in the saved icon mode and ignores a broken saved value', () => {
+    window.localStorage.setItem('dashapp.nav.mode', '"icon"');
+    const { unmount } = renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    expect(screen.getByRole('button', { name: 'Expand menu' })).toBeInTheDocument();
+    unmount();
+    window.localStorage.setItem('dashapp.nav.mode', '{oops');
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    expect(screen.getByRole('button', { name: 'Collapse menu to icons' })).toBeInTheDocument();
+  });
+});
+
+describe('sectionIcon', () => {
+  it('picks an icon from words in the id, then from the kind', () => {
+    expect(sectionIcon({ id: 'mailboxes', kind: 'module' })).not.toBe(sectionIcon({ id: 'agents', kind: 'module' }));
+    expect(sectionIcon({ id: 'blog', kind: 'module' })).toBe(sectionIcon({ id: 'articles', kind: 'module' }));
+    expect(sectionIcon({ id: 'reports', kind: 'custom' })).toBe(sectionIcon({ id: 'insights', kind: 'custom' }));
+    expect(sectionIcon({ id: 'zzz', kind: 'members' })).toBe(sectionIcon({ id: 'people', kind: 'custom' }));
+    expect(sectionIcon({ id: 'home', kind: 'overview' })).toBe(sectionIcon({ id: 'dashboard', kind: 'custom' }));
   });
 });
 

@@ -55,7 +55,11 @@ async function assertRealPathInside(absolute: string): Promise<void> {
   try {
     real = await fs.realpath(absolute);
   } catch {
-    real = path.join(await fs.realpath(path.dirname(absolute)), path.basename(absolute));
+    // A new file: check its folder instead. A missing folder means there is no such file (for example an old link).
+    const folder = await fs.realpath(path.dirname(absolute)).catch(() => {
+      throw new HttpError(404, 'File not found');
+    });
+    real = path.join(folder, path.basename(absolute));
   }
   if (!isInside(repoRealPath, real)) throw new HttpError(403, 'This file is outside the standards repository');
 }

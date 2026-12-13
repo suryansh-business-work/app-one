@@ -3,9 +3,9 @@ import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined';
 import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
 import PostAddOutlined from '@mui/icons-material/PostAddOutlined';
 import Search from '@mui/icons-material/Search';
-import { Badge, Box, Button, InputAdornment, Stack, Tab, Tabs, TextField, Typography, useMediaQuery } from '@mui/material';
+import { Badge, Box, Button, InputAdornment, Stack, Tab, Tabs, TextField, Typography, useMediaQuery, type Theme } from '@mui/material';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { catalogFor, envKeysFor, getDef, GROUPS, type GroupDef, type GroupId, type IntegrationDef, type SlotDef, type SlotId } from '../../../server/catalog/index.ts';
 import type { IntegrationState } from '../../../server/integrations.ts';
 import { effectiveEnv, scopePath, type Target } from './api.ts';
@@ -27,12 +27,42 @@ type Props = Readonly<{
 type Section = { group: GroupDef; slots: Array<{ slot: SlotDef; defs: IntegrationDef[] }> };
 const OVERVIEW = 'in-use';
 
+/**
+ * Vertical group tabs: a divider rail, the selected group marked in the accent. The org Integrations portal
+ * (core/platform/portals/integrations) uses the same look, so both read as one design.
+ */
+export const groupTabsSx = (narrow: boolean) => ({
+  borderRight: narrow ? 0 : 1, borderBottom: narrow ? 1 : 0, borderColor: 'divider',
+  '& .MuiTabs-indicator': { display: 'none' },
+  '& .MuiTabs-list': { gap: 0.25, pr: narrow ? 0 : 1, pb: narrow ? 0.5 : 0 },
+  '& .MuiTab-root': { alignItems: narrow ? 'center' : 'flex-start', textAlign: 'left', minHeight: 36, py: 0.75, px: 1.25, borderRadius: 1, minWidth: 0 },
+  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'primary.main', boxShadow: (t: Theme) => `inset 2px 0 0 ${t.palette.primary.main}` },
+});
+
+/** The open group and slot, kept in the URL (`?group=communications&slot=sms`): a reload or shared link opens the same tab. */
+function useTabsInUrl(fallback: string) {
+  const [params, setParams] = useSearchParams();
+  const update = (changes: Record<string, string | null>) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+    }
+    return next;
+  }, { replace: true });
+  return {
+    tab: params.get('group') ?? fallback,
+    slot: params.get('slot'),
+    open: (group: string, slot: string | null = null) => update({ group: group === fallback ? null : group, slot }),
+    openSlot: (slot: string) => update({ slot }),
+  };
+}
+
 /** Groups as vertical tabs (an "In use" overview first), slots as sub-tabs, integrations as cards. */
 export function IntegrationGrid({ target, states: allStates, onChange, onStates, onReload, only }: Props) {
   const narrow = useMediaQuery('(max-width: 899px)');
   const states = only ? allStates.filter((state) => only.includes(state.id)) : allStates;
   const [query, setQuery] = useState('');
-  const [slotTab, setSlotTab] = useState<Partial<Record<GroupId, SlotId>>>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<string | 'all' | null>(null);
   const [exportIds, setExportIds] = useState<string[] | 'all' | null>(null);
@@ -45,7 +75,9 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
       .filter((section) => section.slots.length > 0);
   }, [target.scope, only]);
   // A portal's few integrations open on their first group; the full page opens on the overview.
-  const [tab, setTab] = useState<GroupId | typeof OVERVIEW>(() => (only ? sections[0]?.group.id ?? OVERVIEW : OVERVIEW));
+  const urlTabs = useTabsInUrl(only ? sections[0]?.group.id ?? OVERVIEW : OVERVIEW);
+  const known = urlTabs.tab === OVERVIEW ? !only : sections.some((section) => section.group.id === urlTabs.tab);
+  const tab = (known ? urlTabs.tab : only ? sections[0]?.group.id ?? OVERVIEW : OVERVIEW) as GroupId | typeof OVERVIEW;
   const stateOf = (id: string) => states.find((state) => state.id === id);
   const replaceAll = (list: IntegrationState[]) => (onStates ? onStates(list) : list.forEach(onChange));
 
@@ -89,7 +121,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
       .filter((section) => section.slots.length > 0)
     : null;
   const current = sections.find((section) => section.group.id === tab);
-  const currentSlot = current ? current.slots.find((s) => s.slot.id === slotTab[current.group.id]) ?? current.slots[0] : undefined;
+  const currentSlot = current ? current.slots.find((s) => s.slot.id === urlTabs.slot) ?? current.slots[0] : undefined;
   const openDef = openId ? getDef(openId) : undefined;
   const openState = openId ? stateOf(openId) : undefined;
   const activeIn = (section: Section) => section.slots.reduce((sum, s) => sum + s.defs.filter((def) => stateOf(def.id)?.enabled).length, 0);
@@ -127,8 +159,8 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
         <Box sx={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : '220px minmax(0, 1fr)', gap: 2.5 }}>
           <Tabs
             orientation={narrow ? 'horizontal' : 'vertical'} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile value={tab}
-            onChange={(_, value: GroupId | typeof OVERVIEW) => setTab(value)} aria-label="Integration groups"
-            sx={{ borderRight: narrow ? 0 : 1, borderBottom: narrow ? 1 : 0, borderColor: 'divider', '& .MuiTab-root': { alignItems: narrow ? 'center' : 'flex-start', textAlign: 'left', minHeight: 40 } }}
+            onChange={(_, value: GroupId | typeof OVERVIEW) => urlTabs.open(value)} aria-label="Integration groups"
+            sx={groupTabsSx(narrow)}
           >
             {!only && <Tab value={OVERVIEW} label="In use" />}
             {sections.map((section) => {
@@ -142,7 +174,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
           <Box sx={{ minWidth: 0 }}>
             {tab === OVERVIEW && (
               <InUseOverview groups={sections.map((section) => ({ group: section.group, slots: section.slots.map((s) => s.slot) }))} states={states}
-                onOpen={(group, slot) => { setTab(group); setSlotTab((value) => ({ ...value, [group]: slot })); }} />
+                onOpen={(group, slot) => urlTabs.open(group, slot)} />
             )}
             {current && currentSlot && (
               <Stack spacing={1.5}>
@@ -151,7 +183,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
                   <Typography variant="body2" color="text.secondary">{current.group.summary}</Typography>
                 </Box>
                 {current.slots.length > 1 && (
-                  <Tabs value={currentSlot.slot.id} onChange={(_, value: SlotId) => setSlotTab((v) => ({ ...v, [current.group.id]: value }))} variant="scrollable" scrollButtons="auto"
+                  <Tabs value={currentSlot.slot.id} onChange={(_, value: SlotId) => urlTabs.openSlot(value)} variant="scrollable" scrollButtons="auto"
                     aria-label={`${current.group.name} slots`} sx={{ borderBottom: 1, borderColor: 'divider' }}>
                     {current.slots.map((s) => <Tab key={s.slot.id} value={s.slot.id} label={s.slot.name} />)}
                   </Tabs>

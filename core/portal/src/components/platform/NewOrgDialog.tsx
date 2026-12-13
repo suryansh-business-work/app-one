@@ -1,12 +1,27 @@
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { useState, type FormEvent } from 'react';
-import { api, ApiError } from '../../api.ts';
+import { useMemo, useState, type FormEvent } from 'react';
+import { api, ApiError, useApi } from '../../api.ts';
 import { monoFont } from '../../theme.ts';
 import { AccessResultView } from './AccessResultView.tsx';
-import { slugFromName, type AccessResult, type Org } from './shared.tsx';
+import { slugFromName, type AccessResult, type Catalog, type CatalogApp, type Org } from './shared.tsx';
+import { SETUP_MIN_MS, WorkspaceSetup } from './WorkspaceSetup.tsx';
 
 type Props = Readonly<{ open: boolean; onClose: () => void; onCreated: (org: Org) => void }>;
 type Created = Org & { access?: AccessResult };
+
+/** Apps shown first on the setup screen; the rest follow in catalog order. The super-admin is not an org app. */
+const FEATURED = ['crm', 'marketing', 'communications', 'finance', 'hr', 'support'];
+
+export function setupApps(apps: readonly CatalogApp[]): CatalogApp[] {
+  const rank = (app: CatalogApp) => {
+    const index = FEATURED.indexOf(app.id);
+    return index === -1 ? FEATURED.length : index;
+  };
+  return apps.filter((app) => app.id !== 'superadmin').map((app, index) => ({ app, index }))
+    .sort((a, b) => rank(a.app) - rank(b.app) || a.index - b.index).map(({ app }) => app);
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Name plus the address (slug), derived from the name until the person edits it, and (on by default) the
@@ -25,6 +40,8 @@ export function NewOrgDialog({ open, onClose, onCreated }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<Created | null>(null);
+  const { data: catalog } = useApi<Catalog>(open ? '/platform/catalog' : null);
+  const apps = useMemo(() => setupApps(catalog?.apps ?? []), [catalog]);
 
   const reset = () => {
     setName('');
@@ -58,7 +75,8 @@ export function NewOrgDialog({ open, onClose, onCreated }: Props) {
     setFormError(null);
     try {
       const body = withAdmin ? { name, slug, admin: { name: adminName, email: adminEmail, role: adminRole, sendEmail } } : { name, slug };
-      const org = await api<Created>('/platform/orgs', { method: 'POST', body });
+      // The setup screen shows while the server works, and for SETUP_MIN_MS at the least.
+      const [org] = await Promise.all([api<Created>('/platform/orgs', { method: 'POST', body }), wait(SETUP_MIN_MS)]);
       if (org.access) setCreated(org);
       else finish(org);
     } catch (error) {
@@ -80,6 +98,7 @@ export function NewOrgDialog({ open, onClose, onCreated }: Props) {
   }
 
   const adminReady = !withAdmin || (adminName.trim() !== '' && adminEmail.trim() !== '');
+  if (busy) return <WorkspaceSetup open={open} orgName={name} apps={apps} />;
   return (
     <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-labelledby="new-org-title">
       <form onSubmit={(event) => void submit(event)} noValidate>

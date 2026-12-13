@@ -20,6 +20,7 @@ import {
   Tabs,
   TextField,
   Typography,
+  type Theme,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { authorize, connectionsPath, deleteConnection, makeDefault, setActive, testConnection } from './api.ts';
@@ -47,6 +48,34 @@ type Dialogs =
 
 type Notice = { ok: boolean; text: string };
 
+/** Sets or removes query parameters in place (a tab is a view of the page, not a new history entry). */
+function replaceQuery(changes: Record<string, string | null>) {
+  const q = new URLSearchParams(window.location.search);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) q.delete(key);
+    else q.set(key, value);
+  }
+  const search = q.toString();
+  // Keep the router's own history state, so Back and the router still agree.
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
+}
+
+/** The open group and slot, kept in the URL (`?group=messaging&slot=sms`) so a reload or a shared link opens the same tab. */
+function useTabsInUrl() {
+  const [tab, setTabState] = useState(() => new URLSearchParams(window.location.search).get('group') ?? OVERVIEW);
+  const [slotTab, setSlotState] = useState<string | null>(() => new URLSearchParams(window.location.search).get('slot'));
+  const open = (group: string, slot: string | null) => {
+    setTabState(group);
+    setSlotState(slot);
+    replaceQuery({ group: group === OVERVIEW ? null : group, slot });
+  };
+  const setSlotTab = (slot: string) => {
+    setSlotState(slot);
+    replaceQuery({ slot });
+  };
+  return { tab, slotTab, open, setSlotTab };
+}
+
 /** Reads `?connected=` / `?error=` left by the OAuth callback, then removes them from the address bar. */
 function useReturnNotice(): Notice | null {
   const [notice] = useState(() => {
@@ -57,12 +86,15 @@ function useReturnNotice(): Notice | null {
     return null;
   });
   useEffect(() => {
-    if (notice) window.history.replaceState(null, '', window.location.pathname);
+    if (notice) replaceQuery({ connected: null, error: null });
   }, [notice]);
   return notice;
 }
 
-/** Vertical on wide screens, a scrolling row on phones: the same tabs, laid out by CSS. */
+/**
+ * Vertical on wide screens, a scrolling row on phones: the same tabs, laid out by CSS. The rail and the selected tab
+ * use the same divider and accent as the super-admin Integrations page, so both read as one design.
+ */
 const groupTabs = {
   borderRight: { md: 1 },
   borderBottom: { xs: 1, md: 0 },
@@ -71,7 +103,7 @@ const groupTabs = {
   '& .MuiTabs-scroller': { overflowX: { xs: 'auto', md: 'hidden' } },
   '& .MuiTabs-list': { flexDirection: { xs: 'row', md: 'column' }, gap: 0.25, pr: { md: 1 }, pb: { xs: 0.5, md: 0 } },
   '& .MuiTab-root': { alignItems: 'flex-start', textAlign: 'left', minHeight: 0, py: 0.75, px: 1.25, borderRadius: 1, textTransform: 'none', minWidth: 0, whiteSpace: 'nowrap' },
-  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'text.primary' },
+  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'primary.main', boxShadow: (t: Theme) => `inset 2px 0 0 ${t.palette.primary.main}` },
 } as const;
 
 function GroupLabel({ name, ready, total }: Readonly<{ name: string; ready: number; total: number }>) {
@@ -95,8 +127,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
   const registry = useApi<Registry>('/api/integrations/providers');
   const list = useApi<ConnectionList>(connectionsPath(org.slug));
   const notice = useReturnNotice();
-  const [tab, setTab] = useState(OVERVIEW);
-  const [slotTab, setSlotTab] = useState<string | null>(null);
+  const { tab, slotTab, open, setSlotTab } = useTabsInUrl();
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -224,10 +255,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
         slots={slots}
         providers={providers}
         connections={connections}
-        onOpen={(g, s) => {
-          setTab(g);
-          setSlotTab(s);
-        }}
+        onOpen={(g, s) => open(g, s)}
       />
     );
   } else {
@@ -310,10 +338,9 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '220px minmax(0, 1fr)' }, gap: { xs: 1.5, md: 3 }, alignItems: 'start' }}>
         <Tabs
           orientation="vertical"
-          value={q ? false : tab}
+          value={q ? false : (group?.id ?? OVERVIEW)}
           onChange={(_, v: string) => {
-            setTab(v);
-            setSlotTab(null);
+            open(v, null);
             setQuery('');
           }}
           aria-label="Integration groups"

@@ -32,3 +32,21 @@ test('readEditable strips the byte order mark and returns a content hash', async
   assert.ok(!file.content.startsWith('\uFEFF'));
   assert.match(file.hash, /^[0-9a-f]{64}$/);
 });
+
+test('readEditable answers 404, not a raw ENOENT, for a file in a folder that does not exist', async () => {
+  await assert.rejects(readEditable('tools/create-app/SKILL.md'), (error: unknown) => error instanceof HttpError && error.status === 404);
+  await assert.rejects(readEditable('skills/create-app/MISSING.md'), (error: unknown) => error instanceof HttpError && error.status === 404);
+});
+
+test('the portal links to the create-app and update-app skills where they live', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sources = ['src/components/Sidebar.tsx', 'src/components/TopBar.tsx', 'src/pages/Dashboard.tsx'];
+  for (const source of sources) {
+    const text = await readFile(new URL(`../${source}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /tools%2F|tools\/create-app/, `${source} links to the old tools/ folder`);
+    for (const [, encoded] of text.matchAll(/\/config\?file=([^'"&]+)/g)) {
+      const file = await readEditable(decodeURIComponent(encoded!));
+      assert.ok(file.content.length > 0, `${source} links to ${encoded}`);
+    }
+  }
+});

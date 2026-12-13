@@ -1,53 +1,18 @@
-import AdminPanelSettings from '@mui/icons-material/AdminPanelSettingsOutlined';
-import AccountBalance from '@mui/icons-material/AccountBalanceOutlined';
-import AutoAwesome from '@mui/icons-material/AutoAwesomeOutlined';
-import Badge from '@mui/icons-material/BadgeOutlined';
-import BarChart from '@mui/icons-material/BarChartOutlined';
-import Campaign from '@mui/icons-material/CampaignOutlined';
-import ChatBubble from '@mui/icons-material/ChatBubbleOutlineOutlined';
-import Code from '@mui/icons-material/CodeOutlined';
-import Description from '@mui/icons-material/DescriptionOutlined';
-import Gavel from '@mui/icons-material/GavelOutlined';
 import GridView from '@mui/icons-material/GridViewOutlined';
-import Groups from '@mui/icons-material/GroupsOutlined';
-import HeadsetMic from '@mui/icons-material/HeadsetMicOutlined';
-import Handshake from '@mui/icons-material/HandshakeOutlined';
-import Link from '@mui/icons-material/LinkOutlined';
-import Person from '@mui/icons-material/PersonOutlineOutlined';
 import Search from '@mui/icons-material/Search';
-import Shield from '@mui/icons-material/ShieldOutlined';
-import ViewInAr from '@mui/icons-material/ViewInArOutlined';
 import ViewList from '@mui/icons-material/ViewListOutlined';
-import Web from '@mui/icons-material/WebOutlined';
-import Widgets from '@mui/icons-material/WidgetsOutlined';
-import type { SvgIconComponent } from '@mui/icons-material';
 import {
   Alert, Box, Button, Card, CardActionArea, InputAdornment, Skeleton, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { useState } from 'react';
 import { useApi } from '../api.ts';
+import { AppIcon } from '../components/platform/appIcons.tsx';
 import type { Catalog } from '../components/platform/shared.tsx';
 import { monoFont } from '../theme.ts';
-
-/** The catalog names an icon key per app; unknown keys get a generic icon. */
-const ICONS: Record<string, SvgIconComponent> = {
-  superadmin: AdminPanelSettings, admin: Shield, analytics: BarChart, logs: Description, ai: AutoAwesome, integrations: Link,
-  crm: Groups, marketing: Campaign, website: Web, communications: ChatBubble, finance: AccountBalance, legal: Gavel,
-  support: HeadsetMic, tech: ViewInAr, developers: Code, hr: Badge, employee: Person, client: Handshake,
-};
 
 type View = 'grid' | 'list';
 type Item = { id: string; icon: string; name: string; summary: string; host: string; url: string };
 const VIEW_KEY = 'portal-apps-view';
-
-function AppIcon({ icon }: Readonly<{ icon: string }>) {
-  const Icon = ICONS[icon] ?? Widgets;
-  return (
-    <Box aria-hidden sx={{ width: 32, height: 32, flexShrink: 0, borderRadius: 1, display: 'grid', placeItems: 'center', bgcolor: 'action.hover', border: 1, borderColor: 'divider', color: 'text.secondary' }}>
-      <Icon sx={{ fontSize: 17 }} />
-    </Box>
-  );
-}
 
 function Host({ host }: Readonly<{ host: string }>) {
   return <Typography variant="caption" color="text.secondary" sx={{ fontFamily: monoFont, fontSize: 11, overflowWrap: 'anywhere' }}>{host}</Typography>;

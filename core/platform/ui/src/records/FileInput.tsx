@@ -82,7 +82,7 @@ export function FileInput({ field, files, onChange, label, help, error, org: org
         <Box
           component="input" ref={input} type="file" accept={acceptList(field).join(',')} multiple={field.multiple}
           aria-label={`Upload ${field.label}`} onChange={(event: ChangeEvent<HTMLInputElement>) => void choose(event)}
-          sx={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden', pointerEvents: 'none' }}
+          sx={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, overflow: 'hidden', pointerEvents: 'none' }}
         />
       </Stack>
       {progress !== null && <LinearProgress variant="determinate" value={Math.round(progress * 100)} aria-label={`Uploading ${field.label}`} />}

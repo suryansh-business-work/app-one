@@ -134,6 +134,35 @@ describe('Connections: groups and slots', () => {
     expect(screen.getByText('OTP line')).toBeInTheDocument();
   });
 
+  it('keeps the open group and slot in the URL, and opens on them after a reload', async () => {
+    routes();
+    window.history.replaceState({ usr: null, key: 'k1', idx: 0 }, '', '/o/acme/connections?keep=1');
+    const { unmount } = renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^Team chat$/);
+    expect(window.location.search).toBe('?keep=1&group=communications&slot=chat');
+    // The router's history state survives.
+    expect(window.history.state).toEqual({ usr: null, key: 'k1', idx: 0 });
+    await openGroup(/^In use/);
+    expect(window.location.search).toBe('?keep=1');
+    unmount();
+
+    window.history.replaceState(null, '', '/o/acme/connections?group=communications&slot=sms');
+    renderPage(<Connections title="Connections" />);
+    expect(await screen.findByRole('tab', { name: 'SMS' })).toHaveAttribute('aria-selected', 'true');
+    expect(groupTab(/^Communications/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('falls back to the overview and first slot for ids it does not know', async () => {
+    routes();
+    window.history.replaceState(null, '', '/o/acme/connections?group=nope');
+    const { unmount } = renderPage(<Connections title="Connections" />);
+    expect(await screen.findByRole('tab', { name: /^In use, / })).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    window.history.replaceState(null, '', '/o/acme/connections?group=communications&slot=nope');
+    renderPage(<Connections title="Connections" />);
+    expect(await screen.findByRole('tab', { name: 'Email, in use' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('shows the slots of a group as tabs, and one slot without them', async () => {
     routes();
     renderPage(<Connections title="Connections" />);

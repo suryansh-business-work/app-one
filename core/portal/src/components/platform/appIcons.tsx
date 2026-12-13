@@ -1,0 +1,42 @@
+import AdminPanelSettings from '@mui/icons-material/AdminPanelSettingsOutlined';
+import AccountBalance from '@mui/icons-material/AccountBalanceOutlined';
+import AutoAwesome from '@mui/icons-material/AutoAwesomeOutlined';
+import Badge from '@mui/icons-material/BadgeOutlined';
+import BarChart from '@mui/icons-material/BarChartOutlined';
+import Campaign from '@mui/icons-material/CampaignOutlined';
+import ChatBubble from '@mui/icons-material/ChatBubbleOutlineOutlined';
+import Code from '@mui/icons-material/CodeOutlined';
+import Description from '@mui/icons-material/DescriptionOutlined';
+import Gavel from '@mui/icons-material/GavelOutlined';
+import Groups from '@mui/icons-material/GroupsOutlined';
+import HeadsetMic from '@mui/icons-material/HeadsetMicOutlined';
+import Handshake from '@mui/icons-material/HandshakeOutlined';
+import Link from '@mui/icons-material/LinkOutlined';
+import Person from '@mui/icons-material/PersonOutlineOutlined';
+import Shield from '@mui/icons-material/ShieldOutlined';
+import ViewInAr from '@mui/icons-material/ViewInArOutlined';
+import Web from '@mui/icons-material/WebOutlined';
+import Widgets from '@mui/icons-material/WidgetsOutlined';
+import type { SvgIconComponent } from '@mui/icons-material';
+import { Box } from '@mui/material';
+
+/** The catalog names an icon key per app; unknown keys get a generic icon. */
+const ICONS: Record<string, SvgIconComponent> = {
+  superadmin: AdminPanelSettings, admin: Shield, analytics: BarChart, logs: Description, ai: AutoAwesome, integrations: Link,
+  crm: Groups, marketing: Campaign, website: Web, communications: ChatBubble, finance: AccountBalance, legal: Gavel,
+  support: HeadsetMic, tech: ViewInAr, developers: Code, hr: Badge, employee: Person, client: Handshake,
+};
+
+export function appIconFor(icon: string): SvgIconComponent {
+  return ICONS[icon] ?? Widgets;
+}
+
+/** An app's icon in a small framed square; `size` is the square's side in pixels. */
+export function AppIcon({ icon, size = 32 }: Readonly<{ icon: string; size?: number }>) {
+  const Icon = appIconFor(icon);
+  return (
+    <Box aria-hidden sx={{ width: size, height: size, flexShrink: 0, borderRadius: 1, display: 'grid', placeItems: 'center', bgcolor: 'action.hover', border: 1, borderColor: 'divider', color: 'text.secondary' }}>
+      <Icon sx={{ fontSize: Math.round(size * 0.53) }} />
+    </Box>
+  );
+}
