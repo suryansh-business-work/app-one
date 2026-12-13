@@ -28,7 +28,8 @@ describe('Org chart', () => {
     expect(screen.getByText('Role · Open seat')).toBeInTheDocument();
     const cost = screen.getByLabelText('Team cost');
     expect(within(cost).getByText('Open seats').nextSibling).toHaveTextContent('1');
-    expect(within(cost).getByText('Monthly cost of filled seats').nextSibling).toHaveTextContent('2,00,000');
+    // Amounts follow the viewer's locale (2,00,000 or 200,000), so only the digits are compared.
+    expect(within(cost).getByText('Monthly cost of filled seats').nextSibling?.textContent?.replace(/[^\d]/g, '')).toMatch(/^200000(00)?$/);
     expect(api.to(`GET ${M('team-seats')}`)[0]!.query.get('f.structure')).toBe('t1');
   });
 

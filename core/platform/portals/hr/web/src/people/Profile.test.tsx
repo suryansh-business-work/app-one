@@ -35,7 +35,8 @@ describe('Employee profile', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Job' }));
     expect(screen.getByText('Ravi Kumar')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Pay' }));
-    expect(screen.getByText(/7,20,000/)).toBeInTheDocument();
+    // Amounts follow the viewer's locale (7,20,000 or 720,000).
+    expect(screen.getByText(/7,?20,000/)).toBeInTheDocument();
     expect(screen.getByText('Upcoming')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Bank & IDs' }));
     expect(screen.getByText('No bank details recorded.')).toBeInTheDocument();
