@@ -1,7 +1,9 @@
 import { Box } from '@mui/material';
 import {
-  siAppstore, siCloudflare, siExpo, siFacebook, siGithub, siGoogleanalytics, siGooglemaps, siGoogleplay, siInstagram, siThreads,
-  type SimpleIcon,
+  siAnthropic, siAppstore, siBitbucket, siBrevo, siBunnydotnet, siCloudflare, siCloudinary, siDeepseek, siDigitalocean, siDiscord, siExpo, siFacebook,
+  siGithub, siGitlab, siGmail, siGodaddy, siGoogleanalytics, siGooglegemini, siGooglemaps, siGoogleplay, siHere, siHostinger, siInstagram, siMailgun,
+  siMapbox, siMaptiler, siMistralai, siMixpanel, siMongodb, siOpenrouter, siPlausibleanalytics, siPosthog, siResend, siTelegram, siThreads, siTomtom,
+  siWhatsapp, siX, siYoutube, type SimpleIcon,
 } from 'simple-icons';
 import type { IntegrationDef } from '../../../server/catalog/index.ts';
 
@@ -9,6 +11,11 @@ import type { IntegrationDef } from '../../../server/catalog/index.ts';
 const ICONS: Record<string, SimpleIcon> = {
   apple: siAppstore, google: siGoogleplay, expo: siExpo, github: siGithub, cloudflare: siCloudflare,
   'google-maps': siGooglemaps, 'google-analytics': siGoogleanalytics, facebook: siFacebook, instagram: siInstagram, threads: siThreads,
+  'bunny-storage': siBunnydotnet, cloudinary: siCloudinary, gitlab: siGitlab, bitbucket: siBitbucket, discord: siDiscord, telegram: siTelegram,
+  gmail: siGmail, resend: siResend, mailgun: siMailgun, brevo: siBrevo, 'meta-whatsapp': siWhatsapp, mapbox: siMapbox, maptiler: siMaptiler,
+  here: siHere, tomtom: siTomtom, youtube: siYoutube, x: siX, hostinger: siHostinger, godaddy: siGodaddy, digitalocean: siDigitalocean,
+  mixpanel: siMixpanel, posthog: siPosthog, plausible: siPlausibleanalytics, anthropic: siAnthropic, gemini: siGooglegemini, deepseek: siDeepseek,
+  mistral: siMistralai, openrouter: siOpenrouter, mongodb: siMongodb,
 };
 
 export function BrandIcon({ def, size = 40 }: Readonly<{ def: IntegrationDef; size?: number }>) {

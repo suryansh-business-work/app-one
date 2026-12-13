@@ -14,7 +14,7 @@ export function AppIntegrationsTab({ projectId, projectName }: Readonly<{ projec
 
   const replace = (state: IntegrationState) => setData((current) => current?.map((item) => (item.id === state.id ? state : item)) ?? current);
   // Changes to any integration refresh the environment summary.
-  const refreshKey = data.map((s) => `${s.id}:${s.enabled ? 1 : 0}:${s.mode}:${Object.values(s.envs).map((e) => e?.updatedAt ?? 0).join('.')}`).join('|');
+  const refreshKey = data.map((s) => `${s.id}:${s.enabled ? 1 : 0}:${s.isDefault ? 1 : 0}:${s.mode}:${Object.values(s.envs).map((e) => e?.updatedAt ?? 0).join('.')}`).join('|');
   const dnsEnabled = data.some((s) => s.id === 'dns' && s.enabled);
 
   return (
@@ -22,7 +22,7 @@ export function AppIntegrationsTab({ projectId, projectName }: Readonly<{ projec
       <Typography variant="body2" color="text.secondary">
         Turn on what this app uses. Each service either inherits the global settings or is customized for this app, separately for staging and production.
       </Typography>
-      <IntegrationGrid target={{ scope: 'app', appId: projectId }} states={data} onChange={replace} />
+      <IntegrationGrid target={{ scope: 'app', appId: projectId }} states={data} onChange={replace} onStates={setData} onReload={() => void reload()} />
       <EnvironmentPanel projectId={projectId} refreshKey={refreshKey} />
       {dnsEnabled && <DnsPanel projectId={projectId} projectName={projectName} />}
     </Stack>

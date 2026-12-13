@@ -17,10 +17,10 @@ export function IntegrationsPage() {
       <Box>
         <Typography variant="h4" component="h2">Integrations</Typography>
         <Typography variant="body2" color="text.secondary">
-          Global settings for every app. Store and tool accounts are shared; services have separate staging and production settings that each app inherits or customizes in its own Integrations tab. Secrets are encrypted and never shown again.
+          Global settings for every app. Store and tool accounts are shared; services have separate staging and production settings that each app inherits or customizes in its own Integrations tab. In each slot the default integration, when active, is the one in use. Secrets are encrypted and never shown again.
         </Typography>
       </Box>
-      <IntegrationGrid target={{ scope: 'global' }} states={data} onChange={replace} />
+      <IntegrationGrid target={{ scope: 'global' }} states={data} onChange={replace} onStates={setData} onReload={() => void reload()} />
     </Stack>
   );
 }

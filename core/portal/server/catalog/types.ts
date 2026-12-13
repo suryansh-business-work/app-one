@@ -6,8 +6,14 @@ export type Environment = 'staging' | 'production';
 export type EnvKey = Environment | 'shared';
 export const ENVIRONMENTS: readonly Environment[] = ['staging', 'production'];
 
-export type Category = 'Stores and builds' | 'Developer tools' | 'Email and messaging' | 'Maps and analytics' | 'Social media' | 'Infrastructure';
-export const CATEGORIES: readonly Category[] = ['Stores and builds', 'Developer tools', 'Email and messaging', 'Maps and analytics', 'Social media', 'Infrastructure'];
+/** Groups are the vertical tabs of the Integrations page; each holds one or more slots (sub-categories). See groups.ts. */
+export type GroupId = 'storage' | 'stores' | 'code' | 'communications' | 'maps' | 'social' | 'domains' | 'analytics' | 'ai' | 'infrastructure';
+/** A slot holds integrations that do the same job. Only one of them is the default per scope (global, or one app). */
+export type SlotId =
+  | 'storage' | 'app-store' | 'play-store' | 'app-builds' | 'code' | 'chat' | 'email' | 'sms' | 'otp' | 'whatsapp' | 'voice' | 'maps'
+  | 'facebook' | 'instagram' | 'threads' | 'linkedin' | 'youtube' | 'x' | 'domains' | 'analytics' | 'ai' | 'database' | 'deploy' | 'dns-config';
+export type SlotDef = { id: SlotId; name: string; summary: string };
+export type GroupDef = { id: GroupId; name: string; summary: string; slots: SlotDef[] };
 
 export type FieldType = 'text' | 'secret' | 'multiline-secret' | 'url' | 'email' | 'number' | 'boolean' | 'select' | 'records';
 
@@ -44,7 +50,8 @@ export function runtimeFields(def: IntegrationDef): FieldSpec[] {
 export type IntegrationDef = {
   id: string;
   name: string;
-  category: Category;
+  /** The sub-category it belongs to; the group follows from GROUPS. */
+  slot: SlotId;
   description: string;
   docsUrl: string;
   brand: { color: string; monogram: string };

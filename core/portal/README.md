@@ -101,24 +101,54 @@ Open **Profile** from the sidebar or the account menu in the header.
 
 Rules: [Integrations and Environments](../../standards/INTEGRATIONS.md).
 
-Integrations are tiles (logo, enable switch, **Configure**, **Test connection**, status per environment), grouped by category with search. The same grid appears at two levels:
+The page has two panes. On the left, vertical tabs list the **groups** with the number of active integrations in each, after an **In use** overview (every slot, the integration it uses, or what is missing). On the right, groups with several **slots** (sub-categories) have horizontal sub-tabs; each slot shows its summary, what it uses ("In use: Postal", "Default is off" or "Nothing set up") and a card per integration: brand, **Active** switch, **Default** (or **Make default**), status per environment, **Configure**, **Test connection**, and a ⋯ menu with **Test history** and **Download settings**. The search box searches every group at once. Under 900 px the group tabs scroll horizontally. The same view appears at two levels:
 
 - **Global** (sidebar → Integrations): shared accounts and the default settings every app can inherit.
 - **App** (project → Integrations tab): which services this app uses, and for each one **Use global settings** or **Customize for this app**. In a customized integration, blank fields inherit the global value.
 
-| Category | Integrations | Environments |
+The taxonomy is `GROUPS` in `server/catalog/groups.ts` (shared with the Integrations portal in `core/platform`); each definition names its `slot`. Empty slots and groups are hidden.
+
+| Group | Slots and integrations | Environments |
 | --- | --- | --- |
-| Stores and builds | App Store Connect, Google Play Console, Expo (EAS, legacy: apps now build with Gradle, Xcode and fastlane in GitHub Actions, and the release workflow ignores the Expo token) | Shared (global only) |
-| Developer tools | GitHub, Slack | Shared (global only) |
-| Email and messaging | Postal (HTTP API and SMTP), MSG91 (SMS/OTP), AiSensy (WhatsApp) | Staging and production |
-| Maps and analytics | Google Maps Platform, Google Analytics 4 | Staging and production |
-| Social media | Facebook, Instagram, Threads, LinkedIn | Staging and production |
-| Infrastructure | Cloudflare (shared), DNS configuration, MongoDB (app database), Server (SSH deploy) | DNS, MongoDB and SSH: staging and production |
+| Storage | Storage: Bunny Storage, ImageKit, Cloudinary, S3-compatible (AWS S3, R2, Spaces, B2, Wasabi, MinIO) | Staging and production |
+| Mobile stores | App Store: App Store Connect · Google Play: Google Play Console · App builds: Expo (EAS, legacy: apps build with Gradle, Xcode and fastlane in GitHub Actions) | Shared (global only) |
+| Code | Code hosting: GitHub, GitLab, Bitbucket | Shared (global only) |
+| Communications | Team chat: Slack, Discord, Telegram (shared, global only) · Email: Postal, SMTP, Gmail (app password), SendGrid, Resend, Mailgun, Brevo, Postmark · SMS: MSG91, Twilio SMS, Fast2SMS · WhatsApp: AiSensy, Wapi, WhatsApp Cloud API (Meta), WATI · Calls: Vobiz, Twilio Voice, Exotel | Staging and production (chat: shared) |
+| Maps | Maps: Google Maps Platform, Mapbox, MapTiler, HERE, TomTom | Staging and production |
+| Social media | Facebook, Instagram, Threads, LinkedIn, YouTube, X (one slot each) | Staging and production |
+| Domain control | Domains and DNS: Cloudflare, Hostinger, GoDaddy, DigitalOcean | Shared (Hostinger, GoDaddy and DigitalOcean: global only) |
+| Analytics | Analytics: Google Analytics 4, Mixpanel, PostHog, Amplitude, Microsoft Clarity, Plausible | Staging and production |
+| AI | AI models: OpenAI, Anthropic (Claude, default model `claude-opus-5-5`, through `@anthropic-ai/sdk`), Google Gemini, DeepSeek, Mistral AI, Groq, xAI, OpenRouter | Staging and production |
+| Infrastructure | Database: MongoDB · Server: SSH deploy · DNS configuration | Staging and production |
+
+### Default and Active
+
+- **Active** is the on/off switch. **Default** is one integration per slot and scope (global, or one app): the integration **in use** is the default when it is also active.
+- **Make default** also turns the integration on and clears the other defaults of the slot. Turning on an integration in a slot that has no default makes it the default. Turning the default off keeps it the default, so nothing in the slot is used ("Default is off") until it is turned on again.
+- On start the portal repairs old data: a slot with active integrations but no default gets the oldest one; where several are default, only the oldest stays.
+- Apps receive `<SLOT>_PROVIDER=<id>` for the storage, email, SMS, WhatsApp, calls, maps, analytics and AI slots (for example `EMAIL_PROVIDER=postal`, `AI_PROVIDER=anthropic`) in the environment summary, `server/.env.*` and the GitHub environments, so app code picks its client without guessing.
+- API: `PUT /api/integrations/:id/default` (and `/api/projects/:id/integrations/:id/default`) returns every integration of the scope; `GET …/integrations/in-use` lists each slot with the integration in use.
+
+### Test logs
+
+Every connection test run is kept for 180 days (collection `integrationTests`, with a TTL index): scope, integration, environment, result, message, duration and who ran it. **Test history** on a card shows one integration; **Test logs** in the toolbar shows every run (globally: of every scope, up to 1,000), each downloadable as CSV or JSON. API: `GET …/integrations/:id/tests?limit=`, `GET …/integrations/tests?limit=`.
+
+### Download and upload
+
+**Download all** (or **Download settings** on one card) saves a JSON file (`format: dashapp.superadmin.integrations`, version 1) with each integration's values, whether it is active and the default, the app mode, and which secrets are saved. Without a passphrase the file never contains secrets. With a passphrase (12 characters or more) each environment's secrets are sealed with AES-256-GCM under a key derived with scrypt (N 2^15, r 8, p 1); the integration and environment are bound in as additional data, so a sealed block cannot be moved.
+
+**Upload** shows the file's contents first and asks for the passphrase when its secrets are sealed. The server validates the whole file (format, scope, known integrations, every field, the passphrase) before writing anything, then applies it like saving each environment by hand: sealed secrets replace saved ones, otherwise saved secrets are kept, and defaults follow the rules above. An integration that would lack a required secret is skipped and reported. API: `POST …/integrations/export { ids?, passphrase? }`, `POST …/integrations/import { file, passphrase? }`.
+
+### Integration requests
+
+Members of an organization ask for a provider in their Integrations portal. That portal publishes `integrations.requests.created|updated|deleted` on `dashapp.events`; the `superadmin` queue is bound to those keys, checks each envelope (type equals the routing key, source `integrations`, a valid organization slug and record id; anything else goes to `superadmin.dead`) and stores it in `integrationRequests`. A late or replayed event never overwrites a newer one, and a portal update older than the super-admin's answer keeps the answer.
+
+**Integration requests** (sidebar, with a badge counting requests still `requested`) lists them newest first with the organization, integration, group, requester, date and status, filtered by status. Answering sets the status (`requested`, `planned`, `in-progress`, `added`, `declined`) and a response, and publishes `superadmin.integration-request.updated` (`data: { id, status, response }`) to the organization's portal. **Add request** notes one down directly (no organization, no event). API (platform admins): `GET /api/platform/integration-requests`, `GET …/summary`, `POST /api/platform/integration-requests`, `PUT /api/platform/integration-requests/:id`.
 
 - Secrets are encrypted with AES-256-GCM (key in `data/secret.key`) and never sent back to the browser; only a hint is shown. Leave a secret blank to keep it.
-- Connection tests are read-only where the provider allows. MSG91 can only be fully verified with a live OTP to a test number (its balance check returns 0 for invalid keys too), and AiSensy only with a live message, so both show **warning** until then. The Postal test checks the API key and, if set, logs in over SMTP with STARTTLS or TLS; it never sends credentials over an unencrypted connection.
+- Connection tests are read-only where the provider allows (list one file, model, domain or template; read the account). Storage tests can also upload a tiny `dashapp-portal-test/connection-test.txt` and show its public URL; email tests send a test email only when a recipient is entered. Where a provider has no read-only check (Wapi; Mixpanel, Amplitude, Clarity and Plausible without their management credential) the result is a **warning**. MSG91 can only be fully verified with a live OTP to a test number (its balance check returns 0 for invalid keys too), and AiSensy only with a live message, so both show **warning** until then. The Postal test checks the API key and, if set, logs in over SMTP with STARTTLS or TLS; it never sends credentials over an unencrypted connection.
 - MongoDB is always included in new apps (required by the database standard); its test connects and pings the database. Server (SSH deploy) values are marked deployment-only: they are synced to the GitHub environments but never written to `server/.env.*`.
-- To add a service, add a definition to `server/catalog/` (fields, environment variable names, scopes) and, optionally, a tester in `server/testers.ts`. The forms, validation, `.env` export and GitHub sync follow automatically.
+- To add a service, add a definition to `server/catalog/` (slot, fields, environment variable names, scopes) and, optionally, a tester in `server/testers.ts` (HTTP clients live in `server/clients/`). The forms, validation, `.env` export and GitHub sync follow automatically.
 
 ### App environments and DNS
 

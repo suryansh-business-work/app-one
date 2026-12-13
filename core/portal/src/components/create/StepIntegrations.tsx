@@ -1,5 +1,5 @@
 import { Box, Card, CardActionArea, Checkbox, Chip, Stack, Typography } from '@mui/material';
-import { catalogFor, CATEGORIES, envKeysFor } from '../../../server/catalog/index.ts';
+import { catalogFor, envKeysFor, GROUPS } from '../../../server/catalog/index.ts';
 import type { IntegrationState } from '../../../server/integrations.ts';
 import { BrandIcon } from '../integrations/BrandIcon.tsx';
 import type { WizardState } from './wizardState.ts';
@@ -19,11 +19,11 @@ export function StepIntegrations({ state, update, globalStates }: Props) {
       <Typography variant="body2" color="text.secondary">
         The app starts with the global settings for each selected service, and the scaffold adds a typed config module for each. Customize per app and per environment later in the app’s Integrations tab.
       </Typography>
-      {CATEGORIES.filter((category) => defs.some((def) => def.category === category)).map((category) => (
-        <Box key={category}>
-          <Typography variant="overline" color="text.secondary">{category}</Typography>
+      {GROUPS.filter((group) => defs.some((def) => group.slots.some((slot) => slot.id === def.slot))).map((group) => (
+        <Box key={group.id}>
+          <Typography variant="overline" color="text.secondary">{group.name}</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 1 }}>
-            {defs.filter((def) => def.category === category).map((def) => {
+            {defs.filter((def) => group.slots.some((slot) => slot.id === def.slot)).map((def) => {
               const required = !!def.requiredBy;
               const selected = required || state.integrations.includes(def.id);
               const global = globalStates.find((s) => s.id === def.id);

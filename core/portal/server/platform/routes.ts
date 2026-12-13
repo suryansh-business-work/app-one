@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import { HttpError, parseInput } from '../validate.ts';
 import { accessSchema, grantAccess } from './access.ts';
+import { answerRequest, createRequest, listRequests, requestSummary } from './requests.ts';
 
 type Route = { method: string; pattern: RegExp; handler: (c: Context) => Promise<unknown>; member?: boolean };
 const SLUG = '([a-z0-9][a-z0-9-]{0,38}[a-z0-9])';
@@ -64,5 +65,14 @@ export const platformRoutes: Route[] = [
   {
     method: 'DELETE', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/members/([^/]{3,254})$`),
     handler: async (c) => removeMember(c.params[0] ?? '', decodeURIComponent(c.params[1] ?? ''), await admin(c)),
+  },
+
+  // Integration requests from every organization (requests.ts).
+  { method: 'GET', pattern: /^\/api\/platform\/integration-requests$/, handler: async (c) => { await admin(c); return listRequests(); } },
+  { method: 'GET', pattern: /^\/api\/platform\/integration-requests\/summary$/, handler: async (c) => { await admin(c); return requestSummary(); } },
+  { method: 'POST', pattern: /^\/api\/platform\/integration-requests$/, handler: async (c) => createRequest(c.body, await admin(c)) },
+  {
+    method: 'PUT', pattern: /^\/api\/platform\/integration-requests\/([^/]{1,250})$/,
+    handler: async (c) => answerRequest(decodeURIComponent(c.params[0] ?? ''), c.body, await admin(c)),
   },
 ];

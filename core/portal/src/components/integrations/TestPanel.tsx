@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import type { EnvKey, IntegrationDef } from '../../../server/catalog/index.ts';
 import type { IntegrationState } from '../../../server/integrations.ts';
@@ -37,15 +37,20 @@ export function TestPanel({ def, target, state, env, onChange }: Props) {
         {source === 'own' && (target.scope === 'app' ? 'Tests this app’s settings, with blank fields filled from global.' : 'Tests the saved settings.')}
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1, alignItems: { sm: 'flex-start' } }}>
-        {(def.testInputs ?? []).map((field) => (
+        {(def.testInputs ?? []).map((field) => (field.type === 'boolean' ? (
+          <Box key={field.key} sx={{ flex: 1 }}>
+            <FormControlLabel label={field.label} control={<Switch checked={inputs[field.key] === 'true'} onChange={(event) => setInputs({ ...inputs, [field.key]: event.target.checked ? 'true' : 'false' })} />} />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{field.help}</Typography>
+          </Box>
+        ) : (
           <TextField key={field.key} label={field.label} helperText={field.help} value={inputs[field.key] ?? ''} sx={{ flex: 1 }}
             onChange={(event) => setInputs({ ...inputs, [field.key]: event.target.value })} />
-        ))}
+        )))}
         <Button variant="outlined" onClick={() => void run()} disabled={busy || source === 'none'} sx={{ flexShrink: 0 }}>{busy ? 'Testing…' : 'Test connection'}</Button>
       </Stack>
       {error && <Alert severity="error" sx={{ mt: 1.5 }}>{error}</Alert>}
       {result && (
-        <Alert severity={result.level} sx={{ mt: 1.5 }}>
+        <Alert severity={result.level} sx={{ mt: 1.5, wordBreak: 'break-word' }}>
           {result.message} <Typography component="span" variant="caption" color="text.secondary">({formatDateTime(result.at)})</Typography>
         </Alert>
       )}

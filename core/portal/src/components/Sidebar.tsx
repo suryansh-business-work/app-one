@@ -9,11 +9,13 @@ import Launch from '@mui/icons-material/RocketLaunchOutlined';
 import MenuBook from '@mui/icons-material/MenuBookOutlined';
 import Hub from '@mui/icons-material/HubOutlined';
 import Person from '@mui/icons-material/PersonOutlined';
+import PostAdd from '@mui/icons-material/PostAddOutlined';
 import Search from '@mui/icons-material/Search';
 import Settings from '@mui/icons-material/SettingsOutlined';
-import { Box, IconButton, InputAdornment, Link as MuiLink, List, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography } from '@mui/material';
-import { useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { Badge, Box, IconButton, InputAdornment, Link as MuiLink, List, ListItemButton, ListItemIcon, ListItemText, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useApi } from '../api.ts';
 import { useIsAdmin } from '../auth.tsx';
 import { Brand, BrandMark } from './Brand.tsx';
 import { AppNav } from './portal/AppNav.tsx';
@@ -22,7 +24,7 @@ export type SidebarMode = 'full' | 'icon' | 'closed';
 export const SIDEBAR_WIDTH: Record<SidebarMode, number> = { full: 220, icon: 60, closed: 0 };
 
 /** `admin`: platform administrators only. Invited members see My organizations, Apps and Profile. */
-export const NAV: Array<{ to: string; label: string; icon: ReactNode; admin?: boolean }> = [
+export const NAV: Array<{ to: string; label: string; icon: ReactNode; admin?: boolean; badge?: 'requests' }> = [
   { to: '/', label: 'Dashboard', icon: <Dashboard />, admin: true },
   { to: '/my-organizations', label: 'My organizations', icon: <Launch /> },
   { to: '/organizations', label: 'Organizations', icon: <Apartment />, admin: true },
@@ -31,6 +33,7 @@ export const NAV: Array<{ to: string; label: string; icon: ReactNode; admin?: bo
   { to: '/create', label: 'Create app', icon: <AddCircleOutline />, admin: true },
   { to: '/projects', label: 'Projects', icon: <Folder />, admin: true },
   { to: '/integrations', label: 'Integrations', icon: <Hub />, admin: true },
+  { to: '/integration-requests', label: 'Integration requests', icon: <PostAdd />, admin: true, badge: 'requests' },
   { to: '/config', label: 'Configuration', icon: <Settings />, admin: true },
   { to: '/profile', label: 'Profile', icon: <Person /> },
 ];
@@ -45,6 +48,23 @@ const HELP_LINKS = [
   { to: '/config?tab=settings', label: 'Portal settings' },
 ];
 
+/** Fired by the Integration requests page after a change, so the menu badge refreshes. */
+export const REQUESTS_CHANGED_EVENT = 'portal:integration-requests-changed';
+
+/** Number of integration requests still waiting for an answer (platform admins only). */
+function useOpenRequests(admin: boolean, pathname: string): number {
+  const { data, reload } = useApi<{ requested: number }>(admin ? '/platform/integration-requests/summary' : null);
+  useEffect(() => {
+    void reload();
+  }, [pathname, reload]);
+  useEffect(() => {
+    const refresh = () => void reload();
+    window.addEventListener(REQUESTS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(REQUESTS_CHANGED_EVENT, refresh);
+  }, [reload]);
+  return data?.requested ?? 0;
+}
+
 export function isActive(pathname: string, to: string): boolean {
   return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
 }
@@ -58,6 +78,7 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
   const searchInput = useRef<HTMLInputElement>(null);
   const admin = useIsAdmin();
   const full = mode === 'full';
+  const openRequests = useOpenRequests(admin, location.pathname);
 
   const search = (event: SyntheticEvent) => {
     event.preventDefault();
@@ -105,19 +126,23 @@ export function Sidebar({ mode, onModeChange, onNavigate }: Props) {
       <List component="nav" aria-label="Main navigation" sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, mt: full ? 0 : 1.5 }}>
         {navFor(admin).map((item) => {
           const active = isActive(location.pathname, item.to);
+          const count = item.badge === 'requests' ? openRequests : 0;
+          const label = count ? `${item.label}, ${count} waiting` : item.label;
           const button = (
             <ListItemButton
-              key={item.to} component={Link} to={item.to} onClick={onNavigate} aria-current={active ? 'page' : undefined} aria-label={full ? undefined : item.label}
+              key={item.to} component={Link} to={item.to} onClick={onNavigate} aria-current={active ? 'page' : undefined} aria-label={full && !count ? undefined : label}
               sx={{
                 borderRadius: 1, justifyContent: full ? 'flex-start' : 'center', px: full ? 1 : 1, py: 0.4, minHeight: 32,
                 bgcolor: active ? 'action.selected' : 'transparent', boxShadow: active ? (t) => `inset 2px 0 0 ${t.palette.primary.main}` : 'none',
               }}
             >
-              <ListItemIcon sx={{ minWidth: full ? 30 : 0, '& svg': { fontSize: 18 }, color: active ? 'text.primary' : 'text.secondary' }}>{item.icon}</ListItemIcon>
+              <ListItemIcon sx={{ minWidth: full ? 30 : 0, '& svg': { fontSize: 18 }, color: active ? 'text.primary' : 'text.secondary' }}>
+                {count ? <Badge badgeContent={count} color="primary" max={99} sx={{ '& .MuiBadge-badge': { fontSize: 10, height: 16, minWidth: 16 } }}>{item.icon}</Badge> : item.icon}
+              </ListItemIcon>
               {full && <ListItemText primary={item.label} slotProps={{ primary: { sx: { fontWeight: active ? 600 : 500, fontSize: 13 } } }} />}
             </ListItemButton>
           );
-          return full ? button : <Tooltip key={item.to} title={item.label} placement="right">{button}</Tooltip>;
+          return full ? button : <Tooltip key={item.to} title={label} placement="right">{button}</Tooltip>;
         })}
       </List>
       <AppNav full={full} onNavigate={onNavigate} />
