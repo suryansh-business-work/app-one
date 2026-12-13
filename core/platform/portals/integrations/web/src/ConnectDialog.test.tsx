@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectDialog, fieldProblem } from './ConnectDialog.tsx';
-import type { Category, Connection, Provider, ProviderField } from './types.ts';
+import type { Connection, Provider, ProviderField, Slot } from './types.ts';
 
 const CREATE = 'POST /api/o/acme/connections';
 const UPDATE = 'PUT /api/o/acme/connections/c1';
@@ -54,16 +54,19 @@ const gmail: Provider = {
   fields: [{ key: 'client_id', label: 'Client ID', secret: false, required: true }],
 };
 
-const whatsappCategory: Category = { id: 'whatsapp', name: 'WhatsApp', summary: 'Messages' };
+const whatsappSlot: Slot = { id: 'whatsapp', name: 'WhatsApp', summary: 'Messages' };
 
 const saved: Connection = {
   id: 'c1',
   provider: 'meta-whatsapp',
+  slot: 'whatsapp',
   name: 'Sales WhatsApp',
   config: { phone_id: '555', region: 'us' },
   secretKeys: ['access_token'],
   portals: ['crm'],
   isDefault: true,
+  active: true,
+  inUse: true,
   status: 'connected',
   statusMessage: null,
   account: null,
@@ -77,7 +80,7 @@ const saved: Connection = {
 function open(provider: Provider, extra: Partial<Parameters<typeof ConnectDialog>[0]> = {}) {
   const onSaved = vi.fn();
   const onClose = vi.fn();
-  renderPage(<ConnectDialog org="acme" provider={provider} category={undefined} redirectUri="https://app.dashapp.cloud/oauth" onClose={onClose} onSaved={onSaved} {...extra} />);
+  renderPage(<ConnectDialog org="acme" provider={provider} slot={undefined} redirectUri="https://app.dashapp.cloud/oauth" onClose={onClose} onSaved={onSaved} {...extra} />);
   return { onSaved, onClose };
 }
 
@@ -112,7 +115,7 @@ describe('Provider field patterns', () => {
 describe('Connect dialog', () => {
   it('shows the setup steps and every kind of field, and sends a new connection limited to the ticked portals', async () => {
     const api = mockApi({ [CREATE]: { ...saved, id: 'c9' } });
-    const { onSaved } = open(whatsapp, { category: whatsappCategory });
+    const { onSaved } = open(whatsapp, { slot: whatsappSlot });
     expect(screen.getByRole('heading', { name: 'Connect WhatsApp Cloud' })).toBeInTheDocument();
     expect(screen.getByText('Before you start')).toBeInTheDocument();
     expect(screen.getByText('Add WhatsApp to it.')).toBeInTheDocument();
@@ -156,7 +159,7 @@ describe('Connect dialog', () => {
     const api = mockApi({ [UPDATE]: saved });
     const { onSaved, onClose } = open(whatsapp, { connection: saved });
     expect(screen.getByRole('heading', { name: 'Edit Sales WhatsApp' })).toBeInTheDocument();
-    expect(screen.getByText('Default for this channel')).toBeInTheDocument();
+    expect(screen.getByText('Default for this slot')).toBeInTheDocument();
     const secret = screen.getByLabelText(/Access token/);
     expect(secret).toHaveValue('');
     expect(secret).toHaveAttribute('placeholder', '••••••••');

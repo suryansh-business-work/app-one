@@ -24,7 +24,7 @@ import { useState, type FormEvent } from 'react';
 import catalog from '../../../../catalog/apps.json';
 import { createConnection, updateConnection } from './api.ts';
 import { ProviderIcon } from './ProviderIcon.tsx';
-import type { Category, Connection, Provider, ProviderField } from './types.ts';
+import type { Connection, Provider, ProviderField, Slot } from './types.ts';
 
 /** Portals that can send through a connection (every catalog portal but this one). */
 const PORTALS = catalog.apps.filter((app) => app.id !== 'integrations').map((app) => ({ id: app.id, name: app.name }));
@@ -32,7 +32,8 @@ const PORTALS = catalog.apps.filter((app) => app.id !== 'integrations').map((app
 type Props = Readonly<{
   org: string;
   provider: Provider;
-  category: Category | undefined;
+  /** The slot it fills: its default is the one connection the portals use there. */
+  slot: Slot | undefined;
   redirectUri: string;
   /** The connection being edited; absent to add one. */
   connection?: Connection;
@@ -103,7 +104,7 @@ function FieldInput({
 }
 
 /** Adds or edits a connection: the provider's own fields, which portals may use it and whether it is the default. */
-export function ConnectDialog({ org, provider, category, redirectUri, connection, onClose, onSaved }: Props) {
+export function ConnectDialog({ org, provider, slot, redirectUri, connection, onClose, onSaved }: Props) {
   const [name, setName] = useState(connection?.name ?? provider.name);
   const [values, setValues] = useState(() => initialValues(provider, connection));
   const [portals, setPortals] = useState<string[]>(connection?.portals ?? []);
@@ -211,10 +212,10 @@ export function ConnectDialog({ org, provider, category, redirectUri, connection
             control={<Switch checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />}
             label={
               <Typography variant="body2">
-                Default for {category?.name ?? 'this channel'}
+                Default for {slot?.name ?? 'this slot'}
                 <Typography component="span" variant="body2" color="text.secondary">
                   {' '}
-                  · portals send through it unless they name another
+                  · the one portals use; the slot's current default stops being it
                 </Typography>
               </Typography>
             }

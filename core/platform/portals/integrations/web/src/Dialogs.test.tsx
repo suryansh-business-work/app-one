@@ -1,0 +1,341 @@
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { act, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RequestDialog } from './RequestDialog.tsx';
+import { TestLogDialog } from './TestLogDialog.tsx';
+import { ExportDialog, ImportDialog } from './TransferDialogs.tsx';
+import type { Connection, TestEntry } from './types.ts';
+import { UploadDialog } from './UploadDialog.tsx';
+
+const connection: Connection = {
+  id: 'c1',
+  provider: 'bunny-storage',
+  slot: 'storage',
+  name: ' Sales  Files! ',
+  config: {},
+  secretKeys: [],
+  portals: [],
+  isDefault: true,
+  active: true,
+  inUse: true,
+  status: 'connected',
+  statusMessage: null,
+  account: null,
+  tokenExpiresAt: null,
+  lastTest: null,
+  createdAt: null,
+  version: 1,
+  readable: true,
+};
+
+/** The names of the files the page saved, and what each held. */
+let saved: { name: string; data: unknown }[] = [];
+
+beforeEach(() => {
+  saved = [];
+  let last: Blob | null = null;
+  URL.createObjectURL = vi.fn((blob: Blob) => {
+    last = blob;
+    return 'blob:file';
+  });
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    const blob = last!;
+    saved.push({ name: this.download, data: blob });
+  });
+});
+
+const savedJson = async (i = 0) => JSON.parse(await (saved[i]!.data as Blob).text()) as unknown;
+const day = () => new Date().toISOString().slice(0, 10);
+
+describe('Download', () => {
+  it('downloads every connection without keys', async () => {
+    const api = mockApi({ 'POST /api/o/acme/connections/export': { format: 'dashapp.integrations', connections: [] } });
+    const onClose = vi.fn();
+    renderPage(<ExportDialog org="acme" count={3} onClose={onClose} />);
+    expect(screen.getByRole('heading', { name: 'Download all 3 connections' })).toBeInTheDocument();
+    expect(screen.getByText(/Without keys, each uploaded connection asks for them again/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(api.to('POST /api/o/acme/connections/export')[0]?.body).toEqual({ ids: [], passphrase: '' });
+    expect(saved[0]?.name).toBe(`integrations-acme-all-${day()}.json`);
+    expect(await savedJson()).toEqual({ format: 'dashapp.integrations', connections: [] });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:file');
+  });
+
+  it('seals the keys of one connection with a passphrase typed twice', async () => {
+    const api = mockApi({ 'POST /api/o/acme/connections/export': { connections: [1] } });
+    const onClose = vi.fn();
+    renderPage(<ExportDialog org="acme" only={connection} count={3} onClose={onClose} />);
+    expect(screen.getByRole('heading', { name: 'Download Sales Files!' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('switch', { name: 'Include keys and tokens' }));
+    const download = screen.getByRole('button', { name: 'Download' });
+    expect(download).toBeDisabled();
+
+    // Too short, then the second differs.
+    await userEvent.type(screen.getByLabelText(/^Passphrase(?! again)/), 'short');
+    expect(screen.getByLabelText(/^Passphrase(?! again)/)).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.submit(download.closest('form')!);
+    expect(api.to('POST /api/o/acme/connections/export')).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText(/^Passphrase(?! again)/), ' but long now');
+    await userEvent.type(screen.getByLabelText(/Passphrase again/), 'different');
+    expect(screen.getByText('The two passphrases differ.')).toBeInTheDocument();
+    expect(download).toBeDisabled();
+
+    await userEvent.clear(screen.getByLabelText(/Passphrase again/));
+    await userEvent.type(screen.getByLabelText(/Passphrase again/), 'short but long now');
+    await userEvent.click(download);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(api.to('POST /api/o/acme/connections/export')[0]?.body).toEqual({ ids: ['c1'], passphrase: 'short but long now' });
+    expect(saved[0]?.name).toBe(`integrations-acme-sales-files-${day()}.json`);
+  });
+
+  it('shows why the download failed, and can be cancelled', async () => {
+    mockApi({ 'POST /api/o/acme/connections/export': { status: 403, body: { error: 'Only owners and admins can download.' } } });
+    const onClose = vi.fn();
+    renderPage(<ExportDialog org="acme" count={3} onClose={onClose} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(await screen.findByText('Only owners and admins can download.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Upload connections', () => {
+  const IMPORT = 'POST /api/o/acme/connections/import';
+  const input = () => screen.getByLabelText('Integrations file');
+  const pick = (file?: File) => fireEvent.change(input(), { target: { files: file ? [file] : [] } });
+
+  it('refuses a file that is not a download, and ignores no file', async () => {
+    mockApi({});
+    renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={() => undefined} />);
+    pick(new File(['not json'], 'notes.txt'));
+    expect(await screen.findByText('notes.txt is not a downloaded integrations file.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
+    pick();
+    await vi.waitFor(() => expect(screen.queryByText(/is not a downloaded integrations file/)).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Choose a file' })).toBeInTheDocument();
+  });
+
+  it('uploads a file with its passphrase and says what it restored', async () => {
+    const api = mockApi({ [IMPORT]: { created: 1, updated: 2, skipped: [], secrets: 'restored', connections: [] } });
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    renderPage(<ImportDialog org="acme" onClose={onClose} onDone={onDone} />);
+    pick(new File(['{"format":"dashapp.integrations"}'], 'backup.json'));
+    expect(await screen.findByText('backup.json')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Passphrase/), 'long passphrase');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText(/1 added, 2 updated\. Keys and tokens were restored\./)).toBeInTheDocument();
+    expect(screen.getByText(/1 added/).closest('.MuiAlert-root')).toHaveClass('MuiAlert-colorSuccess');
+    expect(api.to(IMPORT)[0]?.body).toEqual({ file: { format: 'dashapp.integrations' }, passphrase: 'long passphrase' });
+    expect(onDone).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('lists what it skipped, and says when keys were left out', async () => {
+    mockApi({ [IMPORT]: { created: 0, updated: 0, skipped: ['Old SMS: unknown provider "kaleyra".'], secrets: 'left-out', connections: [] } });
+    renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={() => undefined} />);
+    pick(new File(['{}'], 'a.json'));
+    await screen.findByText('a.json');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText(/0 added, 0 updated, 1 skipped\. The file had no keys/)).toBeInTheDocument();
+    expect(screen.getByText('Old SMS: unknown provider "kaleyra".')).toBeInTheDocument();
+    expect(screen.getByText(/0 added/).closest('.MuiAlert-root')).toHaveClass('MuiAlert-colorWarning');
+  });
+
+  it('asks for the passphrase again when the keys were not restored', async () => {
+    mockApi({ [IMPORT]: { created: 1, updated: 0, skipped: [], secrets: 'passphrase-needed', connections: [] } });
+    renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={() => undefined} />);
+    pick(new File(['{}'], 'a.json'));
+    await screen.findByText('a.json');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText(/upload again with the passphrase/)).toBeInTheDocument();
+  });
+
+  it('shows why the upload failed', async () => {
+    const onDone = vi.fn();
+    mockApi({ [IMPORT]: { status: 400, body: { error: 'This is not a dashapp integrations file.' } } });
+    renderPage(<ImportDialog org="acme" onClose={() => undefined} onDone={onDone} />);
+    pick(new File(['{}'], 'a.json'));
+    await screen.findByText('a.json');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByText('This is not a dashapp integrations file.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+describe('Test log', () => {
+  const TESTS = 'GET /api/o/acme/tests';
+  const entry = (id: string, result: 'passed' | 'failed', message: string): TestEntry => ({
+    id,
+    createdAt: '2026-12-01T10:00:00Z',
+    values: { connection: 'Bunny files', provider: 'bunny-storage', result, message, durationMs: 120, testedBy: 'asha@acme.com' },
+  });
+
+  it('lists the tests of one connection and downloads them', async () => {
+    const tests = [entry('t1', 'passed', 'Bunny accepted the key.'), entry('t2', 'failed', 'Bunny refused the key.')];
+    const api = mockApi({ [TESTS]: { tests } });
+    const onClose = vi.fn();
+    renderPage(<TestLogDialog org="acme" connection={connection} onClose={onClose} />);
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(await screen.findByText('Bunny accepted the key.')).toBeInTheDocument();
+    expect(screen.getByText('Passed')).toBeInTheDocument();
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getAllByText(/120 ms · asha@acme\.com/)).toHaveLength(2);
+    expect(api.to(TESTS)[0]?.query.get('limit')).toBe('50');
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(saved[0]?.name).toBe('test-log-c1.json');
+    expect(await savedJson()).toEqual(tests);
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('says when there are no tests, with nothing to download', async () => {
+    mockApi({ [TESTS]: { tests: [] } });
+    renderPage(<TestLogDialog org="acme" connection={connection} onClose={() => undefined} />);
+    expect(await screen.findByText('Not tested yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+  });
+
+  it('shows why the log could not load', async () => {
+    mockApi({ [TESTS]: { status: 500, body: { error: 'Log unavailable' } } });
+    renderPage(<TestLogDialog org="acme" connection={connection} onClose={() => undefined} />);
+    expect(await screen.findByText('Log unavailable')).toBeInTheDocument();
+  });
+});
+
+/** A stand-in for XMLHttpRequest (the file upload reports progress through it) that the test answers by hand. */
+class FakeXhr {
+  static last: FakeXhr | null = null;
+  status = 0;
+  responseText = '';
+  upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  constructor() {
+    FakeXhr.last = this;
+  }
+  open() {}
+  setRequestHeader() {}
+  send() {}
+  abort() {}
+  respond(status: number, text: string) {
+    this.status = status;
+    this.responseText = text;
+    this.onload?.();
+  }
+}
+
+describe('Upload through storage', () => {
+  const UPLOAD = 'POST /api/o/acme/connections/c1/upload';
+  const choose = () => fireEvent.change(screen.getByLabelText('File to upload'), { target: { files: [new File(['png'], 'logo.png')] } });
+
+  it('uploads a file into a folder and links to it', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    const api = mockApi({ [UPLOAD]: { ok: true, message: 'Uploaded to Bunny.', url: 'https://cdn.acme.com/dashapp-test/logo.png', path: 'dashapp-test/logo.png' } });
+    const onDone = vi.fn();
+    renderPage(<UploadDialog org="acme" connection={connection} onClose={() => undefined} onDone={onDone} />);
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
+    choose();
+    expect(screen.getByRole('button', { name: 'logo.png' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Folder')).toHaveValue('dashapp-test');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(screen.getByRole('button', { name: 'Uploading…' })).toBeDisabled();
+    act(() => FakeXhr.last!.upload.onprogress!({ lengthComputable: true, loaded: 1, total: 2 }));
+    expect(await screen.findByRole('progressbar', { name: 'Upload progress' })).toHaveAttribute('aria-valuenow', '50');
+    FakeXhr.last!.respond(201, JSON.stringify({ id: 'f1', name: 'logo.png' }));
+    expect(await screen.findByRole('link', { name: 'https://cdn.acme.com/dashapp-test/logo.png' })).toHaveAttribute('href', 'https://cdn.acme.com/dashapp-test/logo.png');
+    expect(screen.getByText(/Uploaded to Bunny\./)).toBeInTheDocument();
+    expect(api.to(UPLOAD)[0]?.body).toEqual({ fileId: 'f1', folder: 'dashapp-test' });
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("shows the provider's refusal without a link, into the top folder", async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    const api = mockApi({ [UPLOAD]: { ok: false, message: 'Bunny refused the key.', url: null } });
+    renderPage(<UploadDialog org="acme" connection={connection} onClose={() => undefined} onDone={() => undefined} />);
+    choose();
+    await userEvent.clear(screen.getByLabelText('Folder'));
+    await userEvent.type(screen.getByLabelText('Folder'), '  ');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    FakeXhr.last!.respond(201, JSON.stringify({ id: 'f2' }));
+    const alert = await screen.findByText(/Bunny refused the key\./);
+    expect(alert.closest('.MuiAlert-root')).toHaveClass('MuiAlert-colorError');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(api.to(UPLOAD)[0]?.body).toEqual({ fileId: 'f2', folder: '' });
+  });
+
+  it('shows why the file could not be stored, and Close closes', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    mockApi({});
+    const onClose = vi.fn();
+    const onDone = vi.fn();
+    renderPage(<UploadDialog org="acme" connection={connection} onClose={onClose} onDone={onDone} />);
+    choose();
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    FakeXhr.last!.respond(413, '');
+    expect(await screen.findByText('This file is too large.')).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('forgets the file when the choice is cancelled', () => {
+    mockApi({});
+    renderPage(<UploadDialog org="acme" connection={connection} onClose={() => undefined} onDone={() => undefined} />);
+    choose();
+    fireEvent.change(screen.getByLabelText('File to upload'), { target: { files: [] } });
+    expect(screen.getByRole('button', { name: 'Choose a file' })).toBeInTheDocument();
+  });
+});
+
+describe('Request an integration', () => {
+  const REQUESTS = 'POST /api/o/acme/requests';
+  const groups = [
+    { id: 'ai', name: 'AI', summary: 'Models.', slots: ['ai'] },
+    { id: 'maps', name: 'Maps', summary: 'Maps.', slots: ['maps'] },
+  ];
+
+  it('sends the request to the platform team', async () => {
+    const api = mockApi({ [REQUESTS]: { id: 'r1' } });
+    const onClose = vi.fn();
+    renderPage(<RequestDialog org="acme" groups={groups} initialGroup="ai" onClose={onClose} />);
+    expect(screen.getByRole('combobox', { name: 'Kind' })).toHaveTextContent('AI');
+    await userEvent.type(screen.getByLabelText(/^Integration/), 'Cohere');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Kind' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Something else' }));
+    await userEvent.type(screen.getByLabelText(/Website or API docs/), 'https://docs.cohere.com');
+    await userEvent.type(screen.getByLabelText(/What should it do/), 'Embeddings for search.');
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Sent to the dashapp team. Follow it, and their answer, under Requests.')).toBeInTheDocument();
+    expect(api.to(REQUESTS)[0]?.body).toEqual({ title: 'Cohere', group: 'other', website: 'https://docs.cohere.com', details: 'Embeddings for search.' });
+    expect(screen.queryByRole('button', { name: 'Send request' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows the server's field problems", async () => {
+    mockApi({ [REQUESTS]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { title: 'Name the integration.', website: 'Use an https:// address.' } } } });
+    renderPage(<RequestDialog org="acme" groups={groups} initialGroup="maps" onClose={() => undefined} />);
+    await userEvent.type(screen.getByLabelText(/^Integration/), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
+    expect(screen.getByText('Name the integration.')).toBeInTheDocument();
+    expect(screen.getByText('Use an https:// address.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('shows a network failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('Network down'))));
+    renderPage(<RequestDialog org="acme" groups={groups} initialGroup="maps" onClose={() => undefined} />);
+    await userEvent.type(screen.getByLabelText(/^Integration/), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+  });
+});

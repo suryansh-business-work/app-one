@@ -1,10 +1,11 @@
 //! The provider registry, `../providers.json`: the same file drives the web app's connect forms.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+/// What a provider does, which decides the adapter code that runs. Where it is used is its slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Category {
@@ -14,21 +15,38 @@ pub enum Category {
     Email,
     Social,
     Maps,
-    /// Team chat: posting to Slack channels.
+    /// Team chat: posting to Slack, Discord or Telegram channels.
     Chat,
+    /// File storage: uploads.
+    Storage,
+    /// App stores and app builds.
+    Store,
+    /// Code hosting.
+    Code,
+    /// DNS control.
+    Domains,
+    Analytics,
+    /// Language models.
+    Ai,
 }
 
 impl Category {
-    /// The value a requesting portal uses (`channel` of a message, `network` of a post).
-    pub fn label(self) -> &'static str {
+    /// The id in providers.json, and the slot of a provider that names none.
+    pub fn id(self) -> &'static str {
         match self {
-            Self::Whatsapp => "WhatsApp",
-            Self::Sms => "SMS",
-            Self::Voice => "calling",
+            Self::Whatsapp => "whatsapp",
+            Self::Sms => "sms",
+            Self::Voice => "voice",
             Self::Email => "email",
             Self::Social => "social",
             Self::Maps => "maps",
-            Self::Chat => "Slack",
+            Self::Chat => "chat",
+            Self::Storage => "storage",
+            Self::Store => "store",
+            Self::Code => "code",
+            Self::Domains => "domains",
+            Self::Analytics => "analytics",
+            Self::Ai => "ai",
         }
     }
 }
@@ -98,6 +116,10 @@ pub struct Provider {
     pub icon: Option<String>,
     #[serde(default)]
     pub monogram: Option<String>,
+    /// Where the provider is used; of an organization's connections in one slot only the default, when active, is
+    /// used. Defaults to the category id.
+    #[serde(default)]
+    slot: Option<String>,
     pub auth: AuthKind,
     pub summary: String,
     pub docs: String,
@@ -111,6 +133,32 @@ impl Provider {
     pub fn field(&self, key: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.key == key)
     }
+
+    pub fn slot(&self) -> &str {
+        self.slot.as_deref().unwrap_or(self.category.id())
+    }
+}
+
+/// A vertical tab of the Connections page.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub slots: Vec<String>,
+}
+
+/// One job connections do for the organization ("WhatsApp", "File storage"). Of its connections only the one that
+/// is both default and active is used, so two providers of the same service are never both in use.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+pub struct Slot {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,7 +166,8 @@ impl Provider {
 #[allow(dead_code)]
 pub struct Registry {
     pub redirect_path: String,
-    pub categories: Vec<Value>,
+    pub groups: Vec<Group>,
+    pub slots: Vec<Slot>,
     pub providers: Vec<Provider>,
 }
 
@@ -135,16 +184,62 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
     registry().providers.iter().find(|p| p.id == id)
 }
 
+/// The slot's display name ("WhatsApp"), or its id.
+pub fn slot_name(id: &str) -> String {
+    registry()
+        .slots
+        .iter()
+        .find(|s| s.id == id)
+        .map_or_else(|| id.to_owned(), |s| s.name.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
 
     #[test]
+    fn groups_cover_every_slot_once() {
+        let r: Registry = serde_json::from_str(SOURCE).unwrap();
+        let slots: Vec<&str> = r.slots.iter().map(|s| s.id.as_str()).collect();
+        let mut seen = HashSet::new();
+        for g in &r.groups {
+            assert!(!g.slots.is_empty(), "group {} has no slot", g.id);
+            for s in &g.slots {
+                assert!(
+                    slots.contains(&s.as_str()),
+                    "group {} names unknown slot {s}",
+                    g.id
+                );
+                assert!(seen.insert(s.clone()), "slot {s} is in two groups");
+            }
+        }
+        assert_eq!(seen.len(), slots.len(), "every slot is in a group");
+        for s in &r.slots {
+            assert!(
+                r.providers.iter().any(|p| p.slot() == s.id),
+                "slot {} has no provider",
+                s.id
+            );
+        }
+        assert_eq!(slot_name("whatsapp"), "WhatsApp");
+        assert_eq!(slot_name("nope"), "nope");
+        assert_eq!(provider("facebook").unwrap().slot(), "facebook");
+        assert_eq!(provider("msg91-otp").unwrap().slot(), "otp");
+        assert_eq!(provider("smtp").unwrap().slot(), "email");
+    }
+
+    #[test]
     fn registry_is_consistent() {
         let r: Registry = serde_json::from_str(SOURCE).unwrap();
         let mut ids = HashSet::new();
         for p in &r.providers {
+            assert!(
+                r.slots.iter().any(|s| s.id == p.slot()),
+                "{} has unknown slot {}",
+                p.id,
+                p.slot()
+            );
             assert!(ids.insert(p.id.as_str()), "duplicate provider {}", p.id);
             assert!(p.docs.starts_with("https://"), "{} docs", p.id);
             assert_eq!(

@@ -4,7 +4,7 @@
 
 use crate::Integrations;
 use crate::adapters::{self, Outbound, Sent};
-use crate::providers::{self, Category};
+use crate::providers;
 use crate::store::{self, Status};
 use mongodb::bson::{Document, doc};
 use portal_engine::catalog::catalog;
@@ -31,17 +31,12 @@ pub fn bindings() -> Vec<String> {
         .collect()
 }
 
-/// Providers that only send what they are named for (an OTP widget sends codes, not text): never picked for a
-/// plain message of their category.
-pub const DEDICATED: [&str; 1] = ["msg91-otp"];
-
-/// What to send and through which kind of connection.
+/// What to send and through which slot's connection.
 #[derive(Debug, PartialEq)]
 pub struct Plan {
     pub channel: &'static str,
-    pub categories: Vec<Category>,
-    /// For posts: the one provider of the chosen network.
-    pub provider: Option<&'static str>,
+    /// The slot whose default connection sends ("whatsapp", "otp", "linkedin").
+    pub slot: &'static str,
     pub recipient: String,
     pub summary: String,
     pub outbound: Outbound,
@@ -74,10 +69,10 @@ fn lines(text: &str) -> Vec<String> {
 pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<Plan, String> {
     match (portal, module) {
         ("communications", "messages") => {
-            let (channel, cat) = match s(values, "channel").as_str() {
-                "email" => ("email", Category::Email),
-                "sms" => ("sms", Category::Sms),
-                "whatsapp" => ("whatsapp", Category::Whatsapp),
+            let channel = match s(values, "channel").as_str() {
+                "email" => "email",
+                "sms" => "sms",
+                "whatsapp" => "whatsapp",
                 other => return Err(format!("Unknown channel \"{other}\".")),
             };
             let to = s(values, "recipient");
@@ -90,8 +85,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             };
             Ok(Plan {
                 channel,
-                categories: vec![cat],
-                provider: None,
+                slot: channel,
                 summary: if s(values, "subject").is_empty() {
                     crate::http::truncate(&body, 80)
                 } else {
@@ -118,8 +112,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             let channel = s(values, "channel");
             Ok(Plan {
                 channel: "slack",
-                categories: vec![Category::Chat],
-                provider: None,
+                slot: "chat",
                 summary: if s(values, "title").is_empty() {
                     crate::http::truncate(&body, 80)
                 } else {
@@ -142,8 +135,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             }
             Ok(Plan {
                 channel: "otp",
-                categories: vec![Category::Sms],
-                provider: Some("msg91-otp"),
+                slot: "otp",
                 summary: format!("Sign-in code to {to}"),
                 recipient: to.clone(),
                 outbound: Outbound::Message {
@@ -162,8 +154,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             }
             Ok(Plan {
                 channel: "call",
-                categories: vec![Category::Voice],
-                provider: None,
+                slot: "voice",
                 summary: format!("Call {}", s(values, "contact")),
                 recipient: to.clone(),
                 outbound: Outbound::Call { to, agent },
@@ -171,7 +162,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
         }
         ("marketing", "posts") => {
             let network = s(values, "network");
-            let provider = match network.as_str() {
+            let slot = match network.as_str() {
                 "facebook" => "facebook",
                 "instagram" => "instagram",
                 "threads" => "threads",
@@ -183,8 +174,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             let opt = |k: &str| Some(s(values, k)).filter(|v| !v.is_empty());
             Ok(Plan {
                 channel: "post",
-                categories: vec![Category::Social],
-                provider: Some(provider),
+                slot,
                 summary: if s(values, "title").is_empty() {
                     crate::http::truncate(&s(values, "text"), 80)
                 } else {
@@ -203,34 +193,46 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
     }
 }
 
-/// The organization's connection for a plan, preferring the default, usable by the requesting portal.
+/// The one connection that sends for a slot: its default, when it is switched on, working and shared with the
+/// requesting portal. Anything else is an error the person can act on; no other connection stands in.
 pub async fn pick(
     records: &Records,
     org: &str,
     portal: &str,
-    plan: &Plan,
-) -> mongodb::error::Result<Option<Document>> {
-    let ids: Vec<String> = match plan.provider {
-        Some(p) => vec![p.to_owned()],
-        None => providers::registry()
-            .providers
-            .iter()
-            .filter(|p| {
-                plan.categories.contains(&p.category) && !DEDICATED.contains(&p.id.as_str())
-            })
-            .map(|p| p.id.clone())
-            .collect(),
-    };
-    let mut cursor = store::coll(&records.db)
-        .find(doc! { "org": org, "status": Status::Connected.as_str(), "provider": { "$in": ids }, "$or": [{ "portals": { "$size": 0 } }, { "portals": portal }] })
-        .sort(doc! { "isDefault": -1, "createdAt": 1 })
-        .limit(1)
-        .await?;
-    use futures::TryStreamExt;
-    cursor.try_next().await
+    requester: &str,
+    slot: &str,
+) -> Result<Document, String> {
+    let name = providers::slot_name(slot);
+    let d = store::coll(&records.db)
+        .find_one(doc! { "org": org, "slot": slot, "isDefault": true })
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No default {name} connection: choose one in Integrations."))?;
+    let label = d.get_str("name").unwrap_or_default();
+    if !d.get_bool("active").unwrap_or(true) {
+        return Err(format!(
+            "The default {name} connection \"{label}\" is switched off in Integrations."
+        ));
+    }
+    if d.get_str("status").unwrap_or_default() != Status::Connected.as_str() {
+        let why = d.get_str("statusMessage").unwrap_or("it needs attention");
+        return Err(format!(
+            "The default {name} connection \"{label}\" is not working: {why}"
+        ));
+    }
+    let portals = d.get_array("portals").map(Vec::len).unwrap_or(0);
+    let shared = d
+        .get_array("portals")
+        .is_ok_and(|a| a.iter().any(|p| p.as_str() == Some(portal)));
+    if portals > 0 && !shared {
+        return Err(format!(
+            "The default {name} connection \"{label}\" is not shared with {requester}."
+        ));
+    }
+    Ok(d)
 }
 
-fn now_iso() -> String {
+pub fn now_iso() -> String {
     mongodb::bson::DateTime::now()
         .try_to_rfc3339_string()
         .unwrap_or_default()
@@ -313,17 +315,9 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
             );
             delivery.insert("channel".into(), json!(p.channel));
             delivery.insert("recipient".into(), json!(p.recipient));
-            match pick(records, org, portal, &p)
-                .await
-                .map_err(|e| e.to_string())?
-            {
-                None => Err(format!(
-                    "No {} connection is available to {requester}: connect one in Integrations.",
-                    p.provider
-                        .and_then(providers::provider)
-                        .map_or_else(|| p.categories[0].label().to_owned(), |x| x.name.clone())
-                )),
-                Some(doc) => send_with(ext, records, &doc, &p.outbound).await,
+            match pick(records, org, portal, &requester, p.slot).await {
+                Err(e) => Err(e),
+                Ok(doc) => send_with(ext, records, &doc, &p.outbound).await,
             }
         }
     };
@@ -390,7 +384,7 @@ mod tests {
     #[test]
     fn plans_requests() {
         let p = plan("communications", "messages", &v(json!({ "channel": "whatsapp", "recipient": "+919876543210", "template": "order_update", "body": "Asha\n\n#1234\n", "status": "queued" }))).unwrap();
-        assert_eq!(p.categories, vec![Category::Whatsapp]);
+        assert_eq!(p.slot, "whatsapp");
         assert_eq!(
             p.outbound,
             Outbound::Message {
@@ -420,7 +414,7 @@ mod tests {
             &v(json!({ "network": "linkedin", "text": "Hello", "link": "" })),
         )
         .unwrap();
-        assert_eq!(post.provider, Some("linkedin"));
+        assert_eq!(post.slot, "linkedin");
         assert_eq!(
             post.outbound,
             Outbound::Post {
@@ -436,10 +430,7 @@ mod tests {
             &v(json!({ "title": "New ticket", "channel": "#support", "text": "Ticket 42 is waiting", "link": "https://example.com/t/42" })),
         )
         .unwrap();
-        assert_eq!(
-            (slack.channel, slack.categories.clone()),
-            ("slack", vec![Category::Chat])
-        );
+        assert_eq!((slack.channel, slack.slot), ("slack", "chat"));
         assert_eq!(
             slack.outbound,
             Outbound::Message {
@@ -456,7 +447,7 @@ mod tests {
             &v(json!({ "identifier": "+91 98765 43210", "channel": "sms" })),
         )
         .unwrap();
-        assert_eq!((otp.channel, otp.provider), ("otp", Some("msg91-otp")));
+        assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
         assert_eq!(bindings().len(), 10);

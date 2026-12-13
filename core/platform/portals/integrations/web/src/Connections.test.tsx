@@ -2,6 +2,7 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { primaryAction } from './ConnectionRow.tsx';
 import { Connections } from './Connections.tsx';
 import { custom } from './custom.tsx';
 import { Guide } from './Guide.tsx';
@@ -10,6 +11,7 @@ import type { Connection, Provider, Registry } from './types.ts';
 const REGISTRY = 'GET /api/integrations/providers';
 const LIST = 'GET /api/o/acme/connections';
 const MAPS = 'GET /api/o/acme/maps';
+const one = (id: string, tail = '') => `/api/o/acme/connections/${id}${tail}`;
 
 const provider = (p: Partial<Provider> & Pick<Provider, 'id' | 'name' | 'category'>): Provider => ({
   color: '#123456',
@@ -21,29 +23,44 @@ const provider = (p: Partial<Provider> & Pick<Provider, 'id' | 'name' | 'categor
   ...p,
 });
 
+const bunny = provider({ id: 'bunny-storage', name: 'Bunny Storage', category: 'storage', icon: 'bunnydotnet' });
 const resend = provider({ id: 'resend', name: 'Resend', category: 'email', icon: 'resend' });
 const gmail = provider({ id: 'gmail', name: 'Gmail', category: 'email', icon: 'gmail', auth: 'oauth' });
-const mapbox = provider({ id: 'mapbox', name: 'Mapbox', category: 'maps', icon: 'not-bundled' });
 const msg91 = provider({ id: 'msg91', name: 'MSG91', category: 'sms', monogram: 'MSG' });
 const webhook = provider({ id: 'webhook', name: 'Plain / webhook', category: 'chat', auth: 'none' });
+const mapbox = provider({ id: 'mapbox', name: 'Mapbox', category: 'maps', icon: 'not-bundled' });
+const github = provider({ id: 'github', name: 'GitHub', category: 'code', slot: 'code', icon: 'github' });
+const anthropic = provider({ id: 'anthropic', name: 'Anthropic', category: 'ai', icon: 'claude' });
 
 const registry: Registry = {
   redirectPath: '/oauth',
   redirectUri: 'https://integrations.dashapp.cloud/oauth',
-  categories: [
-    { id: 'email', name: 'Email', summary: 'Email providers' },
-    { id: 'maps', name: 'Maps', summary: 'Map providers' },
-    { id: 'sms', name: 'SMS', summary: 'SMS providers' },
-    { id: 'chat', name: 'Chat', summary: 'Chat providers' },
+  groups: [
+    { id: 'storage', name: 'Storage', summary: 'Where files are kept.', slots: ['storage'] },
+    { id: 'communications', name: 'Communications', summary: 'Email, SMS and team chat.', slots: ['email', 'sms', 'chat'] },
+    { id: 'maps', name: 'Maps', summary: 'Maps and places.', slots: ['maps'] },
+    { id: 'code', name: 'Code', summary: 'Repositories.', slots: ['code'] },
+    { id: 'ai', name: 'AI', summary: 'Language models.', slots: ['ai'] },
   ],
-  providers: [resend, gmail, mapbox, msg91, webhook],
+  slots: [
+    { id: 'storage', name: 'File storage', summary: 'Files.' },
+    { id: 'email', name: 'Email', summary: 'Email.' },
+    { id: 'sms', name: 'SMS', summary: 'Texts.' },
+    { id: 'chat', name: 'Team chat', summary: 'Chat.' },
+    { id: 'maps', name: 'Map tiles', summary: 'Tiles.' },
+    { id: 'code', name: 'Code hosting', summary: 'Code.' },
+    { id: 'ai', name: 'Models', summary: 'Models.' },
+  ],
+  providers: [bunny, resend, gmail, msg91, webhook, mapbox, github, anthropic],
 };
 
-const conn = (c: Partial<Connection> & Pick<Connection, 'id' | 'provider' | 'name'>): Connection => ({
+const conn = (c: Partial<Connection> & Pick<Connection, 'id' | 'provider' | 'slot' | 'name'>): Connection => ({
   config: {},
   secretKeys: [],
   portals: [],
   isDefault: false,
+  active: true,
+  inUse: false,
   status: 'connected',
   statusMessage: null,
   account: null,
@@ -55,94 +72,158 @@ const conn = (c: Partial<Connection> & Pick<Connection, 'id' | 'provider' | 'nam
   ...c,
 });
 
-const ops = conn({ id: 'c1', provider: 'resend', name: 'Ops mail', isDefault: true, account: { email: 'ops@acme.com' }, portals: ['crm'] });
-const signIn = conn({ id: 'c2', provider: 'gmail', name: 'Sales Gmail', status: 'needs-authorization', statusMessage: 'Sign in again', portals: ['crm', 'hr'] });
-const maps = conn({ id: 'c3', provider: 'mapbox', name: 'Company map', lastTest: { ok: true, message: 'Token works', at: 1 } });
-const gone = conn({ id: 'c4', provider: 'retired', name: 'Old provider' });
-const support = conn({ id: 'c5', provider: 'gmail', name: 'Support Gmail', account: { page_name: '', username: 'support' } });
-const odd = conn({ id: 'c6', provider: 'msg91', name: 'OTP line', status: 'paused' as Connection['status'], lastTest: { ok: false, message: 'Bad key', at: 1 } });
+const files = conn({ id: 'c0', provider: 'bunny-storage', slot: 'storage', name: 'Bunny files', isDefault: true, inUse: true });
+const ops = conn({ id: 'c1', provider: 'resend', slot: 'email', name: 'Ops mail', isDefault: true, inUse: true, account: { email: 'ops@acme.com' }, portals: ['crm'] });
+const signIn = conn({ id: 'c2', provider: 'gmail', slot: 'email', name: 'Sales Gmail', status: 'needs-authorization', statusMessage: 'Sign in again', portals: ['crm', 'hr'] });
+const maps = conn({ id: 'c3', provider: 'mapbox', slot: 'maps', name: 'Company map', isDefault: true, inUse: true, lastTest: { ok: true, message: 'Token works', at: 1 } });
+const gone = conn({ id: 'c4', provider: 'retired', slot: 'email', name: 'Old provider' });
+const support = conn({ id: 'c5', provider: 'gmail', slot: 'email', name: 'Support Gmail', account: { page_name: '', username: 'support' } });
+const otp = conn({ id: 'c6', provider: 'msg91', slot: 'sms', name: 'OTP line', isDefault: true, status: 'paused' as Connection['status'], lastTest: { ok: false, message: 'Bad key', at: 1 } });
+const hook = conn({ id: 'c7', provider: 'webhook', slot: 'chat', name: 'Alerts hook' });
+const claude = conn({ id: 'c8', provider: 'anthropic', slot: 'ai', name: 'Claude', isDefault: true, active: false });
 
-const all = [ops, signIn, maps, gone, support, odd];
+const all = [files, ops, signIn, maps, gone, support, otp, hook, claude];
 
 function routes(extra: Record<string, unknown> = {}) {
   return mockApi({ [REGISTRY]: registry, [LIST]: { connections: all, canManage: true }, [MAPS]: { map: null }, ...extra });
 }
 
 const row = (name: string) => screen.getByText(name).closest<HTMLElement>('.MuiStack-root')!.parentElement!.parentElement!;
+const groupTab = (name: RegExp) => screen.getByRole('tab', { name });
+
+async function openGroup(name: RegExp, sub?: RegExp) {
+  await userEvent.click(await screen.findByRole('tab', { name }));
+  if (sub) await userEvent.click(screen.getByRole('tab', { name: sub }));
+}
 
 afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe('Connections', () => {
-  it('shows a loading spinner, then the connections and providers', async () => {
+describe('Connections: groups and slots', () => {
+  it('opens on what is in use in every slot', async () => {
     routes();
     renderPage(<Connections title="Connections" />);
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Connections' })).toBeInTheDocument();
 
-    // Rows: account, portals, status and the problem of a connection that is not connected.
+    // Vertical group tabs count the slots in use.
+    expect(screen.getByRole('tablist', { name: 'Integration groups' })).toHaveAttribute('aria-orientation', 'vertical');
+    expect(groupTab(/^In use, 3 of 7 in use$/)).toHaveAttribute('aria-selected', 'true');
+    expect(groupTab(/^Storage, 1 of 1 in use$/)).toBeInTheDocument();
+    expect(groupTab(/^Communications, 1 of 3 in use$/)).toBeInTheDocument();
+    expect(groupTab(/^AI, 0 of 1 in use$/)).toBeInTheDocument();
+
+    // One line per slot: what it uses, or why nothing.
+    expect(screen.getByText('3 of 7 set up. Each line is used by every portal; pick one to change it.')).toBeInTheDocument();
+    expect(screen.getByText('Bunny files · Bunny Storage')).toBeInTheDocument();
+    expect(screen.getByText('Ops mail · Resend')).toBeInTheDocument();
+    expect(screen.getByText('Company map · Mapbox')).toBeInTheDocument();
+    expect(screen.getByText('OTP line is the default but is not working.')).toBeInTheDocument();
+    expect(screen.getByText('No default: switch one on or make one the default.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing connected yet.')).toBeInTheDocument();
+    expect(screen.getByText('Claude is the default but is switched off.')).toBeInTheDocument();
+    // A connection to a provider the registry no longer lists is not shown.
+    expect(screen.queryByText(/Old provider/)).not.toBeInTheDocument();
+
+    // A line opens its group, on its slot.
+    await userEvent.click(screen.getByText('OTP line is the default but is not working.'));
+    expect(groupTab(/^Communications/)).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'SMS' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'SMS' })).toBeInTheDocument();
+    expect(screen.getByText('OTP line')).toBeInTheDocument();
+  });
+
+  it('shows the slots of a group as tabs, and one slot without them', async () => {
+    routes();
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/);
+    expect(screen.getByRole('heading', { name: 'Communications' })).toBeInTheDocument();
+    expect(screen.getByText('Email, SMS and team chat.')).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'Communications kinds' })).toBeInTheDocument();
+    // The first slot opens; the one in use is marked.
+    expect(screen.getByRole('tab', { name: 'Email, in use' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Team chat' })).toBeInTheDocument();
+    expect(screen.getByText('Portals use Ops mail.')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Team chat' }));
+    expect(screen.getByText('Alerts hook')).toBeInTheDocument();
+    expect(screen.queryByText('Ops mail')).not.toBeInTheDocument();
+
+    // Another group starts on its first slot again; a group of one slot has no slot tabs.
+    await openGroup(/^Code/);
+    expect(screen.queryByRole('tablist', { name: /kinds/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Code hosting' })).toBeInTheDocument();
+    expect(screen.getByText('Nothing connected yet.')).toBeInTheDocument();
+    await openGroup(/^Communications/);
+    expect(screen.getByRole('tab', { name: 'Email, in use' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('describes each connection and offers what it can do', async () => {
+    routes();
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/);
+
+    // Account, portals and the problem of a connection that is not connected.
     expect(screen.getByText('Resend · ops@acme.com · 1 portal')).toBeInTheDocument();
     expect(screen.getByText('Gmail · 2 portals · Sign in again')).toBeInTheDocument();
-    expect(screen.getByText('Mapbox · every portal')).toBeInTheDocument();
-    expect(screen.getByText('Mapbox · every portal')).toHaveAttribute('title', 'Token works');
     expect(screen.getByText('Gmail · support · every portal')).toBeInTheDocument();
-    expect(screen.getByText('MSG91 · every portal · Bad key')).toBeInTheDocument();
-    expect(screen.queryByText('Old provider')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Default')).toBeInTheDocument();
-    expect(screen.getAllByText('Connected')).toHaveLength(3);
-    expect(screen.getByText('Needs authorization')).toBeInTheDocument();
-    // An unknown status reads as an error.
-    expect(screen.getByText('Error')).toBeInTheDocument();
-
-    // Buttons by kind: sign-in providers not yet signed in authorize, maps cannot send a test.
+    expect(within(row('Ops mail')).getByText('In use')).toBeInTheDocument();
+    expect(within(row('Sales Gmail')).getByText('Needs authorization')).toBeInTheDocument();
+    // Sign-in providers not yet signed in authorize; the others test.
     expect(within(row('Sales Gmail')).getByRole('button', { name: 'Authorize' })).toBeInTheDocument();
     expect(within(row('Sales Gmail')).queryByRole('button', { name: 'Send test' })).not.toBeInTheDocument();
-    expect(within(row('Company map')).getByRole('button', { name: 'Test' })).toBeInTheDocument();
-    expect(within(row('Company map')).queryByRole('button', { name: 'Send test' })).not.toBeInTheDocument();
+    expect(within(row('Ops mail')).getByRole('button', { name: 'Test' })).toBeInTheDocument();
     expect(within(row('Ops mail')).getByRole('button', { name: 'Send test' })).toBeInTheDocument();
+    // Only connections that are not the default can be made it.
+    expect(within(row('Ops mail')).queryByRole('button', { name: 'Make default' })).not.toBeInTheDocument();
+    expect(within(row('Support Gmail')).getByRole('button', { name: 'Make default' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Ops mail switched on' })).toBeChecked();
 
-    // Channel tabs count connected connections.
-    expect(screen.getByRole('tab', { name: 'Email providers' })).toHaveTextContent('Email · 2');
-    expect(screen.getByRole('tab', { name: 'Map providers' })).toHaveTextContent('Maps · 1');
-    expect(screen.getByRole('tab', { name: 'SMS providers' })).toHaveTextContent(/^SMS$/);
-    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
-
-    // Provider cards: connected count, auth kind, docs.
-    expect(screen.getAllByLabelText('1 connected')).toHaveLength(3);
-    expect(screen.getAllByText(/^Sign in ·/)).toHaveLength(1);
-    expect(screen.getAllByText(/^API key ·/)).toHaveLength(3);
-    expect(screen.getAllByText(/^No key ·/)).toHaveLength(1);
+    // Provider cards: connections, auth kind, docs.
+    expect(screen.getByLabelText('2 connected')).toBeInTheDocument();
+    expect(screen.getByLabelText('1 connected')).toBeInTheDocument();
+    expect(screen.getByText(/^Sign in ·/)).toBeInTheDocument();
+    expect(screen.getByText(/^API key ·/)).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Docs' })[0]).toHaveAttribute('href', 'https://docs.example.com/resend');
-    // Monograms: the provider's own, or the initials of its name.
+
+    // A default that does not work, or is off, says so.
+    await userEvent.click(screen.getByRole('tab', { name: 'SMS' }));
+    expect(screen.getByText('MSG91 · every portal · Bad key')).toBeInTheDocument();
+    expect(within(row('OTP line')).getByText('Error')).toBeInTheDocument();
+    await userEvent.hover(within(row('OTP line')).getByText('Default'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Default, but not working: test it or fix its keys.');
+    // Monograms: the provider's own, or its initials.
     expect(screen.getAllByText('MSG')).toHaveLength(2);
-    expect(screen.getByText('PW')).toBeInTheDocument();
-    // A brand icon this page does not bundle falls back to the initials.
+    await userEvent.click(screen.getByRole('tab', { name: 'Team chat' }));
+    expect(screen.getAllByText('PW')).toHaveLength(2);
+    expect(screen.getByText(/^No key ·/)).toBeInTheDocument();
+
+    await openGroup(/^AI/);
+    expect(within(row('Claude')).getByText('Off')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Claude switched on' })).not.toBeChecked();
+    await userEvent.hover(within(row('Claude')).getByText('Default'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Default, but switched off: nothing in this slot sends.');
+    expect(within(row('Claude')).getByRole('button', { name: 'Try a prompt' })).toBeInTheDocument();
+
+    // Maps only test; a brand icon this page does not bundle falls back to the initials.
+    await openGroup(/^Maps/);
+    expect(screen.getByText('Mapbox · every portal')).toHaveAttribute('title', 'Token works');
+    expect(within(row('Company map')).queryByRole('button', { name: /Send test|Upload|Try a prompt/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('M')).toHaveLength(2);
   });
 
-  it('filters by channel', async () => {
-    routes();
-    renderPage(<Connections title="Connections" />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'Map providers' }));
-    expect(screen.getByRole('tab', { name: 'Map providers' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Company map')).toBeInTheDocument();
-    expect(screen.queryByText('Ops mail')).not.toBeInTheDocument();
-    expect(screen.queryByText('Resend')).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat providers' }));
-    expect(screen.getByText('Nothing connected here yet. Pick a provider below.')).toBeInTheDocument();
-    expect(screen.getByText('Plain / webhook')).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('tab', { name: 'All' }));
-    expect(screen.getByText('Ops mail')).toBeInTheDocument();
-  });
-
   it('shows a member the connections without any way to change them', async () => {
-    mockApi({ [REGISTRY]: registry, [LIST]: { connections: [], canManage: false }, [MAPS]: { map: null } });
+    routes({ [LIST]: { connections: [ops], canManage: false } });
     renderPage(<Connections title="Connections" />);
-    expect(await screen.findByText('Nothing connected here yet. Ask an organization owner or admin to connect a provider.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+    await openGroup(/^Communications/);
+    expect(screen.getByText('Ops mail')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Connect/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More for Ops mail' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download all' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request an integration' })).toBeInTheDocument();
   });
 
   it('shows why the providers could not load', async () => {
@@ -156,25 +237,61 @@ describe('Connections', () => {
     renderPage(<Connections title="Connections" />);
     expect(await screen.findByText('Not in this organization')).toBeInTheDocument();
   });
+});
 
-  it('tests a connection and shows the result, then closes the notice', async () => {
-    const api = routes({ 'POST /api/o/acme/connections/c1/test': { ok: true, message: 'Resend accepted the key.', connection: ops } });
+describe('Connections: search', () => {
+  it('finds providers, slots and connections across every group', async () => {
+    routes();
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Ops mail');
+    const search = await screen.findByRole('textbox', { name: 'Search providers and connections' });
+
+    // By provider name: only the matching card, in its slot.
+    await userEvent.type(search, 'gmail');
+    expect(screen.getByRole('tablist', { name: 'Integration groups' }).querySelector('[aria-selected="true"]')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Email' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect Gmail' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect Resend' })).not.toBeInTheDocument();
+
+    // By connection name: its slot, with no cards.
+    await userEvent.clear(search);
+    await userEvent.type(search, 'alerts');
+    expect(screen.getByRole('region', { name: 'Team chat' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Connect/ })).not.toBeInTheDocument();
+
+    // By slot name: every provider of the slot.
+    await userEvent.clear(search);
+    await userEvent.type(search, 'map tiles');
+    expect(screen.getByRole('button', { name: 'Connect Mapbox' })).toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, 'zoho');
+    expect(screen.getByText('Nothing matches “zoho”. Request it with the button above.')).toBeInTheDocument();
+
+    // Picking a group ends the search.
+    await openGroup(/^Storage/);
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('region', { name: 'File storage' })).toBeInTheDocument();
+  });
+});
+
+describe('Connections: actions', () => {
+  it('tests a connection and shows the result, then closes the notice', async () => {
+    const api = routes({ [`POST ${one('c1', '/test')}`]: { ok: true, message: 'Resend accepted the key.', connection: ops } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/);
     await userEvent.click(within(row('Ops mail')).getByRole('button', { name: 'Test' }));
     expect(await screen.findByText('Resend accepted the key.')).toBeInTheDocument();
-    expect(api.to('POST /api/o/acme/connections/c1/test')).toHaveLength(1);
+    expect(api.to(`POST ${one('c1', '/test')}`)).toHaveLength(1);
     // The list and the map preview reload.
     await vi.waitFor(() => expect(api.to(LIST).length).toBeGreaterThan(1));
-    expect(api.to(MAPS).some((c) => c.query.get('v') === '1')).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await vi.waitFor(() => expect(screen.queryByText('Resend accepted the key.')).not.toBeInTheDocument());
   });
 
   it('shows a failed test as an error, and Escape closes it', async () => {
-    routes({ 'POST /api/o/acme/connections/c1/test': { status: 502, body: { error: 'Resend refused the key.' } } });
+    routes({ [`POST ${one('c1', '/test')}`]: { status: 502, body: { error: 'Resend refused the key.' } } });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Ops mail');
+    await openGroup(/^Communications/);
     await userEvent.click(within(row('Ops mail')).getByRole('button', { name: 'Test' }));
     const alert = await screen.findByText('Resend refused the key.');
     expect(alert.closest('.MuiAlert-root')).toHaveClass('MuiAlert-colorError');
@@ -182,28 +299,67 @@ describe('Connections', () => {
     await vi.waitFor(() => expect(screen.queryByText('Resend refused the key.')).not.toBeInTheDocument());
   });
 
+  it('makes a connection the default of its slot', async () => {
+    const api = routes({ [`PUT ${one('c5', '/default')}`]: { connections: all, canManage: true } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/);
+    await userEvent.click(within(row('Support Gmail')).getByRole('button', { name: 'Make default' }));
+    expect(await screen.findByText('Support Gmail is now the default for Email.')).toBeInTheDocument();
+    expect(api.to(`PUT ${one('c5', '/default')}`)).toHaveLength(1);
+  });
+
+  it('switches connections off and on', async () => {
+    const api = routes({ [`PUT ${one('c1', '/active')}`]: { connections: all, canManage: true }, [`PUT ${one('c8', '/active')}`]: { connections: all, canManage: true } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/);
+    await userEvent.click(screen.getByRole('switch', { name: 'Ops mail switched on' }));
+    expect(await screen.findByText('Ops mail switched off: nothing sends through it.')).toBeInTheDocument();
+    expect(api.to(`PUT ${one('c1', '/active')}`)[0]?.body).toEqual({ active: false });
+
+    await openGroup(/^AI/);
+    await userEvent.click(screen.getByRole('switch', { name: 'Claude switched on' }));
+    expect(await screen.findByText('Claude switched on.')).toBeInTheDocument();
+    expect(api.to(`PUT ${one('c8', '/active')}`)[0]?.body).toEqual({ active: true });
+  });
+
   it('sends a sign-in provider to its consent screen', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, search: '', pathname: '/', assign });
-    routes({ 'POST /api/o/acme/connections/c2/authorize': { url: 'https://accounts.google.com/consent' } });
+    routes({ [`POST ${one('c2', '/authorize')}`]: { url: 'https://accounts.google.com/consent' } });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Sales Gmail');
+    await openGroup(/^Communications/);
     await userEvent.click(within(row('Sales Gmail')).getByRole('button', { name: 'Authorize' }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.com/consent'));
   });
 
-  it('offers edit, send test, authorize again and remove in the menu', async () => {
+  it('uploads through a storage connection and asks an AI one', async () => {
+    routes();
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Storage/);
+    await userEvent.click(within(row('Bunny files')).getByRole('button', { name: 'Upload' }));
+    expect(screen.getByRole('heading', { name: 'Upload · Bunny files' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: /Upload ·/ })).not.toBeInTheDocument());
+
+    await openGroup(/^AI/);
+    await userEvent.click(within(row('Claude')).getByRole('button', { name: 'Try a prompt' }));
+    expect(screen.getByRole('heading', { name: 'Try a prompt · Claude' })).toBeInTheDocument();
+  });
+
+  it('offers edit, make default, send test, authorize again, test log, download and remove in the menu', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, search: '', pathname: '/', assign });
     const api = routes({
-      'POST /api/o/acme/connections/c5/authorize': { url: 'https://accounts.google.com/again' },
-      'PUT /api/o/acme/connections/c5': support,
-      'POST /api/o/acme/connections/c5/test': { ok: true, message: 'Gmail works.', connection: support },
-      'POST /api/o/acme/connections/c5/send': { ok: true, message: 'Sent.' },
-      'DELETE /api/o/acme/connections/c5': { status: 204 },
+      [`POST ${one('c5', '/authorize')}`]: { url: 'https://accounts.google.com/again' },
+      [`PUT ${one('c5')}`]: support,
+      [`POST ${one('c5', '/test')}`]: { ok: true, message: 'Gmail works.', connection: support },
+      [`POST ${one('c5', '/send')}`]: { ok: true, message: 'Sent.' },
+      [`PUT ${one('c5', '/default')}`]: { connections: all, canManage: true },
+      [`DELETE ${one('c5')}`]: { status: 204 },
+      'GET /api/o/acme/tests': { tests: [] },
     });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Support Gmail');
+    await openGroup(/^Communications/);
     const more = () => screen.getByRole('button', { name: 'More for Support Gmail' });
 
     // Escape closes the menu.
@@ -217,6 +373,12 @@ describe('Connections', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Authorize again' }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.com/again'));
 
+    // Make default.
+    await userEvent.click(more());
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Make default' }));
+    expect(await screen.findByText('Support Gmail is now the default for Email.')).toBeInTheDocument();
+    expect(api.to(`PUT ${one('c5', '/default')}`)).toHaveLength(1);
+
     // Edit, cancel; edit, save: a connected sign-in connection is tested after saving.
     await userEvent.click(more());
     await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
@@ -229,7 +391,7 @@ describe('Connections', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Gmail works.')).toBeInTheDocument();
-    expect(api.to('PUT /api/o/acme/connections/c5')).toHaveLength(1);
+    expect(api.to(`PUT ${one('c5')}`)).toHaveLength(1);
 
     // Send test from the menu, then from the row; sending reloads the list.
     await userEvent.click(more());
@@ -247,10 +409,26 @@ describe('Connections', () => {
     await vi.waitFor(() => expect(api.to(LIST).length).toBeGreaterThan(lists));
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
 
+    // Test log.
+    await userEvent.click(more());
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Test log' }));
+    expect(await screen.findByText('Not tested yet.')).toBeInTheDocument();
+    expect(api.to('GET /api/o/acme/tests')[0]?.query.get('connection')).toBe('c5');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await vi.waitFor(() => expect(screen.queryByText('Not tested yet.')).not.toBeInTheDocument());
+
+    // Download one.
+    await userEvent.click(more());
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Download' }));
+    expect(screen.getByRole('heading', { name: 'Download Support Gmail' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Download Support Gmail' })).not.toBeInTheDocument());
+
     // Remove: cancel, Escape, then confirm.
     await userEvent.click(more());
     await userEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
     expect(screen.getByRole('heading', { name: 'Remove Support Gmail?' })).toBeInTheDocument();
+    expect(screen.getByText(/the oldest switched-on connection in Email takes over/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Remove Support Gmail?' })).not.toBeInTheDocument());
     await userEvent.click(more());
@@ -261,37 +439,72 @@ describe('Connections', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('Support Gmail removed.')).toBeInTheDocument();
-    expect(api.to('DELETE /api/o/acme/connections/c5')).toHaveLength(1);
+    expect(api.to(`DELETE ${one('c5')}`)).toHaveLength(1);
   });
 
   it('authorizes a new sign-in connection right after it is saved', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, search: '', pathname: '/', assign });
-    const created = conn({ id: 'c7', provider: 'gmail', name: 'Gmail', status: 'needs-authorization' });
-    routes({ 'POST /api/o/acme/connections': created, 'POST /api/o/acme/connections/c7/authorize': { url: 'https://accounts.google.com/new' } });
+    const created = conn({ id: 'c9', provider: 'gmail', slot: 'email', name: 'Gmail', status: 'needs-authorization' });
+    routes({ 'POST /api/o/acme/connections': created, [`POST ${one('c9', '/authorize')}`]: { url: 'https://accounts.google.com/new' } });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Ops mail');
-    const card = screen.getByText('Gmail summary.').closest<HTMLElement>('.MuiCard-root')!;
-    await userEvent.click(within(card).getByRole('button', { name: 'Connect' }));
+    await openGroup(/^Communications/);
+    await userEvent.click(screen.getByRole('button', { name: 'Connect Gmail' }));
     expect(screen.getByRole('heading', { name: 'Connect Gmail' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save and authorize' }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.com/new'));
   });
 
   it('tests a new key connection right after it is saved', async () => {
-    const created = conn({ id: 'c8', provider: 'msg91', name: 'MSG91', status: 'needs-authorization' });
-    const api = routes({ 'POST /api/o/acme/connections': created, 'POST /api/o/acme/connections/c8/test': { ok: false, message: 'MSG91 refused the key.', connection: created } });
+    const created = conn({ id: 'c9', provider: 'msg91', slot: 'sms', name: 'MSG91', status: 'needs-authorization' });
+    const api = routes({ 'POST /api/o/acme/connections': created, [`POST ${one('c9', '/test')}`]: { ok: false, message: 'MSG91 refused the key.', connection: created } });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Ops mail');
-    const card = screen.getByText('MSG91 summary.').closest<HTMLElement>('.MuiCard-root')!;
-    await userEvent.click(within(card).getByRole('button', { name: 'Connect' }));
+    await openGroup(/^Communications/, /^SMS/);
+    await userEvent.click(screen.getByRole('button', { name: 'Connect MSG91' }));
     expect(screen.getByText(/Default for SMS/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('MSG91 refused the key.')).toBeInTheDocument();
-    expect(api.to('POST /api/o/acme/connections/c8/test')).toHaveLength(1);
+    expect(api.to(`POST ${one('c9', '/test')}`)).toHaveLength(1);
+  });
+});
+
+describe('Connections: toolbar', () => {
+  it('requests an integration for the open group, or for no group', async () => {
+    routes();
+    renderPage(<Connections title="Connections" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Request an integration' }));
+    expect(screen.getByRole('combobox', { name: 'Kind' })).toHaveTextContent('Something else');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Request an integration' })).not.toBeInTheDocument());
+
+    await openGroup(/^AI/);
+    await userEvent.click(screen.getByRole('button', { name: 'Request an integration' }));
+    expect(screen.getByRole('combobox', { name: 'Kind' })).toHaveTextContent('AI');
   });
 
-  it('shows the result of a sign-in that came back to this page, and cleans the address', async () => {
+  it('downloads all connections and uploads a file', async () => {
+    routes();
+    renderPage(<Connections title="Connections" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Download all' }));
+    expect(screen.getByRole('heading', { name: 'Download all 8 connections' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: /Download all/ })).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(screen.getByRole('heading', { name: 'Upload connections' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Upload connections' })).not.toBeInTheDocument());
+  });
+
+  it('has nothing to download without connections', async () => {
+    routes({ [LIST]: { connections: [], canManage: true } });
+    renderPage(<Connections title="Connections" />);
+    expect(await screen.findByRole('button', { name: 'Download all' })).toBeDisabled();
+  });
+});
+
+describe('Connections: coming back from a sign-in', () => {
+  it('shows the result and cleans the address', async () => {
     window.history.replaceState(null, '', '/o/acme?connected=c2');
     routes();
     renderPage(<Connections title="Connections" />);
@@ -299,7 +512,7 @@ describe('Connections', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('shows the error of a sign-in that came back to this page', async () => {
+  it('shows the error', async () => {
     window.history.replaceState(null, '', '/o/acme?error=The+person+declined');
     routes();
     renderPage(<Connections title="Connections" />);
@@ -316,30 +529,33 @@ describe('Connections', () => {
 });
 
 describe('Map preview', () => {
-  async function preview(map: unknown, tab?: string) {
-    routes({ [MAPS]: { map } });
+  async function preview(map: unknown) {
+    const api = routes({ [MAPS]: { map } });
     renderPage(<Connections title="Connections" />);
-    await screen.findByText('Ops mail');
-    if (tab) await userEvent.click(screen.getByRole('tab', { name: tab }));
-    return screen.findByText('Map preview');
+    await openGroup(/^Maps/);
+    await screen.findByText('Map preview');
+    return api;
   }
 
-  it('shows the Google static map, with the map ID when set', async () => {
-    await preview({ kind: 'google', key: 'AIza1', mapId: 'm1' });
+  it('shows the Google static map, with the map ID when set, and reloads after a test', async () => {
+    const api = await preview({ kind: 'google', key: 'AIza1', mapId: 'm1' });
     expect(screen.getByText(/Google Maps · default map for every portal/)).toBeInTheDocument();
     const src = new URL(screen.getByRole('img', { name: /Map preview\. If it is blank/ }).getAttribute('src')!);
     expect(src.origin + src.pathname).toBe('https://maps.googleapis.com/maps/api/staticmap');
     expect(src.searchParams.get('key')).toBe('AIza1');
     expect(src.searchParams.get('map_id')).toBe('m1');
+    api.set(`POST ${one('c3', '/test')}`, { ok: true, message: 'Works.', connection: maps });
+    await userEvent.click(within(row('Company map')).getByRole('button', { name: 'Test' }));
+    await vi.waitFor(() => expect(api.to(MAPS).some((c) => c.query.get('v') === '1')).toBe(true));
   });
 
   it('leaves the map ID out when there is none', async () => {
-    await preview({ kind: 'google', key: 'AIza1', mapId: '' }, 'Map providers');
+    await preview({ kind: 'google', key: 'AIza1', mapId: '' });
     const src = new URL(screen.getByRole('img', { name: /Map preview\. If it is blank/ }).getAttribute('src')!);
     expect(src.searchParams.has('map_id')).toBe(false);
   });
 
-  it('shows a Mapbox static map in its style, or the streets style', async () => {
+  it('shows a Mapbox static map in its style', async () => {
     await preview({ kind: 'mapbox', token: 'pk.a b', style: 'mapbox://styles/acme/dark' });
     expect(screen.getByText(/Mapbox · default map/)).toBeInTheDocument();
     const src = screen.getByRole('img', { name: /Map preview\. If it is blank/ }).getAttribute('src')!;
@@ -365,18 +581,27 @@ describe('Map preview', () => {
     await preview({ kind: 'leaflet', tileUrl: '', attribution: 'OSM' });
     const box = screen.getByRole('img', { name: 'Map preview' });
     await vi.waitFor(() => expect(box.querySelector('img.leaflet-tile')?.getAttribute('src')).toMatch(/^https:\/\/tile\.openstreetmap\.org\//));
-    await userEvent.click(screen.getByRole('tab', { name: 'SMS providers' }));
+    await openGroup(/^Storage/);
     expect(screen.queryByText('Map preview')).not.toBeInTheDocument();
   });
 });
 
+describe('primaryAction', () => {
+  it('uploads to storage, prompts AI, only tests the rest of the kinds without sends, and sends otherwise', () => {
+    expect(primaryAction(bunny)).toEqual({ action: 'upload', label: 'Upload' });
+    expect(primaryAction(anthropic)).toEqual({ action: 'send', label: 'Try a prompt' });
+    for (const category of ['maps', 'store', 'code', 'domains', 'analytics'] as const) expect(primaryAction({ ...github, category })).toBeNull();
+    expect(primaryAction(resend)).toEqual({ action: 'send', label: 'Send test' });
+  });
+});
+
 describe('Guide', () => {
-  it('explains how the other portals send through the connections', () => {
+  it('explains how the other portals use the connections', () => {
     renderPage(<Guide title="How it works" />);
     expect(screen.getByRole('heading', { name: 'How it works' })).toBeInTheDocument();
-    for (const step of ['Connect', 'Test', 'Choose', 'Send']) expect(screen.getByText(step)).toBeInTheDocument();
+    for (const step of ['Connect', 'Test', 'Choose', 'Move', 'Ask']) expect(screen.getByText(step)).toBeInTheDocument();
     expect(screen.getByText('Social posts')).toBeInTheDocument();
-    expect(screen.getByText(/Every send is logged under Deliveries/)).toBeInTheDocument();
+    expect(screen.getByText(/Every send, upload and prompt is logged under Deliveries/)).toBeInTheDocument();
   });
 
   it('is one of the custom pages, with Connections', () => {

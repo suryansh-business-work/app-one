@@ -1,0 +1,397 @@
+//! Language models. A test proves the key (and, where the provider lists them, that the model is there); a test
+//! prompt returns the model's answer.
+//!
+//! Three request shapes cover the providers: the Responses API (OpenAI, xAI, Perplexity's Agent API), Chat
+//! Completions (DeepSeek, Mistral, Groq, OpenRouter) and each of Anthropic's and Gemini's own APIs. No sampling
+//! settings are sent: current reasoning models refuse or ignore them.
+
+use crate::adapters::Sent;
+use crate::http::{Ctx, json_or_error, truncate};
+use crate::oauth::value_str;
+use crate::store::Conn;
+use reqwest::Method;
+use serde_json::{Value, json};
+
+/// The Messages API version this adapter is written against.
+const ANTHROPIC_VERSION: &str = "2026-10-21";
+/// Models that take `fallbacks: "default"`: a prompt a safety classifier declines is re-run on a fallback model in
+/// the same call instead of ending with nothing.
+const ANTHROPIC_FALLBACK_MODELS: [&str; 6] = [
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+];
+/// Anthropic requires a limit; thinking counts against it, so leave room.
+const ANTHROPIC_MAX_TOKENS: u32 = 8192;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shape {
+    Responses,
+    Chat,
+}
+
+/// The API root and request shape of the providers that speak OpenAI's formats.
+fn openai_like(conn: &Conn) -> Option<(&'static str, Shape)> {
+    Some(match conn.provider.id.as_str() {
+        "openai" => ("https://api.openai.com/v1", Shape::Responses),
+        "xai" => ("https://api.x.ai/v1", Shape::Responses),
+        "perplexity" => ("https://api.perplexity.ai/v1", Shape::Responses),
+        "deepseek" => ("https://api.deepseek.com", Shape::Chat),
+        "mistral" if conn.cfg("region") == "eu" => ("https://api.eu.mistral.ai/v1", Shape::Chat),
+        "mistral" => ("https://api.mistral.ai/v1", Shape::Chat),
+        "groq" => ("https://api.groq.com/openai/v1", Shape::Chat),
+        "openrouter" => ("https://openrouter.ai/api/v1", Shape::Chat),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+pub fn supported(id: &str) -> bool {
+    matches!(
+        id,
+        "anthropic"
+            | "gemini"
+            | "openai"
+            | "xai"
+            | "perplexity"
+            | "deepseek"
+            | "mistral"
+            | "groq"
+            | "openrouter"
+    )
+}
+
+async fn call(req: reqwest::RequestBuilder) -> Result<Value, String> {
+    json_or_error(req.send().await.map_err(|e| e.to_string())?).await
+}
+
+fn anthropic(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+    ctx.http
+        .request(method, ctx.url(&format!("https://api.anthropic.com{path}")))
+        .header("x-api-key", conn.secret("api_key"))
+        .header("anthropic-version", ANTHROPIC_VERSION)
+}
+
+fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+    ctx.http
+        .request(
+            method,
+            ctx.url(&format!(
+                "https://generativelanguage.googleapis.com/v1beta{path}"
+            )),
+        )
+        // The header keeps the key out of URLs and logs.
+        .header("x-goog-api-key", conn.secret("api_key"))
+}
+
+fn openai(
+    ctx: &Ctx,
+    conn: &Conn,
+    method: Method,
+    path: &str,
+) -> Result<reqwest::RequestBuilder, String> {
+    let (base, _) =
+        openai_like(conn).ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
+    let mut req = ctx
+        .http
+        .request(method, ctx.url(&format!("{base}{path}")))
+        .bearer_auth(conn.secret("api_key"));
+    if conn.provider.id == "openai" && !conn.cfg("organization").is_empty() {
+        req = req.header("OpenAI-Organization", conn.cfg("organization"));
+    }
+    if conn.provider.id == "openrouter" {
+        // OpenRouter's optional app attribution.
+        req = req
+            .header("HTTP-Referer", "https://dashapp.cloud")
+            .header("X-OpenRouter-Title", "dashapp.cloud");
+    }
+    Ok(req)
+}
+
+/// The text of a Responses-API answer: every `output_text` of every `message` item (a reasoning item often comes
+/// first, so never just the first).
+fn responses_text(v: &Value) -> String {
+    v["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["type"] == "output_text")
+        .map(|c| value_str(&c["text"]))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// `choices[0].message.content`: a string, or (Mistral with reasoning) a list of chunks of which the `text` ones
+/// are the answer.
+fn chat_text(v: &Value) -> String {
+    let content = &v["choices"][0]["message"]["content"];
+    match content {
+        Value::Array(chunks) => chunks
+            .iter()
+            .filter(|c| c["type"] == "text")
+            .map(|c| value_str(&c["text"]))
+            .collect::<Vec<_>>()
+            .join(""),
+        other => value_str(other),
+    }
+}
+
+/// OpenRouter and others report some failures inside a 200 answer.
+fn embedded_error(v: &Value) -> Option<String> {
+    let e = if v["error"].is_object() {
+        &v["error"]
+    } else {
+        &v["choices"][0]["error"]
+    };
+    e.is_object().then(|| value_str(&e["message"]))
+}
+
+pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
+    let model = conn.cfg("model");
+    let name = conn.provider.name.clone();
+    let fail = |e: String| format!("{name}: {e}");
+    match conn.provider.id.as_str() {
+        "anthropic" => {
+            let v = call(anthropic(
+                ctx,
+                conn,
+                Method::GET,
+                &format!("/v1/models/{model}"),
+            ))
+            .await
+            .map_err(fail)?;
+            Ok(format!(
+                "The key works; prompts go to {}.",
+                value_str(&v["display_name"])
+            ))
+        }
+        "gemini" => {
+            let v = call(gemini(ctx, conn, Method::GET, &format!("/models/{model}")))
+                .await
+                .map_err(fail)?;
+            Ok(format!(
+                "The key works; prompts go to {}.",
+                value_str(&v["displayName"])
+            ))
+        }
+        "openrouter" => {
+            // OpenRouter's model list is public: the key endpoint is what proves the key.
+            let v = call(openai(ctx, conn, Method::GET, "/key")?)
+                .await
+                .map_err(fail)?;
+            let left = &v["data"]["limit_remaining"];
+            Ok(format!(
+                "The key works{}; prompts go to {model}.",
+                if left.is_number() {
+                    format!(" ({left} credits left on it)")
+                } else {
+                    String::new()
+                }
+            ))
+        }
+        "xai" => {
+            // xAI may answer a wrong key with 400 rather than 401.
+            let v = call(openai(ctx, conn, Method::GET, "/api-key")?)
+                .await
+                .map_err(fail)?;
+            if ["team_blocked", "api_key_blocked", "api_key_disabled"]
+                .iter()
+                .any(|k| v[*k] == json!(true))
+            {
+                return Err(format!(
+                    "{name}: the key or its team is blocked or disabled."
+                ));
+            }
+            Ok(format!("The key works; prompts go to {model}."))
+        }
+        "perplexity" => {
+            // Perplexity has no read-only call that checks a key: a tiny prompt is the test.
+            call(
+                openai(ctx, conn, Method::POST, "/agent")?
+                    .json(&json!({ "model": model, "input": "ping", "max_output_tokens": 16 })),
+            )
+            .await
+            .map_err(fail)?;
+            Ok(format!("The key works; prompts go to {model}."))
+        }
+        _ => {
+            let v = call(openai(ctx, conn, Method::GET, "/models")?)
+                .await
+                .map_err(fail)?;
+            let models = v["data"].as_array().cloned().unwrap_or_default();
+            let known = |m: &Value| {
+                m["id"] == json!(model)
+                    || m["aliases"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x == &json!(model)))
+            };
+            if !models.is_empty() && !models.iter().any(known) {
+                return Err(format!(
+                    "The key works, but it cannot use the model {model}. Some it can: {}.",
+                    truncate(
+                        &models
+                            .iter()
+                            .take(12)
+                            .map(|m| value_str(&m["id"]))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        300
+                    )
+                ));
+            }
+            Ok(format!("The key works; prompts go to {model}."))
+        }
+    }
+}
+
+/// Sends one prompt and returns the answer as the delivery's detail.
+pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String> {
+    let model = conn.cfg("model");
+    let name = &conn.provider.name;
+    let fail = |e: String| format!("{name}: {e}");
+    let (reference, answer) = match conn.provider.id.as_str() {
+        "anthropic" => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": ANTHROPIC_MAX_TOKENS,
+                "messages": [{ "role": "user", "content": prompt }],
+            });
+            let mut req = anthropic(ctx, conn, Method::POST, "/v1/messages");
+            if ANTHROPIC_FALLBACK_MODELS.contains(&model.as_str()) {
+                body["fallbacks"] = json!("default");
+                req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
+            }
+            let v = call(req.json(&body)).await.map_err(fail)?;
+            if v["stop_reason"] == "refusal" {
+                return Err(format!("{name}: the model declined this prompt."));
+            }
+            let text = v["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|b| b["type"] == "text")
+                .map(|b| value_str(&b["text"]))
+                .collect::<Vec<_>>()
+                .join("");
+            (value_str(&v["id"]), text)
+        }
+        "gemini" => {
+            let v = call(
+                gemini(
+                    ctx,
+                    conn,
+                    Method::POST,
+                    &format!("/models/{model}:generateContent"),
+                )
+                .json(&json!({ "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] })),
+            )
+            .await
+            .map_err(fail)?;
+            let candidate = &v["candidates"][0];
+            if candidate.is_null() {
+                return Err(format!(
+                    "{name} gave no answer ({}).",
+                    value_str(&v["promptFeedback"]["blockReason"])
+                ));
+            }
+            let text = candidate["content"]["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["thought"] != json!(true))
+                .map(|p| value_str(&p["text"]))
+                .collect::<Vec<_>>()
+                .join("");
+            (value_str(&v["responseId"]), text)
+        }
+        _ => {
+            let (_, shape) = openai_like(conn)
+                .ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
+            let v = match shape {
+                Shape::Responses => {
+                    let mut body = json!({ "model": model, "input": prompt });
+                    if conn.provider.id == "perplexity" {
+                        body["tools"] = json!([{ "type": "web_search" }]);
+                    }
+                    call(
+                        openai(
+                            ctx,
+                            conn,
+                            Method::POST,
+                            if conn.provider.id == "perplexity" {
+                                "/agent"
+                            } else {
+                                "/responses"
+                            },
+                        )?
+                        .json(&body),
+                    )
+                    .await
+                }
+                Shape::Chat => {
+                    call(
+                        openai(ctx, conn, Method::POST, "/chat/completions")?.json(&json!({
+                            "model": model,
+                            "messages": [{ "role": "user", "content": prompt }],
+                        })),
+                    )
+                    .await
+                }
+            }
+            .map_err(fail)?;
+            if let Some(e) = embedded_error(&v) {
+                return Err(format!("{name}: {e}"));
+            }
+            let text = match shape {
+                Shape::Responses => responses_text(&v),
+                Shape::Chat => chat_text(&v),
+            };
+            (value_str(&v["id"]), text)
+        }
+    };
+    if answer.trim().is_empty() {
+        return Err(format!("{name} returned an empty answer."));
+    }
+    Ok(Sent {
+        detail: Some(answer),
+        ..Sent::new(reference, "completed")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_every_answer_shape() {
+        let responses = json!({ "output": [
+            { "type": "reasoning", "summary": [] },
+            { "type": "message", "content": [{ "type": "output_text", "text": "po" }, { "type": "output_text", "text": "ng" }] }
+        ] });
+        assert_eq!(responses_text(&responses), "pong");
+        assert_eq!(
+            chat_text(&json!({ "choices": [{ "message": { "content": "pong" } }] })),
+            "pong"
+        );
+        let mistral = json!({ "choices": [{ "message": { "content": [
+            { "type": "thinking", "thinking": [{ "type": "text", "text": "hmm" }] },
+            { "type": "text", "text": "pong" }
+        ] } }] });
+        assert_eq!(chat_text(&mistral), "pong");
+        assert_eq!(
+            embedded_error(&json!({ "error": { "message": "No credits" } })).as_deref(),
+            Some("No credits")
+        );
+        assert_eq!(
+            embedded_error(&json!({ "choices": [{ "error": { "message": "Model down" } }] }))
+                .as_deref(),
+            Some("Model down")
+        );
+        assert!(embedded_error(&json!({ "error": null, "choices": [] })).is_none());
+    }
+}

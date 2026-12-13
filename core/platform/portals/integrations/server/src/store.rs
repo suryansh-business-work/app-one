@@ -7,6 +7,7 @@ use mongodb::bson::{self, Binary, Bson, DateTime, Document, doc, spec::BinarySub
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 pub const COLL: &str = "connections";
 
@@ -79,7 +80,13 @@ pub fn coll(db: &Database) -> Collection<Document> {
     db.collection(COLL)
 }
 
-pub async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
+/// Migrates connections saved before slots, then builds the indexes.
+pub async fn init(db: &Database) -> mongodb::error::Result<()> {
+    migrate(db).await?;
+    ensure_indexes(db).await
+}
+
+async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
     coll(db)
         .create_index(
             IndexModel::builder()
@@ -95,6 +102,163 @@ pub async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
                 .build(),
         )
         .await?;
+    // The database itself refuses a second default in a slot.
+    coll(db)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "org": 1, "slot": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("one_default_per_slot".to_owned())
+                        .unique(true)
+                        .partial_filter_expression(doc! { "isDefault": true })
+                        .build(),
+                )
+                .build(),
+        )
+        .await?;
+    Ok(())
+}
+
+/// Gives every connection its provider's `slot` and an `active` flag, keeps the oldest default of a slot when
+/// there are several (one default used to cover a whole category), and makes the oldest connection the default of
+/// a slot that only now has connections in it and no default, so whatever sent before keeps sending.
+async fn migrate(db: &Database) -> mongodb::error::Result<()> {
+    use futures::TryStreamExt;
+    let c = coll(db);
+    let unslotted: Vec<Document> = c
+        .find(doc! { "slot": { "$exists": false } })
+        .projection(doc! { "org": 1, "provider": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    let touched: HashSet<(String, String)> = unslotted
+        .iter()
+        .filter_map(|d| {
+            let p = providers::provider(d.get_str("provider").ok()?)?;
+            Some((d.get_str("org").ok()?.to_owned(), p.slot().to_owned()))
+        })
+        .collect();
+    for p in &providers::registry().providers {
+        c.update_many(
+            doc! { "provider": &p.id, "slot": { "$ne": p.slot() } },
+            doc! { "$set": { "slot": p.slot() } },
+        )
+        .await?;
+    }
+    c.update_many(
+        doc! { "active": { "$exists": false } },
+        doc! { "$set": { "active": true } },
+    )
+    .await?;
+    let all: Vec<Document> = c
+        .find(doc! {})
+        .projection(doc! { "org": 1, "slot": 1, "isDefault": 1 })
+        .sort(doc! { "createdAt": 1, "_id": 1 })
+        .await?
+        .try_collect()
+        .await?;
+    let mut slots: BTreeMap<(String, String), Vec<(String, bool)>> = BTreeMap::new();
+    for d in &all {
+        slots
+            .entry((
+                d.get_str("org").unwrap_or_default().to_owned(),
+                d.get_str("slot").unwrap_or_default().to_owned(),
+            ))
+            .or_default()
+            .push((
+                d.get_str("_id").unwrap_or_default().to_owned(),
+                d.get_bool("isDefault").unwrap_or(false),
+            ));
+    }
+    for (key, items) in slots {
+        let defaults: Vec<&str> = items
+            .iter()
+            .filter(|(_, d)| *d)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if defaults.len() > 1 {
+            c.update_many(
+                doc! { "_id": { "$in": &defaults[1..] } },
+                doc! { "$set": { "isDefault": false } },
+            )
+            .await?;
+        } else if defaults.is_empty() && touched.contains(&key) {
+            c.update_one(
+                doc! { "_id": &items[0].0 },
+                doc! { "$set": { "isDefault": true } },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// True when a write broke a unique index (a second default in a slot, written at the same moment).
+pub fn duplicate(e: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure};
+    match e.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(w)) => w.code == 11000,
+        ErrorKind::Command(c) => c.code == 11000,
+        _ => false,
+    }
+}
+
+/// Makes a connection the default of its slot, and active: in one transaction, so the slot is never left without
+/// its default, and never has two.
+pub async fn make_default(
+    db: &Database,
+    org: &str,
+    slot: &str,
+    id: &str,
+) -> mongodb::error::Result<()> {
+    let mut session = db.client().start_session().await?;
+    session.start_transaction().await?;
+    coll(db)
+        .update_many(
+            doc! { "org": org, "slot": slot, "isDefault": true, "_id": { "$ne": id } },
+            doc! { "$set": { "isDefault": false, "updatedAt": now() } },
+        )
+        .session(&mut session)
+        .await?;
+    coll(db)
+        .update_one(
+            doc! { "_id": id, "org": org },
+            doc! { "$set": { "isDefault": true, "active": true, "updatedAt": now() } },
+        )
+        .session(&mut session)
+        .await?;
+    session.commit_transaction().await
+}
+
+/// When a slot has no default, its oldest active connection becomes it (after the default was deleted, or when a
+/// connection is switched on in an empty slot).
+pub async fn fill_default(db: &Database, org: &str, slot: &str) -> mongodb::error::Result<()> {
+    if coll(db)
+        .count_documents(doc! { "org": org, "slot": slot, "isDefault": true })
+        .await?
+        > 0
+    {
+        return Ok(());
+    }
+    let oldest = coll(db)
+        .find_one(doc! { "org": org, "slot": slot, "active": { "$ne": false } })
+        .sort(doc! { "createdAt": 1, "_id": 1 })
+        .await?;
+    if let Some(d) = oldest {
+        let res = coll(db)
+            .update_one(
+                doc! { "_id": d.get_str("_id").unwrap_or_default() },
+                doc! { "$set": { "isDefault": true } },
+            )
+            .await;
+        match res {
+            Err(e) if duplicate(&e) => {} // another request filled it meanwhile
+            other => {
+                other?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -163,15 +327,27 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
             .map(|x| bson::from_document::<Value>(x.clone()).unwrap_or(Value::Null))
             .unwrap_or(Value::Null)
     };
+    let provider = d.get_str("provider").unwrap_or_default();
+    let slot = d.get_str("slot").ok().map_or_else(
+        || providers::provider(provider).map_or_else(String::new, |p| p.slot().to_owned()),
+        str::to_owned,
+    );
+    let is_default = d.get_bool("isDefault").unwrap_or(false);
+    let active = d.get_bool("active").unwrap_or(true);
+    let status = d.get_str("status").unwrap_or("error");
     json!({
         "id": d.get_str("_id").unwrap_or_default(),
-        "provider": d.get_str("provider").unwrap_or_default(),
+        "provider": provider,
+        "slot": slot,
         "name": d.get_str("name").unwrap_or_default(),
         "config": json_of("config"),
         "secretKeys": secret_keys,
         "portals": d.get_array("portals").map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default(),
-        "isDefault": d.get_bool("isDefault").unwrap_or(false),
-        "status": d.get_str("status").unwrap_or("error"),
+        "isDefault": is_default,
+        "active": active,
+        // What sends: the default of its slot, switched on, working.
+        "inUse": is_default && active && status == Status::Connected.as_str(),
+        "status": status,
         "statusMessage": d.get_str("statusMessage").ok(),
         "account": json_of("account"),
         "tokenExpiresAt": date("tokenExpiresAt"),
@@ -258,6 +434,37 @@ fn regex_lite_match(pattern: &str, value: &str) -> bool {
         Some(prefix) => value.starts_with(&prefix.replace('\\', "")),
         None => value.contains(pattern),
     }
+}
+
+/// A connection about to be saved.
+pub struct Draft<'a> {
+    pub org: &'a str,
+    pub provider: &'static Provider,
+    pub name: &'a str,
+    pub config: &'a Map<String, Value>,
+    pub portals: &'a [String],
+    pub active: bool,
+    pub by: &'a str,
+}
+
+/// The stored form of a new connection, with a new id and its secrets sealed. It is not the default yet: the
+/// caller settles that once it is saved.
+pub fn draft_doc(
+    vault: &Vault,
+    draft: &Draft,
+    secrets: &Map<String, Value>,
+) -> Result<Document, String> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let sealed = vault.seal(secrets, &Conn::aad(draft.org, &id, &draft.provider.id))?;
+    let status = initial_status(draft.provider, secrets);
+    let now = now();
+    Ok(doc! {
+        "_id": &id, "org": draft.org, "provider": &draft.provider.id, "slot": draft.provider.slot(), "name": draft.name,
+        "config": bson::to_document(draft.config).unwrap_or_default(), "secret": binary(sealed), "portals": draft.portals,
+        "isDefault": false, "active": draft.active, "status": status.as_str(),
+        "statusMessage": if status == Status::NeedsAuthorization { Bson::String("Press Authorize to sign in to the provider.".into()) } else { Bson::Null },
+        "account": {}, "tokenExpiresAt": Bson::Null, "lastTest": Bson::Null, "createdBy": draft.by, "createdAt": now, "updatedAt": now, "version": 1_i64,
+    })
 }
 
 /// The status a connection starts in.
