@@ -37,6 +37,9 @@ const TEXT_CAP: usize = 600;
 // ---- Days in the admin's time zone ----
 
 /// The local day (YYYY-MM-DD) of an instant, `offset` minutes ahead of UTC.
+/// An owner row: display name, whether it is an old free-text owner, and total / open / won / overdue counts.
+type OwnerRow = (String, bool, [usize; 4]);
+
 pub fn local_day(ms: i64, offset: i32) -> String {
     civil_from_days((ms + i64::from(offset) * 60_000).div_euclid(DAY_MS))
 }
@@ -589,7 +592,7 @@ pub fn leads_dashboard(leads: &[&LeadFacts], ctx: &DashboardCtx<'_>) -> Value {
         }
         o.2[2] += usize::from(outcome(l) == "won");
     }
-    let mut owner_rows: Vec<(String, (String, bool, [usize; 4]))> = owners.into_iter().collect();
+    let mut owner_rows: Vec<(String, OwnerRow)> = owners.into_iter().collect();
     owner_rows.sort_by(|a, b| {
         b.1.2[0]
             .cmp(&a.1.2[0])
@@ -1063,7 +1066,7 @@ mod tests {
         b.city = "pune".into();
         b.has_whatsapp = true;
         b.owner = "Old Owner".into();
-        let mut c = lead("c", "business", &lost_key, "2026-08-01T00:00:00Z");
+        let mut c = lead("c", "business", &lost_key, "2024-08-01T00:00:00Z");
         c.priority = "urgent".into();
         let names: HashMap<String, String> = [("sam@acme.com".to_owned(), "Sam".to_owned())]
             .into_iter()
@@ -1094,7 +1097,10 @@ mod tests {
         assert_eq!(t["highPriority"], 1);
         assert_eq!(t["overdueFollowUps"], 1);
         assert_eq!(t["avgQualityScore"], 92.5);
-        assert_eq!(d["trendBucket"], "MONTH");
+        assert_eq!(
+            d["trendBucket"], "MONTH",
+            "2024-08-01 to 2026-12-13 is over 731 days"
+        );
         assert_eq!(d["qualityBands"][4], json!({ "key": "B4", "count": 2 }));
         assert_eq!(
             d["qualityBands"][5],
@@ -1105,15 +1111,18 @@ mod tests {
         assert_eq!(d["cities"][0], json!({ "key": "Pune", "count": 2 }));
         assert_eq!(d["followUps"][0], json!({ "key": "OVERDUE", "count": 1 }));
         assert_eq!(d["ages"][0], json!({ "key": "D0_7", "count": 1 }));
-        assert_eq!(d["owners"][0]["name"], "Old Owner");
-        assert_eq!(d["owners"][0]["legacy"], true);
-        assert_eq!(d["owners"][1]["name"], "Sam");
+        assert_eq!(
+            d["owners"][0]["name"], "Sam",
+            "a tie on leads goes to more open leads"
+        );
+        assert_eq!(d["owners"][1]["name"], "Old Owner");
+        assert_eq!(d["owners"][1]["legacy"], true);
         assert_eq!(d["whatsapp"]["total"], 2);
         assert_eq!(d["whatsapp"]["replied"], 1);
         assert_eq!(d["whatsapp"]["converted"], 1);
         assert_eq!(d["byType"][1]["conversionRate"], 1.0);
         let trend = d["trend"].as_array().unwrap();
-        assert_eq!(trend.first().unwrap()["period"], "2026-08-01");
+        assert_eq!(trend.first().unwrap()["period"], "2024-08-01");
         assert_eq!(trend.last().unwrap()["total"], 2);
         let no_wa = DashboardCtx {
             replied: None,

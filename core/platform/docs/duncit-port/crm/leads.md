@@ -133,26 +133,26 @@ StageChart, SuperCategoryChart, dashboardAggregations, dashboardConfig, index, u
 Generic part kept; dropped: the venue and host counts (the data is loaded from the venue and host lead lists only).
 
 Screens
-- [ ] Range filter (`RangeFilter.tsx`): toggle buttons today / week / month / year / all / custom; custom shows From and
+- [x] Range filter (`RangeFilter.tsx`): toggle buttons today / week / month / year / all / custom; custom shows From and
   To date pickers.
-- [ ] KPI cards (`KpiCards.tsx`): a count per lead type (Duncit shows venue and host), total leads, won rate
+- [x] KPI cards (`KpiCards.tsx`): a count per lead type (Duncit shows venue and host), total leads, won rate
   (`conversionRate`, whole percent), services offered (count of distinct services on the leads).
-- [ ] Stage chart (`StageChart.tsx`): bar of leads per stage.
-- [ ] Priority chart (`PriorityChart.tsx`): doughnut High / Medium / Low.
-- [ ] Super-category chart (`SuperCategoryChart.tsx`, `aggregateSuperCategories`): bar by category; in dashapp this is
+- [x] Stage chart (`StageChart.tsx`): bar of leads per stage.
+- [x] Priority chart (`PriorityChart.tsx`): doughnut High / Medium / Low.
+- [x] Super-category chart (`SuperCategoryChart.tsx`, `aggregateSuperCategories`): bar by category; in dashapp this is
   "by category" for whatever category field the org uses.
-- [ ] Services chart (`ServicesChart.tsx`): polar area of the most common services offered.
-- [ ] Dashboard grid (shared `@duncit/dashboard` DuncitDashboard): widgets can be dragged and resized ("customise"),
+- [x] Services chart (`ServicesChart.tsx`): polar area of the most common services offered.
+- [x] Dashboard grid (shared `@duncit/dashboard` DuncitDashboard): widgets can be dragged and resized ("customise"),
   the layout is saved per user, "reset" restores the default, and each widget and the whole board can be downloaded as
   a PNG.
 
 Server behaviour
-- [ ] Aggregations over all lead types in the chosen range, computed on the server (Duncit computes them in the browser
+- [x] Aggregations over all lead types in the chosen range, computed on the server (Duncit computes them in the browser
   from full lead lists; dashapp should not).
 
 MCP
 - Duncit: none specific (uses the venue and host lead list queries).
-- [ ] dashapp: `crm_home_summary` (read: the same numbers for a range).
+- [x] dashapp: `crm_home_summary` (read: the same numbers for a range).
 
 dashapp today
 - `portals/crm/portal.json` `kpis` (Open leads, Follow-ups due, Open pipeline, Won value, Win rate, Deals past close
@@ -176,42 +176,42 @@ widgetRows), `portals/crm/src/api/leadsDashboard.gql.ts`; server `server/src/mod
 leadDashboard.service.ts). Duncit docs: catalog doc `crm-leads-dashboard`.
 
 Screens
-- [ ] Tabs in the URL (`?selectedtab=`): All types, then one per lead type.
-- [ ] Filters: From, To (yyyy-MM-dd in the admin's time zone, To not before From), lead source (select with an "Any"
+- [x] Tabs in the URL (`?selectedtab=`): All types, then one per lead type.
+- [x] Filters: From, To (yyyy-MM-dd in the admin's time zone, To not before From), lead source (select with an "Any"
   option), city (text), assignee (CRM staff select with "Anyone"), priority (Low/Medium/High or any).
-- [ ] Tiles (`DashboardTiles.tsx`): grand total (all leads plus WhatsApp audience, with a hint), total, open, won, lost,
+- [x] Tiles (`DashboardTiles.tsx`): grand total (all leads plus WhatsApp audience, with a hint), total, open, won, lost,
   conversion rate, win rate, unassigned, high priority, overdue follow-ups, scored, qualified, average quality score.
-- [ ] Trend (`TrendChart.tsx`): stacked bars of leads added per period, one series per lead type plus a "won" series;
+- [x] Trend (`TrendChart.tsx`): stacked bars of leads added per period, one series per lead type plus a "won" series;
   bucket chosen by the server: DAY up to 62 days, WEEK (from Monday) up to 731 days, otherwise MONTH; at most 400 points;
   a caption names the bucket.
-- [ ] By type (`SliceDoughnut`): one slice per lead type plus WhatsApp leads when counted.
-- [ ] Stages (`SliceBars`): leads standing on each stage now, in a merged stage order, in each stage's tone; statuses
+- [x] By type (`SliceDoughnut`): one slice per lead type plus WhatsApp leads when counted.
+- [x] Stages (`SliceBars`): leads standing on each stage now, in a merged stage order, in each stage's tone; statuses
   that are no longer a stage come last, neutral.
-- [ ] Priorities doughnut: High, Medium, Low, other stored values, then "none".
-- [ ] Quality doughnut: bands B0 (0-19) to B4 (80-100), then UNSCORED.
-- [ ] Sources and cities bars: top 10 by count, then "other" (the rest) and "none" (blank); cities fold case.
-- [ ] Follow-ups bars (open leads): OVERDUE, TODAY, UPCOMING, NONE.
-- [ ] Ages bars (open leads by days since added): D0_7, D8_30, D31_90, D90_PLUS.
-- [ ] Contact coverage bars scaled to total: with phone, with email, with Instagram, with website.
-- [ ] WhatsApp widget: total, replied, converted, not interested, by stage; hidden (null) when a type, assignee, source or
+- [x] Priorities doughnut: High, Medium, Low, other stored values, then "none".
+- [x] Quality doughnut: bands B0 (0-19) to B4 (80-100), then UNSCORED.
+- [x] Sources and cities bars: top 10 by count, then "other" (the rest) and "none" (blank); cities fold case.
+- [x] Follow-ups bars (open leads): OVERDUE, TODAY, UPCOMING, NONE.
+- [x] Ages bars (open leads by days since added): D0_7, D8_30, D31_90, D90_PLUS.
+- [x] Contact coverage bars scaled to total: with phone, with email, with Instagram, with website.
+- [x] WhatsApp widget: total, replied, converted, not interested, by stage; hidden (null) when a type, assignee, source or
   priority filter is set.
-- [ ] Types table (`dashboardColumns.tsx`): type, total, open, won, lost, conversion, average quality; searchable;
+- [x] Types table (`dashboardColumns.tsx`): type, total, open, won, lost, conversion, average quality; searchable;
   default sort total descending.
-- [ ] Owners table: owner, total, open, won, overdue; top 10 by leads; leads with only an old free-text owner are filed
+- [x] Owners table: owner, total, open, won, overdue; top 10 by leads; leads with only an old free-text owner are filed
   under that text.
-- [ ] Empty state (`NoData.tsx`) and the shared dashboard grid (drag, resize, saved layout, PNG).
+- [x] Empty state (`NoData.tsx`) and the shared dashboard grid (drag, resize, saved layout, PNG).
 
 Server behaviour
-- [ ] One aggregation per type with `$facet` (`leadDashboard.pipeline.ts`): totals, trend by `$dateTrunc` in the admin
+- [x] One aggregation per type with `$facet` (`leadDashboard.pipeline.ts`): totals, trend by `$dateTrunc` in the admin
   time zone, stages, priorities, sources, cities, quality bands, follow-ups, ages, contact coverage, owners.
-- [ ] conversion_rate = won / total (null with no leads); win_rate = won / (won + lost) (null when none closed).
-- [ ] Unassigned = open leads with no assignee; high_priority = open leads of High; overdue = open leads whose follow-up
+- [x] conversion_rate = won / total (null with no leads); win_rate = won / (won + lost) (null when none closed).
+- [x] Unassigned = open leads with no assignee; high_priority = open leads of High; overdue = open leads whose follow-up
   date has passed.
-- [ ] `generated_at` timestamp on the answer.
+- [x] `generated_at` timestamp on the answer.
 
 MCP
 - Duncit: `crm_crm_leads_dashboard`.
-- [ ] dashapp: `crm_leads_dashboard` (read, same filters and fields).
+- [x] dashapp: `crm_leads_dashboard` (read, same filters and fields).
 
 dashapp today
 - `portals/crm/web/src/LeadsDashboard.tsx`, `portals/crm/server/src/routes.rs` (`dashboard`),
@@ -235,36 +235,36 @@ funnelColumns, funnelFormat, funnelInput, index), `portals/crm/src/forms/lead-fu
 `leadFunnel.ai.ts`. Duncit docs: catalog doc `crm-lead-funnel`.
 
 Screens
-- [ ] Tabs in the URL: All types, then one per lead type (`funnelInput.ts`).
-- [ ] Filters form (`forms/lead-funnel-filters/*`): From, To (date; "To before From" error), source (with "Any source"),
+- [x] Tabs in the URL: All types, then one per lead type (`funnelInput.ts`).
+- [x] Filters form (`forms/lead-funnel-filters/*`): From, To (date; "To before From" error), source (with "Any source"),
   city, assignee (with "Anyone"); Apply button; only set filters are sent; dates as yyyy-MM-dd.
-- [ ] KPI tiles (`FunnelKpis.tsx`), each with an info hint: leads, open, won, lost, win rate, conversion, expected wins
+- [x] KPI tiles (`FunnelKpis.tsx`), each with an info hint: leads, open, won, lost, win rate, conversion, expected wins
   (one decimal), average days to win, stale. A null rate reads "Not enough data", never 0%.
-- [ ] Funnel chart (`FunnelChart.tsx`, `FunnelStep.tsx`): SVG trapezoids, one per open stage plus won, width by
+- [x] Funnel chart (`FunnelChart.tsx`, `FunnelStep.tsx`): SVG trapezoids, one per open stage plus won, width by
   "reached", stage tone colour, with Marketing and Sales brackets beside the steps.
-- [ ] Stage table (`funnelColumns.tsx`): stage (tone dot), phase (enum Marketing/Sales), here now, reached, conversion
+- [x] Stage table (`funnelColumns.tsx`): stage (tone dot), phase (enum Marketing/Sales), here now, reached, conversion
   from previous, drop-off, lost here, stale, average days in stage, win chance %.
-- [ ] Lost card (`FunnelSideCards.tsx`): one row per lost stage with its count; "none" text.
-- [ ] By-type card (All tab only): per type leads, won, lead-to-win rate.
-- [ ] AI insights card (`FunnelInsightsCard.tsx`, `InsightsResult.tsx`): "Get insights" button; shows a summary, up to 5
+- [x] Lost card (`FunnelSideCards.tsx`): one row per lost stage with its count; "none" text.
+- [x] By-type card (All tab only): per type leads, won, lead-to-win rate.
+- [x] AI insights card (`FunnelInsightsCard.tsx`, `InsightsResult.tsx`): "Get insights" button; shows a summary, up to 5
   actions (title, detail, stage, priority) and up to 3 risks; labelled as advice.
-- [ ] Notices: truncated (more than 50,000 leads), unstaged count (leads whose status is no longer a stage), bottleneck
+- [x] Notices: truncated (more than 50,000 leads), unstaged count (leads whose status is no longer a stage), bottleneck
   stage.
-- [ ] Loading skeleton (`FunnelSkeleton.tsx`).
+- [x] Loading skeleton (`FunnelSkeleton.tsx`).
 
 Server behaviour
-- [ ] Reach rule (`leadFunnel.compute.ts`): a lead counts for every stage up to the furthest it reached; a lost lead
+- [x] Reach rule (`leadFunnel.compute.ts`): a lead counts for every stage up to the furthest it reached; a lost lead
   counts up to the open stage it was lost from; stints from the stage history give days per stage.
-- [ ] Stale: an open lead whose time in the current stage exceeds that stage's `target_days`.
-- [ ] Expected wins = sum of current-stage probability / 100.
-- [ ] Bottleneck: the lowest conversion among stages with at least 5 leads arriving.
-- [ ] Cap: at most 50,000 leads read (`MAX_FUNNEL_LEADS`), newest first, then `truncated: true`.
+- [x] Stale: an open lead whose time in the current stage exceeds that stage's `target_days`.
+- [x] Expected wins = sum of current-stage probability / 100.
+- [x] Bottleneck: the lowest conversion among stages with at least 5 leads arriving.
+- [x] Cap: at most 50,000 leads read (`MAX_FUNNEL_LEADS`), newest first, then `truncated: true`.
 - [ ] All-types funnel merges each type's stage list into one order (`leadFunnel.merge.ts`).
-- [ ] AI insights (`leadFunnel.ai.ts`): prompt key `crm.lead_funnel_insights`, strict JSON, invalid answers refused.
+- [x] AI insights (`leadFunnel.ai.ts`): prompt key `crm.lead_funnel_insights`, strict JSON, invalid answers refused.
 
 MCP
 - Duncit: `crm_crm_lead_funnel`, `crm_crm_lead_funnel_insights`.
-- [ ] dashapp: `crm_lead_funnel` (read, filters as above), `crm_lead_funnel_insights` (read, AI advice).
+- [x] dashapp: `crm_lead_funnel` (read, filters as above), `crm_lead_funnel_insights` (read, AI advice).
 
 dashapp today
 - `portals/crm/web/src/Funnel.tsx`, `portals/crm/server/src/stages.rs` (`funnel`, `bottleneck_of`, stints),
@@ -932,27 +932,27 @@ Generic part kept; dropped: the OpenWA WhatsApp Web transport, pairing, group ex
 (Duncit-only, and the `/tools/whatsapp*` pages belong to the tools file).
 
 Screens
-- [ ] Stats: total contacts, communities, groups, contacts with replies (dashapp: total, replied, converted,
+- [x] Stats: total contacts, communities, groups, contacts with replies (dashapp: total, replied, converted,
   opted out).
-- [ ] Contacts table: name / push name, phone, stage, city, area, country, user type, tags (+ AI tags), source groups,
+- [x] Contacts table: name / push name, phone, stage, city, area, country, user type, tags (+ AI tags), source groups,
   communities, matched account, "left out" (opted out or do-not-campaign), number status.
-- [ ] Quick filter chips; advanced filter drawer: rules (max 20) in groups (max 5), values per rule max 100, AND / ANY,
+- [x] Quick filter chips; advanced filter drawer: rules (max 20) in groups (max 5), values per rule max 100, AND / ANY,
   live matching count; AI filter from a sentence.
-- [ ] Bulk bar: edit, tag, send, export, delete; select a range of rows or "all matching".
-- [ ] Create, edit and delete a contact; import; "Clean data" (invalid phones, de-duplicate).
-- [ ] Lists tab: manual lists, saved-filter lists, AI-suggested lists.
-- [ ] Contact detail: tabs overview, insight (AI), edit.
-- [ ] Broadcasts: list and detail; status DRAFT / RUNNING / PAUSED / DONE / CANCELLED; actions START / PAUSE / RESUME /
+- [x] Bulk bar: edit, tag, send, export, delete; select a range of rows or "all matching".
+- [x] Create, edit and delete a contact; import; "Clean data" (invalid phones, de-duplicate).
+- [x] Lists tab: manual lists, saved-filter lists, AI-suggested lists.
+- [x] Contact detail: tabs overview, insight (AI), edit.
+- [x] Broadcasts: list and detail; status DRAFT / RUNNING / PAUSED / DONE / CANCELLED; actions START / PAUSE / RESUME /
   CANCEL; START needs an explicit "I agree" checkbox; counters sent, pending, failed, skipped, replied, days left;
   recipients table; preview; AI "write message".
-- [ ] Safety settings: daily caps, quiet hours, a random gap between sends, auto-pause when opt-outs pass 5%;
+- [x] Safety settings: daily caps, quiet hours, a random gap between sends, auto-pause when opt-outs pass 5%;
   "Pause all".
 
 Server behaviour
-- [ ] Limits: broadcast name 120 chars; at most 10,000 recipients.
-- [ ] Sender tick every 10 s honouring caps, quiet hours and gaps; replies and opt-outs update counters and the
+- [x] Limits: broadcast name 120 chars; at most 10,000 recipients.
+- [x] Sender tick every 10 s honouring caps, quiet hours and gaps; replies and opt-outs update counters and the
   contact.
-- [ ] AI tagging job over contacts; AI insight per contact.
+- [x] AI tagging job over contacts; AI insight per contact.
 
 MCP
 - Duncit: `crm_wa_user_leads`, `crm_wa_user_lead`, `crm_wa_lead_stats`, `crm_wa_lead_facets`, `crm_wa_lead_lists`,
@@ -963,7 +963,7 @@ MCP
   `crm_wa_pause_all_broadcasts`, `crm_wa_save_safety`, `crm_wa_ai_filter`, `crm_wa_ai_suggest_lists`,
   `crm_wa_ai_write_message`, `crm_wa_ai_lead_insight`, `crm_wa_start_ai_tagging`; denied `waSaveConfig`,
   `waGenerateApiKey`, `waMessageMedia`.
-- [ ] dashapp: `crm_count_audience` (read, filter rules), `crm_save_list` / `crm_delete_list` (write),
+- [x] dashapp: `crm_count_audience` (read, filter rules), `crm_save_list` / `crm_delete_list` (write),
   `crm_bulk_update_leads` (write), `crm_preview_broadcast` (read), `crm_queue_broadcast` / `crm_set_broadcast_status`
   (write, needs confirmation), `crm_broadcast_recipients` (read), `crm_get_safety` / `crm_save_safety`.
 
@@ -988,21 +988,21 @@ Sources: `portals/crm/src/components/ExcelImportDialog.tsx`, `portals/crm/src/co
 Used from the venue, host and ecomm list toolbars in Duncit; dashapp should offer it for every lead type.
 
 Screens
-- [ ] Import dialog steps: file, map, done. Accepts .xlsx, .xls and .csv; the server reads the headers; columns are
+- [x] Import dialog steps: file, map, done. Accepts .xlsx, .xls and .csv; the server reads the headers; columns are
   matched automatically and can be changed; required fields must be mapped before import; result shows inserted,
   failed and an error per row; "Download template".
-- [ ] Export the current table to Excel.
-- [ ] Fill with AI: paste free text (a list, a page, notes); the AI returns several records; an editable grid to fix
+- [x] Export the current table to Excel.
+- [x] Fill with AI: paste free text (a list, a page, notes); the AI returns several records; an editable grid to fix
   them; create all, with a per-row error list.
 
 Server behaviour
-- [ ] Inspect (headers and sample rows), import (validates each row like a normal create, duplicates refused per row),
+- [x] Inspect (headers and sample rows), import (validates each row like a normal create, duplicates refused per row),
   export, template; AI parse returns records shaped like the create input.
 
 MCP
 - Duncit: `crm_crm_excel_inspect`, `crm_crm_excel_import`, `crm_crm_excel_export`, `crm_crm_excel_template`,
   `crm_ai_parse_crm_leads`.
-- [ ] dashapp: `crm_import_leads` (write, rows + mapping), `crm_export_leads` (read), `crm_parse_leads_from_text`
+- [x] dashapp: `crm_import_leads` (write, rows + mapping), `crm_export_leads` (read), `crm_parse_leads_from_text`
   (read).
 
 dashapp today

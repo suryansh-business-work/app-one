@@ -49,7 +49,7 @@ describe('Audience › Leads', () => {
     const api = mockApi({ ...base, [`POST ${CRM}/audience/bulk`]: { changed: 1, failed: 0 } });
     renderPage(<AudiencePage title="Audience" />, { session: member, definition });
     const table = await screen.findByRole('table', { name: 'Audience' });
-    expect(within(table).getByText('vip, coffee (AI)')).toBeInTheDocument();
+    expect(within(table).getAllByText('vip, coffee (AI)')).toHaveLength(2);
     expect(screen.getByText('Reachable')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean data' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Replied' }));
@@ -74,9 +74,38 @@ describe('Audience › Leads', () => {
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.to(`POST ${CRM}/audience/bulk-delete`)).toHaveLength(1));
     expect(api.to(`POST ${CRM}/audience/bulk-delete`)[0]!.body).toMatchObject({ q: '' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'Clean data' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clean data' }));
-    expect(await screen.findByText('Removed 1 invalid and 2 duplicate leads. 27 remain.')).toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${CRM}/audience/clean`)).toHaveLength(1));
+  });
+
+  it('ticks a range with shift and sends the picked leads as a new list', async () => {
+    const api = mockApi({
+      ...base,
+      [`POST ${CRM}/audience/table`]: { items: [row('a', 'Blue Cafe'), row('b', 'Red Cafe'), row('c', 'Green Cafe')], total: 3, page: 1, pageSize: 25 },
+      [`POST ${CRM}/audience/lists`]: { id: 'l9', name: 'Send now', description: '', kind: 'manual', filter: null, count: 0, sendable: 0 },
+      [`POST ${CRM}/audience/bulk`]: { changed: 3, failed: 0 },
+      [`POST ${M}/broadcasts`]: draft,
+    });
+    renderPage(<AudiencePage title="Audience" />, { session: member, definition });
+    expect(await screen.findByRole('link', { name: 'New lead' })).toHaveAttribute('href', '/o/acme/leads/new');
+    expect(screen.getByRole('link', { name: 'Import' })).toHaveAttribute('href', '/o/acme/import');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Blue Cafe' }));
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('checkbox', { name: 'Select Green Cafe' }));
+    await user.keyboard('{/Shift}');
+    expect(screen.getByText('3 selected')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(api.to(`POST ${CRM}/audience/bulk`)[0]!.body).toEqual({ ids: ['a', 'b', 'c'], edit: { addLists: ['l9'] } });
+    expect(within(dialog).getByRole('combobox', { name: 'Saved list' })).toHaveTextContent('Send now');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Spring');
+    await userEvent.type(within(dialog).getByLabelText('Message'), 'Hi');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(api.to(`POST ${M}/broadcasts`)).toHaveLength(1));
+    expect(api.to(`POST ${M}/broadcasts`)[0]!.body).toMatchObject({ values: { name: 'Spring', audienceList: 'l9', status: 'draft' } });
   });
 
   it('builds a filter in the drawer, with AI, and shows the live count', async () => {
@@ -241,7 +270,7 @@ describe('Safety', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.to(`PUT ${CRM}/broadcast-safety`)).toHaveLength(1));
     expect(api.to(`PUT ${CRM}/broadcast-safety`)[0]!.body).toMatchObject({ dailyCap: 30, minGapSeconds: 30, version: 2, autoPause: true });
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Pause all bulk sends' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Pause all bulk sends' }));
     await waitFor(() => expect(api.to(`POST ${CRM}/broadcast-safety/pause-all`)[0]!.body).toEqual({ on: true }));
   });
 

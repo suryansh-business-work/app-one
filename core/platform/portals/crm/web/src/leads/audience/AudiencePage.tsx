@@ -5,7 +5,7 @@
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, Stat, StatusChip, UrlTabs,
+  cleanFilter, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
   useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -34,7 +34,8 @@ import {
   statsPath, tablePage, type AudienceList, type AudiencePage as Page, type AudienceRow, type AudienceStats, type BulkEdit, type Facets, type InsightAnswer,
   type Selector, type Suggestion,
 } from './api.ts';
-import { BulkSends, SafetyPanel } from './BulkSends.tsx';
+import { LeadEditor } from '../LeadEditor.tsx';
+import { BulkSends, NewSend, SafetyPanel } from './BulkSends.tsx';
 
 const tags = (raw: string) => raw.split(',').map((t) => t.trim()).filter(Boolean);
 
@@ -127,6 +128,7 @@ function BulkEditDialog({ lists, onClose, onSubmit }: Readonly<{ lists: Audience
 
 function ContactDrawer({ row, onClose }: Readonly<{ row: AudienceRow; onClose: () => void }>) {
   const { org } = usePortal();
+  const leads = sectionPath(org.slug, 'leads');
   const [tab, setTab] = useState('overview');
   const saved = useApi<InsightAnswer>(insightPath(org.slug, row.id));
   const [busy, setBusy] = useState(false);
@@ -175,7 +177,12 @@ function ContactDrawer({ row, onClose }: Readonly<{ row: AudienceRow; onClose: (
             ) : <Typography color="text.secondary">No insight yet.</Typography>}
           </Stack>
         )}
-        {tab === 'edit' && <Button component={Link} to={`../leads?lead=${encodeURIComponent(row.id)}`}>Open the lead to edit it</Button>}
+        {tab === 'edit' && (
+          <Stack spacing={1}>
+            <Button component={Link} to={`${leads}/${row.id}`} sx={{ alignSelf: 'flex-start' }}>Open the lead page</Button>
+            <LeadEditor id={row.id} sectionPath={leads} onCancel={() => setTab('overview')} onSaved={() => { notifySuccess('Lead saved.'); onClose(); }} />
+          </Stack>
+        )}
       </Stack>
     </Drawer>
   );
@@ -201,6 +208,8 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState<AudienceRow | null>(null);
   const [tick, setTick] = useState(0);
+  const [last, setLast] = useState<number | null>(null);
+  const [sending, setSending] = useState<AudienceList | null>(null);
   const sel: Selector = { filter: combined(filter, chips), list: list || null, q };
   const target: Selector = all ? sel : { ids: ticked };
   const key = JSON.stringify(sel);
@@ -244,6 +253,8 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
           ))}
         </Stack>
         <Button onClick={() => setDrawer(true)}>{filter ? 'Edit filter' : 'Filter'}</Button>
+        <Button component={Link} to={`${sectionPath(org.slug, 'leads')}/new`}>New lead</Button>
+        <Button component={Link} to={sectionPath(org.slug, 'import')}>Import</Button>
         {manager && <Button color="warning" onClick={() => void (async () => {
           if (!(await confirm({ title: 'Clean data?', message: 'Removes leads and contacts without a valid phone number, and keeps one lead per number (the earliest). Removed leads go to the bin.', confirmLabel: 'Clean data' }))) return;
           await act(async () => { const r = await cleanData(org.slug); return `Removed ${r.removedInvalid} invalid and ${r.removedDuplicates} duplicate leads. ${r.remaining} remain.`; });
@@ -255,6 +266,14 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
           <Typography>{picked} selected</Typography>
           {!all && data && data.total > ticked.length && <Button size="small" onClick={() => setAll(true)}>Select all {data.total} matching</Button>}
           <Button size="small" onClick={() => setEditing(true)}>Edit</Button>
+          <Button size="small" onClick={() => void (async () => {
+            try {
+              const made = await saveList(org.slug, null, { name: `Send ${new Date().toLocaleString()}`, description: `${picked} leads picked in Audience.`, kind: 'manual' });
+              await bulkEdit(org.slug, target, { addLists: [made.id] });
+              reloadLists();
+              setSending(made);
+            } catch (e) { notifyError((e as Error).message); }
+          })()}>Send</Button>
           <Button size="small" onClick={() => void act(async () => { await startTagging(org.slug, target); return 'AI tagging started. Follow it in Jobs.'; })}>Tag with AI</Button>
           <Button size="small" onClick={() => {
             const csv = ['Name,Phone,Email,City,Stage', ...rows.filter((r) => all || ticked.includes(r.id)).map((r) => [r.name, r.phone ?? '', r.email ?? '', r.city ?? '', r.stageName].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','))].join('\n');
@@ -292,13 +311,20 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {rows.map((r, i) => (
                 <TableRow key={r.id} hover>
                   <TableCell padding="checkbox">
                     <Checkbox
                       slotProps={{ input: { 'aria-label': `Select ${r.name}` } }}
                       checked={all || ticked.includes(r.id)}
-                      onChange={(e) => { setAll(false); setTicked((t) => (e.target.checked ? [...t, r.id] : t.filter((x) => x !== r.id))); }}
+                      onChange={() => undefined}
+                      onClick={(e) => {
+                        const on = (e.target as HTMLInputElement).checked;
+                        const span = e.shiftKey && last !== null ? rows.slice(Math.min(last, i), Math.max(last, i) + 1).map((x) => x.id) : [r.id];
+                        setAll(false);
+                        setLast(i);
+                        setTicked((t) => (on ? [...new Set([...t, ...span])] : t.filter((x) => !span.includes(x))));
+                      }}
                     />
                   </TableCell>
                   <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
@@ -324,6 +350,7 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
         reload();
       }} />}
       {open && <ContactDrawer row={open} onClose={() => setOpen(null)} />}
+      {sending && <NewSend lists={[...lists.filter((l) => l.id !== sending.id), sending]} initialList={sending.id} onClose={() => setSending(null)} onDone={() => { setSending(null); notifySuccess('Draft saved. Start it under Bulk sends.'); reload(); }} />}
     </Stack>
   );
 }

@@ -50,10 +50,10 @@ export function sendErrors(d: { name: string; channel: string; subject: string; 
   return e;
 }
 
-function NewSend({ lists, onClose, onDone }: Readonly<{ lists: AudienceList[]; onClose: () => void; onDone: () => void }>) {
+export function NewSend({ lists, initialList = '', onClose, onDone }: Readonly<{ lists: AudienceList[]; initialList?: string; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const types = useLeadTypes();
-  const [d, setD] = useState({ name: '', channel: 'whatsapp', subject: '', message: '', audienceList: '', audienceType: 'any' });
+  const [d, setD] = useState({ name: '', channel: 'whatsapp', subject: '', message: '', audienceList: initialList, audienceType: 'any' });
   const [goal, setGoal] = useState('');
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
