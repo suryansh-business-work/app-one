@@ -23,7 +23,14 @@ flock -w 900 9 || { echo "another deploy is still running" >&2; exit 1; }
 # (the rollback target) keeps its images. Containers and volumes are never touched here.
 docker image prune -af >/dev/null 2>&1 || true
 docker builder prune -af >/dev/null 2>&1 || true
-df -h / | tail -1
+need_mb=3072
+free_mb=$(df -Pm "$DIR" | awk 'NR==2 {print $4}')
+if [ "${free_mb:-0}" -lt "$need_mb" ]; then
+  echo "only ${free_mb} MB free on $(df -P "$DIR" | awk 'NR==2 {print $6}'): a release needs ${need_mb} MB" >&2
+  df -h >&2
+  docker system df >&2 || true
+  exit 1
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
