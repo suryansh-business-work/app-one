@@ -35,6 +35,9 @@ services:
   mongo:
     logging: *logging
     image: mongo:8
+    # MongoDB needs far more than the default 1024 open files; at the limit it refuses every connection and logs each refusal.
+    ulimits:
+      nofile: { soft: 64000, hard: 64000 }
     restart: unless-stopped
     command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all"]
     env_file: mongo.env
@@ -114,6 +117,9 @@ services:
   portal-mongo:
     logging: *logging
     image: mongo:8
+    # MongoDB needs far more than the default 1024 open files; at the limit it refuses every connection and logs each refusal.
+    ulimits:
+      nofile: { soft: 64000, hard: 64000 }
     restart: unless-stopped
     command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all"]
     env_file: portal-mongo.env
@@ -169,6 +175,9 @@ services:
   platform-mongo:
     logging: *logging
     image: mongo:8
+    # MongoDB needs far more than the default 1024 open files; at the limit it refuses every connection and logs each refusal.
+    ulimits:
+      nofile: { soft: 64000, hard: 64000 }
     restart: unless-stopped
     command: ["--replSet", "rs0", "--keyFile", "/etc/mongo/keyfile", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
     env_file: platform-mongo.env
