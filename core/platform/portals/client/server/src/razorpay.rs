@@ -92,12 +92,18 @@ pub async fn remember(db: &Database, ev: &Envelope) -> Result<bool, String> {
             .unwrap_or_default()
             .to_owned()
     };
-    // Only a newer event replaces what is kept (events can arrive out of order).
+    // Only a newer event replaces what is kept (events can arrive out of order). Compared as dates: RFC 3339
+    // strings with trimmed fractions do not sort by time ("…:39.12Z" > "…:39.121Z"). A string `at` kept by an
+    // earlier release is replaced, so it never blocks every later event.
+    let at = mongodb::bson::DateTime::parse_rfc3339_str(&ev.occurred_at)
+        .unwrap_or_else(|_| mongodb::bson::DateTime::now());
     coll.update_one(
-        doc! { "_id": "razorpay", "$or": [{ "at": { "$lte": &ev.occurred_at } }, { "at": { "$exists": false } }] },
+        doc! { "_id": "razorpay", "$or": [
+            { "at": { "$lte": at } }, { "at": { "$exists": false } }, { "at": { "$type": "string" } },
+        ] },
         doc! { "$set": {
             "keyId": s("keyId"), "mode": s("mode"), "credentials": s("credentials"),
-            "enabled": v.get("enabled").and_then(Value::as_bool).unwrap_or(false), "at": &ev.occurred_at,
+            "enabled": v.get("enabled").and_then(Value::as_bool).unwrap_or(false), "at": at,
         } },
     )
     .upsert(true)
