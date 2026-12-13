@@ -14,6 +14,8 @@ pub enum Category {
     Email,
     Social,
     Maps,
+    /// Team chat: posting to Slack channels.
+    Chat,
 }
 
 impl Category {
@@ -26,6 +28,7 @@ impl Category {
             Self::Email => "email",
             Self::Social => "social",
             Self::Maps => "maps",
+            Self::Chat => "Slack",
         }
     }
 }

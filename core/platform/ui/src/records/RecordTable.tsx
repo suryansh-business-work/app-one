@@ -21,7 +21,7 @@ type Props = Readonly<{
   module: Module; page: RecordPage; apps: readonly SessionApp[];
   sort: Sort; onSort: (sort: Sort) => void;
   onPage: (page: number, pageSize: number) => void;
-  onOpen: (record: PortalRecord) => void; onDelete: (record: PortalRecord) => void; onRestore: (record: PortalRecord) => void;
+  onOpen: (record: PortalRecord) => void; onDelete?: (record: PortalRecord) => void; onRestore?: (record: PortalRecord) => void;
   deleted: boolean;
 }>;
 
@@ -32,7 +32,7 @@ export function tableColumns(module: Module): Field[] {
   return (title ? [title, ...rest] : rest).slice(0, 7);
 }
 
-export const isSortable = (field: Field) => !isListField(field) && field.type !== 'longtext';
+export const isSortable = (field: Field) => !isListField(field) && !['longtext', 'ref', 'file'].includes(field.type);
 
 /** Clicking a header sorts by it ascending; clicking the sorted header flips the direction. */
 export function nextSort(current: Sort, field: string): Sort {
@@ -76,7 +76,7 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
               <TableRow key={record.id} hover sx={{ cursor: deleted ? 'default' : 'pointer' }} onClick={() => !deleted && onOpen(record)}>
                 {columns.map((field) => (
                   <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, fontWeight: field.key === module.titleField ? 600 : undefined }}>
-                    <FieldValue field={field} value={record.values[field.key]} />
+                    <FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} />
                     {field.key === module.titleField && <SourceChip source={record.source} apps={apps} />}
                   </TableCell>
                 ))}
@@ -87,8 +87,8 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
                 </TableCell>
                 <TableCell align="right" onClick={(event) => event.stopPropagation()} sx={{ py: 0 }}>
                   {deleted
-                    ? <Tooltip title="Restore"><IconButton aria-label={`Restore ${module.singular.toLowerCase()}`} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
-                    : <Tooltip title="Delete"><IconButton aria-label={`Delete ${module.singular.toLowerCase()}`} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
+                    ? onRestore && <Tooltip title="Restore"><IconButton aria-label={`Restore ${module.singular.toLowerCase()}`} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
+                    : onDelete && <Tooltip title="Delete"><IconButton aria-label={`Delete ${module.singular.toLowerCase()}`} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
                 </TableCell>
               </TableRow>
             ))}

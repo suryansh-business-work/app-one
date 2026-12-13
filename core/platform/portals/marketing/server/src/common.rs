@@ -1,0 +1,172 @@
+//! What every route shares: who is asking, record reads and writes, the portal's own collections and the run log.
+
+use axum::http::{HeaderMap, StatusCode};
+use mongodb::Database;
+use mongodb::bson::{Document, doc};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::http::{AppState, limited};
+use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::values::FieldErrors;
+use serde_json::{Map, Value};
+
+/// Clicks on short links (one document per click).
+pub const CLICKS: &str = "_link_clicks";
+/// Per-organization link privacy settings.
+pub const POLICY: &str = "_link_policy";
+/// People added to, removed from or saved in an audience list by hand or by a snapshot.
+pub const MEMBERS: &str = "_audience_members";
+/// One follower count per account and day.
+pub const SNAPSHOTS: &str = "_follower_snapshots";
+/// Contact stage changes, for the funnel and time in stage.
+pub const STAGE_MOVES: &str = "_stage_moves";
+/// Automation runs (scheduled publishing, sequence sends, refreshes), for Activity.
+pub const RUNS: &str = "_runs";
+/// Mail preference changes.
+pub const PREFERENCE_EVENTS: &str = "_preference_events";
+/// Coupon redemptions.
+pub const REDEMPTIONS: &str = "_redemptions";
+/// Pop-ups a visitor closed.
+pub const POPUP_SEEN: &str = "_popup_seen";
+/// The portal's own signing key.
+pub const SETTINGS: &str = "_marketing_settings";
+
+pub struct Viewer {
+    pub email: String,
+    /// Owners, admins and platform admins.
+    pub manager: bool,
+}
+
+pub async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Viewer> {
+    let (user, access) = state.org(headers, org).await?;
+    Ok(Viewer {
+        manager: !limited(&user, &access),
+        email: user.email,
+    })
+}
+
+pub async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Viewer> {
+    let v = viewer(state, headers, org).await?;
+    if v.manager {
+        Ok(v)
+    } else {
+        Err(ApiError::forbidden(
+            "Only an owner or admin of the organization can do this.",
+        ))
+    }
+}
+
+pub fn refuse(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+pub fn conflict(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, message)
+}
+
+pub fn fields<M: AsRef<str>>(problems: &[(&str, M)]) -> ApiError {
+    let mut f = FieldErrors::new();
+    for (k, m) in problems {
+        f.entry((*k).to_owned())
+            .or_insert_with(|| m.as_ref().to_owned());
+    }
+    ApiError::invalid(f)
+}
+
+pub async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
+    records.all(org, module, &Map::new()).await
+}
+
+/// A live record or 404.
+pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
+    records
+        .get(org, module, id)
+        .await?
+        .filter(|r| r.deleted_at.is_none())
+        .ok_or_else(|| ApiError::not_found("That record no longer exists."))
+}
+
+/// Changes some values of a record, keeping the rest.
+pub async fn save(
+    records: &Records,
+    org: &str,
+    module: &str,
+    current: &RecordView,
+    set: Map<String, Value>,
+    actor: &str,
+) -> ApiResult<RecordView> {
+    let mut values = current.values.clone();
+    for (k, v) in set {
+        values.insert(k, v);
+    }
+    match records
+        .update(
+            org,
+            module,
+            &current.id,
+            &values,
+            current.version,
+            &Actor::person(actor),
+        )
+        .await?
+    {
+        Outcome::Done(v) => Ok(v),
+        Outcome::Conflict(_) => Err(conflict(
+            "This record was changed a moment ago. Reload it and try again.",
+        )),
+        Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
+    }
+}
+
+/// One step of a run.
+pub struct RunStep {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+/// Logs an automation run for Activity: completed when every step went well, failed when none did, partial between.
+/// Nothing is logged for a run without steps.
+pub async fn log_run(
+    db: &Database,
+    org: &str,
+    workflow: &str,
+    name: &str,
+    trigger: &str,
+    started: i64,
+    steps: &[RunStep],
+) {
+    if steps.is_empty() {
+        return;
+    }
+    let failed = steps.iter().filter(|s| !s.ok).count();
+    let status = if failed == 0 {
+        "completed"
+    } else if failed == steps.len() {
+        "failed"
+    } else {
+        "partial"
+    };
+    let steps: Vec<Document> = steps
+        .iter()
+        .map(|s| doc! { "label": &s.label, "ok": s.ok, "detail": &s.detail })
+        .collect();
+    let now = crate::util::now_ms();
+    let run = doc! {
+        "orgId": org, "workflow": workflow, "name": name, "trigger": trigger, "status": status,
+        "steps": steps, "startedAt": started, "finishedAt": now,
+    };
+    if let Err(e) = db.collection::<Document>(RUNS).insert_one(run).await {
+        tracing::warn!(error = %e, "could not log a run");
+    }
+}
+
+pub fn s(v: &Value) -> String {
+    v.as_str().unwrap_or_default().trim().to_owned()
+}
+
+pub fn opt(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .map(str::to_owned)
+}

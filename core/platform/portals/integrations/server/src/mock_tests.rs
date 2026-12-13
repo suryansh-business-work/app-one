@@ -313,3 +313,168 @@ async fn an_expired_token_without_refresh_asks_to_authorize_again() {
     let err = oauth::access_token(&ctx, &mut c).await.unwrap_err();
     assert!(err.contains("Authorize"), "{err}");
 }
+
+#[tokio::test]
+async fn slack_posts_to_the_channel_and_links_to_the_message() {
+    let (ctx, seen) = mock(vec![
+        (
+            "/api/chat.postMessage",
+            ok(json!({ "ok": true, "channel": "C123", "ts": "1700000000.000100" })),
+        ),
+        (
+            "/api/chat.getPermalink",
+            ok(json!({ "ok": true, "permalink": "https://acme.slack.com/archives/C123/p1700000000000100" })),
+        ),
+    ])
+    .await;
+    let mut c = conn("slack", json!({}), json!({ "bot_token": "xoxb-1" }));
+    let sent = adapters::send(&ctx, &mut c, &message("#support", None, &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        (sent.reference.as_str(), sent.status),
+        ("C123/1700000000.000100", "sent")
+    );
+    assert_eq!(
+        sent.link.as_deref(),
+        Some("https://acme.slack.com/archives/C123/p1700000000000100")
+    );
+    let s = seen.lock().unwrap().clone();
+    assert_eq!(s[0].auth, "Bearer xoxb-1");
+    assert!(
+        s[0].body.contains("channel=%23support") && s[0].body.contains("text=Hi+there"),
+        "{}",
+        s[0].body
+    );
+    assert!(
+        s[1].body.contains("message_ts=1700000000.000100"),
+        "{}",
+        s[1].body
+    );
+}
+
+#[tokio::test]
+async fn slack_uses_the_default_channel_and_explains_refusals() {
+    let (ctx, seen) = mock(vec![(
+        "/api/chat.postMessage",
+        ok(json!({ "ok": false, "error": "not_in_channel" })),
+    )])
+    .await;
+    let mut c = conn(
+        "slack",
+        json!({ "default_channel": "#alerts" }),
+        json!({ "bot_token": "xoxb-1" }),
+    );
+    let err = adapters::send(&ctx, &mut c, &message("", None, &[]))
+        .await
+        .unwrap_err();
+    assert!(err.contains("/invite"), "{err}");
+    assert!(seen.lock().unwrap()[0].body.contains("channel=%23alerts"));
+
+    let mut bare = conn("slack", json!({}), json!({ "bot_token": "xoxb-1" }));
+    let err = adapters::send(&ctx, &mut bare, &message("", None, &[]))
+        .await
+        .unwrap_err();
+    assert!(err.contains("default channel"), "{err}");
+}
+
+#[tokio::test]
+async fn slack_test_names_the_workspace() {
+    let (ctx, _) = mock(vec![(
+        "/api/auth.test",
+        ok(json!({ "ok": true, "team": "Acme", "user": "alerts-bot" })),
+    )])
+    .await;
+    let mut c = conn("slack", json!({}), json!({ "bot_token": "xoxb-1" }));
+    assert_eq!(
+        adapters::test(&ctx, &mut c).await.unwrap(),
+        "Posting to Acme as alerts-bot."
+    );
+    let (ctx, _) = mock(vec![(
+        "/api/auth.test",
+        ok(json!({ "ok": false, "error": "invalid_auth" })),
+    )])
+    .await;
+    assert!(
+        adapters::test(&ctx, &mut c)
+            .await
+            .unwrap_err()
+            .contains("bot token")
+    );
+}
+
+#[tokio::test]
+async fn msg91_otp_asks_the_widget_to_send_a_code() {
+    let (ctx, seen) = mock(vec![(
+        "/api/v5/widget/sendOtp",
+        ok(json!({ "type": "success", "message": "req-77" })),
+    )])
+    .await;
+    let mut c = conn(
+        "msg91-otp",
+        json!({ "widget_id": "w1" }),
+        json!({ "authkey": "k" }),
+    );
+    let sent = adapters::send(&ctx, &mut c, &message("98765 43210", None, &[]))
+        .await
+        .unwrap();
+    assert_eq!((sent.reference.as_str(), sent.status), ("req-77", "sent"));
+    let body: Value = serde_json::from_str(&seen.lock().unwrap()[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({ "widgetId": "w1", "identifier": "919876543210" })
+    );
+}
+
+#[tokio::test]
+async fn msg91_otp_refusals_under_http_200_are_failures() {
+    let (ctx, _) = mock(vec![
+        (
+            "/api/v5/widget/sendOtp",
+            ok(json!({ "type": "error", "message": "Invalid widget", "code": "401" })),
+        ),
+        (
+            "/api/v5/report/analytics/p/widget",
+            ok(json!({ "status": "fail", "error": "Unauthorized" })),
+        ),
+    ])
+    .await;
+    let mut c = conn(
+        "msg91-otp",
+        json!({ "widget_id": "w1" }),
+        json!({ "authkey": "k" }),
+    );
+    let err = adapters::send(&ctx, &mut c, &message("98765 43210", None, &[]))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Invalid widget"), "{err}");
+    let err = adapters::test(&ctx, &mut c).await.unwrap_err();
+    assert!(err.contains("Unauthorized"), "{err}");
+}
+
+#[tokio::test]
+async fn an_html_body_is_sent_as_html() {
+    let (ctx, seen) = mock(vec![("/emails", ok(json!({ "id": "re-1" })))]).await;
+    let mut c = conn(
+        "resend",
+        json!({ "from_email": "hi@example.com" }),
+        json!({ "api_key": "re_x" }),
+    );
+    let html = Outbound::Message {
+        to: "asha@example.com".into(),
+        subject: "Welcome".into(),
+        body: "<p>Hi Asha</p>".into(),
+        template: None,
+        params: vec![],
+    };
+    adapters::send(&ctx, &mut c, &html).await.unwrap();
+    adapters::send(&ctx, &mut c, &message("asha@example.com", None, &[]))
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap().clone();
+    let first: Value = serde_json::from_str(&seen[0].body).unwrap();
+    let second: Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert_eq!(first["html"], "<p>Hi Asha</p>");
+    assert!(first.get("text").is_none());
+    assert_eq!(second["text"], "Hi there");
+}

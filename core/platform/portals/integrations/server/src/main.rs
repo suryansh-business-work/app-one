@@ -69,7 +69,7 @@ fn main() -> ExitCode {
     let key = match std::env::var("INTEGRATIONS_KEY") {
         Ok(k) => k,
         // Development only: a fixed key, so local data survives restarts. Refused with an https origin by the engine.
-        Err(_) if dev => "ZGV2LW9ubHktaW50ZWdyYXRpb25zLWtleS0wMDAwMDA=".to_owned(),
+        Err(_) if dev => portal_engine::seal::DEV_KEY.to_owned(),
         Err(_) => {
             eprintln!("INTEGRATIONS_KEY is required (openssl rand -base64 32)");
             return ExitCode::FAILURE;

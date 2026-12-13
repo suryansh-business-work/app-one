@@ -3,6 +3,26 @@
 use crate::catalog::catalog;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+static APP_URL_PATTERN: OnceLock<String> = OnceLock::new();
+
+/// Remembers how other portals are addressed (`Config::app_url_pattern`), for links made outside a request.
+pub fn remember_app_urls(pattern: &str) {
+    let _ = APP_URL_PATTERN.set(pattern.to_owned());
+}
+
+/// Address of portal `id` from the remembered pattern (production's `https://{id}.dashapp.cloud` until set).
+pub fn portal_url(id: &str) -> String {
+    let pattern = APP_URL_PATTERN
+        .get()
+        .cloned()
+        .unwrap_or_else(|| format!("https://{{id}}.{}", catalog().domain));
+    let port = catalog().app(id).map_or(0, |a| a.port);
+    pattern
+        .replace("{id}", id)
+        .replace("{port}", &port.to_string())
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -112,7 +132,7 @@ impl Config {
     }
 
     /// A configuration for tests: development sign-in, no events, no MCP.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn for_tests(portal: &str, mongodb_uri: &str, db: &str) -> Self {
         Self {
             portal: portal.into(),

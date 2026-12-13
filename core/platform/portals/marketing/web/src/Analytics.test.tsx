@@ -1,0 +1,88 @@
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { Analytics } from './Analytics.tsx';
+import type { Analytics as Data } from './api.ts';
+import { API, definition, member } from './fixtures.ts';
+
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), TrendChart: ({ title }: { title: string }) => <h3>{title}</h3> }));
+
+const data: Data = {
+  from: '2026-11-13', to: '2026-12-12', days: 30, empty: false,
+  series: { days: ['2026-12-11', '2026-12-12'], engagement: [10, 20], posts: [1, 1], clicks: [3, 4], contacts: [1, 2] },
+  overview: { followers: 1200, followerGrowth: 45, posts: 8, engagement: 640, engagementRate: 4.25, views: 15000, linkClicks: 92, newContacts: 14, converted: 3, flaggedComments: 2, emailOpenRate: 41.5, emailClickRate: 6 },
+  funnel: { steps: [{ stage: 'new', reached: 20, conversion: 100 }, { stage: 'qualified', reached: 10, conversion: 50 }, { stage: 'customer', reached: 3, conversion: 30 }], timeInStage: [{ stage: 'new', hours: 72 }] },
+  content: {
+    topPosts: [{ id: 'p1', title: 'Winter menu', network: 'instagram', day: '2026-12-01', engagement: 300, rate: 6.5, views: 4600, postUrl: 'https://social.example.com/p/1' }],
+    byNetwork: [], byHour: Array.from({ length: 24 }, (_, h) => (h === 18 ? 50 : 1)), bestHour: 18, byWeekday: [1, 2, 3, 4, 5, 9, 1], bestWeekday: 5,
+    byStatus: [{ key: 'published', count: 8 }], byFormat: [{ key: 'image', count: 6 }, { key: 'video', count: 2 }],
+  },
+  social: { accounts: [{ id: 'c1', name: 'Main page', network: 'facebook', handle: null, followers: 1200, growth: -5, posts: 4, engagement: 100, engagementRate: 2.5, status: 'active' }], sentiment: [], inboxByStatus: [{ key: 'open', count: 3 }] },
+  contacts: { byOrigin: [{ key: 'crm', count: 9 }], byStage: [{ key: 'new', count: 9 }], byCity: [{ key: '', count: 9 }], total: 9, withEmail: 7, withPhone: 4, optedOut: 1 },
+  automation: { runs: 12, completed: 10, partial: 1, failed: 1, successRate: 83.3, byWorkflow: [{ key: 'publishing', count: 12 }], enrollments: [{ key: 'active', count: 5 }], tasks: [] },
+  links: [{ id: 'l1', label: 'Spring sale', clicks: 40 }],
+};
+const insights = { insights: [{ key: 'approvals', severity: 'warning', text: '3 posts are waiting for approval.', section: 'approvals' }], pipeline: [], links: [] };
+
+describe('Analytics', () => {
+  it('shows the overview with insights that open their section', async () => {
+    mockApi({ [`GET ${API}/analytics`]: data, [`GET ${API}/insights`]: insights });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText('1,200')).toBeInTheDocument();
+    expect(screen.getByText('+45 in 30 days')).toBeInTheDocument();
+    expect(screen.getByText('4.3% of views')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Day by day' })).toBeInTheDocument();
+    expect(screen.getByText('Spring sale')).toBeInTheDocument();
+    expect(await screen.findByText('3 posts are waiting for approval.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/o/acme/approvals');
+  });
+
+  it('asks again for another window and networks', async () => {
+    const api = mockApi({ [`GET ${API}/analytics`]: data, [`GET ${API}/insights`]: { insights: [], pipeline: [], links: [] } });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    await screen.findByText('1,200');
+    await userEvent.click(screen.getByRole('button', { name: '7 days' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Instagram' }));
+    await vi.waitFor(() => {
+      expect(api.to(`GET ${API}/analytics`).at(-1)?.query.get('networks')).toBe('instagram');
+    });
+    const week = api.to(`GET ${API}/analytics`).at(-1)!.query;
+    const days = (Date.parse(week.get('to')!) - Date.parse(week.get('from')!)) / 86_400_000 + 1;
+    expect(days).toBe(7);
+  });
+
+  it('moves between the tabs', async () => {
+    mockApi({ [`GET ${API}/analytics`]: data, [`GET ${API}/insights`]: { insights: [], pipeline: [], links: [] } });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    await screen.findByText('1,200');
+    await userEvent.click(screen.getByRole('tab', { name: 'Funnel' }));
+    expect(screen.getByText(/10 · 50% of the step before/)).toBeInTheDocument();
+    expect(screen.getByText('3 days')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Content' }));
+    expect(screen.getByText('18:00')).toBeInTheDocument();
+    expect(screen.getByText('Saturday')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Winter menu' })).toHaveAttribute('href', 'https://social.example.com/p/1');
+    await userEvent.click(screen.getByRole('tab', { name: 'Social' }));
+    expect(screen.getByText('Main page · Facebook')).toBeInTheDocument();
+    expect(screen.getByText('-5')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
+    expect(screen.getByText('Not set')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Automation' }));
+    expect(screen.getByText('83.3%')).toBeInTheDocument();
+    expect(screen.getByText('10 completed, 1 partly')).toBeInTheDocument();
+  });
+
+  it('says when the window is empty', async () => {
+    mockApi({ [`GET ${API}/analytics`]: { ...data, empty: true }, [`GET ${API}/insights`]: { insights: [], pipeline: [], links: [] } });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText('Nothing in this window yet. Pick a longer window or connect a social account.')).toBeInTheDocument();
+  });
+
+  it('says when the analytics cannot load', async () => {
+    mockApi({ [`GET ${API}/analytics`]: { status: 500, body: { error: 'Database is down' } }, [`GET ${API}/insights`]: { insights: [], pipeline: [], links: [] } });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText(/Could not load these analytics/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});

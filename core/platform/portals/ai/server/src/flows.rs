@@ -1,0 +1,953 @@
+//! Email and WhatsApp automation flows: the graph a flow is drawn as, the checks a flow must pass before it can be
+//! switched on, and a test run that walks the graph against a sample message without sending anything or calling
+//! a model.
+//!
+//! A graph is `{ "nodes": [{ "id", "kind", "x", "y", "config": {…} }], "edges": [{ "from", "exit", "to" }] }`: each
+//! step has named exits (`next`, `yes`/`no`, `reply`/`timeout`, `label:0`…, `route:0`…, `other`) and each exit leads
+//! to at most one step.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// The most steps one run may take before it is stopped as a loop.
+pub const MAX_STEPS: usize = 100;
+pub const MAX_NODES: usize = 60;
+pub const MAX_LABELS: usize = 10;
+pub const MAX_ROUTES: usize = 10;
+pub const MAX_WAIT_HOURS: f64 = 720.0;
+pub const MAX_DELAY: f64 = 10_000.0;
+
+/// The kinds of step a flow on each channel may use.
+const COMMON: [&str; 8] = [
+    "trigger",
+    "ai_compose",
+    "ai_classify",
+    "condition",
+    "delay",
+    "set_variable",
+    "http_request",
+    "send_text",
+];
+const EMAIL_ONLY: [&str; 1] = ["send_email"];
+const WHATSAPP_ONLY: [&str; 4] = [
+    "keyword_router",
+    "wait_for_reply",
+    "handover",
+    "send_whatsapp",
+];
+
+pub const CONDITION_OPS: [&str; 6] = [
+    "contains",
+    "equals",
+    "starts_with",
+    "matches",
+    "is_empty",
+    "not_empty",
+];
+pub const DELAY_UNITS: [&str; 3] = ["minutes", "hours", "days"];
+pub const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/// Whether `kind` may be used on a flow of `channel`. Email flows send email; they have no plain text message,
+/// no keyword menu, no waiting for a chat reply and no hand-over to a chat agent.
+pub fn kind_allowed(channel: &str, kind: &str) -> bool {
+    match channel {
+        "email" => (COMMON.contains(&kind) && kind != "send_text") || EMAIL_ONLY.contains(&kind),
+        _ => COMMON.contains(&kind) || WHATSAPP_ONLY.contains(&kind),
+    }
+}
+
+/// Every step kind a channel offers, in the order the palette shows them.
+pub fn kinds_for(channel: &str) -> Vec<&'static str> {
+    COMMON
+        .iter()
+        .chain(EMAIL_ONLY.iter())
+        .chain(WHATSAPP_ONLY.iter())
+        .copied()
+        .filter(|k| kind_allowed(channel, k))
+        .collect()
+}
+
+/// What starts a flow on each channel.
+pub fn triggers_for(channel: &str) -> &'static [&'static str] {
+    match channel {
+        "email" => &["inbound-email", "manual"],
+        _ => &["inbound-message", "manual"],
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Node {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub config: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Edge {
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub exit: String,
+    #[serde(default)]
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Graph {
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub edges: Vec<Edge>,
+}
+
+impl Graph {
+    /// A graph from its stored JSON text; an empty graph for blank or broken text.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        serde_json::from_str(text)
+            .map_err(|_| "The flow could not be read. Draw it again.".to_owned())
+    }
+
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    fn next(&self, from: &str, exit: &str) -> Option<&Node> {
+        self.edges
+            .iter()
+            .find(|e| e.from == from && e.exit == exit)
+            .and_then(|e| self.node(&e.to))
+    }
+}
+
+fn s(config: &Map<String, Value>, key: &str) -> String {
+    config
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn n(config: &Map<String, Value>, key: &str) -> Option<f64> {
+    match config.get(key) {
+        Some(Value::Number(x)) => x.as_f64(),
+        Some(Value::String(t)) => t.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A list of texts: an array, or one text split on new lines.
+fn items(config: &Map<String, Value>, key: &str) -> Vec<String> {
+    match config.get(key) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| match v {
+                Value::String(t) => t.trim().to_owned(),
+                Value::Object(o) => s(o, "keywords"),
+                _ => String::new(),
+            })
+            .collect(),
+        Some(Value::String(t)) => t
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A variable name: a letter or underscore, then up to 63 letters, digits or underscores.
+pub fn valid_variable(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && name.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The exits a step has, in the order the editor lists them.
+pub fn exits_of(node: &Node) -> Vec<String> {
+    match node.kind.as_str() {
+        "condition" => vec!["yes".into(), "no".into()],
+        "wait_for_reply" => vec!["reply".into(), "timeout".into()],
+        "ai_classify" => (0..items(&node.config, "labels").len())
+            .map(|i| format!("label:{i}"))
+            .chain(["other".to_owned()])
+            .collect(),
+        "keyword_router" => (0..items(&node.config, "routes").len())
+            .map(|i| format!("route:{i}"))
+            .chain(["other".to_owned()])
+            .collect(),
+        "handover" => Vec::new(),
+        _ => vec!["next".into()],
+    }
+}
+
+/// One thing wrong with a flow; `node` is the step it is about, None for the flow as a whole.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Issue {
+    pub node: Option<String>,
+    pub message: String,
+}
+
+fn issue(node: Option<&str>, message: &str) -> Issue {
+    Issue {
+        node: node.map(str::to_owned),
+        message: message.to_owned(),
+    }
+}
+
+fn is_https(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        rest.split(['/', '?', '#'])
+            .next()
+            .is_some_and(|h| !h.is_empty() && !h.contains(' '))
+    })
+}
+
+/// What is wrong with one step's settings.
+fn check_node(channel: &str, trigger: &str, node: &Node) -> Vec<&'static str> {
+    let c = &node.config;
+    let mut out = Vec::new();
+    let variable = |key: &str, out: &mut Vec<&'static str>| {
+        if !valid_variable(&s(c, key)) {
+            out.push("Name the output variable (letters, numbers, underscores)");
+        }
+    };
+    match node.kind.as_str() {
+        "trigger" => {
+            if !triggers_for(channel).contains(&trigger) {
+                out.push("Pick what starts the flow");
+            } else if trigger == "inbound-email" && s(c, "mailbox").is_empty() {
+                out.push("Pick the mailbox the flow listens on");
+            }
+        }
+        "send_text" => {
+            if s(c, "text").is_empty() {
+                out.push("Write the message");
+            }
+        }
+        "send_email" => {
+            if s(c, "template").is_empty() {
+                out.push("Pick an email template");
+            }
+        }
+        "send_whatsapp" => {
+            if s(c, "template").is_empty() {
+                out.push("Pick a WhatsApp template");
+            }
+        }
+        "ai_compose" => {
+            if s(c, "instruction").is_empty() {
+                out.push("Tell the model what to do");
+            }
+            variable("output", &mut out);
+        }
+        "ai_classify" => {
+            let labels = items(c, "labels");
+            if labels.iter().filter(|l| !l.is_empty()).count() < 2 || labels.len() > MAX_LABELS {
+                out.push("Add at least two labels");
+            }
+            variable("output", &mut out);
+        }
+        "keyword_router" => {
+            let routes = items(c, "routes");
+            if routes.is_empty() || routes.len() > MAX_ROUTES {
+                out.push("Add 1 to 10 keyword routes");
+            } else if routes.iter().any(String::is_empty) {
+                out.push("Give every route its keywords");
+            }
+        }
+        "condition" => {
+            if s(c, "variable").is_empty() {
+                out.push("Name the variable to check");
+            }
+            if !CONDITION_OPS.contains(&s(c, "operator").as_str()) {
+                out.push("Pick an operator");
+            }
+        }
+        "wait_for_reply" => {
+            if !n(c, "timeoutHours").is_some_and(|h| (1.0..=MAX_WAIT_HOURS).contains(&h)) {
+                out.push("Give up after 1 to 720 hours");
+            }
+        }
+        "delay" => {
+            if !n(c, "amount").is_some_and(|a| a.fract() == 0.0 && (1.0..=MAX_DELAY).contains(&a)) {
+                out.push("Wait for a whole number from 1 to 10000");
+            }
+            if !DELAY_UNITS.contains(&s(c, "unit").as_str()) {
+                out.push("Pick a unit");
+            }
+        }
+        "set_variable" => {
+            if !valid_variable(&s(c, "name")) {
+                out.push("Name the variable (letters, numbers, underscores)");
+            }
+        }
+        "http_request" => {
+            if !is_https(&s(c, "url")) {
+                out.push("Enter an https:// URL");
+            }
+            if !METHODS.contains(&s(c, "method").as_str()) {
+                out.push("Pick a method");
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Everything that keeps a flow from being switched on; empty when it may run.
+pub fn validate(channel: &str, trigger: &str, graph: &Graph) -> Vec<Issue> {
+    let mut out = Vec::new();
+    if graph.nodes.len() > MAX_NODES {
+        out.push(issue(None, "A flow has at most 60 steps"));
+    }
+    let triggers: Vec<&Node> = graph.nodes.iter().filter(|n| n.kind == "trigger").collect();
+    if triggers.len() != 1 {
+        out.push(issue(None, "A flow has exactly one trigger"));
+    }
+    let mut seen = HashSet::new();
+    for node in &graph.nodes {
+        if node.id.is_empty() || !seen.insert(node.id.as_str()) {
+            out.push(issue(None, "Every step needs its own id"));
+            continue;
+        }
+        if !kind_allowed(channel, &node.kind) {
+            let message = if channel == "email" {
+                "This step is not available on an email flow"
+            } else {
+                "This step is not available on a WhatsApp flow"
+            };
+            out.push(issue(Some(&node.id), message));
+            continue;
+        }
+        for m in check_node(channel, trigger, node) {
+            out.push(issue(Some(&node.id), m));
+        }
+    }
+    let mut taken: HashSet<(&str, &str)> = HashSet::new();
+    for e in &graph.edges {
+        let Some(from) = graph.node(&e.from) else {
+            out.push(issue(
+                None,
+                "An arrow points at a step that no longer exists",
+            ));
+            continue;
+        };
+        if graph.node(&e.to).is_none() {
+            out.push(issue(
+                Some(&e.from),
+                "An arrow points at a step that no longer exists",
+            ));
+            continue;
+        }
+        if !exits_of(from).contains(&e.exit) {
+            out.push(issue(
+                Some(&e.from),
+                "An arrow leaves from an exit this step does not have",
+            ));
+        }
+        if !taken.insert((e.from.as_str(), e.exit.as_str())) {
+            out.push(issue(Some(&e.from), "One exit leads to two steps"));
+        }
+    }
+    if let [start] = triggers.as_slice() {
+        if !graph
+            .edges
+            .iter()
+            .any(|e| e.from == start.id && graph.node(&e.to).is_some())
+        {
+            out.push(issue(
+                Some(&start.id),
+                "Connect the trigger to a first step",
+            ));
+        }
+        let mut reached: HashSet<&str> = HashSet::from([start.id.as_str()]);
+        let mut queue = VecDeque::from([start.id.as_str()]);
+        while let Some(id) = queue.pop_front() {
+            for e in graph.edges.iter().filter(|e| e.from == id) {
+                if graph.node(&e.to).is_some() && reached.insert(e.to.as_str()) {
+                    queue.push_back(e.to.as_str());
+                }
+            }
+        }
+        for node in &graph.nodes {
+            if !reached.contains(node.id.as_str()) && !node.id.is_empty() {
+                out.push(issue(
+                    Some(&node.id),
+                    "This step is not connected to the flow",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// `{{ name }}` and `{{ contact.name }}` filled in from `vars`; a placeholder with no value is left as written, so a
+/// typo shows up in the test run instead of disappearing.
+pub fn render_vars(template: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = after[..end].trim();
+        let valid = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+        match vars.get(name) {
+            Some(v) if valid => out.push_str(v),
+            _ => out.push_str(&rest[start..start + 2 + end + 2]),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A condition step's test, without regard to letter case.
+pub fn condition(op: &str, value: &str, target: &str) -> bool {
+    let v = value.trim().to_lowercase();
+    let t = target.trim().to_lowercase();
+    match op {
+        "contains" => v.contains(&t),
+        "equals" => v == t,
+        "starts_with" => v.starts_with(&t),
+        "matches" => t
+            .split(['|', ','])
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .any(|x| v == x),
+        "is_empty" => v.is_empty(),
+        "not_empty" => !v.is_empty(),
+        _ => false,
+    }
+}
+
+/// The words of a message, lower case, without punctuation.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The first keyword route whose keywords (comma separated) appear in the message, as a whole word or phrase.
+pub fn keyword_route(routes: &[String], message: &str) -> Option<usize> {
+    let said = format!(" {} ", words(message).join(" "));
+    routes.iter().position(|r| {
+        r.split(',')
+            .map(|k| words(k).join(" "))
+            .filter(|k| !k.is_empty())
+            .any(|k| said.contains(&format!(" {k} ")))
+    })
+}
+
+/// What a test run starts from.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TestInput {
+    pub contact_name: String,
+    pub contact_email: String,
+    pub contact_phone: String,
+    pub text: String,
+    pub subject: String,
+    /// Replies the contact gives, in order, when the flow waits for one.
+    pub replies: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Step {
+    pub node: String,
+    pub kind: String,
+    pub exit: Option<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TestRun {
+    /// completed, waiting-reply or failed.
+    pub status: String,
+    pub steps: Vec<Step>,
+    pub vars: HashMap<String, String>,
+    pub error: Option<String>,
+}
+
+fn vars_of(input: &TestInput) -> HashMap<String, String> {
+    HashMap::from([
+        ("message".to_owned(), input.text.clone()),
+        ("subject".to_owned(), input.subject.clone()),
+        ("contact.name".to_owned(), input.contact_name.clone()),
+        ("contact.email".to_owned(), input.contact_email.clone()),
+        ("contact.phone".to_owned(), input.contact_phone.clone()),
+    ])
+}
+
+/// Walk a flow in test mode. Nothing is sent and no model is called: a send step records what it would send, an AI
+/// step writes a marked placeholder (a classifier picks the first label the message names), a delay is skipped,
+/// an HTTP step records what it would call, and a wait for a reply takes the next sample reply or parks the run.
+pub fn simulate(graph: &Graph, input: &TestInput) -> TestRun {
+    let mut vars = vars_of(input);
+    let mut replies = input.replies.iter();
+    let mut steps = Vec::new();
+    let finish = |status: &str, steps, vars, error: Option<&str>| TestRun {
+        status: status.to_owned(),
+        steps,
+        vars,
+        error: error.map(str::to_owned),
+    };
+    let Some(mut node) = graph.nodes.iter().find(|n| n.kind == "trigger") else {
+        return finish(
+            "failed",
+            steps,
+            vars,
+            Some("A flow has exactly one trigger"),
+        );
+    };
+    for _ in 0..MAX_STEPS {
+        let c = &node.config;
+        let r = |key: &str, vars: &HashMap<String, String>| render_vars(&s(c, key), vars);
+        let (exit, note): (Option<String>, String) = match node.kind.as_str() {
+            "trigger" => (Some("next".into()), "Started by a test message".into()),
+            "send_text" => (
+                Some("next".into()),
+                format!("Would send: {}", r("text", &vars)),
+            ),
+            "send_email" => (
+                Some("next".into()),
+                format!("Would send the email template {}", s(c, "template")),
+            ),
+            "send_whatsapp" => (
+                Some("next".into()),
+                format!("Would send the WhatsApp template {}", s(c, "template")),
+            ),
+            "ai_compose" => {
+                let text = format!("[AI draft: {}]", r("instruction", &vars));
+                vars.insert(s(c, "output"), text.clone());
+                (
+                    Some("next".into()),
+                    format!("Test runs do not call a model; wrote {text}"),
+                )
+            }
+            "ai_classify" => {
+                let labels = items(c, "labels");
+                let message = vars.get("message").cloned().unwrap_or_default();
+                let hit = keyword_route(&labels, &message);
+                let label = hit.map_or_else(|| "other".to_owned(), |i| labels[i].clone());
+                vars.insert(s(c, "output"), label.clone());
+                (
+                    Some(hit.map_or_else(|| "other".into(), |i| format!("label:{i}"))),
+                    format!("Labelled {label}"),
+                )
+            }
+            "keyword_router" => {
+                let message = vars.get("message").cloned().unwrap_or_default();
+                let hit = keyword_route(&items(c, "routes"), &message);
+                (
+                    Some(hit.map_or_else(|| "other".into(), |i| format!("route:{i}"))),
+                    hit.map_or_else(
+                        || "No keyword matched".into(),
+                        |i| format!("Matched route {}", i + 1),
+                    ),
+                )
+            }
+            "condition" => {
+                let value = vars.get(&s(c, "variable")).cloned().unwrap_or_default();
+                let yes = condition(&s(c, "operator"), &value, &r("value", &vars));
+                (
+                    Some(if yes { "yes" } else { "no" }.into()),
+                    format!(
+                        "{} {}",
+                        s(c, "variable"),
+                        if yes { "passed" } else { "did not pass" }
+                    ),
+                )
+            }
+            "wait_for_reply" => match replies.next() {
+                Some(reply) => {
+                    vars.insert("reply".into(), reply.clone());
+                    vars.insert("message".into(), reply.clone());
+                    (Some("reply".into()), format!("Reply: {reply}"))
+                }
+                None => {
+                    steps.push(Step {
+                        node: node.id.clone(),
+                        kind: node.kind.clone(),
+                        exit: None,
+                        note: "Waiting for a reply".into(),
+                    });
+                    return finish("waiting-reply", steps, vars, None);
+                }
+            },
+            "delay" => (
+                Some("next".into()),
+                format!(
+                    "Skipped a wait of {} {} (test run)",
+                    n(c, "amount").unwrap_or(0.0),
+                    s(c, "unit")
+                ),
+            ),
+            "set_variable" => {
+                let value = r("value", &vars);
+                vars.insert(s(c, "name"), value.clone());
+                (Some("next".into()), format!("{} = {value}", s(c, "name")))
+            }
+            "http_request" => {
+                let output = s(c, "output");
+                if valid_variable(&output) {
+                    vars.insert(output, String::new());
+                }
+                (
+                    Some("next".into()),
+                    format!(
+                        "Would call {} {} (test run)",
+                        s(c, "method"),
+                        r("url", &vars)
+                    ),
+                )
+            }
+            "handover" => (None, "Handed over to a person".into()),
+            other => {
+                steps.push(Step {
+                    node: node.id.clone(),
+                    kind: other.to_owned(),
+                    exit: None,
+                    note: String::new(),
+                });
+                return finish(
+                    "failed",
+                    steps,
+                    vars,
+                    Some("This step is not available on this flow"),
+                );
+            }
+        };
+        steps.push(Step {
+            node: node.id.clone(),
+            kind: node.kind.clone(),
+            exit: exit.clone(),
+            note,
+        });
+        match exit.and_then(|e| graph.next(&node.id, &e)) {
+            Some(next) => node = next,
+            None => return finish("completed", steps, vars, None),
+        }
+    }
+    finish(
+        "failed",
+        steps,
+        vars,
+        Some("The flow ran more than 100 steps. Check it for a loop."),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn graph(v: Value) -> Graph {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn whatsapp() -> Graph {
+        graph(json!({
+            "nodes": [
+                { "id": "t", "kind": "trigger" },
+                { "id": "k", "kind": "keyword_router", "config": { "routes": ["price, cost", "hours"] } },
+                { "id": "p", "kind": "send_text", "config": { "text": "Hi {{ contact.name }}, prices are on the site." } },
+                { "id": "w", "kind": "wait_for_reply", "config": { "timeoutHours": 24 } },
+                { "id": "h", "kind": "handover" },
+                { "id": "c", "kind": "condition", "config": { "variable": "reply", "operator": "contains", "value": "thanks" } },
+                { "id": "x", "kind": "send_text", "config": { "text": "Glad to help" } }
+            ],
+            "edges": [
+                { "from": "t", "exit": "next", "to": "k" },
+                { "from": "k", "exit": "route:0", "to": "p" },
+                { "from": "k", "exit": "other", "to": "h" },
+                { "from": "p", "exit": "next", "to": "w" },
+                { "from": "w", "exit": "reply", "to": "c" },
+                { "from": "c", "exit": "yes", "to": "x" }
+            ]
+        }))
+    }
+
+    #[test]
+    fn passes_a_whole_flow_and_offers_the_steps_of_its_channel() {
+        assert_eq!(validate("whatsapp", "inbound-message", &whatsapp()), vec![]);
+        assert!(kinds_for("email").contains(&"send_email"));
+        assert!(!kinds_for("email").contains(&"wait_for_reply"));
+        assert!(!kinds_for("email").contains(&"send_text"));
+        assert!(kinds_for("whatsapp").contains(&"handover"));
+        assert!(!kinds_for("whatsapp").contains(&"send_email"));
+    }
+
+    fn messages(channel: &str, trigger: &str, g: &Graph) -> Vec<String> {
+        validate(channel, trigger, g)
+            .into_iter()
+            .map(|i| i.message)
+            .collect()
+    }
+
+    #[test]
+    fn finds_every_missing_setting() {
+        let g = graph(json!({
+            "nodes": [
+                { "id": "t", "kind": "trigger" },
+                { "id": "a", "kind": "send_text" },
+                { "id": "b", "kind": "ai_compose", "config": { "output": "1bad" } },
+                { "id": "c", "kind": "ai_classify", "config": { "labels": ["one"], "output": "label" } },
+                { "id": "d", "kind": "condition" },
+                { "id": "e", "kind": "delay", "config": { "amount": 1.5 } },
+                { "id": "f", "kind": "wait_for_reply", "config": { "timeoutHours": 0 } },
+                { "id": "g", "kind": "http_request", "config": { "url": "http://example.com" } },
+                { "id": "h", "kind": "keyword_router", "config": { "routes": [] } },
+                { "id": "i", "kind": "set_variable", "config": { "name": "" } }
+            ],
+            "edges": [
+                { "from": "t", "exit": "next", "to": "a" }, { "from": "a", "exit": "next", "to": "b" },
+                { "from": "b", "exit": "next", "to": "c" }, { "from": "c", "exit": "label:0", "to": "d" },
+                { "from": "d", "exit": "yes", "to": "e" }, { "from": "e", "exit": "next", "to": "f" },
+                { "from": "f", "exit": "reply", "to": "g" }, { "from": "g", "exit": "next", "to": "h" },
+                { "from": "h", "exit": "other", "to": "i" }
+            ]
+        }));
+        assert_eq!(
+            messages("whatsapp", "", &g),
+            vec![
+                "Pick what starts the flow",
+                "Write the message",
+                "Tell the model what to do",
+                "Name the output variable (letters, numbers, underscores)",
+                "Add at least two labels",
+                "Name the variable to check",
+                "Pick an operator",
+                "Wait for a whole number from 1 to 10000",
+                "Pick a unit",
+                "Give up after 1 to 720 hours",
+                "Enter an https:// URL",
+                "Pick a method",
+                "Add 1 to 10 keyword routes",
+                "Name the variable (letters, numbers, underscores)",
+            ]
+        );
+    }
+
+    #[test]
+    fn needs_a_mailbox_and_email_steps_on_an_email_flow() {
+        let g = graph(json!({
+            "nodes": [{ "id": "t", "kind": "trigger" }, { "id": "s", "kind": "send_email" }, { "id": "w", "kind": "wait_for_reply", "config": { "timeoutHours": 2 } }],
+            "edges": [{ "from": "t", "exit": "next", "to": "s" }, { "from": "s", "exit": "next", "to": "w" }]
+        }));
+        assert_eq!(
+            messages("email", "inbound-email", &g),
+            vec![
+                "Pick the mailbox the flow listens on",
+                "Pick an email template",
+                "This step is not available on an email flow"
+            ]
+        );
+        assert_eq!(
+            messages("email", "inbound-message", &g)[0],
+            "Pick what starts the flow"
+        );
+    }
+
+    #[test]
+    fn checks_the_arrows() {
+        let g = graph(json!({
+            "nodes": [{ "id": "t", "kind": "trigger" }, { "id": "a", "kind": "handover" }, { "id": "b", "kind": "handover" }, { "id": "z", "kind": "handover" }],
+            "edges": [
+                { "from": "t", "exit": "next", "to": "a" },
+                { "from": "t", "exit": "next", "to": "b" },
+                { "from": "a", "exit": "next", "to": "gone" },
+                { "from": "a", "exit": "yes", "to": "b" }
+            ]
+        }));
+        assert_eq!(
+            messages("whatsapp", "manual", &g),
+            vec![
+                "One exit leads to two steps",
+                "An arrow points at a step that no longer exists",
+                "An arrow leaves from an exit this step does not have",
+                "This step is not connected to the flow",
+            ]
+        );
+        let lonely = graph(json!({ "nodes": [{ "id": "t", "kind": "trigger" }], "edges": [] }));
+        assert_eq!(
+            messages("whatsapp", "manual", &lonely),
+            vec!["Connect the trigger to a first step"]
+        );
+        let two = graph(
+            json!({ "nodes": [{ "id": "t", "kind": "trigger" }, { "id": "u", "kind": "trigger" }], "edges": [] }),
+        );
+        assert_eq!(
+            messages("whatsapp", "manual", &two),
+            vec!["A flow has exactly one trigger"]
+        );
+        assert_eq!(
+            messages("whatsapp", "manual", &Graph::default()),
+            vec!["A flow has exactly one trigger"]
+        );
+    }
+
+    #[test]
+    fn names_the_exits_of_each_step() {
+        let node = |kind: &str, config: Value| Node {
+            id: "n".into(),
+            kind: kind.into(),
+            config: config.as_object().unwrap().clone(),
+            ..Node::default()
+        };
+        assert_eq!(exits_of(&node("condition", json!({}))), vec!["yes", "no"]);
+        assert_eq!(
+            exits_of(&node("ai_classify", json!({ "labels": ["a", "b"] }))),
+            vec!["label:0", "label:1", "other"]
+        );
+        assert_eq!(
+            exits_of(&node("keyword_router", json!({ "routes": "a\nb" }))),
+            vec!["route:0", "route:1", "other"]
+        );
+        assert!(exits_of(&node("handover", json!({}))).is_empty());
+        assert_eq!(exits_of(&node("send_text", json!({}))), vec!["next"]);
+    }
+
+    #[test]
+    fn fills_in_known_placeholders_and_leaves_the_rest() {
+        let vars = HashMap::from([
+            ("contact.name".to_owned(), "Asha".to_owned()),
+            ("x".to_owned(), "1".to_owned()),
+        ]);
+        assert_eq!(
+            render_vars("Hi {{contact.name}} {{ x }} {{ y }} {{", &vars),
+            "Hi Asha 1 {{ y }} {{"
+        );
+        assert!(valid_variable("reply_1"));
+        assert!(!valid_variable("1reply"));
+        assert!(!valid_variable(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn tests_conditions_without_regard_to_case() {
+        assert!(condition("contains", "Thanks a lot", "THANKS"));
+        assert!(condition("equals", " Yes ", "yes"));
+        assert!(condition("starts_with", "Order 12", "order"));
+        assert!(condition("matches", "no", "yes|no"));
+        assert!(condition("is_empty", "  ", ""));
+        assert!(condition("not_empty", "a", ""));
+        assert!(!condition("bogus", "a", "a"));
+    }
+
+    #[test]
+    fn routes_on_whole_keywords() {
+        let routes = vec!["price, cost".to_owned(), "opening hours".to_owned()];
+        assert_eq!(keyword_route(&routes, "What's the COST?"), Some(0));
+        assert_eq!(keyword_route(&routes, "your opening hours please"), Some(1));
+        assert_eq!(keyword_route(&routes, "priceless"), None);
+    }
+
+    #[test]
+    fn walks_a_test_run_without_sending_and_parks_on_a_wait() {
+        let input = TestInput {
+            contact_name: "Asha".into(),
+            text: "What is the price?".into(),
+            ..TestInput::default()
+        };
+        let run = simulate(&whatsapp(), &input);
+        assert_eq!(run.status, "waiting-reply");
+        assert_eq!(
+            run.steps
+                .iter()
+                .map(|s| s.node.as_str())
+                .collect::<Vec<_>>(),
+            vec!["t", "k", "p", "w"]
+        );
+        assert_eq!(
+            run.steps[2].note,
+            "Would send: Hi Asha, prices are on the site."
+        );
+
+        let replied = simulate(
+            &whatsapp(),
+            &TestInput {
+                replies: vec!["thanks!".into()],
+                ..input.clone()
+            },
+        );
+        assert_eq!(replied.status, "completed");
+        assert_eq!(replied.steps.last().unwrap().node, "x");
+        assert_eq!(replied.vars["reply"], "thanks!");
+
+        let other = simulate(
+            &whatsapp(),
+            &TestInput {
+                text: "hello".into(),
+                ..input
+            },
+        );
+        assert_eq!(
+            (
+                other.status.as_str(),
+                other.steps.last().unwrap().node.as_str()
+            ),
+            ("completed", "h")
+        );
+    }
+
+    #[test]
+    fn writes_placeholders_for_ai_steps_and_stops_a_loop() {
+        let g = graph(json!({
+            "nodes": [
+                { "id": "t", "kind": "trigger" },
+                { "id": "c", "kind": "ai_classify", "config": { "labels": ["refund", "question"], "output": "intent" } },
+                { "id": "a", "kind": "ai_compose", "config": { "instruction": "Answer {{ message }}", "output": "draft" } }
+            ],
+            "edges": [{ "from": "t", "exit": "next", "to": "c" }, { "from": "c", "exit": "label:0", "to": "a" }]
+        }));
+        let run = simulate(
+            &g,
+            &TestInput {
+                text: "I want a refund".into(),
+                ..TestInput::default()
+            },
+        );
+        assert_eq!(run.vars["intent"], "refund");
+        assert_eq!(run.vars["draft"], "[AI draft: Answer I want a refund]");
+        let looped = graph(json!({
+            "nodes": [{ "id": "t", "kind": "trigger" }, { "id": "d", "kind": "delay", "config": { "amount": 1, "unit": "hours" } }],
+            "edges": [{ "from": "t", "exit": "next", "to": "d" }, { "from": "d", "exit": "next", "to": "d" }]
+        }));
+        let run = simulate(&looped, &TestInput::default());
+        assert_eq!(
+            (run.status.as_str(), run.steps.len()),
+            ("failed", MAX_STEPS)
+        );
+        assert_eq!(
+            simulate(&Graph::default(), &TestInput::default()).status,
+            "failed"
+        );
+        assert!(Graph::parse("not json").is_err());
+        assert_eq!(Graph::parse(" ").unwrap(), Graph::default());
+    }
+}

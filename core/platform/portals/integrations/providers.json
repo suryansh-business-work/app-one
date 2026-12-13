@@ -30,6 +30,11 @@
       "id": "maps",
       "name": "Maps",
       "summary": "Maps and address search."
+    },
+    {
+      "id": "chat",
+      "name": "Team chat",
+      "summary": "Post alerts and messages to Slack channels."
     }
   ],
   "providers": [
@@ -280,6 +285,37 @@
       ],
       "setup": [
         "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable."
+      ]
+    },
+    {
+      "id": "msg91-otp",
+      "name": "MSG91 OTP",
+      "category": "sms",
+      "color": "#1F6FEB",
+      "icon": null,
+      "monogram": "OTP",
+      "auth": "key",
+      "summary": "Sign-in codes by SMS, WhatsApp, email or voice through MSG91's OTP widget, which makes and checks each code.",
+      "docs": "https://docs.msg91.com/otp-widget",
+      "fields": [
+        {
+          "key": "widget_id",
+          "label": "Widget ID",
+          "secret": false,
+          "required": true,
+          "help": "MSG91 → OTP → Widget: the widget's ID, which holds the channels, code length and expiry."
+        },
+        {
+          "key": "authkey",
+          "label": "Auth key",
+          "secret": true,
+          "required": true,
+          "help": "MSG91 → Authkey; the token the widget is tied to."
+        }
+      ],
+      "setup": [
+        "Used only for sign-in codes (Communications → OTP), never for other text messages.",
+        "Set the code length, expiry and retry channels on the widget in MSG91."
       ]
     },
     {
@@ -1213,6 +1249,39 @@
         }
       ],
       "setup": []
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "category": "chat",
+      "color": "#4A154B",
+      "icon": null,
+      "monogram": "SL",
+      "auth": "key",
+      "summary": "Post alerts and messages to your Slack workspace's channels as a bot.",
+      "docs": "https://api.slack.com/methods/chat.postMessage",
+      "fields": [
+        {
+          "key": "bot_token",
+          "label": "Bot token",
+          "secret": true,
+          "required": true,
+          "placeholder": "xoxb-…",
+          "help": "api.slack.com/apps → your app → OAuth & Permissions → Bot User OAuth Token."
+        },
+        {
+          "key": "default_channel",
+          "label": "Default channel",
+          "secret": false,
+          "required": false,
+          "placeholder": "#alerts",
+          "help": "Where a message without a channel goes; a name or a channel ID."
+        }
+      ],
+      "setup": [
+        "Give the app the chat:write bot scope, install it to the workspace and copy the bot token.",
+        "Invite the bot to each channel it posts in (/invite @your-app)."
+      ]
     }
   ]
 }

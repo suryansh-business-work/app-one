@@ -1,5 +1,111 @@
-//! The Analytics portal (analytics.dashapp.cloud). Its behaviour is its definition, `../portal.json`.
+//! The Analytics portal (analytics.dashapp.cloud). Goals, reports, revenue, provider costs, test runs, alerts and mail
+//! subscribers are records of its definition, `../portal.json`. This extension adds what records cannot do: an
+//! ingestion API for an organization's own apps and websites, the product views computed from those events, the
+//! business dashboards, and the hourly alert checks and scheduled mails.
 
-fn main() -> std::process::ExitCode {
-    portal_engine::run(include_str!("../../portal.json"))
+mod alerts;
+mod boards;
+mod business;
+mod ingest;
+mod mails;
+mod period;
+mod product;
+mod routes;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::http::AppState;
+use portal_engine::records::Records;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How often the scheduler looks for due alerts and mails, and how long it waits after start.
+const TICK: Duration = Duration::from_secs(5 * 60);
+const FIRST_TICK: Duration = Duration::from_secs(60);
+
+pub struct Analytics {
+    /// The portal's public origin, for the link in a mail.
+    origin: String,
+    /// Off in tests, which drive alerts and mails by hand.
+    scheduler: bool,
+}
+
+impl Analytics {
+    pub fn new(origin: String, scheduler: bool) -> Self {
+        Self { origin, scheduler }
+    }
+}
+
+/// One pass of the scheduler: every due alert, then every due mail.
+pub async fn tick(records: &Records, origin: &str) -> (usize, usize) {
+    let now = store::now();
+    let checked = alerts::check_due(records, now).await;
+    let origin = origin.trim_end_matches('/').to_owned();
+    let sent = mails::run_due(records, now, |org| format!("{origin}/o/{org}")).await;
+    (checked, sent)
+}
+
+impl Extension for Analytics {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            store::ensure_indexes(&records.db)
+                .await
+                .map_err(|e| e.to_string())?;
+            if self.scheduler {
+                let records = records.clone();
+                let origin = self.origin.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(FIRST_TICK).await;
+                    let mut every = tokio::time::interval(TICK);
+                    loop {
+                        every.tick().await;
+                        let (checked, sent) = tick(&records, &origin).await;
+                        if checked + sent > 0 {
+                            tracing::info!(checked, sent, "analytics scheduler");
+                        }
+                    }
+                });
+            }
+            Ok(())
+        })
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == "superadmin.org.deleted"
+                && let Some(slug) = ev.data.get("slug").and_then(serde_json::Value::as_str)
+            {
+                store::close_org(&records.db, slug)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+    }
+
+    fn routes(self: Arc<Self>) -> axum::Router<AppState> {
+        routes::router()
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<AppState> {
+        routes::public_router()
+    }
+}
+
+const DEFINITION: &str = include_str!("../../portal.json");
+
+fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return portal_engine::run_with(DEFINITION, None);
+    }
+    let origin = std::env::var("PUBLIC_ORIGIN").unwrap_or_default();
+    portal_engine::run_with(DEFINITION, Some(Arc::new(Analytics::new(origin, true))))
 }

@@ -1,0 +1,214 @@
+//! The Logs API end to end against MongoDB (`TEST_MONGODB_URI`): importing a logs file once and again, who may import,
+//! and the Monitoring figures from records, reactions and the event stream.
+
+use crate::Logs;
+use crate::routes::today;
+use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
+use portal_engine::records::Actor;
+use portal_engine::testing::{Harness, member_event, org_event, sso};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+const DEFINITION: &str = include_str!("../../portal.json");
+const ORG: &str = "acme";
+
+struct World {
+    h: Harness,
+    owner: String,
+    member: String,
+}
+
+impl World {
+    async fn call(
+        &self,
+        who: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.h
+            .call(method, &format!("/api/o/{ORG}{path}"), body, Some(who))
+            .await
+    }
+
+    async fn seed(&self, module: &str, values: Value) {
+        let values: Map<String, Value> = values.as_object().unwrap().clone();
+        self.h
+            .records
+            .create(ORG, module, &values, None, &Actor::person("olga@acme.com"))
+            .await
+            .unwrap();
+    }
+}
+
+async fn world() -> World {
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Logs))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "olga@acme.com", "owner", &["logs"], 1))
+        .await;
+    h.send(member_event(ORG, "max@acme.com", "member", &["logs"], 1))
+        .await;
+    World {
+        h,
+        owner: sso("olga@acme.com", false),
+        member: sso("max@acme.com", false),
+    }
+}
+
+fn file() -> Value {
+    json!({ "dashapp_logs_export": 1, "level": "error", "logs": [
+        { "logId": "L-1", "app": "web", "level": "error", "page": "/checkout", "component": "Pay", "errorName": "TypeError", "message": "x is undefined" },
+        { "logId": "L-2", "app": "web", "level": "warn", "page": "/home", "component": "Hero" }
+    ]})
+}
+
+#[tokio::test]
+async fn a_logs_file_imports_once() {
+    let w = world().await;
+    let (s, first) = w
+        .call(&w.owner, Method::POST, "/telemetry/import", Some(file()))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    assert_eq!(first, json!({ "created": 2, "skipped": 0 }));
+    let (_, again) = w
+        .call(&w.owner, Method::POST, "/telemetry/import", Some(file()))
+        .await;
+    assert_eq!(again, json!({ "created": 0, "skipped": 2 }));
+    let (_, page) = w
+        .call(&w.owner, Method::GET, "/m/telemetry?f.level=error", None)
+        .await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["values"]["summary"], "/checkout / Pay");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_bad_file_imports_nothing_and_members_cannot_import() {
+    let w = world().await;
+    let mut bad = file();
+    bad["logs"][1]["component"] = json!("");
+    let (s, body) = w
+        .call(&w.owner, Method::POST, "/telemetry/import", Some(bad))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["error"],
+        "One of the logs is missing its app, level, page or component, so nothing was imported."
+    );
+    let (s, _) = w
+        .call(&w.member, Method::POST, "/telemetry/import", Some(file()))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, page) = w.call(&w.owner, Method::GET, "/m/telemetry", None).await;
+    assert_eq!(page["total"], 0);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn monitoring_counts_logs_messages_payments_blocks_events_and_alerts() {
+    let w = world().await;
+    let now = format!("{}T08:00:00Z", today());
+    w.seed("telemetry", json!({ "summary": "Pay failed", "level": "error", "environment": "production", "errorName": "TypeError", "page": "/checkout", "occurredAt": now })).await;
+    w.seed(
+        "telemetry",
+        json!({ "summary": "Slow", "level": "warn", "environment": "staging" }),
+    )
+    .await;
+    w.seed("message-logs", json!({ "summary": "Welcome", "channel": "email", "status": "delivered", "recipient": "a@b.co" })).await;
+    w.seed("message-logs", json!({ "summary": "Code", "channel": "otp", "status": "failed", "recipient": "+91 98765 43210" })).await;
+    w.seed(
+        "payment-logs",
+        json!({ "summary": "Order 1", "status": "captured", "amount": 1200.5 }),
+    )
+    .await;
+    w.seed(
+        "payment-logs",
+        json!({ "summary": "Order 2", "status": "failed", "amount": 99 }),
+    )
+    .await;
+    w.seed(
+        "blocked-requests",
+        json!({ "summary": "Too many sign-ins", "mode": "enforce", "rule": "login" }),
+    )
+    .await;
+    w.seed("alert-rules", json!({ "name": "Deals", "pattern": "crm.deals.*", "severity": "info", "channel": "email", "enabled": true })).await;
+    // Every event of every portal lands in the audit stream.
+    w.h.send(Envelope::new(
+        "crm.deals.created",
+        "crm",
+        ORG,
+        "asha@acme.com",
+        0,
+        json!({ "id": "d1", "title": "Big deal", "values": {} }),
+    ))
+    .await;
+
+    let (s, m) = w
+        .call(&w.member, Method::GET, "/monitoring?days=7", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    assert_eq!(m["telemetry"]["total"], 2);
+    assert_eq!(m["telemetry"]["byLevel"]["error"], 1);
+    assert_eq!(m["telemetry"]["productionErrors"], 1);
+    assert_eq!(m["telemetry"]["topErrors"][0]["errorName"], "TypeError");
+    assert_eq!(m["telemetry"]["perDay"].as_array().unwrap().len(), 7);
+    let email = m["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["channel"] == "email")
+        .unwrap()
+        .clone();
+    assert_eq!(email["rate"], 1.0);
+    assert_eq!(m["payments"]["captured"], 1);
+    assert_eq!(m["payments"]["successRate"], 0.5);
+    assert_eq!(m["blocked"]["enforced"], 1);
+    assert!(m["events"]["total"].as_u64().unwrap() >= 1);
+    let deals = m["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "Deals")
+        .unwrap()
+        .clone();
+    assert!(deals["matched"].as_u64().unwrap() >= 1, "{deals}");
+
+    let (s, _) =
+        w.h.call(Method::GET, &format!("/api/o/{ORG}/monitoring"), None, None)
+            .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn deliveries_from_integrations_fill_the_message_log() {
+    let w = world().await;
+    let values = json!({ "summary": "Order shipped", "channel": "whatsapp", "recipient": "+91 98765 43210", "status": "sent", "provider": "AiSensy", "requestedBy": "marketing" });
+    let data = |values: &Value, changed: &[&str]| json!({ "id": "dl1", "title": "Order shipped", "values": values, "changed": changed, "source": null });
+    w.h.send(Envelope::new(
+        "integrations.deliveries.created",
+        "integrations",
+        ORG,
+        "bot@acme.com",
+        0,
+        data(&values, &["status"]),
+    ))
+    .await;
+    let mut later = values.clone();
+    later["status"] = json!("read");
+    w.h.send(Envelope::new(
+        "integrations.deliveries.updated",
+        "integrations",
+        ORG,
+        "bot@acme.com",
+        0,
+        data(&later, &["status"]),
+    ))
+    .await;
+    let (_, page) = w.call(&w.owner, Method::GET, "/m/message-logs", None).await;
+    assert_eq!(page["total"], 1, "the update changes the same log: {page}");
+    assert_eq!(page["items"][0]["values"]["status"], "read");
+    assert_eq!(page["items"][0]["values"]["provider"], "AiSensy");
+    w.h.drop().await;
+}

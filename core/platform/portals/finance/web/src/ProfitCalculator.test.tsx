@@ -1,0 +1,62 @@
+import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { admin, definition, FIN, M, settingsAnswer } from './fixtures.ts';
+import { newEntry, ProfitCalculator } from './ProfitCalculator.tsx';
+
+const result = {
+  totalUnits: 30, payableUnits: 29, collectionTotal: 29000, taxAmount: 4423.73, netAmount: 24576.27, platformFeeAmount: 1228.81, channelCutAmount: 700.42,
+  supplierReceives: 360, partnerReceives: 20022.34, businessRevenue: 4193.93, expenseTotal: 1000, supplierNet: 260, partnerNet: 19021.84, businessNet: 3593.93,
+  partnerNetPercent: 65.59, scaled: { batches: 1, collectionTotal: 29000, businessNet: 3593.93, partnerNet: 19021.84, supplierNet: 260, expenseTotal: 1000 },
+};
+const totals = { batches: 1, collectionTotal: 29000, businessNet: 3593.93, partnerNet: 19021.84, supplierNet: 260, expenseTotal: 1000 };
+const routes = (over: Record<string, unknown> = {}) => ({
+  [`GET ${FIN}/settings`]: settingsAnswer({ gstPct: 12, platformFeePct: 7 }),
+  [`GET ${M('profit-scenarios')}`]: { items: [], total: 0, page: 1, pageSize: 25 },
+  [`POST ${FIN}/profit/calculate`]: { results: [result], totals },
+  ...over,
+});
+
+describe('ProfitCalculator', () => {
+  it('starts an offering from the default deductions', () => {
+    const e = newEntry({ gstPct: 12, platformFeePct: 7 });
+    expect(e).toMatchObject({ unitPrice: 1000, units: 30, taxPct: 12, platformFeePct: 7, channelCutPct: 3 });
+    expect(newEntry(null, 2).label).toBe('Offering 2');
+  });
+
+  it('calculates on the server and shows who keeps what', async () => {
+    const api = mockApi(routes());
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    const price = await screen.findByLabelText('Price per unit (₹, tax included)');
+    expect(screen.getByLabelText('Tax (%)')).toHaveValue(12);
+    await userEvent.clear(price);
+    await userEvent.type(price, '1000');
+    await userEvent.click(screen.getByRole('button', { name: 'Add expense' }));
+    await userEvent.type(screen.getByLabelText('What'), 'Materials');
+    await userEvent.click(screen.getByRole('button', { name: 'Calculate' }));
+    const results = await screen.findByRole('table', { name: 'Results' });
+    expect(within(results).getByText('Business keeps')).toBeInTheDocument();
+    expect(screen.getByText('65.59%')).toBeInTheDocument();
+    const body = api.to(`POST ${FIN}/profit/calculate`)[0]?.body as { entries: Array<Record<string, unknown>> };
+    expect(body.entries[0]).toMatchObject({ unitPrice: 1000, taxPct: 12, platformFeePct: 7, expenses: [{ key: 'Materials', label: 'Materials', amount: 0, borneBy: 'business' }] });
+  });
+
+  it('needs a name to save a scenario', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/profit-scenarios`]: { record: {}, totals } }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save scenario' }));
+    expect(await screen.findByText('Name the scenario to save it.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Scenario name'), 'Workshop');
+    await userEvent.click(screen.getByRole('button', { name: 'Save scenario' }));
+    expect(await screen.findByText('Scenario saved.')).toBeInTheDocument();
+    expect(api.to(`POST ${FIN}/profit-scenarios`)[0]?.body).toMatchObject({ name: 'Workshop', notes: '' });
+  });
+
+  it('shows a server error', async () => {
+    mockApi(routes({ [`POST ${FIN}/profit/calculate`]: { status: 422, body: { error: 'Check the highlighted fields.' } } }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    await userEvent.click(await screen.findByRole('button', { name: 'Calculate' }));
+    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
+  });
+});

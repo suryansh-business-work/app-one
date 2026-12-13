@@ -1,0 +1,299 @@
+/** One employee: overview, job, pay, bank, leave, targets and history, with the actions HR takes on the record. */
+import { Card, KeyValues, StatusChip, dates, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import ArrowBack from '@mui/icons-material/ArrowBack';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import ListItemText from '@mui/material/ListItemText';
+import Stack from '@mui/material/Stack';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { hrApi, hrDelete, num, parseJson, text, type CompLine, type HistoryDetail, type Profile as ProfileData, type Rec } from '../api.ts';
+import { Loaded } from '../common.tsx';
+import { RevealNumber } from '../bank/Reveal.tsx';
+import { AdjustDialog } from '../leave/AdjustDialog.tsx';
+import { BalanceTable } from '../leave/BalanceTable.tsx';
+import { EMPLOYMENT, EXIT_TYPE, HISTORY, LEAVE_STATUS, LEAVE_TONE, LEAVE_TYPE, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
+import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, PersonalDialog, RehireDialog } from './dialogs.tsx';
+import { useEmployees, useSettings } from './fields.tsx';
+
+type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | null;
+const TABS = ['Overview', 'Job', 'Pay', 'Bank & IDs', 'Leave', 'Targets', 'History'] as const;
+
+type Props = Readonly<{ org: string; id: string; canAct: boolean; onBack: () => void }>;
+
+export function Profile({ org, id, canAct, onBack }: Props) {
+  const state = useApi<ProfileData>(hrApi(org, `employees/${encodeURIComponent(id)}/profile`));
+  return (
+    <Stack spacing={2}>
+      <Box><Button color="inherit" startIcon={<ArrowBack />} onClick={onBack}>All employees</Button></Box>
+      <Loaded state={state}>{(p) => <ProfileBody org={org} profile={p} canAct={canAct} reload={state.reload} />}</Loaded>
+    </Stack>
+  );
+}
+
+function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; profile: ProfileData; canAct: boolean; reload: () => void }>) {
+  const e = profile.employee;
+  const [tab, setTab] = useState(0);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const settings = useSettings(org, canAct);
+  // The pay form starts from the salary template, so it opens once the settings are in (or failed to load).
+  const settingsReady = settings.data !== null || settings.error !== null;
+  const employees = useEmployees(org, dialog === 'job');
+  const status = text(e, 'status');
+  const close = () => setDialog(null);
+  const done = () => { setDialog(null); reload(); };
+  const base = { org, employee: e, onClose: close, onDone: done };
+
+  return (
+    <Stack spacing={2}>
+      <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant="h1">{text(e, 'name')}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {[text(e, 'employeeCode'), text(e, 'jobTitle'), text(e, 'department')].filter(Boolean).join(' · ')}
+          </Typography>
+        </Box>
+        <StatusChip label={label(STATUS, status)} tone={STATUS_TONE[status]} />
+      </Stack>
+      {status === 'on-notice' && <Alert severity="warning">Serving notice until {formatDate(text(e, 'exitDate'))}.</Alert>}
+      {canAct && (
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }} aria-label={`Actions for ${text(e, 'name')}`}>
+          {status !== 'exited' && <>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('personal')}>Edit personal details</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('job')}>Change job</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('pay')}>Revise pay</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('bank')}>Edit bank details</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('adjust')}>Adjust leave</Button>
+          </>}
+          {(status === 'active' || status === 'onboarding') && <Button size="small" variant="outlined" color="error" onClick={() => setDialog('exit')}>Record exit</Button>}
+          {status === 'on-notice' && <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('cancel-exit')}>Cancel exit</Button>}
+          {status === 'exited' && <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('rehire')}>Rehire</Button>}
+        </Stack>
+      )}
+      <Tabs value={tab} onChange={(_, v: number) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
+        {TABS.map((t) => <Tab key={t} label={t} />)}
+      </Tabs>
+      {tab === 0 && <OverviewTab profile={profile} />}
+      {tab === 1 && <JobTab profile={profile} />}
+      {tab === 2 && <PayTab org={org} profile={profile} canAct={canAct} reload={reload} />}
+      {tab === 3 && <BankTab employee={e} />}
+      {tab === 4 && <LeaveTab profile={profile} />}
+      {tab === 5 && <TargetsTab targets={profile.targets} />}
+      {tab === 6 && <HistoryTab history={profile.history} />}
+
+      {dialog === 'personal' && <PersonalDialog {...base} />}
+      {dialog === 'job' && <JobDialog {...base} managers={employees.filter((m) => m.values.status !== 'exited')} departments={settings.departments} locations={settings.locations} />}
+      {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} />}
+      {dialog === 'bank' && <BankDialog {...base} />}
+      {dialog === 'exit' && <ExitDialog {...base} />}
+      {dialog === 'cancel-exit' && <CancelExitDialog {...base} />}
+      {dialog === 'rehire' && <RehireDialog {...base} />}
+      {dialog === 'adjust' && <AdjustDialog org={org} year={profile.balances?.year ?? Number(dates.todayKey().slice(0, 4))} employee={{ id: e.id, name: text(e, 'name') }} onClose={close} onDone={done} />}
+    </Stack>
+  );
+}
+
+function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const e = profile.employee;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
+      <Card title="Personal details">
+        <KeyValues items={[
+          ['Work email', text(e, 'email')], ['Personal email', text(e, 'personalEmail')], ['Phone', text(e, 'phone')],
+          ['Date of birth', text(e, 'dateOfBirth') && formatDate(text(e, 'dateOfBirth'))], ['Address', text(e, 'address')],
+          ['Emergency contact', text(e, 'emergencyContact')],
+        ]} />
+      </Card>
+      <Card title="Direct reports">
+        {profile.reports.length === 0 ? <Typography variant="body2" color="text.secondary">No one reports to this person.</Typography> : (
+          <List dense disablePadding>{profile.reports.map((r) => <ListItem key={r.id} disableGutters><ListItemText primary={r.name} secondary={r.jobTitle ?? undefined} /></ListItem>)}</List>
+        )}
+      </Card>
+      {text(e, 'exitDate') && (
+        <Card title="Exit">
+          <KeyValues items={[
+            ['Exit type', label(EXIT_TYPE, e.values.exitType)], ['Resignation date', text(e, 'resignationDate') && formatDate(text(e, 'resignationDate'))],
+            ['Last working day', formatDate(text(e, 'exitDate'))], ['Reason', text(e, 'exitReason')],
+            ['Eligible for rehire', e.values.eligibleForRehire === true ? 'Yes' : e.values.eligibleForRehire === false ? 'No' : ''],
+          ]} />
+        </Card>
+      )}
+    </Box>
+  );
+}
+
+function JobTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const e = profile.employee;
+  return (
+    <Card title="Job">
+      <KeyValues items={[
+        ['Job title', text(e, 'jobTitle')], ['Department', text(e, 'department')], ['Work location', text(e, 'location')],
+        ['Reports to', profile.manager?.name ?? ''], ['Employment type', label(EMPLOYMENT, e.values.employmentType)],
+        ['Date of joining', text(e, 'joinDate') && formatDate(text(e, 'joinDate'))], ['Probation ends', text(e, 'probationEndDate') && formatDate(text(e, 'probationEndDate'))],
+        ['Notice period (days)', num(e, 'noticePeriodDays') ?? ''],
+      ]} />
+    </Card>
+  );
+}
+
+function PayTab({ org, profile, canAct, reload }: Readonly<{ org: string; profile: ProfileData; canAct: boolean; reload: () => void }>) {
+  const today = dates.todayKey();
+  const [problem, setProblem] = useState<string | null>(null);
+  const withdraw = async (rec: Rec) => {
+    if (!window.confirm(`Withdraw the revision starting ${formatDate(text(rec, 'effectiveFrom'))}? It has not taken effect yet.`)) return;
+    try {
+      await hrDelete(org, `compensation/${encodeURIComponent(rec.id)}`);
+      reload();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'That did not save. Try again.');
+    }
+  };
+  const c = profile.current;
+  return (
+    <Stack spacing={1.5}>
+      <Card title="In force">
+        {c ? (
+          <KeyValues columns={4} items={[
+            ['Gross / month', formatMoney(c.gross)], ['Target-linked', formatMoney(c.variable)], ['Deductions', formatMoney(c.deductions)],
+            ['Net / month', formatMoney(c.net)], ['Employer cost', formatMoney(c.employer)], ['Annual CTC', formatMoney(c.annualCtc)],
+          ]} />
+        ) : <Typography variant="body2" color="text.secondary">No pay recorded yet.</Typography>}
+      </Card>
+      {problem && <Alert severity="error">{problem}</Alert>}
+      <Card title="Pay history">
+        {profile.compensation.length === 0 ? <Typography variant="body2" color="text.secondary">No pay recorded yet.</Typography> : (
+          <Stack spacing={1.5}>
+            {profile.compensation.map((rec) => {
+              const lines = parseJson<CompLine[]>(rec.values.lines, []);
+              const upcoming = text(rec, 'effectiveFrom') > today;
+              return (
+                <Box key={rec.id}>
+                  <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600, flexGrow: 1 }}>
+                      From {formatDate(text(rec, 'effectiveFrom'))} · {label(PAY_REASON, rec.values.reason)}
+                    </Typography>
+                    {upcoming && <StatusChip label="Upcoming" tone="info" />}
+                    {upcoming && canAct && <Button size="small" color="error" onClick={() => void withdraw(rec)}>Withdraw</Button>}
+                  </Stack>
+                  {lines.map((l, i) => (
+                    <Typography key={i} variant="body2" color="text.secondary">
+                      {l.label} · {label(LINE_KIND, l.kind)} · {formatMoney(l.amount)}{l.targetLinked ? ' · Target-linked' : ''}
+                    </Typography>
+                  ))}
+                </Box>
+              );
+            })}
+          </Stack>
+        )}
+      </Card>
+      {profile.lines.length > 0 && (
+        <Card title="Salaries paid">
+          <List dense disablePadding>
+            {profile.lines.map((l) => (
+              <ListItem key={l.id} disableGutters>
+                <ListItemText primary={dates.formatMonth(text(l, 'month'))} secondary={`Net ${formatMoney(num(l, 'net'))}${l.values.held === true ? ' · On hold' : ''}`} />
+              </ListItem>
+            ))}
+          </List>
+        </Card>
+      )}
+    </Stack>
+  );
+}
+
+function BankTab({ employee: e }: Readonly<{ employee: Rec }>) {
+  if (!text(e, 'bankAccountMasked')) return <Typography variant="body2" color="text.secondary">No bank details recorded.</Typography>;
+  return (
+    <Card title="Bank & IDs">
+      <KeyValues items={[
+        ['Account holder name', text(e, 'bankAccountName')], ['Account number', <RevealNumber masked={text(e, 'bankAccountMasked')} path={`employees/${encodeURIComponent(e.id)}/bank/reveal`} />],
+        ['IFSC', text(e, 'ifsc')], ['Bank name', text(e, 'bankName')], ['PAN', text(e, 'pan')], ['UAN (PF)', text(e, 'uan')],
+      ]} />
+    </Card>
+  );
+}
+
+function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  return (
+    <Stack spacing={1.5}>
+      <Card title={profile.balances ? `Leave balances ${formatDate(profile.balances.from)} to ${formatDate(profile.balances.to)}` : 'Leave balances'}>
+        <BalanceTable balances={profile.balances?.balances ?? []} />
+      </Card>
+      <Card title="Adjustments by HR">
+        {profile.adjustments.length === 0 ? <Typography variant="body2" color="text.secondary">No adjustments this year.</Typography> : (
+          <List dense disablePadding>
+            {profile.adjustments.map((a) => {
+              const d = num(a, 'days') ?? 0;
+              return (
+                <ListItem key={a.id} disableGutters>
+                  <ListItemText primary={`${Math.abs(d)} ${Math.abs(d) === 1 ? 'day' : 'days'} of ${label(LEAVE_TYPE, a.values.leaveType)} ${d > 0 ? 'added' : 'taken away'}`}
+                    secondary={`${text(a, 'note')} (${a.createdBy}, ${formatDateTime(a.createdAt)})`} />
+                </ListItem>
+              );
+            })}
+          </List>
+        )}
+      </Card>
+      <Card title="Leave requests">
+        {profile.leave.length === 0 ? <Typography variant="body2" color="text.secondary">No leave has been asked for yet.</Typography> : (
+          <List dense disablePadding>
+            {profile.leave.map((l) => (
+              <ListItem key={l.id} disableGutters secondaryAction={<StatusChip label={label(LEAVE_STATUS, l.values.status)} tone={LEAVE_TONE[text(l, 'status')]} />}>
+                <ListItemText primary={`${label(LEAVE_TYPE, l.values.leaveType)} · ${num(l, 'days') ?? ''} days`} secondary={`${formatDate(text(l, 'startDate'))} to ${formatDate(text(l, 'endDate'))}`} />
+              </ListItem>
+            ))}
+          </List>
+        )}
+      </Card>
+    </Stack>
+  );
+}
+
+function TargetsTab({ targets }: Readonly<{ targets: Rec[] }>) {
+  if (targets.length === 0) return <Typography variant="body2" color="text.secondary">No monthly targets yet.</Typography>;
+  return (
+    <Card title="Monthly targets">
+      <List dense disablePadding>
+        {targets.map((t) => (
+          <ListItem key={t.id} disableGutters secondaryAction={<Chip size="small" label={text(t, 'status')} />}>
+            <ListItemText primary={`${text(t, 'title')} · ${dates.formatMonth(text(t, 'month'))}`}
+              secondary={num(t, 'completionPercent') !== null ? `Reviewed at ${num(t, 'completionPercent')}%` : text(t, 'selfComment') || undefined} />
+          </ListItem>
+        ))}
+      </List>
+    </Card>
+  );
+}
+
+const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'Not set' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+function HistoryTab({ history }: Readonly<{ history: Rec[] }>) {
+  if (history.length === 0) return <Typography variant="body2" color="text.secondary">No history yet.</Typography>;
+  return (
+    <List disablePadding aria-label="History">
+      {history.map((h) => {
+        const details = parseJson<HistoryDetail[]>(h.values.details, []);
+        return (
+          <ListItem key={h.id} disableGutters alignItems="flex-start">
+            <ListItemText
+              primary={`${label(HISTORY, h.values.kind)}${text(h, 'summary') && text(h, 'summary') !== label(HISTORY, h.values.kind) ? ` — ${text(h, 'summary')}` : ''}`}
+              secondary={
+                <>
+                  {h.createdBy} · {formatDateTime(h.createdAt)}{text(h, 'effectiveDate') ? ` · Effective ${formatDate(text(h, 'effectiveDate'))}` : ''}
+                  {text(h, 'reason') && <><br />{text(h, 'reason')}</>}
+                  {details.map((d) => <span key={d.field}><br />{d.label}: {show(d.from)} → {show(d.to)}</span>)}
+                </>
+              }
+            />
+          </ListItem>
+        );
+      })}
+    </List>
+  );
+}

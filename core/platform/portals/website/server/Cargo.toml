@@ -3,7 +3,18 @@ name = "portal-website"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "dashapp.cloud Website portal: Website pages, blog posts and form submissions."
+description = "dashapp.cloud Website portal: sites with pages, components and collections, the blog, newsroom, solutions, careers, navigation, newsletter and form submissions."
 
 [dependencies]
+axum = "0.8.9"
+futures = "0.3.34"
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 portal-engine = { path = "../../../engine" }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+url = "2.5.9"
+
+[dev-dependencies]
+portal-engine = { path = "../../../engine", features = ["testing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

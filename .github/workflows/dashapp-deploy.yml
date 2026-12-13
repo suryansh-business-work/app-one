@@ -133,7 +133,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Engine unit and integration tests (MongoDB, RabbitMQ, SSO, reactions)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - uses: actions/setup-node@v4
         with:
           node-version: 24

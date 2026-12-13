@@ -1,0 +1,734 @@
+//! People: hire, the profile, job changes, personal and bank details, exits, rehires and pay revisions. Every
+//! change is saved on the employee record and written to its history.
+
+use super::desk_user;
+use crate::rules::employee::{
+    Totals, can_cancel_exit, can_rehire, can_schedule_exit, compensation_totals, effective_on,
+    exit_status_for, format_employee_code, is_editable, lines_of, status_on_joining,
+};
+use crate::rules::input::{
+    BankInput, Check, CompInput, ExitInput, HireInput, JOB_REASONS, JobInput, PersonalInput,
+    RehireInput, Said, bank_values, check_bank, check_compensation, check_exit, check_hire,
+    check_job, check_personal, clean, personal_values, text_value,
+};
+use crate::rules::{to_rupees, today};
+use crate::store::{
+    self, Change, Settings, b, changes, conflict, employee, history, leave_data, opt,
+    refresh_balances, s, save,
+};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use portal_engine::calendar::{days_in_month, parse_month, shift_month};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::http::AppState;
+use portal_engine::records::{Actor, RecordView, Records};
+use portal_engine::seal::Sealer;
+use serde_json::{Map, Value, json};
+
+const JOB_LABELS: [(&str, &str); 9] = [
+    ("jobTitle", "Job title"),
+    ("department", "Department"),
+    ("manager", "Manager"),
+    ("managerEmail", "Manager's email"),
+    ("location", "Location"),
+    ("employmentType", "Employment"),
+    ("probationEndDate", "Probation ends"),
+    ("noticePeriodDays", "Notice period (days)"),
+    ("joinDate", "Joined"),
+];
+const PERSONAL_LABELS: [(&str, &str); 6] = [
+    ("name", "Name"),
+    ("phone", "Phone"),
+    ("personalEmail", "Personal email"),
+    ("dateOfBirth", "Date of birth"),
+    ("address", "Address"),
+    ("emergencyContact", "Emergency contact"),
+];
+const BANK_LABELS: [(&str, &str); 6] = [
+    ("bankAccountName", "Account holder"),
+    ("bankAccountMasked", "Account"),
+    ("ifsc", "IFSC"),
+    ("bankName", "Bank"),
+    ("pan", "PAN"),
+    ("uan", "UAN"),
+];
+const EXIT_LABELS: [(&str, &str); 6] = [
+    ("status", "Status"),
+    ("exitType", "Exit type"),
+    ("resignationDate", "Resigned on"),
+    ("exitDate", "Last working day"),
+    ("exitReason", "Exit reason"),
+    ("eligibleForRehire", "Eligible for rehire"),
+];
+
+const REASON_NEEDED: &str = "Say why this changes";
+
+/// `day` moved on by whole months, the day clamped to the month's end (a probation from 31 Aug ends 28 Feb).
+fn add_months(day: &str, months: i64) -> String {
+    let (Some((y, m)), Some(d)) = (
+        parse_month(&day[..7.min(day.len())]),
+        day.get(8..10).and_then(|d| d.parse::<u32>().ok()),
+    ) else {
+        return day.to_owned();
+    };
+    let target = shift_month(&portal_engine::calendar::month_key(y, m), months);
+    let (ty, tm) = parse_month(&target).unwrap_or((y, m));
+    format!("{target}-{:02}", d.min(days_in_month(ty, tm)))
+}
+
+fn frozen() -> ApiError {
+    conflict("An exited employee's record stays as it was until a rehire")
+}
+
+fn json_record(r: &RecordView) -> Value {
+    serde_json::to_value(r).unwrap_or(Value::Null)
+}
+
+/// The manager a job names: a live employee who is not the person themselves.
+async fn manager_of(
+    records: &Records,
+    org: &str,
+    manager_id: Option<&String>,
+    own_id: Option<&str>,
+    c: &mut Check,
+) -> ApiResult<Option<RecordView>> {
+    let Some(id) = clean(manager_id) else {
+        return Ok(None);
+    };
+    if own_id == Some(id.as_str()) {
+        c.fail("managerId", "Someone cannot report to themselves");
+        return Ok(None);
+    }
+    let found = records
+        .get(org, "employees", &id)
+        .await?
+        .filter(|r| r.deleted_at.is_none());
+    if found.is_none() {
+        c.fail("managerId", "Choose a manager from the list");
+    }
+    Ok(found)
+}
+
+fn job_values(j: &JobInput, manager: Option<&RecordView>) -> Map<String, Value> {
+    let mut v = Map::new();
+    v.insert("jobTitle".into(), json!(j.job_title.trim()));
+    v.insert("department".into(), text_value(j.department.as_ref()));
+    v.insert("location".into(), text_value(j.location.as_ref()));
+    v.insert("employmentType".into(), json!(j.employment_type));
+    v.insert(
+        "manager".into(),
+        manager.map_or(Value::Null, |m| json!(m.id)),
+    );
+    v.insert(
+        "managerEmail".into(),
+        manager.map_or(Value::Null, |m| json!(s(&m.values, "email"))),
+    );
+    v.insert(
+        "probationEndDate".into(),
+        text_value(j.probation_end_date.as_ref()),
+    );
+    if let Some(nd) = j.notice_period_days {
+        v.insert("noticePeriodDays".into(), json!(nd));
+    }
+    v
+}
+
+/// A pay revision from a checked input: the lines as JSON and the totals worked out here.
+async fn create_compensation(
+    records: &Records,
+    org: &str,
+    emp: &RecordView,
+    p: &CompInput,
+    actor: &Actor,
+) -> ApiResult<(RecordView, Totals)> {
+    let lines: Vec<_> = p
+        .lines
+        .iter()
+        .map(crate::rules::employee::PayLine::from)
+        .collect();
+    let t = compensation_totals(&lines);
+    let stored: Vec<Value> = p
+        .lines
+        .iter()
+        .map(|l| json!({ "label": l.label.trim(), "kind": l.kind, "amount": l.amount, "targetLinked": l.target_linked }))
+        .collect();
+    let from = p.effective_from.trim();
+    let mut v = Map::new();
+    v.insert("title".into(), json!(format!("Pay from {from}")));
+    v.insert("employee".into(), json!(emp.id));
+    v.insert("effectiveFrom".into(), json!(from));
+    v.insert("reason".into(), json!(p.reason));
+    v.insert("currency".into(), json!(p.currency.trim().to_uppercase()));
+    v.insert("fixedMonthly".into(), json!(to_rupees(t.fixed)));
+    v.insert("variableMonthly".into(), json!(to_rupees(t.variable)));
+    v.insert("deductionsMonthly".into(), json!(to_rupees(t.deductions)));
+    v.insert("employerMonthly".into(), json!(to_rupees(t.employer)));
+    v.insert("grossMonthly".into(), json!(to_rupees(t.gross)));
+    v.insert("netMonthly".into(), json!(to_rupees(t.net)));
+    v.insert("annualCtc".into(), json!(to_rupees(t.annual_ctc)));
+    v.insert("lines".into(), json!(Value::Array(stored).to_string()));
+    v.insert("note".into(), text_value(p.note.as_ref()));
+    let rec = records.create(org, "compensation", &v, None, actor).await?;
+    let details: Vec<Change> = vec![(
+        "grossMonthly",
+        "Gross a month",
+        Value::Null,
+        json!(to_rupees(t.gross)),
+    )];
+    history(
+        records,
+        org,
+        &emp.id,
+        "compensation-added",
+        &format!("Pay revision from {from}"),
+        Some(from),
+        Some(&p.reason),
+        &details,
+        actor,
+    )
+    .await?;
+    Ok((rec, t))
+}
+
+fn check_pay_start(c: &mut Check, key: &str, p: &CompInput, joining: &str) {
+    if c.ok(key) && !joining.is_empty() && p.effective_from.trim() < joining {
+        c.fail(key, "Pay cannot start before the joining date");
+    }
+}
+
+pub async fn hire(
+    State(st): State<AppState>,
+    axum::Extension(sealer): axum::Extension<Sealer>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(h): Json<HireInput>,
+) -> ApiResult<Response> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let mut c = check_hire(&h);
+    let manager = manager_of(records, &org, h.manager_id.as_ref(), None, &mut c).await?;
+    if let Some(p) = &h.compensation {
+        check_pay_start(&mut c, "compensation.effectiveFrom", p, h.join_date.trim());
+    }
+    c.done()?;
+    let settings_rec = store::settings(records, &org, &actor).await?;
+    let settings = Settings::from(&settings_rec);
+    let join = h.join_date.trim().to_owned();
+    let generated = clean(h.employee_code.as_ref()).is_none();
+    let code = clean(h.employee_code.as_ref()).map_or_else(
+        || {
+            format_employee_code(
+                &settings.code_prefix,
+                settings.next_code,
+                settings.code_digits,
+            )
+        },
+        |c| c.to_uppercase(),
+    );
+
+    let mut job = h.job();
+    if clean(job.probation_end_date.as_ref()).is_none() && settings.probation_months > 0 {
+        job.probation_end_date = Some(add_months(&join, settings.probation_months));
+    }
+    job.notice_period_days = job.notice_period_days.or(Some(settings.notice_days as f64));
+    let mut v = personal_values(&h.personal());
+    v.insert("email".into(), json!(h.email.trim().to_lowercase()));
+    v.insert("employeeCode".into(), json!(code));
+    v.extend(job_values(&job, manager.as_ref()));
+    v.insert("joinDate".into(), json!(join));
+    v.insert("status".into(), json!(status_on_joining(&join, &today())));
+    if let Some(bank) = &h.bank {
+        v.extend(bank_values(bank));
+    }
+    let created = records.create(&org, "employees", &v, None, &actor).await?;
+    if let Some(n) = h
+        .bank
+        .as_ref()
+        .and_then(|b| clean(b.account_number.as_ref()))
+    {
+        crate::bank::put(records, &sealer, &org, "employees", &created.id, &n).await?;
+    }
+    if generated {
+        let mut patch = Map::new();
+        patch.insert("nextCode".into(), json!(settings.next_code + 1));
+        save(records, &org, "settings", &settings_rec, patch, &actor).await?;
+    }
+    history(
+        records,
+        &org,
+        &created.id,
+        "hired",
+        &format!("Hired as {}", h.job_title.trim()),
+        Some(&join),
+        None,
+        &[],
+        &actor,
+    )
+    .await?;
+    if let Some(p) = &h.compensation {
+        create_compensation(records, &org, &created, p, &actor).await?;
+    }
+    refresh_balances(records, &org, &created.id, &actor).await?;
+    let employee = employee(records, &org, &created.id).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "employee": employee }))).into_response())
+}
+
+fn by_key<'a>(m: &'a str) -> impl Fn(&RecordView) -> String + 'a {
+    move |r| s(&r.values, m).to_owned()
+}
+
+pub async fn profile(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    let mut of_employee = Map::new();
+    of_employee.insert("employee".into(), json!(id));
+    let mut of_email = Map::new();
+    of_email.insert("employee".into(), json!(s(&emp.values, "email")));
+
+    let mut hist = records.all(&org, "employee-history", &of_employee).await?;
+    hist.reverse();
+    let mut comp = records.all(&org, "compensation", &of_employee).await?;
+    comp.sort_by_key(by_key("effectiveFrom"));
+    let current = effective_on(&comp, &today(), |r| s(&r.values, "effectiveFrom"))
+        .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
+    comp.reverse();
+    let settings = Settings::from(&store::settings(records, &org, &actor).await?);
+    let data = leave_data(records, &org).await?;
+    let balances = data.balances(&emp, &settings, None, &today());
+    let mut adjustments = records.all(&org, "leave-adjustments", &of_employee).await?;
+    adjustments.reverse();
+    let mut leave = records.all(&org, "leave", &of_email).await?;
+    leave.sort_by_key(by_key("startDate"));
+    leave.reverse();
+    let mut targets = records.all(&org, "targets", &of_email).await?;
+    targets.sort_by_key(by_key("month"));
+    targets.reverse();
+    let mut lines = records.all(&org, "payroll-lines", &of_employee).await?;
+    lines.sort_by_key(by_key("month"));
+    lines.reverse();
+    let manager = match opt(&emp.values, "manager") {
+        Some(m) => records
+            .get(&org, "employees", m)
+            .await?
+            .filter(|r| r.deleted_at.is_none())
+            .map(|r| json!({ "id": r.id, "name": s(&r.values, "name") })),
+        None => None,
+    };
+    let mut of_manager = Map::new();
+    of_manager.insert("manager".into(), json!(id));
+    let reports: Vec<Value> = records
+        .all(&org, "employees", &of_manager)
+        .await?
+        .iter()
+        .map(|r| json!({ "id": r.id, "name": s(&r.values, "name"), "jobTitle": opt(&r.values, "jobTitle") }))
+        .collect();
+    Ok(Json(json!({
+        "employee": emp, "history": hist, "compensation": comp, "current": current, "balances": balances,
+        "adjustments": adjustments, "leave": leave, "targets": targets, "lines": lines,
+        "manager": manager, "reports": reports,
+    })))
+}
+
+/// Saves `patch` on the employee and writes a history entry with what changed.
+#[allow(clippy::too_many_arguments)]
+async fn change(
+    records: &Records,
+    org: &str,
+    emp: &RecordView,
+    patch: Map<String, Value>,
+    labels: &[(&'static str, &'static str)],
+    kind: &str,
+    summary: &str,
+    effective: Option<&str>,
+    reason: Option<&str>,
+    actor: &Actor,
+) -> ApiResult<RecordView> {
+    let details = changes(&emp.values, &patch, labels);
+    let saved = save(records, org, "employees", emp, patch, actor).await?;
+    history(
+        records, org, &emp.id, kind, summary, effective, reason, &details, actor,
+    )
+    .await?;
+    Ok(saved)
+}
+
+pub async fn job(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(j): Json<JobInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !is_editable(s(&emp.values, "status")) {
+        return Err(frozen());
+    }
+    let mut c = Check::default();
+    check_job(&mut c, &j, s(&emp.values, "joinDate"));
+    c.date("effectiveDate", &j.effective_date, "Effective date");
+    c.one_of("reason", &j.reason, &JOB_REASONS, "Choose a reason");
+    let manager = manager_of(records, &org, j.manager_id.as_ref(), Some(&id), &mut c).await?;
+    c.done()?;
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        job_values(&j, manager.as_ref()),
+        &JOB_LABELS,
+        "job-changed",
+        "Job changed",
+        Some(j.effective_date.trim()),
+        Some(&j.reason),
+        &actor,
+    )
+    .await?;
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn personal(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(p): Json<PersonalInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    let mut c = Check::default();
+    check_personal(&mut c, &p);
+    c.done()?;
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        personal_values(&p),
+        &PERSONAL_LABELS,
+        "personal-updated",
+        "Personal details changed",
+        Some(&today()),
+        None,
+        &actor,
+    )
+    .await?;
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn bank(
+    State(st): State<AppState>,
+    axum::Extension(sealer): axum::Extension<Sealer>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(bk): Json<BankInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !is_editable(s(&emp.values, "status")) {
+        return Err(frozen());
+    }
+    let mut c = Check::default();
+    check_bank(&mut c, &bk);
+    if clean(bk.account_number.as_ref()).is_none() {
+        c.fail("accountNumber", "Account number is 6 to 18 digits");
+    }
+    if bk.ifsc().is_none() {
+        c.fail("ifsc", "Enter a valid IFSC (e.g. HDFC0001234)");
+    }
+    c.note("reason", bk.reason.as_ref(), Some(REASON_NEEDED), 1000);
+    c.done()?;
+    if let Some(n) = clean(bk.account_number.as_ref()) {
+        crate::bank::put(records, &sealer, &org, "employees", &emp.id, &n).await?;
+    }
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        bank_values(&bk),
+        &BANK_LABELS,
+        "bank-updated",
+        "Bank account changed",
+        Some(&today()),
+        clean(bk.reason.as_ref()).as_deref(),
+        &actor,
+    )
+    .await?;
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn exit(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(e): Json<ExitInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !can_schedule_exit(s(&emp.values, "status")) {
+        return Err(conflict(
+            "Only someone still working can be given a last working day",
+        ));
+    }
+    let mut c = check_exit(&e);
+    if c.ok("exitDate") && e.exit_date.trim() < s(&emp.values, "joinDate") {
+        c.fail(
+            "exitDate",
+            "The last working day cannot be before the joining date",
+        );
+    }
+    c.done()?;
+    let last = e.exit_date.trim();
+    let status = exit_status_for(last, &today());
+    let mut patch = Map::new();
+    patch.insert("status".into(), json!(status));
+    patch.insert("exitType".into(), json!(e.exit_type));
+    patch.insert(
+        "resignationDate".into(),
+        text_value(e.resignation_date.as_ref()),
+    );
+    patch.insert("exitDate".into(), json!(last));
+    patch.insert("exitReason".into(), text_value(e.reason.as_ref()));
+    patch.insert("eligibleForRehire".into(), json!(e.eligible_for_rehire));
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        patch,
+        &EXIT_LABELS,
+        "exit-scheduled",
+        &format!("Last working day set to {last}"),
+        Some(last),
+        clean(e.reason.as_ref()).as_deref(),
+        &actor,
+    )
+    .await?;
+    if status == "exited" {
+        history(
+            records,
+            &org,
+            &id,
+            "exited",
+            "Left the organization",
+            Some(last),
+            None,
+            &[],
+            &actor,
+        )
+        .await?;
+    }
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn cancel_exit(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(r): Json<Said>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !can_cancel_exit(s(&emp.values, "status")) {
+        return Err(conflict(
+            "Only someone on notice can have their exit cancelled",
+        ));
+    }
+    let mut c = Check::default();
+    c.note("reason", r.reason.as_ref(), Some(REASON_NEEDED), 1000);
+    c.done()?;
+    let mut patch = Map::new();
+    patch.insert(
+        "status".into(),
+        json!(status_on_joining(s(&emp.values, "joinDate"), &today())),
+    );
+    for k in [
+        "exitType",
+        "resignationDate",
+        "exitDate",
+        "exitReason",
+        "eligibleForRehire",
+    ] {
+        patch.insert(k.into(), Value::Null);
+    }
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        patch,
+        &EXIT_LABELS,
+        "exit-cancelled",
+        "Exit cancelled",
+        Some(&today()),
+        clean(r.reason.as_ref()).as_deref(),
+        &actor,
+    )
+    .await?;
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn rehire(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(r): Json<RehireInput>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !can_rehire(s(&emp.values, "status")) {
+        return Err(conflict("Only someone who has left can be rehired"));
+    }
+    let mut c = Check::default();
+    c.date("joinDate", &r.join_date, "Date of joining");
+    if c.ok("joinDate")
+        && opt(&emp.values, "exitDate").is_some_and(|last| r.join_date.trim() <= last)
+    {
+        c.fail(
+            "joinDate",
+            "The new joining date must come after the last working day",
+        );
+    }
+    c.opt_max("jobTitle", r.job_title.as_ref(), 120);
+    c.opt_max("department", r.department.as_ref(), 80);
+    if let Some(t) = clean(r.employment_type.as_ref()) {
+        c.one_of(
+            "employmentType",
+            &t,
+            &crate::rules::input::EMPLOYMENT_TYPES,
+            "Choose an employment type",
+        );
+    }
+    c.note("reason", Some(&r.reason), Some(REASON_NEEDED), 1000);
+    c.done()?;
+    let join = r.join_date.trim();
+    let mut patch = Map::new();
+    patch.insert("joinDate".into(), json!(join));
+    patch.insert("status".into(), json!(status_on_joining(join, &today())));
+    for k in [
+        "exitType",
+        "resignationDate",
+        "exitDate",
+        "exitReason",
+        "eligibleForRehire",
+        "probationEndDate",
+    ] {
+        patch.insert(k.into(), Value::Null);
+    }
+    if let Some(t) = clean(r.job_title.as_ref()) {
+        patch.insert("jobTitle".into(), json!(t));
+    }
+    if let Some(d) = clean(r.department.as_ref()) {
+        patch.insert("department".into(), json!(d));
+    }
+    if let Some(t) = clean(r.employment_type.as_ref()) {
+        patch.insert("employmentType".into(), json!(t));
+    }
+    let mut labels = EXIT_LABELS.to_vec();
+    labels.extend(JOB_LABELS);
+    let saved = change(
+        records,
+        &org,
+        &emp,
+        patch,
+        &labels,
+        "rehired",
+        &format!("Rehired from {join}"),
+        Some(join),
+        Some(r.reason.trim()),
+        &actor,
+    )
+    .await?;
+    refresh_balances(records, &org, &id, &actor).await?;
+    Ok(Json(json!({ "employee": saved })))
+}
+
+pub async fn add_compensation(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(p): Json<CompInput>,
+) -> ApiResult<Response> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let emp = employee(records, &org, &id).await?;
+    if !is_editable(s(&emp.values, "status")) {
+        return Err(frozen());
+    }
+    let mut c = Check::default();
+    check_compensation(&mut c, &p);
+    check_pay_start(&mut c, "effectiveFrom", &p, s(&emp.values, "joinDate"));
+    c.done()?;
+    let (rec, _) = create_compensation(records, &org, &emp, &p, &actor).await?;
+    let mut of_employee = Map::new();
+    of_employee.insert("employee".into(), json!(id));
+    let comp = records.all(&org, "compensation", &of_employee).await?;
+    let current = effective_on(&comp, &today(), |r| s(&r.values, "effectiveFrom"))
+        .map(|r| compensation_totals(&lines_of(r.values.get("lines"))).json());
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "compensation": json_record(&rec), "current": current })),
+    )
+        .into_response())
+}
+
+/// Withdraws a pay revision that has not been paid in a released run.
+pub async fn remove_compensation(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let rec = store::live(records, &org, "compensation", &id, "No such pay revision.").await?;
+    let from = s(&rec.values, "effectiveFrom").to_owned();
+    let emp_id = s(&rec.values, "employee").to_owned();
+    let mut of_employee = Map::new();
+    of_employee.insert("employee".into(), json!(emp_id));
+    let paid = records
+        .all(&org, "payroll-lines", &of_employee)
+        .await?
+        .iter()
+        .any(|l| {
+            b(&l.values, "published")
+                && portal_engine::calendar::last_day_of(s(&l.values, "month")) >= from
+        });
+    if paid {
+        return Err(conflict(
+            "This pay revision has been paid in a released run, so it stays. Add a correction instead.",
+        ));
+    }
+    store::remove(records, &org, "compensation", &id, &actor).await?;
+    history(
+        records,
+        &org,
+        &emp_id,
+        "compensation-removed",
+        &format!("Pay revision from {from} withdrawn"),
+        Some(&from),
+        None,
+        &[],
+        &actor,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_months;
+
+    #[test]
+    fn adds_months_clamping_the_day_to_the_months_end() {
+        assert_eq!(add_months("2026-08-31", 6), "2027-02-28");
+        assert_eq!(add_months("2026-01-15", 6), "2026-07-15");
+        assert_eq!(add_months("2026-11-30", 3), "2027-02-28");
+    }
+}

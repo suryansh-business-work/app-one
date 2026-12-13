@@ -1,5 +1,5 @@
-//! Other portals ask Integrations to send by saving a record with status "queued": a Communications message, a CRM
-//! call or a Marketing post. Integrations picks the organization's connection for that channel, sends, and writes a
+//! Other portals ask Integrations to send by saving a record with status "queued": a Communications message, Slack
+//! message or OTP request, a CRM call or a Marketing post. Integrations picks the organization's connection for that channel, sends, and writes a
 //! delivery whose `source` is the request; the requesting portal's reaction copies the result back.
 
 use crate::Integrations;
@@ -16,8 +16,10 @@ use serde_json::{Map, Value, json};
 pub const MODULE: &str = "deliveries";
 
 /// (portal, module) whose records request a send.
-pub const REQUESTS: [(&str, &str); 3] = [
+pub const REQUESTS: [(&str, &str); 5] = [
     ("communications", "messages"),
+    ("communications", "slack-messages"),
+    ("communications", "otp-logs"),
     ("crm", "calls"),
     ("marketing", "posts"),
 ];
@@ -28,6 +30,10 @@ pub fn bindings() -> Vec<String> {
         .flat_map(|(p, m)| [format!("{p}.{m}.created"), format!("{p}.{m}.updated")])
         .collect()
 }
+
+/// Providers that only send what they are named for (an OTP widget sends codes, not text): never picked for a
+/// plain message of their category.
+pub const DEDICATED: [&str; 1] = ["msg91-otp"];
 
 /// What to send and through which kind of connection.
 #[derive(Debug, PartialEq)]
@@ -101,6 +107,54 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                 },
             })
         }
+        ("communications", "slack-messages") => {
+            let text = s(values, "text");
+            let link = s(values, "link");
+            let body = if link.is_empty() || text.contains(&link) {
+                text
+            } else {
+                format!("{text}\n{link}")
+            };
+            let channel = s(values, "channel");
+            Ok(Plan {
+                channel: "slack",
+                categories: vec![Category::Chat],
+                provider: None,
+                summary: if s(values, "title").is_empty() {
+                    crate::http::truncate(&body, 80)
+                } else {
+                    s(values, "title")
+                },
+                recipient: channel.clone(),
+                outbound: Outbound::Message {
+                    to: channel,
+                    subject: s(values, "title"),
+                    body,
+                    template: None,
+                    params: Vec::new(),
+                },
+            })
+        }
+        ("communications", "otp-logs") => {
+            let to = s(values, "identifier");
+            if to.is_empty() {
+                return Err("Add the phone number the code goes to.".into());
+            }
+            Ok(Plan {
+                channel: "otp",
+                categories: vec![Category::Sms],
+                provider: Some("msg91-otp"),
+                summary: format!("Sign-in code to {to}"),
+                recipient: to.clone(),
+                outbound: Outbound::Message {
+                    to,
+                    subject: String::new(),
+                    body: String::new(),
+                    template: None,
+                    params: Vec::new(),
+                },
+            })
+        }
         ("crm", "calls") => {
             let (to, agent) = (s(values, "phone"), s(values, "agentPhone"));
             if agent.is_empty() {
@@ -161,7 +215,9 @@ pub async fn pick(
         None => providers::registry()
             .providers
             .iter()
-            .filter(|p| plan.categories.contains(&p.category))
+            .filter(|p| {
+                plan.categories.contains(&p.category) && !DEDICATED.contains(&p.id.as_str())
+            })
             .map(|p| p.id.clone())
             .collect(),
     };
@@ -275,6 +331,8 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     delivery.entry("channel").or_insert(json!(match module {
         "calls" => "call",
         "posts" => "post",
+        "slack-messages" => "slack",
+        "otp-logs" => "otp",
         _ => "email",
     }));
     match outcome {
@@ -372,6 +430,35 @@ mod tests {
                 link: None
             }
         );
-        assert_eq!(bindings().len(), 6);
+        let slack = plan(
+            "communications",
+            "slack-messages",
+            &v(json!({ "title": "New ticket", "channel": "#support", "text": "Ticket 42 is waiting", "link": "https://example.com/t/42" })),
+        )
+        .unwrap();
+        assert_eq!(
+            (slack.channel, slack.categories.clone()),
+            ("slack", vec![Category::Chat])
+        );
+        assert_eq!(
+            slack.outbound,
+            Outbound::Message {
+                to: "#support".into(),
+                subject: "New ticket".into(),
+                body: "Ticket 42 is waiting\nhttps://example.com/t/42".into(),
+                template: None,
+                params: vec![]
+            }
+        );
+        let otp = plan(
+            "communications",
+            "otp-logs",
+            &v(json!({ "identifier": "+91 98765 43210", "channel": "sms" })),
+        )
+        .unwrap();
+        assert_eq!((otp.channel, otp.provider), ("otp", Some("msg91-otp")));
+        assert_eq!(otp.recipient, "+91 98765 43210");
+        assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
+        assert_eq!(bindings().len(), 10);
     }
 }

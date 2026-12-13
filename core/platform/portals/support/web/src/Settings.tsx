@@ -1,0 +1,235 @@
+/**
+ * Support settings: first-reply times by priority, the reopen window and the time zone it is counted in, the
+ * Report a Problem form (categories, prompt, minimum length, screenshots) and the rules for learnings. Everyone
+ * sees them; owners and admins change them.
+ */
+import { Card, check, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import FormGroup from '@mui/material/FormGroup';
+import FormHelperText from '@mui/material/FormHelperText';
+import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { useEffect, useState } from 'react';
+import { saveSettings, settingsPath, type SupportSettings } from './api.ts';
+import { Loading, Problem } from './common.tsx';
+import { settingsSchema, VIDEO_FORMATS } from './schemas.ts';
+
+type Row = { key: string | null; label: string; active: boolean };
+type Draft = {
+  slaUrgentHours: string;
+  slaHighHours: string;
+  slaMediumHours: string;
+  slaLowHours: string;
+  reopenDays: string;
+  utcOffsetMinutes: string;
+  problemQuestion: string;
+  problemHint: string;
+  problemMinLength: string;
+  problemScreenshots: boolean;
+  problemMaxScreenshots: string;
+  learningMaxVideoMb: string;
+  learningFormats: string[];
+  learningMinSeconds: string;
+  learningMaxSeconds: string;
+  switches: Record<string, boolean>;
+  categories: Row[];
+};
+
+const SWITCHES: Array<[string, string]> = [
+  ['learningThumbnail', 'A thumbnail is required'],
+  ['learningDescription', 'A description is required'],
+  ['learningVertical', 'Videos must be vertical'],
+  ['learningComments', 'Comments'],
+  ['learningShare', 'Sharing'],
+  ['learningDownload', 'Downloads'],
+  ['learningSave', 'Saving'],
+  ['learningRating', 'Helpful / not helpful'],
+  ['learningInsights', 'Insights'],
+];
+
+export function draftOf(s: SupportSettings): Draft {
+  const l = s.learning;
+  return {
+    slaUrgentHours: String(s.sla.urgent),
+    slaHighHours: String(s.sla.high),
+    slaMediumHours: String(s.sla.medium),
+    slaLowHours: String(s.sla.low),
+    reopenDays: String(s.reopenDays),
+    utcOffsetMinutes: String(s.utcOffsetMinutes),
+    problemQuestion: s.problem.question,
+    problemHint: s.problem.hint,
+    problemMinLength: String(s.problem.minLength),
+    problemScreenshots: s.problem.screenshots,
+    problemMaxScreenshots: String(s.problem.maxScreenshots),
+    learningMaxVideoMb: String(l.maxVideoMb),
+    learningFormats: l.formats,
+    learningMinSeconds: String(l.minSeconds),
+    learningMaxSeconds: String(l.maxSeconds),
+    switches: {
+      learningThumbnail: l.thumbnail, learningDescription: l.description, learningVertical: l.vertical, learningComments: l.comments,
+      learningShare: l.share, learningDownload: l.download, learningSave: l.save, learningRating: l.rating, learningInsights: l.insights,
+    },
+    categories: s.problem.categories.map((c) => ({ key: c.key, label: c.label, active: c.active })),
+  };
+}
+
+/** What the server takes: numbers as numbers, categories in their order. */
+export function bodyOf(d: Draft): Record<string, unknown> {
+  return {
+    slaUrgentHours: Number(d.slaUrgentHours),
+    slaHighHours: Number(d.slaHighHours),
+    slaMediumHours: Number(d.slaMediumHours),
+    slaLowHours: Number(d.slaLowHours),
+    reopenDays: Number(d.reopenDays),
+    utcOffsetMinutes: Number(d.utcOffsetMinutes),
+    problemQuestion: d.problemQuestion.trim(),
+    problemHint: d.problemHint.trim(),
+    problemMinLength: Number(d.problemMinLength),
+    problemScreenshots: d.problemScreenshots,
+    problemMaxScreenshots: Number(d.problemMaxScreenshots),
+    problemCategories: d.categories.map((c, i) => ({ ...(c.key ? { key: c.key } : {}), label: c.label.trim(), active: c.active, sortOrder: i })),
+    learningMaxVideoMb: Number(d.learningMaxVideoMb),
+    learningFormats: d.learningFormats,
+    learningMinSeconds: Number(d.learningMinSeconds),
+    learningMaxSeconds: Number(d.learningMaxSeconds),
+    ...d.switches,
+  };
+}
+
+export function Settings({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const loaded = useApi<SupportSettings>(settingsPath(org.slug));
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (loaded.data) setDraft(draftOf(loaded.data));
+  }, [loaded.data]);
+
+  if (loaded.loading && !loaded.data) return <Loading />;
+  if (loaded.error && !loaded.data) return <Problem error={loaded.error} retry={loaded.reload} />;
+  if (!loaded.data || !draft) return null;
+  const readOnly = !loaded.data.canEdit;
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setSaved(false);
+    setDraft((d) => (d ? { ...d, [key]: value } : d));
+  };
+  const num = (key: keyof Draft, label: string, help?: string) => (
+    <TextField
+      label={label}
+      type="number"
+      size="small"
+      value={draft[key] as string}
+      onChange={(e) => set(key, e.target.value as never)}
+      error={Boolean(errors[key])}
+      helperText={errors[key] ?? help}
+      disabled={readOnly}
+      fullWidth
+    />
+  );
+  const setRow = (i: number, row: Partial<Row>) => set('categories', draft.categories.map((c, j) => (j === i ? { ...c, ...row } : c)));
+
+  const save = async () => {
+    const checked = check(settingsSchema, draft);
+    const rows = draft.categories.filter((c) => c.label.trim());
+    const errs = { ...checked.errors };
+    if (rows.length === 0) errs.problemCategories = 'Keep at least one category';
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    setProblem(null);
+    setBusy(true);
+    try {
+      const next = await saveSettings(org.slug, bodyOf({ ...draft, categories: rows }));
+      setDraft(draftOf(next));
+      setSaved(true);
+    } catch (error) {
+      if (error instanceof Error && 'fields' in error) setErrors((error as { fields: Record<string, string> }).fields);
+      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Stack spacing={2}>
+      <SectionHeader
+        title={title}
+        description="Response times, the reopen window, the Report a Problem form and the rules for learnings."
+        actions={!readOnly && <Button variant="contained" color="inherit" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save settings'}</Button>}
+      />
+      {readOnly && <Alert severity="info">Only owners and admins change these settings.</Alert>}
+      {problem && <Alert severity="error">{problem}</Alert>}
+      {saved && <Alert severity="success">Settings saved.</Alert>}
+      <Card title="First-reply time by priority (hours)">
+        <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
+          {num('slaUrgentHours', 'Urgent')}
+          {num('slaHighHours', 'High')}
+          {num('slaMediumHours', 'Medium')}
+          {num('slaLowHours', 'Low')}
+        </Box>
+      </Card>
+      <Card title="Reopening">
+        <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+          {num('reopenDays', 'Days a resolved ticket or closed chat can be reopened', 'Whole calendar days after the day it was resolved.')}
+          {num('utcOffsetMinutes', 'Time zone (minutes from UTC)', 'India is 330.')}
+        </Box>
+      </Card>
+      <Card title="Report a Problem form">
+        <Stack spacing={1.5}>
+          <Typography variant="subtitle2">Categories</Typography>
+          {draft.categories.map((c, i) => (
+            <Stack key={c.key ?? `new-${i}`} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <TextField label={`Category ${i + 1}`} size="small" value={c.label} onChange={(e) => setRow(i, { label: e.target.value })} disabled={readOnly} sx={{ flex: 1 }} />
+              <FormControlLabel control={<Switch checked={c.active} onChange={(e) => setRow(i, { active: e.target.checked })} disabled={readOnly} />} label="Shown" />
+              {!readOnly && <Button size="small" color="inherit" onClick={() => set('categories', draft.categories.filter((_, j) => j !== i))}>Remove</Button>}
+            </Stack>
+          ))}
+          {errors.problemCategories && <FormHelperText error>{errors.problemCategories}</FormHelperText>}
+          {!readOnly && <Box><Button size="small" onClick={() => set('categories', [...draft.categories, { key: null, label: '', active: true }])}>Add category</Button></Box>}
+          <TextField label="Question" size="small" value={draft.problemQuestion} onChange={(e) => set('problemQuestion', e.target.value)} error={Boolean(errors.problemQuestion)} helperText={errors.problemQuestion} disabled={readOnly} />
+          <TextField label="Hint under the message box" size="small" value={draft.problemHint} onChange={(e) => set('problemHint', e.target.value)} error={Boolean(errors.problemHint)} helperText={errors.problemHint} disabled={readOnly} />
+          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr 1fr' }, alignItems: 'center' }}>
+            {num('problemMinLength', 'Fewest characters')}
+            <FormControlLabel control={<Switch checked={draft.problemScreenshots} onChange={(e) => set('problemScreenshots', e.target.checked)} disabled={readOnly} />} label="Allow screenshots" />
+            {num('problemMaxScreenshots', 'Most screenshots')}
+          </Box>
+        </Stack>
+      </Card>
+      <Card title="Learnings">
+        <Stack spacing={1.5}>
+          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
+            {num('learningMaxVideoMb', 'Largest video (MB)')}
+            {num('learningMinSeconds', 'Shortest video (seconds)')}
+            {num('learningMaxSeconds', 'Longest video (seconds)')}
+          </Box>
+          <Box>
+            <Typography variant="subtitle2">Video formats</Typography>
+            <FormGroup row>
+              {VIDEO_FORMATS.map((f) => (
+                <FormControlLabel
+                  key={f}
+                  label={f}
+                  control={<Checkbox checked={draft.learningFormats.includes(f)} disabled={readOnly} onChange={(e) => set('learningFormats', e.target.checked ? VIDEO_FORMATS.filter((x) => x === f || draft.learningFormats.includes(x)) : draft.learningFormats.filter((x) => x !== f))} />}
+                />
+              ))}
+            </FormGroup>
+            {errors.learningFormats && <FormHelperText error>{errors.learningFormats}</FormHelperText>}
+          </Box>
+          <FormGroup>
+            {SWITCHES.map(([key, label]) => (
+              <FormControlLabel key={key} label={label} control={<Switch checked={draft.switches[key] ?? false} disabled={readOnly} onChange={(e) => set('switches', { ...draft.switches, [key]: e.target.checked })} />} />
+            ))}
+          </FormGroup>
+        </Stack>
+      </Card>
+    </Stack>
+  );
+}

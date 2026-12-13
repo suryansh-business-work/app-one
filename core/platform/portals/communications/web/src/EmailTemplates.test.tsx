@@ -1,0 +1,121 @@
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { draftVariables, EmailTemplates, usageLine } from './EmailTemplates.tsx';
+import { API, definition, M, member, page } from './fixtures.ts';
+
+const welcome = record(
+  { name: 'welcome', channel: 'email', category: 'utility', subject: 'Welcome, {{name}}', body: '<p>Hi {{name}}</p>', fragment: 'f1', footerNote: 'You joined {{company}}.', active: true, status: 'approved', variables: '[{"key":"name","sample":"Asha"}]' },
+  { id: 't1', version: 3 },
+);
+const general = record({ name: 'General', key: 'general', header: '<header>Acme</header>', footer: '<footer>{{footer_note}}</footer>', active: true }, { id: 'f1' });
+const rendered = { html: '<header>Acme</header><p>Hi Asha</p>', subject: 'Welcome, Asha', errors: [], warnings: [], variables: ['name', 'company', 'footer_note'], wrapped: true };
+const routes = (templates: unknown[] = [welcome]) => ({
+  [`GET ${M}/templates`]: page(templates),
+  [`GET ${M}/fragments`]: page([general]),
+  [`GET ${API}/email/usage`]: { items: [{ slug: 'welcome', sent: 3, skipped: 1, failed: 0, total: 4, last_sent_at: '2026-12-10T10:00:00Z', last_attempt_at: '2026-12-11T10:00:00Z' }] },
+  [`POST ${API}/email/render`]: rendered,
+});
+const open = () => renderPage(<EmailTemplates title="Email templates" />, { definition, session: member });
+
+describe('Email templates', () => {
+  it('lists email templates with their use and previews one through its fragment', async () => {
+    const api = mockApi(routes());
+    open();
+    const list = await screen.findByRole('list', { name: 'Email templates' });
+    expect(within(list).getByText('Utility · 4 sends recorded')).toBeInTheDocument();
+    expect(api.to(`GET ${M}/templates`)[0]?.query.get('f.channel')).toBe('email');
+    await userEvent.click(within(list).getByText('welcome'));
+    expect(await screen.findByText(/Sent 3 · Skipped 1 · Failed 0 · Last sent/)).toBeInTheDocument();
+    expect(await screen.findByText('Subject: Welcome, Asha')).toBeInTheDocument();
+    expect(screen.getByTitle('Email preview')).toHaveAttribute('srcdoc', rendered.html);
+    expect(screen.getByTitle('Email preview')).toHaveAttribute('sandbox', '');
+    const sent = api.to(`POST ${API}/email/render`)[0]?.body as Record<string, unknown>;
+    expect(sent).toMatchObject({ body: '<p>Hi {{name}}</p>', subject: 'Welcome, {{name}}', fragment: 'f1', footerNote: 'You joined {{company}}.' });
+    expect(sent.vars).toEqual({ name: 'Asha', company: '{{company}}' });
+    expect(screen.getByText('All changes saved')).toBeInTheDocument();
+  });
+
+  it('saves the edited body with its variables and samples', async () => {
+    const api = mockApi({ ...routes(), [`PUT ${M}/templates/t1`]: ({ body }: { body: unknown }) => ({ ...welcome, values: (body as { values: object }).values, version: 4 }) });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    await userEvent.type(screen.getByLabelText(/{{company}}/), 'Acme');
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send test email' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to(`PUT ${M}/templates/t1`)).toHaveLength(1));
+    const body = api.to(`PUT ${M}/templates/t1`)[0]?.body as { values: Record<string, unknown>; version: number };
+    expect(body.version).toBe(3);
+    expect(JSON.parse(body.values.variables as string)).toEqual([{ key: 'name', sample: 'Asha' }, { key: 'company', sample: 'Acme' }]);
+    expect(body.values.fragment).toBe('f1');
+    expect(await screen.findByText('All changes saved')).toBeInTheDocument();
+  });
+
+  it('refuses an empty subject before saving', async () => {
+    const api = mockApi(routes());
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    await userEvent.clear(screen.getByLabelText(/Subject/));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Write a subject of at least 2 characters')).toBeInTheDocument();
+    expect(api.to(`PUT ${M}/templates/t1`)).toHaveLength(0);
+  });
+
+  it('sends a test to one address only', async () => {
+    const api = mockApi({ ...routes(), [`POST ${API}/email/templates/t1/test`]: { ok: true, message: 'Test queued to ravi@acme.com.', record: welcome, warnings: [] } });
+    open();
+    await userEvent.click(await screen.findByText('welcome'));
+    await userEvent.click(screen.getByRole('button', { name: 'Send test email' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/To/), 'a@acme.com, b@acme.com');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send test' }));
+    expect(await within(dialog).findByText('Enter one valid email address to send the test to')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/email/templates/t1/test`)).toHaveLength(0);
+    await userEvent.clear(within(dialog).getByLabelText(/To/));
+    await userEvent.type(within(dialog).getByLabelText(/To/), 'ravi@acme.com');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send test' }));
+    expect(await within(dialog).findByText('Test queued to ravi@acme.com.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/email/templates/t1/test`)[0]?.body).toEqual({ to: 'ravi@acme.com', vars: { name: 'Asha', company: '{{company}}' } });
+  });
+
+  it('creates a template after checking its name', async () => {
+    const made = record({ name: 'order_shipped', channel: 'email', category: 'transactional', subject: 'Your order shipped', body: '<p>Hello {{name}},</p>\n<p></p>', active: true, status: 'approved' }, { id: 't2' });
+    const api = mockApi({ ...routes([]), [`POST ${M}/templates`]: made });
+    open();
+    expect(await screen.findByText('No templates yet.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'New email template' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Name/), 'Order Shipped');
+    await userEvent.type(within(dialog).getByLabelText(/Subject/), 'Your order shipped');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await within(dialog).findByText('Use lowercase letters, digits and underscores (e.g. welcome_email)')).toBeInTheDocument();
+    await userEvent.clear(within(dialog).getByLabelText(/Name/));
+    await userEvent.type(within(dialog).getByLabelText(/Name/), 'order_shipped');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M}/templates`)[0]?.body).toEqual({
+      values: {
+        name: 'order_shipped', description: '', category: 'transactional', subject: 'Your order shipped', channel: 'email',
+        body: '<p>Hello {{name}},</p>\n<p></p>', variables: '[{"key":"name","sample":"Asha"}]', status: 'approved', active: true,
+      },
+    });
+    expect(await screen.findByRole('heading', { name: 'order_shipped' })).toBeInTheDocument();
+  });
+
+  it('shows a failed list with a retry', async () => {
+    mockApi({ ...routes(), [`GET ${M}/templates`]: { status: 500, body: { error: 'The database is not answering.' } } });
+    open();
+    expect(await screen.findByText('The database is not answering.')).toBeInTheDocument();
+  });
+
+  it('words the use of a template and finds its variables', () => {
+    expect(usageLine(undefined)).toBe('Never used');
+    expect(usageLine({ slug: 'x', sent: 0, skipped: 2, failed: 0, total: 2, last_sent_at: null, last_attempt_at: null })).toBe('Sent 0 · Skipped 2 · Failed 0 · Never sent, last attempt —');
+    expect(draftVariables({ subject: 'Hi {{name}}', body: '{{ code }} {{name}}', footerNote: '{{footer_note}}', fragment: '', active: true, samples: { code: '1234' } })).toEqual([
+      { key: 'name', sample: '' },
+      { key: 'code', sample: '1234' },
+    ]);
+  });
+});

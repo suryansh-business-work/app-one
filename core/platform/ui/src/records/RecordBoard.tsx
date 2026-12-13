@@ -17,7 +17,7 @@ import { SourceChip } from './SourceChip.tsx';
 
 type Props = Readonly<{
   module: Module; columns: BoardColumn[]; apps: readonly SessionApp[];
-  onOpen: (record: PortalRecord) => void; onMove: (record: PortalRecord, value: string) => void;
+  onOpen: (record: PortalRecord) => void; onMove?: (record: PortalRecord, value: string) => void;
 }>;
 
 /**
@@ -46,16 +46,16 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
                   {details.map((field) => (
                     <Stack key={field.key} direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.25, fontSize: 12, minWidth: 0 }}>
                       <Typography variant="caption" sx={{ flexShrink: 0 }}>{field.label}</Typography>
-                      <Box sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><FieldValue field={field} value={record.values[field.key]} /></Box>
+                      <Box sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} /></Box>
                     </Stack>
                   ))}
                 </CardActionArea>
-                <IconButton
+                {onMove && <IconButton
                   aria-label={`Move ${recordTitle(module.titleField, record, module.singular)}`} onClick={(event) => setMenu({ anchor: event.currentTarget, record })}
                   sx={{ position: 'absolute', top: 4, right: 4 }}
                 >
                   <MoreVert fontSize="small" />
-                </IconButton>
+                </IconButton>}
               </Card>
             ))}
             {column.total > column.items.length && <Typography variant="caption" sx={{ px: 0.5 }}>{column.total - column.items.length} more; use the table to see all.</Typography>}
@@ -66,7 +66,7 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
       <Menu anchorEl={menu?.anchor} open={!!menu} onClose={() => setMenu(null)}>
         <MenuItem disabled>Move to</MenuItem>
         {columns.filter((column) => column.value !== '' && column.value !== current).map((column) => (
-          <MenuItem key={column.value} onClick={() => { if (menu) onMove(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
+          <MenuItem key={column.value} onClick={() => { if (menu) onMove?.(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
         ))}
       </Menu>
     </Box>

@@ -2,7 +2,7 @@
 //! service stores passes through `normalize`, whether it comes from a person, MCP or a reaction.
 
 use crate::def::{Field, FieldType, Module};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 use std::collections::BTreeMap;
 
 pub type FieldErrors = BTreeMap<String, String>;
@@ -111,7 +111,51 @@ pub fn normalize_value(field: &Field, raw: Value) -> Result<Value, String> {
             check_text(field, &s)?;
             Ok(Value::String(s))
         }
+        FieldType::Ref => match raw {
+            Value::String(s) if is_id(s.trim()) => Ok(Value::String(s.trim().to_owned())),
+            _ => Err("Choose a record.".into()),
+        },
+        FieldType::File => files(field, raw),
     }
+}
+
+/// A record or file id: 1–64 letters, digits, `-` or `_`.
+pub fn is_id(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+/// File values: an uploaded file's id, or `{ id, … }` (the rest is ignored: `Records` fills in the stored name,
+/// type and size). One `{ id }` per file, a list of them for `multiple` fields.
+fn files(field: &Field, raw: Value) -> Result<Value, String> {
+    let items = match raw {
+        Value::Array(a) if field.multiple => a,
+        Value::Array(_) => return Err("Attach one file.".into()),
+        one => vec![one],
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for item in items {
+        let id = match &item {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(o) => o.get("id").and_then(Value::as_str),
+            _ => None,
+        }
+        .filter(|id| is_id(id))
+        .ok_or("Upload the file again.")?;
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    if ids.len() > crate::files::MAX_FILES {
+        return Err(format!("Attach at most {} files.", crate::files::MAX_FILES));
+    }
+    let mut out: Vec<Value> = ids.into_iter().map(|id| json!({ "id": id })).collect();
+    Ok(match (field.multiple, out.len()) {
+        (_, 0) => Value::Null,
+        (true, _) => Value::Array(out),
+        (false, _) => out.remove(0),
+    })
 }
 
 fn text(raw: &Value) -> Result<String, String> {
@@ -397,6 +441,69 @@ mod tests {
         assert_eq!(normalize_value(&ms, json!(["a"])).unwrap(), json!(["a"]));
         assert!(normalize_value(&ms, json!(["b"])).is_err());
         assert_eq!(normalize_value(&ms, json!([])).unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn checks_ref_values() {
+        let r = field("ref", json!({ "module": "teams" }));
+        assert_eq!(
+            normalize_value(&r, json!(" a1b2_c-3 ")).unwrap(),
+            json!("a1b2_c-3")
+        );
+        assert_eq!(normalize_value(&r, json!("")).unwrap(), Value::Null);
+        for bad in [
+            json!("a b"),
+            json!("x".repeat(65)),
+            json!(5),
+            json!({ "id": "a" }),
+            json!(["a"]),
+            json!("$ne"),
+        ] {
+            assert_eq!(
+                normalize_value(&r, bad.clone()).unwrap_err(),
+                "Choose a record.",
+                "{bad}"
+            );
+        }
+        assert!(is_id("0123abcdef") && !is_id("") && !is_id("a.b"));
+    }
+
+    #[test]
+    fn checks_file_values() {
+        let one = field("file", json!({}));
+        assert_eq!(
+            normalize_value(&one, json!("f1")).unwrap(),
+            json!({ "id": "f1" })
+        );
+        // Only the id counts: the stored name, type and size replace what the client sent.
+        assert_eq!(
+            normalize_value(
+                &one,
+                json!({ "id": "f1", "name": "evil.exe", "mime": "image/png", "size": 1 })
+            )
+            .unwrap(),
+            json!({ "id": "f1" })
+        );
+        assert!(normalize_value(&one, json!(["f1"])).is_err());
+        assert!(normalize_value(&one, json!({ "name": "x" })).is_err());
+        assert!(normalize_value(&one, json!({ "id": "../x" })).is_err());
+        assert!(normalize_value(&one, json!(true)).is_err());
+        let many = field("file", json!({ "multiple": true }));
+        assert_eq!(
+            normalize_value(&many, json!(["a", { "id": "b" }, "a"])).unwrap(),
+            json!([{ "id": "a" }, { "id": "b" }])
+        );
+        assert_eq!(
+            normalize_value(&many, json!("a")).unwrap(),
+            json!([{ "id": "a" }])
+        );
+        assert_eq!(normalize_value(&many, json!([])).unwrap(), Value::Null);
+        let eleven: Vec<String> = (0..11).map(|i| format!("f{i}")).collect();
+        assert!(
+            normalize_value(&many, json!(eleven))
+                .unwrap_err()
+                .contains("10")
+        );
     }
 
     #[test]

@@ -1,0 +1,81 @@
+/**
+ * Test helpers for portal pages (`@dashapp/platform-ui/testing`): sample sessions and records, a fake API and a
+ * renderer that puts a page inside an open organization, as `PortalApp` does. Used by this package's tests and by
+ * every portal's `web/` tests (their vitest setup imports `@dashapp/platform-ui/test/setup`).
+ */
+import CssBaseline from '@mui/material/CssBaseline';
+import { ThemeProvider } from '@mui/material/styles';
+import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { vi } from 'vitest';
+import { PortalContext } from './context.ts';
+import { theme } from './theme.ts';
+import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
+import type { OrgRole, PortalDefinition, Session } from './types.ts';
+
+export { jsonResponse, record };
+export const sampleSessionValue = sampleSession;
+
+/** The sample session, signed in as `email` with `role` in the organization "acme" (which opens `portal`). */
+export function sessionAs(portal: string, role: OrgRole = 'admin', email = 'asha@acme.com', admin = false): Session {
+  return {
+    ...sampleSession,
+    user: { email, name: 'Asha Rao', admin },
+    portal: { id: portal, name: portal.toUpperCase() },
+    orgs: [{ slug: 'acme', name: 'Acme Corp', logo: null, role, portals: [portal] }],
+  };
+}
+
+type Options = { definition?: PortalDefinition; session?: Session; path?: string };
+
+/** Renders `ui` inside the theme, a router and the organization "acme" of `session`. */
+export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme' }: Options = {}) {
+  const org = session.orgs[0]!;
+  return render(
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <MemoryRouter initialEntries={[path]}>
+        <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+}
+
+export type ApiCall = { method: string; path: string; query: URLSearchParams; body: unknown };
+/** An answer: a body (status 200), or `{ status, body }`, or a function of the call. */
+export type ApiAnswer = unknown | { status: number; body?: unknown } | ((call: ApiCall) => unknown);
+type Routes = Record<string, ApiAnswer>;
+
+const isStatus = (v: unknown): v is { status: number; body?: unknown } =>
+  typeof v === 'object' && v !== null && 'status' in v && typeof (v as { status: unknown }).status === 'number' && Object.keys(v).every((k) => k === 'status' || k === 'body');
+
+/**
+ * Replaces `fetch` with a fake API. `routes` keys are "METHOD /path" (no query string); a missing route answers 404.
+ * Returns the calls made, in order. `set` changes an answer later (after a save, the list shows the new record).
+ */
+export function mockApi(routes: Routes) {
+  const table: Routes = { ...routes };
+  const calls: ApiCall[] = [];
+  const fetchMock = vi.fn(async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input, 'http://localhost');
+    const method = (init.method ?? 'GET').toUpperCase();
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) as unknown : init.body ?? null;
+    const call: ApiCall = { method, path: url.pathname, query: url.searchParams, body };
+    calls.push(call);
+    const key = `${method} ${url.pathname}`;
+    if (!(key in table)) return jsonResponse({ error: `No mock for ${key}` }, 404);
+    let answer = table[key];
+    if (typeof answer === 'function') answer = (answer as (c: ApiCall) => unknown)(call);
+    if (answer instanceof Response) return answer;
+    if (isStatus(answer)) return jsonResponse(answer.body ?? null, answer.status);
+    return jsonResponse(answer);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return {
+    calls,
+    set: (key: string, answer: ApiAnswer) => { table[key] = answer; },
+    /** The calls to "METHOD /path". */
+    to: (key: string) => calls.filter((c) => `${c.method} ${c.path}` === key),
+  };
+}

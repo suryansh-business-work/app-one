@@ -10,8 +10,11 @@ use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, doc};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub const TREND_DAYS: i64 = 30;
+/// Linked records a group chart over a `ref` field looks at (the largest groups).
+const REF_GROUPS: i64 = 50;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct KpiValue {
@@ -93,8 +96,23 @@ pub fn compile(filters: &[Filter], today: &str) -> ApiResult<Vec<Document>> {
         .collect()
 }
 
-fn matcher(org: &str, filters: &[Filter], today: &str) -> ApiResult<Document> {
-    let mut and = vec![doc! { "orgId": org, "deletedAt": Bson::Null }];
+/// Live records of `module` in `org`; only the viewer's own when `viewer` is set and the module has an owner.
+fn scope(org: &str, module: &Module, viewer: Option<&str>) -> Document {
+    let mut d = doc! { "orgId": org, "deletedAt": Bson::Null };
+    if let (Some(field), Some(email)) = (&module.owner, viewer) {
+        d.insert(format!("values.{field}"), email);
+    }
+    d
+}
+
+fn matcher(
+    org: &str,
+    module: &Module,
+    viewer: Option<&str>,
+    filters: &[Filter],
+    today: &str,
+) -> ApiResult<Document> {
+    let mut and = vec![scope(org, module, viewer)];
     and.extend(compile(filters, today)?);
     Ok(doc! { "$and": and })
 }
@@ -116,27 +134,36 @@ fn currency_of(module: &Module, field: Option<&str>) -> Option<String> {
         .and_then(|f| f.currency.clone())
 }
 
-pub async fn kpi(records: &Records, org: &str, k: &Kpi, today: &str) -> ApiResult<KpiValue> {
+/// One KPI. `viewer`: the email a member's view is limited to (owned modules only), or None.
+pub async fn kpi(
+    records: &Records,
+    org: &str,
+    k: &Kpi,
+    today: &str,
+    viewer: Option<&str>,
+) -> ApiResult<KpiValue> {
     let module = records.module(&k.module)?;
     let coll = records.coll(&k.module);
     #[allow(clippy::cast_precision_loss)]
     let value = match k.kind {
         KpiKind::Count => Some(
-            coll.count_documents(matcher(org, &k.filters, today)?)
+            coll.count_documents(matcher(org, module, viewer, &k.filters, today)?)
                 .await? as f64,
         ),
         KpiKind::Ratio => {
             let part = coll
-                .count_documents(matcher(org, &k.filters, today)?)
+                .count_documents(matcher(org, module, viewer, &k.filters, today)?)
                 .await?;
-            let whole = coll.count_documents(matcher(org, &k.of, today)?).await?;
+            let whole = coll
+                .count_documents(matcher(org, module, viewer, &k.of, today)?)
+                .await?;
             (whole > 0).then(|| part as f64 / whole as f64)
         }
         KpiKind::Sum => {
             let field = k.field.as_deref().unwrap_or_default();
             let row = coll
                 .aggregate(vec![
-                    doc! { "$match": matcher(org, &k.filters, today)? },
+                    doc! { "$match": matcher(org, module, viewer, &k.filters, today)? },
                     doc! { "$group": { "_id": Bson::Null, "total": { "$sum": { "$ifNull": [format!("$values.{field}"), 0] } } } },
                 ])
                 .await?
@@ -165,6 +192,7 @@ pub async fn chart(
     w: &Widget,
     tz: &str,
     today: &str,
+    viewer: Option<&str>,
 ) -> ApiResult<ChartSpec> {
     let module = records.module(&w.module)?;
     let field = module.field(&w.field);
@@ -172,7 +200,7 @@ pub async fn chart(
         Some(s) => doc! { "$sum": { "$ifNull": [format!("$values.{s}"), 0] } }.into(),
         None => doc! { "$sum": 1 }.into(),
     };
-    let base = doc! { "orgId": org, "deletedAt": Bson::Null };
+    let base = scope(org, module, viewer);
     let path = format!("$values.{}", w.field);
     let (labels, keys, axis, pipeline): (Vec<String>, Vec<Bson>, &str, Vec<Document>) = match w.kind
     {
@@ -194,6 +222,13 @@ pub async fn chart(
                     p.push(doc! { "$match": { "_id": { "$ne": Bson::Null } } });
                     p.push(doc! { "$sort": { "v": -1, "_id": 1 } });
                     p.push(doc! { "$limit": 12 });
+                    (vec![], vec![], "category", p)
+                }
+                FieldType::Ref => {
+                    // By linked record; their titles are looked up (and equal titles merged) below.
+                    p.push(doc! { "$match": { "_id": { "$ne": Bson::Null } } });
+                    p.push(doc! { "$sort": { "v": -1, "_id": 1 } });
+                    p.push(doc! { "$limit": REF_GROUPS });
                     (vec![], vec![], "category", p)
                 }
                 _ => (
@@ -245,7 +280,17 @@ pub async fn chart(
         })?
         .try_collect()
         .await?;
-    let (labels, data) = if keys.is_empty() {
+    let link = field
+        .filter(|f| w.kind == WidgetKind::Group && f.kind == FieldType::Ref)
+        .and_then(|f| f.module.as_deref());
+    let (labels, data) = if let Some(target) = link {
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.get_str("_id").ok().map(str::to_owned))
+            .collect();
+        let titles = records.titles(org, target, &ids).await?;
+        group_by_title(&rows, &titles)
+    } else if keys.is_empty() {
         // Tags: the most used, in the order MongoDB returned them.
         rows.iter()
             .map(|r| {
@@ -291,8 +336,39 @@ pub async fn chart(
     })
 }
 
+/// Labels and values of a group chart over a `ref` field: rows `{ _id: record id, v }` become the linked records'
+/// titles (records that no longer exist show their id), equal titles add up, largest first, at most 12.
+fn group_by_title(
+    rows: &[Document],
+    titles: &HashMap<String, (String, bool)>,
+) -> (Vec<String>, Vec<f64>) {
+    let mut groups: Vec<(String, f64)> = Vec::new();
+    for r in rows {
+        let id = r.get_str("_id").unwrap_or_default();
+        let label = titles
+            .get(id)
+            .map(|t| t.0.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| id.to_owned());
+        let v = as_f64(r.get("v"));
+        match groups.iter_mut().find(|g| g.0 == label) {
+            Some(g) => g.1 += v,
+            None => groups.push((label, v)),
+        }
+    }
+    groups.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    groups.truncate(12);
+    groups.into_iter().unzip()
+}
+
 /// Every KPI and chart of the portal, featured first.
-pub async fn summary(records: &Records, org: &str, tz: &str, today: &str) -> ApiResult<Value> {
+pub async fn summary(
+    records: &Records,
+    org: &str,
+    tz: &str,
+    today: &str,
+    viewer: Option<&str>,
+) -> ApiResult<Value> {
     if !valid_tz(tz) {
         return Err(ApiError::bad_request("Unknown time zone."));
     }
@@ -306,11 +382,11 @@ pub async fn summary(records: &Records, org: &str, tz: &str, today: &str) -> Api
     widgets.sort_by_key(|w| !w.featured);
     let mut kv = Vec::new();
     for k in kpis {
-        kv.push(kpi(records, org, k, today).await?);
+        kv.push(kpi(records, org, k, today, viewer).await?);
     }
     let mut charts = Vec::new();
     for w in widgets {
-        charts.push(chart(records, org, w, tz, today).await?);
+        charts.push(chart(records, org, w, tz, today, viewer).await?);
     }
     Ok(serde_json::json!({ "kpis": kv, "charts": charts }))
 }
@@ -349,5 +425,25 @@ mod tests {
         assert_eq!(utc_today().len(), 10);
         assert_eq!(as_f64(Some(&Bson::Int32(3))), 3.0);
         assert_eq!(as_f64(None), 0.0);
+    }
+
+    #[test]
+    fn groups_links_by_title() {
+        let rows = vec![
+            doc! { "_id": "a", "v": 3_i32 },
+            doc! { "_id": "b", "v": 1_i32 },
+            doc! { "_id": "c", "v": 4_i32 },
+            doc! { "_id": "gone", "v": 1_i32 },
+        ];
+        let titles: HashMap<String, (String, bool)> = [
+            ("a".to_owned(), ("Sales".to_owned(), false)),
+            ("b".to_owned(), ("Sales".to_owned(), true)),
+            ("c".to_owned(), ("Ops".to_owned(), false)),
+        ]
+        .into_iter()
+        .collect();
+        let (labels, data) = group_by_title(&rows, &titles);
+        assert_eq!(labels, vec!["Ops", "Sales", "gone"]); // equal totals: by name
+        assert_eq!(data, vec![4.0, 4.0, 1.0]);
     }
 }

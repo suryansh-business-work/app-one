@@ -1,0 +1,131 @@
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import portal from '../../portal.json';
+import { localToday } from './api.ts';
+import { ApiKeys, isExpired } from './ApiKeys.tsx';
+import { keySchema } from './schemas.ts';
+
+const definition = portal as PortalDefinition;
+const KEYS = '/api/o/acme/m/api-keys';
+const CLIENTS = '/api/o/acme/m/api-clients';
+const active = record({ name: 'CI key', keyPrefix: 'dk_live_3f', scopes: ['read', 'write'], status: 'active', lastUsedAt: '2026-12-10T10:00:00Z' }, { id: 'k1', refs: { client: { id: 'c1', title: 'Billing sync', deleted: false } } });
+const page = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+const SECRET = 'dk_live_0123456789abcdef0123456789abcdef0123456789abcdef';
+const owner = sessionAs('developers', 'owner');
+const show = (session = owner) => renderPage(<ApiKeys title="API keys" />, { definition, session });
+
+describe('the new-key form rules', () => {
+  it('match the server: a name of 1 to 80 characters, known scopes, an expiry from today', () => {
+    const schema = keySchema('2026-12-12');
+    const ok = schema.safeParse({ name: ' CI ', client: '', scopes: ['read'], expiresOn: '', notes: '' });
+    expect(ok.success && ok.data).toEqual({ name: 'CI', client: null, scopes: ['read'], expiresOn: null, notes: '' });
+    const bad = schema.safeParse({ name: 'x'.repeat(81), client: '', scopes: ['root'], expiresOn: '2026-12-11', notes: '' });
+    expect(bad.success).toBe(false);
+    expect(bad.error?.issues.map((i) => i.message)).toEqual(expect.arrayContaining(['Key name must be 80 characters or less', 'Pick today or a later day.']));
+    expect(isExpired(record({ status: 'active', expiresOn: '2026-12-11' }), '2026-12-12')).toBe(true);
+    expect(isExpired(record({ status: 'active', expiresOn: '2026-12-12' }), '2026-12-12')).toBe(false);
+  });
+});
+
+describe('API keys', () => {
+  it('lists active keys with their prefix, client and scopes', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([active]) });
+    show();
+    expect(await screen.findByText('CI key')).toBeInTheDocument();
+    expect(screen.getByText('dk_live_3f…')).toBeInTheDocument();
+    expect(screen.getByText('Billing sync')).toBeInTheDocument();
+    expect(screen.getByText('Write records')).toBeInTheDocument();
+    expect(api.calls[0]?.query.get('f.status')).toBe('active');
+    await userEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(api.calls.at(-1)?.query.get('f.status')).toBeNull();
+  });
+
+  it('says so when there are no keys, and shows a failed load', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([]) });
+    const view = show();
+    expect(await screen.findByText('No API keys yet. Create one to call the API.')).toBeInTheDocument();
+    view.unmount();
+    api.set(`GET ${KEYS}`, { status: 500, body: { error: 'Database down' } });
+    show();
+    expect(await screen.findByText('Database down')).toBeInTheDocument();
+  });
+
+  it('checks the form before creating and shows server field errors', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { client: 'Choose an existing API client.' } } } });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    expect(await within(dialog).findByText('Key name is required')).toBeInTheDocument();
+    expect(api.to('POST /api/o/acme/keys')).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText(/Name/), 'Deploys');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    expect(await within(dialog).findByText('Choose an existing API client.')).toBeInTheDocument();
+  });
+
+  it('creates a key and shows it once with a copy button', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const api = mockApi({
+      [`GET ${KEYS}`]: page([]),
+      [`GET ${CLIENTS}`]: page([record({ name: 'Billing sync' }, { id: 'c1' })]),
+      [`POST /api/o/acme/keys`]: { key: active, secret: SECRET },
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Name/), ' CI key ');
+    await userEvent.click(within(dialog).getByLabelText('Write records'));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /API client/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Billing sync' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    const reveal = await screen.findByRole('dialog', { name: 'Key created' });
+    expect(api.to('POST /api/o/acme/keys')[0]?.body).toEqual({ name: 'CI key', client: 'c1', scopes: ['write'], expiresOn: null, notes: '' });
+    expect(within(reveal).getByDisplayValue(SECRET)).toBeInTheDocument();
+    expect(within(reveal).getByText('Copy this key now. It is not stored and will not be shown again.')).toBeInTheDocument();
+    await userEvent.click(within(reveal).getByRole('button', { name: 'Copy key' }));
+    expect(writeText).toHaveBeenCalledWith(SECRET);
+    expect(await within(reveal).findByText('Copied to the clipboard.')).toBeInTheDocument();
+    await userEvent.click(within(reveal).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByDisplayValue(SECRET)).not.toBeInTheDocument();
+  });
+
+  it('rotates a key after asking and shows the new key', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([active]), [`POST /api/o/acme/keys/k1/rotate`]: { key: active, secret: SECRET, previous: active } });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rotate' }));
+    const confirm = screen.getByRole('dialog');
+    expect(within(confirm).getByText(/The old key stops working at once/)).toBeInTheDocument();
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Rotate key' }));
+    expect(await screen.findByRole('dialog', { name: 'Key rotated' })).toBeInTheDocument();
+    expect(api.to('POST /api/o/acme/keys/k1/rotate')).toHaveLength(1);
+    expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
+  });
+
+  it('revokes a key after asking, and keeps the dialog open when it fails', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([active]), [`POST /api/o/acme/keys/k1/revoke`]: { status: 404, body: { error: 'API key not found or already revoked' } } });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    const confirm = screen.getByRole('dialog');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
+    expect(await within(confirm).findByText('API key not found or already revoked')).toBeInTheDocument();
+    api.set(`POST /api/o/acme/keys/k1/revoke`, { key: { ...active, values: { ...active.values, status: 'revoked' } } });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`GET ${KEYS}`).length).toBeGreaterThan(1);
+  });
+
+  it('lets members look but not manage keys, and marks expired keys', async () => {
+    mockApi({ [`GET ${KEYS}`]: page([record({ name: 'Old', keyPrefix: 'dk_live_aa', status: 'active', expiresOn: '2001-01-01' }, { id: 'k2' })]) });
+    show(sessionAs('developers', 'member'));
+    expect(await screen.findByText('Old')).toBeInTheDocument();
+    expect(screen.getByText('Expired')).toBeInTheDocument();
+    expect(screen.getByText("Only the organization's owners and admins can make, rotate or revoke keys.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+    expect(localToday(new Date(2026, 0, 5))).toBe('2026-01-05');
+  });
+});

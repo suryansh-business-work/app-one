@@ -6,7 +6,8 @@
 export type FieldType =
   | 'text' | 'longtext' | 'email' | 'phone' | 'url'
   | 'number' | 'currency' | 'date' | 'datetime'
-  | 'select' | 'multiselect' | 'tags' | 'boolean';
+  | 'select' | 'multiselect' | 'tags' | 'boolean'
+  | 'ref' | 'file';
 
 export type FieldOption = { value: string; label: string };
 
@@ -24,7 +25,21 @@ export type Field = {
   search?: boolean;
   filter?: boolean;
   currency?: string;
+  /** ref: the module of this portal the field links to. */
+  module?: string;
+  /** file: accepted types (`image/*`, `application/pdf`, …); default images, PDF and office documents. */
+  accept?: string[];
+  /** file: the largest file in MB (default 10, at most 25). */
+  maxSizeMb?: number;
+  /** file: a list of up to 10 files instead of one. */
+  multiple?: boolean;
 };
+
+/** A stored file, as a `file` field holds it (a list of them when the field is `multiple`). */
+export type FileValue = { id: string; name: string; mime: string; size: number };
+
+/** The record a `ref` field points at: its title (null when it no longer exists) and whether it was deleted. */
+export type RefLink = { id: string; title: string | null; deleted: boolean };
 
 export type SortDir = 'asc' | 'desc';
 export type Sort = { field: string; dir: SortDir };
@@ -39,6 +54,10 @@ export type Module = {
   unique?: string[][];
   defaultSort: Sort;
   fields: Field[];
+  /** An email field naming whose record it is: organization members see only their own. */
+  owner?: string;
+  /** `extension`: only the portal's own actions change these records; the generic screens show them read-only. */
+  writes?: 'api' | 'extension';
 };
 
 export type ValueFormat = 'number' | 'currency' | 'percent';
@@ -71,7 +90,8 @@ export type Widget = {
 };
 
 export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
-export type Section = { id: string; label: string; kind: SectionKind; module?: string };
+/** `group`: the navigation heading the section sits under. */
+export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string };
 
 export type PortalDefinition = {
   id: string;
@@ -114,6 +134,8 @@ export type PortalRecord = {
   version: number;
   deletedAt: string | null;
   source: string | null;
+  /** Per `ref` field with a value: the linked record's title. */
+  refs?: Record<string, RefLink>;
 };
 
 export type RecordPage = { items: PortalRecord[]; total: number; page: number; pageSize: number };

@@ -3,7 +3,22 @@ name = "portal-analytics"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "dashapp.cloud Analytics portal: Activity across every portal, goals with targets and saved reports."
+description = "dashapp.cloud Analytics portal: product analytics from the organization's own apps and websites, growth, revenue, provider costs, test health, goals, alerts and scheduled analytics mails."
 
 [dependencies]
+axum = "0.8.9"
+futures = "0.3.34"
+hex = "0.4.3"
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 portal-engine = { path = "../../../engine" }
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+http-body-util = "0.1"
+portal-engine = { path = "../../../engine", features = ["testing"] }
+tower = { version = "0.5", features = ["util"] }

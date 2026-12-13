@@ -1,29 +1,125 @@
 {
   "id": "hr",
   "name": "HR",
-  "description": "Employees, hiring, leave approvals and performance reviews.",
+  "description": "People records from hire to exit, org chart, leave, payroll and bank-detail changes.",
   "modules": [
     {
       "id": "employees",
       "name": "Employees",
       "singular": "Employee",
-      "description": "Everyone on the payroll, their role and where they work.",
-      "titleField": "name",
+      "description": "Everyone employed, with their job, personal details, bank account and leave balances.",
+      "titleField": "name", "writes": "extension",
       "boardField": "status",
-      "unique": [["email"]],
+      "unique": [["email"], ["employeeCode"]],
       "defaultSort": { "field": "name", "dir": "asc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
         { "key": "email", "label": "Work email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "employeeCode", "label": "Employee code", "type": "text", "list": true, "search": true, "pattern": "^[A-Z0-9-]{1,24}$", "patternMessage": "Use capital letters, digits and dashes, e.g. EMP-0042." },
         { "key": "phone", "label": "Phone", "type": "phone", "search": true },
+        { "key": "personalEmail", "label": "Personal email", "type": "email" },
         { "key": "jobTitle", "label": "Job title", "type": "text", "list": true, "search": true },
         { "key": "department", "label": "Department", "type": "text", "list": true, "search": true },
-        { "key": "manager", "label": "Manager", "type": "text", "search": true },
+        { "key": "manager", "label": "Manager", "type": "ref", "module": "employees", "filter": true },
+        { "key": "managerEmail", "label": "Manager's email", "type": "email", "help": "Kept in step with the manager by the HR desk; the Employee portal uses it for teams." },
         { "key": "location", "label": "Location", "type": "text" },
-        { "key": "employmentType", "label": "Employment", "type": "select", "required": true, "defaultValue": "full-time", "list": true, "filter": true, "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }] },
+        { "key": "employmentType", "label": "Employment", "type": "select", "required": true, "defaultValue": "full-time", "list": true, "filter": true, "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }, { "value": "consultant", "label": "Consultant" }] },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "onboarding", "list": true, "filter": true, "options": [{ "value": "onboarding", "label": "Onboarding" }, { "value": "active", "label": "Active" }, { "value": "on-notice", "label": "On notice" }, { "value": "exited", "label": "Exited" }] },
         { "key": "joinDate", "label": "Joined", "type": "date", "list": true },
-        { "key": "exitDate", "label": "Last day", "type": "date" }
+        { "key": "probationEndDate", "label": "Probation ends", "type": "date" },
+        { "key": "noticePeriodDays", "label": "Notice period (days)", "type": "number" },
+        { "key": "resignationDate", "label": "Resigned on", "type": "date" },
+        { "key": "exitDate", "label": "Last working day", "type": "date" },
+        { "key": "exitType", "label": "Exit type", "type": "select", "filter": true, "options": [{ "value": "resignation", "label": "Resignation" }, { "value": "termination", "label": "Termination" }, { "value": "end-of-contract", "label": "End of contract" }, { "value": "retirement", "label": "Retirement" }, { "value": "other", "label": "Other" }] },
+        { "key": "exitReason", "label": "Exit reason", "type": "longtext" },
+        { "key": "eligibleForRehire", "label": "Eligible for rehire", "type": "boolean" },
+        { "key": "dateOfBirth", "label": "Date of birth", "type": "date" },
+        { "key": "address", "label": "Address", "type": "longtext" },
+        { "key": "emergencyContact", "label": "Emergency contact", "type": "text", "help": "Name and phone number." },
+        { "key": "bankAccountName", "label": "Account holder", "type": "text" },
+        { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (e.g. HDFC0001234)" },
+        { "key": "bankName", "label": "Bank", "type": "text" },
+        { "key": "bankAccountMasked", "label": "Account (masked)", "type": "text", "help": "The last four digits. The full number is sealed (AES-256-GCM) and only owners and admins can reveal it." },
+        { "key": "pan", "label": "PAN", "type": "text", "pattern": "^[A-Z]{5}[0-9]{4}[A-Z]$", "patternMessage": "Enter a valid PAN (e.g. ABCDE1234F)" },
+        { "key": "uan", "label": "UAN", "type": "text", "pattern": "^\\d{12}$", "patternMessage": "UAN is 12 digits" },
+        { "key": "leaveBalances", "label": "Leave balances", "type": "longtext", "help": "Worked out by the HR desk from leave types, leave taken and adjustments." }
+      ]
+    },
+    {
+      "id": "employee-history",
+      "name": "Employee history",
+      "singular": "History entry",
+      "description": "Every change to an employee's record: hire, job, pay, bank account, exit and rehire.",
+      "titleField": "summary", "writes": "extension",
+      "boardField": "kind",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "summary", "label": "Change", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "ref", "module": "employees", "required": true, "list": true, "filter": true },
+        { "key": "kind", "label": "Kind", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "hired", "label": "Hired" }, { "value": "personal-updated", "label": "Personal details" }, { "value": "contact-updated", "label": "Contact details" }, { "value": "job-changed", "label": "Job change" }, { "value": "compensation-added", "label": "Pay revision" }, { "value": "compensation-removed", "label": "Pay revision removed" }, { "value": "bank-updated", "label": "Bank account" }, { "value": "bank-revealed", "label": "Bank account viewed" }, { "value": "exit-scheduled", "label": "Exit scheduled" }, { "value": "exit-cancelled", "label": "Exit cancelled" }, { "value": "exited", "label": "Exited" }, { "value": "rehired", "label": "Rehired" }] },
+        { "key": "effectiveDate", "label": "Effective", "type": "date", "list": true },
+        { "key": "reason", "label": "Reason", "type": "text", "search": true },
+        { "key": "details", "label": "Details", "type": "longtext", "help": "What changed, field by field." }
+      ]
+    },
+    {
+      "id": "compensation",
+      "name": "Compensation",
+      "singular": "Pay revision",
+      "description": "Salary structures by date: each revision applies from its effective date until the next.",
+      "titleField": "title", "writes": "extension",
+      "defaultSort": { "field": "effectiveFrom", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Revision", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "ref", "module": "employees", "required": true, "list": true, "filter": true },
+        { "key": "effectiveFrom", "label": "Effective from", "type": "date", "required": true, "list": true },
+        { "key": "reason", "label": "Reason", "type": "select", "required": true, "defaultValue": "revision", "list": true, "filter": true, "options": [{ "value": "hire", "label": "On hire" }, { "value": "revision", "label": "Revision" }, { "value": "promotion", "label": "Promotion" }, { "value": "correction", "label": "Correction" }] },
+        { "key": "currency", "label": "Currency", "type": "text", "required": true, "defaultValue": "INR", "pattern": "^[A-Z]{3}$" },
+        { "key": "fixedMonthly", "label": "Fixed a month", "type": "currency", "currency": "INR" },
+        { "key": "variableMonthly", "label": "Variable a month", "type": "currency", "currency": "INR" },
+        { "key": "deductionsMonthly", "label": "Deductions a month", "type": "currency", "currency": "INR" },
+        { "key": "employerMonthly", "label": "Employer cost a month", "type": "currency", "currency": "INR" },
+        { "key": "grossMonthly", "label": "Gross a month", "type": "currency", "currency": "INR", "list": true },
+        { "key": "netMonthly", "label": "Net a month", "type": "number", "help": "Gross less deductions, in rupees." },
+        { "key": "annualCtc", "label": "Annual CTC", "type": "currency", "currency": "INR", "list": true },
+        { "key": "lines", "label": "Salary lines", "type": "longtext", "help": "The structure, line by line (written by the HR desk)." },
+        { "key": "note", "label": "Note", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "team-structures",
+      "name": "Team structures",
+      "singular": "Team structure",
+      "description": "Org charts: the seats a team has, filled or open, and who reports to whom.",
+      "titleField": "name",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true },
+        { "key": "active", "label": "Current", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "team-seats",
+      "name": "Seats",
+      "singular": "Seat",
+      "description": "One seat of a team structure: a head, a department, a role or an AI agent.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "sortOrder", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "structure", "label": "Structure", "type": "ref", "module": "team-structures", "required": true, "list": true, "filter": true },
+        { "key": "parent", "label": "Reports to", "type": "ref", "module": "team-seats" },
+        { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "role", "list": true, "filter": true, "options": [{ "value": "head", "label": "Head" }, { "value": "department", "label": "Department" }, { "value": "role", "label": "Role" }, { "value": "ai-agent", "label": "AI agent" }] },
+        { "key": "person", "label": "Person", "type": "ref", "module": "employees", "list": true },
+        { "key": "department", "label": "Department", "type": "text", "search": true },
+        { "key": "employmentType", "label": "Employment", "type": "select", "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }, { "value": "consultant", "label": "Consultant" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "vacant", "list": true, "filter": true, "options": [{ "value": "filled", "label": "Filled" }, { "value": "vacant", "label": "Open" }, { "value": "optional", "label": "Optional" }] },
+        { "key": "monthlyCost", "label": "Monthly cost", "type": "currency", "currency": "INR" },
+        { "key": "sortOrder", "label": "Order", "type": "number" },
+        { "key": "responsibilities", "label": "Responsibilities", "type": "longtext" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
     {
@@ -48,26 +144,6 @@
       ]
     },
     {
-      "id": "leave",
-      "name": "Leave",
-      "singular": "Leave request",
-      "description": "Leave requests to approve; requests from the Employee portal arrive here.",
-      "titleField": "employee",
-      "boardField": "status",
-      "defaultSort": { "field": "startDate", "dir": "asc" },
-      "fields": [
-        { "key": "employee", "label": "Employee", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
-        { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
-        { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
-        { "key": "days", "label": "Days", "type": "number", "list": true },
-        { "key": "reason", "label": "Reason", "type": "text", "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "cancelled", "label": "Cancelled" }] },
-        { "key": "approver", "label": "Approver", "type": "text", "list": true, "search": true },
-        { "key": "decisionNote", "label": "Decision note", "type": "longtext", "help": "Sent back to the employee with the decision." }
-      ]
-    },
-    {
       "id": "reviews",
       "name": "Reviews",
       "singular": "Review",
@@ -86,41 +162,315 @@
         { "key": "goals", "label": "Goals for next cycle", "type": "longtext" },
         { "key": "summary", "label": "Summary", "type": "longtext" }
       ]
+    },
+    {
+      "id": "targets",
+      "name": "Targets",
+      "singular": "Target",
+      "description": "Monthly targets: the employee reports progress, HR reviews it, and target-linked pay follows the review.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Target", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "month", "label": "Month", "type": "text", "required": true, "list": true, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$", "patternMessage": "Use a month like 2026-11." },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "goal", "label": "What good looks like", "type": "longtext" },
+        { "key": "targetValue", "label": "Target value", "type": "number" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "assigned", "list": true, "filter": true, "options": [{ "value": "assigned", "label": "Assigned" }, { "value": "submitted", "label": "Submitted" }, { "value": "reviewed", "label": "Reviewed" }, { "value": "missed", "label": "Missed" }] },
+        { "key": "achievedValue", "label": "Achieved", "type": "number" },
+        { "key": "selfPercent", "label": "Self assessment (%)", "type": "number" },
+        { "key": "selfComment", "label": "Employee's comment", "type": "longtext" },
+        { "key": "completionPercent", "label": "Completion (%)", "type": "number", "help": "Set by HR; target-linked pay is paid at this share (0 to 100)." },
+        { "key": "reviewNote", "label": "Review note", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "leave",
+      "name": "Leave",
+      "singular": "Leave request",
+      "description": "Leave requests to decide; requests from the Employee portal arrive here.",
+      "titleField": "employee", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "startDate", "dir": "asc" },
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "employeeName", "label": "Name", "type": "text", "list": true, "search": true },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
+        { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
+        { "key": "halfDay", "label": "Half day", "type": "select", "options": [{ "value": "first-half", "label": "First half" }, { "value": "second-half", "label": "Second half" }] },
+        { "key": "days", "label": "Days", "type": "number", "list": true },
+        { "key": "reason", "label": "Reason", "type": "text", "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Declined" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "approver", "label": "Decided by", "type": "text", "list": true, "search": true },
+        { "key": "decisionNote", "label": "Decision note", "type": "longtext", "help": "Sent back to the employee with the decision." }
+      ]
+    },
+    {
+      "id": "leave-types",
+      "name": "Leave types",
+      "singular": "Leave type",
+      "description": "Kinds of leave, how many days a year each grants, how they accrue and how much carries over.",
+      "titleField": "name",
+      "unique": [["code"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "code", "label": "Code", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "paid", "label": "Paid", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
+        { "key": "annualQuota", "label": "Days a year", "type": "number", "defaultValue": 0, "list": true, "help": "0 to 365, in half days." },
+        { "key": "accrual", "label": "Granted", "type": "select", "required": true, "defaultValue": "yearly", "list": true, "options": [{ "value": "yearly", "label": "At the start of the year" }, { "value": "monthly", "label": "Month by month" }] },
+        { "key": "carryForwardMax", "label": "Carry over at most", "type": "number", "defaultValue": 0, "help": "Days left at the end of a leave year that move to the next." },
+        { "key": "allowHalfDay", "label": "Half days allowed", "type": "boolean", "defaultValue": true },
+        { "key": "active", "label": "In use", "type": "boolean", "defaultValue": true, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "holidays",
+      "name": "Holidays",
+      "singular": "Holiday",
+      "description": "Public holidays: no leave is counted on them.",
+      "titleField": "name",
+      "unique": [["date"]],
+      "defaultSort": { "field": "date", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Holiday", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "date", "label": "Date", "type": "date", "required": true, "list": true },
+        { "key": "optional", "label": "Optional", "type": "boolean", "defaultValue": false, "list": true, "filter": true }
+      ]
+    },
+    {
+      "id": "leave-adjustments",
+      "name": "Leave adjustments",
+      "singular": "Leave adjustment",
+      "description": "Days HR adds to or takes from a balance, with the reason.",
+      "titleField": "note", "writes": "extension",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "note", "label": "Reason", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "ref", "module": "employees", "required": true, "list": true, "filter": true },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "leaveYear", "label": "Leave year", "type": "number", "required": true, "list": true, "help": "The year the leave year starts in." },
+        { "key": "days", "label": "Days", "type": "number", "required": true, "list": true, "help": "Above zero adds, below zero takes away; half days allowed." }
+      ]
+    },
+    {
+      "id": "payroll-runs",
+      "name": "Payroll runs",
+      "singular": "Payroll run",
+      "description": "One run a month: drafted, checked, approved, then released to employees as payslips.",
+      "titleField": "month", "writes": "extension",
+      "boardField": "status",
+      "unique": [["month"]],
+      "defaultSort": { "field": "month", "dir": "desc" },
+      "fields": [
+        { "key": "month", "label": "Month", "type": "text", "required": true, "list": true, "search": true, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$", "patternMessage": "Use a month like 2026-11." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "approved", "label": "Approved" }, { "value": "released", "label": "Released" }] },
+        { "key": "payOn", "label": "Pay date", "type": "date", "list": true },
+        { "key": "employees", "label": "People", "type": "number", "list": true },
+        { "key": "held", "label": "Held", "type": "number" },
+        { "key": "gross", "label": "Gross", "type": "currency", "currency": "INR", "list": true },
+        { "key": "deductions", "label": "Deductions", "type": "currency", "currency": "INR" },
+        { "key": "net", "label": "Net pay", "type": "number", "list": true, "help": "Rupees, across every salary in the run (held ones too)." },
+        { "key": "employer", "label": "Employer cost", "type": "currency", "currency": "INR" },
+        { "key": "blocking", "label": "Blocking issues", "type": "number", "help": "Lines that stop approval." },
+        { "key": "approvedBy", "label": "Approved by", "type": "text" },
+        { "key": "approvedAt", "label": "Approved at", "type": "datetime" },
+        { "key": "releasedAt", "label": "Released at", "type": "datetime" },
+        { "key": "returnNote", "label": "Returned with", "type": "longtext", "help": "Why an approved run was sent back to draft." },
+        { "key": "history", "label": "History", "type": "longtext" }
+      ]
+    },
+    {
+      "id": "payroll-lines",
+      "name": "Salary lines",
+      "singular": "Salary line",
+      "description": "One employee's pay in a run: days paid, earnings, deductions, adjustments and holds.",
+      "titleField": "employeeName", "writes": "extension",
+      "defaultSort": { "field": "employeeName", "dir": "asc" },
+      "fields": [
+        { "key": "employeeName", "label": "Employee", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "run", "label": "Run", "type": "ref", "module": "payroll-runs", "required": true, "filter": true },
+        { "key": "employee", "label": "Employee record", "type": "ref", "module": "employees" },
+        { "key": "employeeEmail", "label": "Work email", "type": "email", "required": true, "search": true },
+        { "key": "employeeCode", "label": "Code", "type": "text", "list": true },
+        { "key": "month", "label": "Month", "type": "text", "required": true, "list": true },
+        { "key": "payOn", "label": "Pay date", "type": "date" },
+        { "key": "daysInMonth", "label": "Days in month", "type": "number" },
+        { "key": "payableDays", "label": "Days paid", "type": "number", "list": true },
+        { "key": "lopDays", "label": "Unpaid days", "type": "number" },
+        { "key": "gross", "label": "Gross", "type": "currency", "currency": "INR", "list": true },
+        { "key": "deductions", "label": "Deductions", "type": "currency", "currency": "INR" },
+        { "key": "net", "label": "Net pay", "type": "number", "list": true, "help": "Rupees; below zero blocks approval." },
+        { "key": "employer", "label": "Employer cost", "type": "currency", "currency": "INR" },
+        { "key": "held", "label": "Held", "type": "boolean", "defaultValue": false, "list": true, "filter": true },
+        { "key": "holdReason", "label": "Why it is held", "type": "text" },
+        { "key": "issues", "label": "Issues", "type": "multiselect", "list": true, "filter": true, "options": [{ "value": "no-compensation", "label": "No salary set" }, { "value": "no-bank", "label": "No bank account" }, { "value": "negative-net", "label": "Net pay below zero" }, { "value": "unsupported-currency", "label": "Currency not supported" }, { "value": "pending-leave", "label": "Leave not decided" }, { "value": "target-not-reviewed", "label": "Target not reviewed" }] },
+        { "key": "breakdown", "label": "Breakdown", "type": "longtext", "help": "Each salary line with the amount for the days paid." },
+        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "help": "One-off additions and deductions." },
+        { "key": "published", "label": "Payslip published", "type": "boolean", "defaultValue": false, "filter": true }
+      ]
+    },
+    {
+      "id": "bank-requests",
+      "name": "Bank changes",
+      "singular": "Bank change",
+      "description": "New bank accounts employees ask for, with proof; HR approves or rejects them.",
+      "titleField": "employee", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "employeeName", "label": "Name", "type": "text", "list": true, "search": true },
+        { "key": "accountName", "label": "Account holder", "type": "text", "required": true, "list": true },
+        { "key": "accountNumber", "label": "Account number", "type": "text", "required": true, "help": "Masked once received (the last four digits); the full number is sealed." },
+        { "key": "ifsc", "label": "IFSC", "type": "text", "required": true, "list": true, "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (e.g. HDFC0001234)" },
+        { "key": "bankName", "label": "Bank", "type": "text", "list": true },
+        { "key": "reason", "label": "Why it changes", "type": "longtext" },
+        { "key": "proofUrl", "label": "Proof", "type": "url", "help": "A cancelled cheque or bank letter, on the Employee portal." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] },
+        { "key": "decisionNote", "label": "Decision note", "type": "longtext" },
+        { "key": "decidedBy", "label": "Decided by", "type": "text" }
+      ]
+    },
+    {
+      "id": "settings",
+      "name": "Settings",
+      "singular": "Settings",
+      "description": "Employee codes, notice and probation defaults, the work week, the leave year and the pay calendar.",
+      "titleField": "name", "writes": "extension",
+      "unique": [["name"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "defaultValue": "default", "list": true },
+        { "key": "codePrefix", "label": "Employee code prefix", "type": "text", "defaultValue": "EMP", "pattern": "^[A-Z]{1,6}$", "patternMessage": "1 to 6 capital letters." },
+        { "key": "codeDigits", "label": "Digits in the code", "type": "number", "defaultValue": 4 },
+        { "key": "nextCode", "label": "Next code number", "type": "number", "defaultValue": 1 },
+        { "key": "defaultNoticeDays", "label": "Notice period (days)", "type": "number", "defaultValue": 30 },
+        { "key": "probationMonths", "label": "Probation (months)", "type": "number", "defaultValue": 6 },
+        { "key": "departments", "label": "Departments", "type": "tags" },
+        { "key": "locations", "label": "Locations", "type": "tags" },
+        { "key": "weeklyOffDays", "label": "Weekly days off", "type": "multiselect", "list": true, "options": [{ "value": "sun", "label": "Sunday" }, { "value": "mon", "label": "Monday" }, { "value": "tue", "label": "Tuesday" }, { "value": "wed", "label": "Wednesday" }, { "value": "thu", "label": "Thursday" }, { "value": "fri", "label": "Friday" }, { "value": "sat", "label": "Saturday" }] },
+        { "key": "leaveYearStartMonth", "label": "Leave year starts in", "type": "select", "defaultValue": "1", "options": [{ "value": "1", "label": "January" }, { "value": "2", "label": "February" }, { "value": "3", "label": "March" }, { "value": "4", "label": "April" }, { "value": "5", "label": "May" }, { "value": "6", "label": "June" }, { "value": "7", "label": "July" }, { "value": "8", "label": "August" }, { "value": "9", "label": "September" }, { "value": "10", "label": "October" }, { "value": "11", "label": "November" }, { "value": "12", "label": "December" }] },
+        { "key": "backdateDays", "label": "Leave can be backdated by (days)", "type": "number", "defaultValue": 30 },
+        { "key": "trackingStartYear", "label": "Balances tracked from leave year", "type": "number" },
+        { "key": "payTiming", "label": "Salary is paid", "type": "select", "defaultValue": "same-month", "list": true, "options": [{ "value": "same-month", "label": "In the month worked" }, { "value": "next-month", "label": "In the next month" }] },
+        { "key": "payDay", "label": "Pay day", "type": "number", "defaultValue": 30, "help": "Day of the month; a short month pays on its last day." },
+        { "key": "draftLeadDays", "label": "Draft the run (days before)", "type": "number", "defaultValue": 5 },
+        { "key": "salaryTemplate", "label": "Salary template", "type": "longtext", "help": "Lines offered when a salary is set (written by the HR desk)." }
+      ]
     }
   ],
   "kpis": [
     { "id": "headcount", "label": "Headcount", "module": "employees", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["onboarding", "active", "on-notice"] }], "format": "number", "hint": "People employed now", "featured": true },
+    { "id": "on-notice", "label": "On notice", "module": "employees", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "on-notice" }], "format": "number", "hint": "People with a last working day ahead" },
+    { "id": "leave-pending", "label": "Leave to decide", "module": "leave", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Leave requests waiting for a decision", "featured": true },
+    { "id": "bank-pending", "label": "Bank changes to decide", "module": "bank-requests", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "New bank accounts waiting for HR", "featured": true },
+    { "id": "payroll-draft", "label": "Payroll runs in draft", "module": "payroll-runs", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "draft" }], "format": "number", "hint": "Runs not yet approved" },
     { "id": "pipeline", "label": "Candidates in pipeline", "module": "candidates", "kind": "count", "where": [{ "field": "stage", "op": "nin", "value": ["hired", "rejected"] }], "format": "number", "hint": "Candidates still in the process" },
-    { "id": "leave-pending", "label": "Leave to approve", "module": "leave", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Leave requests waiting for a decision", "featured": true },
-    { "id": "reviews-overdue", "label": "Reviews overdue", "module": "reviews", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "completed" }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unfinished reviews due today or earlier", "featured": true },
+    { "id": "reviews-overdue", "label": "Reviews overdue", "module": "reviews", "kind": "count", "where": [{ "field": "status", "op": "ne", "value": "completed" }, { "field": "dueDate", "op": "lte", "value": "$today" }], "format": "number", "hint": "Unfinished reviews due today or earlier" },
     { "id": "offer-rate", "label": "Offer acceptance", "module": "candidates", "kind": "ratio", "where": [{ "field": "stage", "op": "eq", "value": "hired" }], "of": [{ "field": "stage", "op": "in", "value": ["offer", "hired"] }], "format": "percent", "hint": "Hired ÷ (offer + hired)" }
   ],
   "widgets": [
-    { "id": "candidates-by-stage", "title": "Hiring pipeline", "module": "candidates", "kind": "group", "field": "stage", "chart": "bar", "description": "Candidates in each stage.", "featured": true },
-    { "id": "employees-by-type", "title": "Employees by type", "module": "employees", "kind": "group", "field": "employmentType", "chart": "doughnut", "description": "Full-time, part-time, contract and interns." },
-    { "id": "leave-by-type", "title": "Leave by type", "module": "leave", "kind": "group", "field": "leaveType", "sumField": "days", "chart": "bar", "description": "Days of leave taken by type." },
+    { "id": "employees-by-status", "title": "People by status", "module": "employees", "kind": "group", "field": "status", "chart": "bar", "description": "Onboarding, active, on notice and exited.", "featured": true },
+    { "id": "employees-by-type", "title": "Employees by type", "module": "employees", "kind": "group", "field": "employmentType", "chart": "doughnut", "description": "Full-time, part-time, contract, interns and consultants." },
+    { "id": "candidates-by-stage", "title": "Hiring pipeline", "module": "candidates", "kind": "group", "field": "stage", "chart": "bar", "description": "Candidates in each stage." },
+    { "id": "leave-by-type", "title": "Leave by type", "module": "leave", "kind": "group", "field": "leaveType", "sumField": "days", "chart": "bar", "description": "Days of leave by type." },
     { "id": "leave-calendar", "title": "Leave starting", "module": "leave", "kind": "trend", "field": "startDate", "chart": "bar", "description": "Leave starting each day." }
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "employees", "label": "Employees", "kind": "module", "module": "employees" },
-    { "id": "candidates", "label": "Candidates", "kind": "module", "module": "candidates" },
-    { "id": "leave", "label": "Leave", "kind": "module", "module": "leave" },
-    { "id": "reviews", "label": "Reviews", "kind": "module", "module": "reviews" }
+    { "id": "desk", "label": "HR desk", "kind": "custom", "module": "employees" },
+    { "id": "people", "label": "People", "kind": "custom", "module": "employees", "group": "People" },
+    { "id": "org-chart", "label": "Org chart", "kind": "custom", "module": "team-seats", "group": "People" },
+    { "id": "team-structures", "label": "Team structures", "kind": "module", "module": "team-structures", "group": "People" },
+    { "id": "employee-history", "label": "History", "kind": "module", "module": "employee-history", "group": "People" },
+    { "id": "compensation", "label": "Compensation", "kind": "module", "module": "compensation", "group": "People" },
+    { "id": "candidates", "label": "Candidates", "kind": "module", "module": "candidates", "group": "People" },
+    { "id": "reviews", "label": "Reviews", "kind": "module", "module": "reviews", "group": "People" },
+    { "id": "targets", "label": "Targets", "kind": "module", "module": "targets", "group": "People" },
+    { "id": "leave", "label": "Leave requests", "kind": "custom", "module": "leave", "group": "Leave" },
+    { "id": "leave-balances", "label": "Balances", "kind": "custom", "module": "leave-adjustments", "group": "Leave" },
+    { "id": "leave-types", "label": "Leave types", "kind": "module", "module": "leave-types", "group": "Leave" },
+    { "id": "holidays", "label": "Holidays", "kind": "module", "module": "holidays", "group": "Leave" },
+    { "id": "payroll", "label": "Payroll runs", "kind": "custom", "module": "payroll-runs", "group": "Payroll" },
+    { "id": "payroll-lines", "label": "Salary lines", "kind": "module", "module": "payroll-lines", "group": "Payroll" },
+    { "id": "bank-requests", "label": "Bank changes", "kind": "custom", "module": "bank-requests", "group": "Payroll" },
+    { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" }
   ],
   "reactions": [
+    {"on":"website.applications.created","action":"create","module":"candidates","set":{"name":"$title","email":"$values.email","phone":"$values.phone","role":"$values.role","stage":"applied","sourcedFrom":"careers-page","resumeUrl":"$values.resumeUrl"}},
+    {"on":"finance.payroll.updated","when":[{"field":"status","op":"changed"},{"field":"status","op":"eq","value":"released"}],"action":"update","module":"payroll-runs","set":{"status":"released","releasedAt":"$values.releasedAt"}},
+    {"on":"finance.payroll.updated","when":[{"field":"status","op":"changed"},{"field":"status","op":"eq","value":"returned"}],"action":"update","module":"payroll-runs","set":{"status":"draft","returnNote":"$values.returnNote","approvedBy":null,"approvedAt":null}},
     {
       "on": "employee.leave-requests.created",
       "action": "create",
       "module": "leave",
       "set": {
-        "employee": "$actor",
+        "employee": "$values.employee",
+        "employeeName": "$values.employeeName",
         "leaveType": "$values.leaveType",
         "startDate": "$values.startDate",
         "endDate": "$values.endDate",
+        "halfDay": "$values.halfDay",
         "days": "$values.days",
         "reason": "$title",
         "status": "pending"
+      }
+    },
+    {
+      "on": "employee.leave-requests.updated",
+      "when": [{ "field": "status", "op": "eq", "value": "cancelled" }],
+      "action": "create",
+      "module": "leave",
+      "set": {
+        "employee": "$values.employee",
+        "leaveType": "$values.leaveType",
+        "startDate": "$values.startDate",
+        "endDate": "$values.endDate",
+        "status": "cancelled"
+      }
+    },
+    {
+      "on": "employee.bank-changes.created",
+      "action": "create",
+      "module": "bank-requests",
+      "set": {
+        "employee": "$values.employee",
+        "employeeName": "$values.employeeName",
+        "accountName": "$values.accountName",
+        "accountNumber": "$values.accountNumber",
+        "ifsc": "$values.ifsc",
+        "bankName": "$values.bankName",
+        "reason": "$values.reason",
+        "proofUrl": "$file.proof",
+        "status": "pending"
+      }
+    },
+    {
+      "on": "employee.profiles.updated",
+      "when": [{ "field": "contactUpdatedAt", "op": "changed" }],
+      "action": "update",
+      "module": "employees",
+      "set": {
+        "phone": "$values.phone",
+        "personalEmail": "$values.personalEmail",
+        "address": "$values.address",
+        "emergencyContact": "$values.emergencyContact"
+      }
+    },
+    {
+      "on": "employee.targets.updated",
+      "when": [{ "field": "submittedAt", "op": "changed" }],
+      "action": "update",
+      "module": "targets",
+      "set": {
+        "achievedValue": "$values.achievedValue",
+        "selfPercent": "$values.selfPercent",
+        "selfComment": "$values.selfComment",
+        "status": "submitted"
       }
     }
   ]

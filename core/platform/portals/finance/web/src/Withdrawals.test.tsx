@@ -1,0 +1,89 @@
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
+import { accountText, Withdrawals } from './Withdrawals.tsx';
+
+const log = JSON.stringify([{ at: '2026-12-01T10:00:00Z', by: 'priya@acme.com', action: 'approved', note: null }]);
+const pending = record({ payee: 'Ravi', payeeType: 'partner', amountRequested: 3000, method: 'imps', accountHolder: 'Ravi Kumar', accountNumber: '123456789012', ifsc: 'HDFC0001234', accountVerified: false, status: 'pending' }, { id: 'w1' });
+const approved = record({ payee: 'Meena', payeeType: 'supplier', amountRequested: 800, approvedAmount: 800, method: 'upi', upiId: 'meena@okbank', accountVerified: true, status: 'approved', log }, { id: 'w2' });
+const page = (session = admin) => renderPage(<Withdrawals title="Withdrawals" />, { session, definition });
+const routes = (over: Record<string, unknown> = {}) => ({
+  [`GET ${M('withdrawals')}`]: byStatus({ pending: [pending], approved: [approved] }),
+  [`GET ${FIN}/settings`]: settingsAnswer(),
+  ...over,
+});
+
+describe('Withdrawals', () => {
+  it('shows accounts masked, and whether they are verified', async () => {
+    expect(accountText(pending)).toBe('Ravi Kumar ••••9012 HDFC0001234');
+    expect(accountText(approved)).toBe('meena@okbank');
+    mockApi(routes());
+    page();
+    const waiting = await screen.findByRole('table', { name: 'Waiting for a decision' });
+    expect(within(waiting).getByText(/\(not verified\)/)).toBeInTheDocument();
+  });
+
+  it('checks a partial approval and the acknowledgement of an unverified account', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/withdrawals/w1/decide`]: { record: pending } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('This account is not verified.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText('Decision'));
+    await userEvent.click(screen.getByRole('option', { name: 'Approve part' }));
+    await userEvent.type(within(dialog).getByLabelText('Amount to approve (₹)'), '3000');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve part' }));
+    expect(await within(dialog).findByText('A partial approval is less than what was asked for.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Say why: the payee reads this.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Confirm you checked this account: it is not verified.')).toBeInTheDocument();
+    const amount = within(dialog).getByLabelText('Amount to approve (₹)');
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '1500');
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Half now');
+    await userEvent.click(within(dialog).getByLabelText('I checked this account with the payee'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve part' }));
+    await screen.findByRole('table', { name: 'Waiting for a decision' });
+    expect(api.to(`POST ${FIN}/withdrawals/w1/decide`)[0]?.body).toEqual({ decision: 'partial', approvedAmount: '1500', reason: 'Half now', acknowledgeUnverifiedAccount: true });
+  });
+
+  it('shows the log and records a failed payout with its reason', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/withdrawals/w2/settle`]: { record: approved } }));
+    page();
+    const toPay = await screen.findByRole('table', { name: 'Approved, to pay' });
+    await userEvent.click(within(toPay).getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('approved by priya@acme.com')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await userEvent.click(within(toPay).getByRole('button', { name: 'Record payout' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Outcome'));
+    await userEvent.click(screen.getByRole('option', { name: 'Failed' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Say why the payout failed.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Why it failed'), 'Account closed');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await screen.findByRole('table', { name: 'Approved, to pay' });
+    expect(api.to(`POST ${FIN}/withdrawals/w2/settle`)[0]?.body).toEqual({ outcome: 'failed', reference: '', note: 'Account closed' });
+  });
+
+  it('keeps members to reading', async () => {
+    mockApi(routes());
+    page(member);
+    await screen.findByRole('table', { name: 'Waiting for a decision' });
+    expect(screen.queryByRole('button', { name: 'Decide' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Partners (₹)')).toBeDisabled();
+  });
+
+  it('checks the minimums before saving them', async () => {
+    const api = mockApi(routes({ [`PUT ${FIN}/settings`]: settingsAnswer() }));
+    page();
+    const partners = await screen.findByLabelText('Partners (₹)');
+    await userEvent.clear(partners);
+    await userEvent.type(partners, '2000000');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter a whole number from 0 to 1000000.')).toBeInTheDocument();
+    expect(api.to(`PUT ${FIN}/settings`)).toHaveLength(0);
+  });
+});

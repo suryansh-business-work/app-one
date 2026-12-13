@@ -1,0 +1,825 @@
+//! The Website staff API (under /api, behind the engine's write guard): careers with each job's standing and
+//! application counts, the designer's drafts, publishing and versions, each site's design system and code with
+//! revisions, duplicating pages and ordering navigation. Every route needs a member of the organization; a site's
+//! design and code (which put script and styles on a public domain) need an owner or admin.
+
+use crate::Website;
+use crate::rules::{self, CareerSettings, Design, SiteCode, text};
+use crate::store::{self, Draft, Saved, SiteState};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use portal_engine::auth::User;
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::http::AppState;
+use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::tenancy::OrgAccess;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+pub fn router(_ext: Arc<Website>) -> Router<AppState> {
+    Router::new()
+        .route("/o/{org}/careers/jobs", get(jobs).post(create_job))
+        .route("/o/{org}/careers/jobs/{id}", put(update_job))
+        .route(
+            "/o/{org}/careers/settings",
+            get(settings).put(save_settings),
+        )
+        .route("/o/{org}/documents/{kind}/{id}", get(document))
+        .route("/o/{org}/documents/{kind}/{id}/draft", put(save_draft))
+        .route("/o/{org}/documents/{kind}/{id}/publish", post(publish))
+        .route("/o/{org}/documents/{kind}/{id}/unpublish", post(unpublish))
+        .route(
+            "/o/{org}/documents/{kind}/{id}/versions/{n}/restore",
+            post(restore_version),
+        )
+        .route("/o/{org}/pages/{id}/duplicate", post(duplicate_page))
+        .route(
+            "/o/{org}/sites/{id}/design",
+            get(site_design).put(save_design),
+        )
+        .route("/o/{org}/sites/{id}/code", put(save_code))
+        .route(
+            "/o/{org}/sites/{id}/revisions/{n}/restore",
+            post(restore_revision),
+        )
+        .route("/o/{org}/navigation/reorder", post(reorder))
+}
+
+pub fn internal(e: &mongodb::error::Error) -> ApiError {
+    ApiError::internal(e)
+}
+
+fn refuse(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+fn view(r: &RecordView) -> Value {
+    serde_json::to_value(r).unwrap_or(Value::Null)
+}
+
+async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<(User, OrgAccess)> {
+    state.org(headers, org).await
+}
+
+pub fn can_manage(user: &User, access: &OrgAccess) -> bool {
+    user.admin || matches!(access.role.as_str(), "owner" | "admin")
+}
+
+async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
+    let (user, access) = member(state, headers, org).await?;
+    if !can_manage(&user, &access) {
+        return Err(ApiError::forbidden(
+            "Only the organization's owners and admins can change a site's design and code.",
+        ));
+    }
+    Ok(user)
+}
+
+/// A live (not deleted) record, or 404 with `missing`.
+pub async fn live(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    missing: &str,
+) -> ApiResult<RecordView> {
+    records
+        .get(org, module, id)
+        .await?
+        .filter(|r| r.deleted_at.is_none())
+        .ok_or_else(|| ApiError::not_found(missing))
+}
+
+/// Writes `set` over the record's values, retrying once on a stale version (the change is ours, not the reader's).
+pub async fn merge(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    set: Map<String, Value>,
+    by: &str,
+) -> ApiResult<RecordView> {
+    for _ in 0..2 {
+        let current = live(records, org, module, id, "That record no longer exists.").await?;
+        let mut values = current.values.clone();
+        values.extend(set.clone());
+        match records
+            .update(
+                org,
+                module,
+                id,
+                &values,
+                current.version,
+                &Actor::person(by),
+            )
+            .await?
+        {
+            Outcome::Done(v) => return Ok(v),
+            Outcome::NotFound => return Err(ApiError::not_found("That record no longer exists.")),
+            Outcome::Conflict(_) => {}
+        }
+    }
+    Err(ApiError::new(
+        StatusCode::CONFLICT,
+        "This record was changed a moment ago. Try again.",
+    ))
+}
+
+// ---- Careers ----
+
+pub async fn career_settings(
+    records: &Records,
+    org: &str,
+) -> ApiResult<(CareerSettings, Option<RecordView>)> {
+    let all = records.all(org, "career-settings", &Map::new()).await?;
+    let pick = all
+        .iter()
+        .find(|r| text(&r.values, "name").as_deref() == Some("default"))
+        .or_else(|| all.first())
+        .cloned();
+    Ok((
+        CareerSettings::from_values(pick.as_ref().map(|r| &r.values)),
+        pick,
+    ))
+}
+
+async fn jobs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    let records = &state.records;
+    let (settings, _) = career_settings(records, &org).await?;
+    let apps = records.all(&org, "applications", &Map::new()).await?;
+    let counts = rules::application_counts(apps.iter().map(|a| &a.values));
+    let now = rules::now_millis();
+    let mut list = records.all(&org, "jobs", &Map::new()).await?;
+    list.sort_by(|a, b| {
+        let order = |r: &RecordView| rules::number(&r.values, "sortOrder").unwrap_or(0.0);
+        order(a)
+            .total_cmp(&order(b))
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
+    let rows: Vec<Value> = list
+        .iter()
+        .map(|j| {
+            let c = counts.get(&j.id).copied().unwrap_or_default();
+            json!({
+                "job": view(j),
+                "status": rules::status_of(&j.values, now).as_str(),
+                "applications": c.applications,
+                "applicants": c.applicants,
+                "newApplications": c.new_applications,
+                "hrEmail": text(&j.values, "hrEmail").unwrap_or_else(|| settings.hr_email.clone()),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "rows": rows, "settings": settings.json() })))
+}
+
+#[derive(Deserialize)]
+struct ValuesBody {
+    values: Map<String, Value>,
+    #[serde(default)]
+    version: Option<i64>,
+}
+
+/// The job's values as they are saved: checked, its address settled, the view counters never taken from the form.
+fn job_values(
+    input: &Map<String, Value>,
+    current: Option<&RecordView>,
+) -> ApiResult<Map<String, Value>> {
+    rules::check_job(input).map_err(ApiError::invalid)?;
+    let title = text(input, "title").unwrap_or_default();
+    let current_slug = current.and_then(|c| text(&c.values, "slug"));
+    let slug = rules::job_slug(
+        text(input, "slug").as_deref(),
+        current_slug.as_deref(),
+        &title,
+    )
+    .ok_or_else(|| {
+        ApiError::invalid(
+            [(
+                "slug".to_owned(),
+                "Choose a different web address (slug) for this job".to_owned(),
+            )]
+            .into(),
+        )
+    })?;
+    let mut values = input.clone();
+    values.insert("slug".into(), Value::String(slug));
+    for key in ["viewCount", "uniqueViewCount"] {
+        values.insert(
+            key.into(),
+            current
+                .and_then(|c| c.values.get(key))
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+    }
+    if !values.contains_key("published") {
+        values.insert("published".into(), Value::Bool(true));
+    }
+    Ok(values)
+}
+
+async fn create_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<ValuesBody>,
+) -> ApiResult<Response> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let values = job_values(&body.values, None)?;
+    let made = state
+        .records
+        .create(&org, "jobs", &values, None, &Actor::person(&user.email))
+        .await?;
+    Ok((StatusCode::CREATED, Json(json!({ "job": view(&made) }))).into_response())
+}
+
+async fn update_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<ValuesBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let current = live(&state.records, &org, "jobs", &id, "Job not found").await?;
+    let values = job_values(&body.values, Some(&current))?;
+    let version = body.version.unwrap_or(current.version);
+    match state
+        .records
+        .update(
+            &org,
+            "jobs",
+            &id,
+            &values,
+            version,
+            &Actor::person(&user.email),
+        )
+        .await?
+    {
+        Outcome::Done(v) => Ok(Json(json!({ "job": view(&v) }))),
+        Outcome::Conflict(c) => Err(ApiError::conflict(view(&c))),
+        Outcome::NotFound => Err(ApiError::not_found("Job not found")),
+    }
+}
+
+async fn settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    let (settings, record) = career_settings(&state.records, &org).await?;
+    Ok(Json(
+        json!({ "settings": settings.json(), "record": record.as_ref().map(view) }),
+    ))
+}
+
+async fn save_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<ValuesBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    rules::check_settings(&body.values).map_err(ApiError::invalid)?;
+    let records = &state.records;
+    let (_, record) = career_settings(records, &org).await?;
+    let mut values = body.values.clone();
+    values.insert("name".into(), Value::String("default".into()));
+    let saved = match record {
+        None => {
+            records
+                .create(
+                    &org,
+                    "career-settings",
+                    &values,
+                    None,
+                    &Actor::person(&user.email),
+                )
+                .await?
+        }
+        Some(r) => {
+            let mut merged = r.values.clone();
+            merged.extend(values);
+            match records
+                .update(
+                    &org,
+                    "career-settings",
+                    &r.id,
+                    &merged,
+                    body.version.unwrap_or(r.version),
+                    &Actor::person(&user.email),
+                )
+                .await?
+            {
+                Outcome::Done(v) => v,
+                Outcome::Conflict(c) => return Err(ApiError::conflict(view(&c))),
+                Outcome::NotFound => {
+                    return Err(ApiError::not_found(
+                        "The settings were deleted. Reload and save again.",
+                    ));
+                }
+            }
+        }
+    };
+    let settings = CareerSettings::from_values(Some(&saved.values));
+    Ok(Json(
+        json!({ "settings": settings.json(), "record": view(&saved) }),
+    ))
+}
+
+// ---- Designer ----
+
+/// `pages` or `fragments`: the module a design belongs to.
+fn design_module(kind: &str) -> ApiResult<&'static str> {
+    match kind {
+        "pages" => Ok("pages"),
+        "fragments" => Ok("fragments"),
+        _ => Err(ApiError::not_found(
+            "Only pages and components have a design.",
+        )),
+    }
+}
+
+/// The CSS every design of a site is drawn with: its base stylesheet, tokens, fonts and own CSS.
+fn site_css(s: &SiteState) -> String {
+    [
+        s.design.base_css.clone(),
+        rules::tokens_css(&s.design.tokens),
+        rules::font_css(&s.design.fonts),
+        s.code.css.clone(),
+    ]
+    .into_iter()
+    .filter(|x| !x.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+async fn document(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, access) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    let records = &state.records;
+    let record = live(records, &org, module, &id, "Not found").await?;
+    let db = &records.db;
+    let d = store::load_or_new(db, &org, module, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let versions = store::versions(db, &org, module, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let site = text(&record.values, "site");
+    let (css, fonts_href, font_urls) = match &site {
+        Some(s) => {
+            let st = store::site_state(db, &org, s)
+                .await
+                .map_err(|e| internal(&e))?;
+            (
+                site_css(&st),
+                rules::google_fonts_href(&st.design.fonts),
+                st.design.font_urls.clone(),
+            )
+        }
+        None => (String::new(), None, Vec::new()),
+    };
+    // Sections of the same site that are live can be placed on this design (never the component itself).
+    let sections: Vec<RecordView> = records
+        .all(&org, "fragments", &Map::new())
+        .await?
+        .into_iter()
+        .filter(|f| {
+            text(&f.values, "site") == site
+                && text(&f.values, "kind").as_deref() == Some("section")
+                && f.id != id
+        })
+        .collect();
+    let ids: Vec<String> = sections.iter().map(|f| f.id.clone()).collect();
+    let parts = store::published_parts(db, &org, "fragments", &ids)
+        .await
+        .map_err(|e| internal(&e))?;
+    let components: Vec<Value> = sections
+        .iter()
+        .filter_map(|f| {
+            let p = parts.get(&f.id)?;
+            Some(json!({ "id": f.id, "key": text(&f.values, "key"), "name": text(&f.values, "name"), "html": p.html, "css": p.css }))
+        })
+        .collect();
+    Ok(Json(json!({
+        "record": view(&record),
+        "draft": d.draft,
+        "published": d.published,
+        "updatedAt": if d.updated_at.is_empty() { Value::Null } else { Value::String(d.updated_at.clone()) },
+        "versions": versions.iter().map(|v| json!({ "version": v.version, "publishedAt": v.published_at, "publishedBy": v.published_by })).collect::<Vec<_>>(),
+        "site": { "css": css, "fontsHref": fonts_href, "fontUrls": font_urls },
+        "components": components,
+        "canEditCode": can_manage(&user, &access),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftBody {
+    #[serde(default)]
+    blocks: String,
+    #[serde(default)]
+    html: String,
+    #[serde(default)]
+    css: String,
+    /// Left out keeps the saved script (only owners and admins may change it).
+    #[serde(default)]
+    js: Option<String>,
+    #[serde(default)]
+    base_updated_at: Option<String>,
+}
+
+/// A save time that always moves forward, so two saves in the same millisecond still differ.
+async fn next_stamp(db: &mongodb::Database, org: &str, kind: &str, id: &str) -> ApiResult<String> {
+    let last = store::load(db, org, kind, id)
+        .await
+        .map_err(|e| internal(&e))?
+        .and_then(|d| rules::instant(&d.updated_at));
+    let now = rules::now_millis();
+    Ok(rules::rfc3339(last.map_or(now, |l| now.max(l + 1))))
+}
+
+async fn save_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id)): Path<(String, String, String)>,
+    Json(body): Json<DraftBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, access) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    live(&state.records, &org, module, &id, "Not found").await?;
+    if body.html.len() > rules::MAX_HTML
+        || body.css.len() > rules::MAX_CSS
+        || body.blocks.len() > rules::MAX_HTML
+    {
+        return Err(refuse("This design is too large to save."));
+    }
+    let db = &state.records.db;
+    let current = store::load_or_new(db, &org, module, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let js = match body.js {
+        Some(js) if js != current.draft.js => {
+            if !can_manage(&user, &access) {
+                return Err(ApiError::forbidden(
+                    "Only the organization's owners and admins can change a design's script.",
+                ));
+            }
+            if js.len() > rules::MAX_CODE {
+                return Err(refuse("The script is too large."));
+            }
+            js
+        }
+        _ => current.draft.js,
+    };
+    let draft = Draft {
+        blocks: body.blocks,
+        html: body.html,
+        css: body.css,
+        js,
+    };
+    let now = next_stamp(db, &org, module, &id).await?;
+    match store::save_draft(
+        db,
+        &org,
+        module,
+        &id,
+        draft,
+        body.base_updated_at.as_deref(),
+        &user.email,
+        now,
+    )
+    .await
+    .map_err(|e| internal(&e))?
+    {
+        Saved::Done(d) => Ok(Json(json!({ "updatedAt": d.updated_at }))),
+        Saved::Stale(d) => Err(ApiError {
+            extra: Some(("updatedAt", Value::String(d.updated_at))),
+            ..ApiError::new(
+                StatusCode::CONFLICT,
+                "Someone else saved this design since you opened it. Reload to see their changes.",
+            )
+        }),
+    }
+}
+
+async fn publish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    let records = &state.records;
+    live(records, &org, module, &id, "Not found").await?;
+    let db = &records.db;
+    let now = next_stamp(db, &org, module, &id).await?;
+    let d = store::publish(db, &org, module, &id, &user.email, now.clone())
+        .await
+        .map_err(|e| internal(&e))?;
+    let mut set = Map::new();
+    set.insert("status".into(), json!("published"));
+    set.insert("publishedVersion".into(), json!(d.published.version));
+    set.insert("publishedAt".into(), json!(now));
+    let record = merge(records, &org, module, &id, set, &user.email).await?;
+    Ok(Json(
+        json!({ "record": view(&record), "published": d.published, "updatedAt": d.updated_at }),
+    ))
+}
+
+async fn unpublish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    let records = &state.records;
+    live(records, &org, module, &id, "Not found").await?;
+    let now = next_stamp(&records.db, &org, module, &id).await?;
+    store::unpublish(&records.db, &org, module, &id, &user.email, now)
+        .await
+        .map_err(|e| internal(&e))?;
+    let mut set = Map::new();
+    set.insert("status".into(), json!("draft"));
+    set.insert("publishedAt".into(), Value::Null);
+    let record = merge(records, &org, module, &id, set, &user.email).await?;
+    Ok(Json(json!({ "record": view(&record) })))
+}
+
+/// Brings a published version back into the draft; publishing it again makes it live.
+async fn restore_version(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id, n)): Path<(String, String, String, i64)>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    live(&state.records, &org, module, &id, "Not found").await?;
+    let db = &state.records.db;
+    let v = store::version(db, &org, module, &id, n)
+        .await
+        .map_err(|e| internal(&e))?
+        .ok_or_else(|| ApiError::not_found("That version is no longer kept."))?;
+    let current = store::load_or_new(db, &org, module, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let base = (!current.updated_at.is_empty()).then_some(current.updated_at.clone());
+    let now = next_stamp(db, &org, module, &id).await?;
+    match store::save_draft(
+        db,
+        &org,
+        module,
+        &id,
+        v.draft,
+        base.as_deref(),
+        &user.email,
+        now,
+    )
+    .await
+    .map_err(|e| internal(&e))?
+    {
+        Saved::Done(d) => Ok(Json(json!({ "draft": d.draft, "updatedAt": d.updated_at }))),
+        Saved::Stale(_) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The design changed while restoring. Try again.",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+struct DuplicateBody {
+    title: String,
+    path: String,
+}
+
+/// A copy of a page at a new address, as a draft, with the original's design.
+async fn duplicate_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<DuplicateBody>,
+) -> ApiResult<Response> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let records = &state.records;
+    let source = live(records, &org, "pages", &id, "Page not found").await?;
+    let mut errors = rules::Errors::new();
+    let title = body.title.trim();
+    let path = body.path.trim().to_lowercase();
+    if title.is_empty() {
+        errors.insert("title".into(), "Give the page a title".into());
+    }
+    if !rules::is_site_path(&path) {
+        errors.insert(
+            "path".into(),
+            "A path looks like /about or /safety/tools: lowercase, no trailing slash".into(),
+        );
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::invalid(errors));
+    }
+    let mut values = source.values.clone();
+    values.insert("title".into(), json!(title));
+    values.insert("path".into(), json!(path));
+    values.insert("status".into(), json!("draft"));
+    values.insert("publishedVersion".into(), Value::Null);
+    values.insert("publishedAt".into(), Value::Null);
+    let made = records
+        .create(&org, "pages", &values, None, &Actor::person(&user.email))
+        .await?;
+    store::copy_draft(
+        &records.db,
+        &org,
+        "pages",
+        &id,
+        &made.id,
+        &user.email,
+        rules::now_rfc3339(),
+    )
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok((StatusCode::CREATED, Json(json!({ "page": view(&made) }))).into_response())
+}
+
+// ---- Sites ----
+
+async fn site_design(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let (user, access) = member(&state, &headers, &org).await?;
+    live(&state.records, &org, "sites", &id, "Site not found").await?;
+    let db = &state.records.db;
+    let s = store::site_state(db, &org, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let revisions = store::revisions(db, &org, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    Ok(Json(json!({
+        "design": s.design,
+        "code": s.code,
+        "fontsHref": rules::google_fonts_href(&s.design.fonts),
+        "css": site_css(&s),
+        "revisions": revisions.iter().map(|r| json!({ "revision": r.revision, "section": r.section, "restoredFrom": r.restored_from, "savedBy": r.saved_by, "savedAt": r.saved_at })).collect::<Vec<_>>(),
+        "canEdit": can_manage(&user, &access),
+    })))
+}
+
+async fn save_design(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(design): Json<Design>,
+) -> ApiResult<Json<Value>> {
+    let user = manager(&state, &headers, &org).await?;
+    live(&state.records, &org, "sites", &id, "Site not found").await?;
+    rules::check_design(&design).map_err(ApiError::invalid)?;
+    let db = &state.records.db;
+    let mut s = store::site_state(db, &org, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    s.design = design;
+    let revision = store::save_site(
+        db,
+        &org,
+        &id,
+        "design",
+        &s,
+        None,
+        &user.email,
+        rules::now_rfc3339(),
+    )
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(Json(json!({ "design": s.design, "revision": revision })))
+}
+
+async fn save_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(code): Json<SiteCode>,
+) -> ApiResult<Json<Value>> {
+    let user = manager(&state, &headers, &org).await?;
+    live(&state.records, &org, "sites", &id, "Site not found").await?;
+    rules::check_code(&code).map_err(ApiError::invalid)?;
+    let db = &state.records.db;
+    let mut s = store::site_state(db, &org, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    s.code = code;
+    let revision = store::save_site(
+        db,
+        &org,
+        &id,
+        "code",
+        &s,
+        None,
+        &user.email,
+        rules::now_rfc3339(),
+    )
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(Json(json!({ "code": s.code, "revision": revision })))
+}
+
+/// Brings an earlier design or code back, through the same checks as a save, as a new revision.
+async fn restore_revision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id, n)): Path<(String, String, i64)>,
+) -> ApiResult<Json<Value>> {
+    let user = manager(&state, &headers, &org).await?;
+    live(&state.records, &org, "sites", &id, "Site not found").await?;
+    let db = &state.records.db;
+    let r = store::revision(db, &org, &id, n)
+        .await
+        .map_err(|e| internal(&e))?
+        .ok_or_else(|| ApiError::not_found("No such revision."))?;
+    let mut s = store::site_state(db, &org, &id)
+        .await
+        .map_err(|e| internal(&e))?;
+    let unreadable = || refuse("That revision can no longer be read.");
+    if r.section == "design" {
+        let design: Design = serde_json::from_str(&r.data).map_err(|_| unreadable())?;
+        rules::check_design(&design).map_err(ApiError::invalid)?;
+        s.design = design;
+    } else {
+        let code: SiteCode = serde_json::from_str(&r.data).map_err(|_| unreadable())?;
+        rules::check_code(&code).map_err(ApiError::invalid)?;
+        s.code = code;
+    }
+    let revision = store::save_site(
+        db,
+        &org,
+        &id,
+        &r.section,
+        &s,
+        Some(n),
+        &user.email,
+        rules::now_rfc3339(),
+    )
+    .await
+    .map_err(|e| internal(&e))?;
+    Ok(Json(
+        json!({ "design": s.design, "code": s.code, "revision": revision }),
+    ))
+}
+
+// ---- Navigation ----
+
+#[derive(Deserialize)]
+struct Reorder {
+    ids: Vec<String>,
+}
+
+/// Numbers the links in the order given (0, 1, 2, …); links already in place are left alone.
+async fn reorder(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<Reorder>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    if body.ids.len() > 500 {
+        return Err(refuse("Reorder at most 500 links at once."));
+    }
+    let mut changed = 0;
+    for (i, id) in body.ids.iter().enumerate() {
+        let current = live(
+            &state.records,
+            &org,
+            "nav-items",
+            id,
+            "A link in the list no longer exists. Reload and try again.",
+        )
+        .await?;
+        #[allow(clippy::cast_precision_loss)]
+        let order = i as f64;
+        if rules::number(&current.values, "sortOrder") == Some(order) {
+            continue;
+        }
+        let mut set = Map::new();
+        set.insert("sortOrder".into(), json!(i));
+        merge(&state.records, &org, "nav-items", id, set, &user.email).await?;
+        changed += 1;
+    }
+    Ok(Json(json!({ "changed": changed })))
+}

@@ -1,0 +1,293 @@
+/** Marketing analytics: overview, funnel, content, social, contacts and automation for a window of days and chosen networks. */
+import { Card, SectionHeader, sectionPath, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
+import Stack from '@mui/material/Stack';
+import Tab from '@mui/material/Tab';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import Tabs from '@mui/material/Tabs';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { analyticsPath, insightsPath, type Analytics as Data, type Dashboard, type Tally } from './api.ts';
+import { addDays, Empty, Loading, NETWORKS, networkName, today } from './common.tsx';
+
+const TABS = ['Overview', 'Funnel', 'Content', 'Social', 'Contacts', 'Automation'] as const;
+type TabName = (typeof TABS)[number];
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const n = (v: number) => v.toLocaleString('en-IN');
+const pct = (v: number) => `${(Math.round(v * 10) / 10).toLocaleString('en-IN')}%`;
+const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
+const label = (key: string) => (key ? key.charAt(0).toUpperCase() + key.slice(1).replace(/-/g, ' ') : 'Not set');
+
+export function Analytics({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const [days, setDays] = useState(30);
+  const [networks, setNetworks] = useState<string[]>([]);
+  const [tab, setTab] = useState<TabName>('Overview');
+  const to = today();
+  const from = addDays(to, -(days - 1));
+  const data = useApi<Data>(analyticsPath(org.slug, from, to, networks));
+  const insights = useApi<Dashboard>(insightsPath(org.slug));
+  const toggle = (k: string) => setNetworks((all) => (all.includes(k) ? all.filter((x) => x !== k) : [...all, k]));
+
+  const d = data.data;
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="How posts, links, contacts and automations are doing." />
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
+        <ToggleButtonGroup exclusive size="small" value={days} onChange={(_, v: number | null) => v && setDays(v)} aria-label="Window">
+          <ToggleButton value={7}>7 days</ToggleButton>
+          <ToggleButton value={30}>30 days</ToggleButton>
+          <ToggleButton value={90}>90 days</ToggleButton>
+        </ToggleButtonGroup>
+        <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }} role="group" aria-label="Networks">
+          {Object.entries(NETWORKS).map(([k, name]) => (
+            <Chip key={k} label={name} size="small" clickable color={networks.includes(k) ? 'primary' : 'default'} variant={networks.includes(k) ? 'filled' : 'outlined'} onClick={() => toggle(k)} aria-pressed={networks.includes(k)} />
+          ))}
+          {networks.length > 0 && <Chip label="All networks" size="small" variant="outlined" onClick={() => setNetworks([])} />}
+        </Stack>
+      </Stack>
+      {insights.data && insights.data.insights.length > 0 && (
+        <Card title="Worth a look">
+          <Stack spacing={1}>
+            {insights.data.insights.map((i) => (
+              <Alert key={i.key} severity={i.severity} action={i.section && i.section !== 'analytics' ? <Link href={sectionPath(org.slug, i.section)}>Open</Link> : undefined}>
+                {i.text}
+              </Alert>
+            ))}
+          </Stack>
+        </Card>
+      )}
+      {data.loading && !d && <Loading />}
+      {data.error && !d && (
+        <Alert severity="error" action={<Link component="button" onClick={data.reload}>Try again</Link>}>Could not load these analytics. {data.error.message}</Alert>
+      )}
+      {d && (
+        <>
+          <Tabs value={tab} onChange={(_, v: TabName) => setTab(v)} variant="scrollable" aria-label="Analytics">
+            {TABS.map((t) => <Tab key={t} value={t} label={t} />)}
+          </Tabs>
+          {d.empty && <Empty>Nothing in this window yet. Pick a longer window or connect a social account.</Empty>}
+          {!d.empty && tab === 'Overview' && <Overview d={d} />}
+          {!d.empty && tab === 'Funnel' && <Funnel d={d} />}
+          {!d.empty && tab === 'Content' && <Content d={d} />}
+          {!d.empty && tab === 'Social' && <Social d={d} />}
+          {!d.empty && tab === 'Contacts' && <Contacts d={d} />}
+          {!d.empty && tab === 'Automation' && <Automation d={d} />}
+        </>
+      )}
+    </Stack>
+  );
+}
+
+const Grid = ({ children }: Readonly<{ children: React.ReactNode }>) => (
+  <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>{children}</Box>
+);
+
+function TallyTable({ title, rows, name = label }: Readonly<{ title: string; rows: Tally; name?: (k: string) => string }>) {
+  const total = rows.reduce((s, r) => s + r.count, 0);
+  return (
+    <Card title={title}>
+      {rows.length === 0 ? <Empty>None yet.</Empty> : (
+        <Table size="small" aria-label={title}>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell>{name(r.key)}</TableCell>
+                <TableCell align="right">{n(r.count)}</TableCell>
+                <TableCell align="right" sx={{ color: 'text.secondary' }}>{total ? pct((r.count / total) * 100) : '—'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+function Overview({ d }: Readonly<{ d: Data }>) {
+  const o = d.overview;
+  return (
+    <Stack spacing={2}>
+      <Grid>
+        <Stat label="Followers" value={n(o.followers)} hint={`${o.followerGrowth >= 0 ? '+' : ''}${n(o.followerGrowth)} in ${d.days} days`} />
+        <Stat label="Posts published" value={n(o.posts)} />
+        <Stat label="Engagement" value={n(o.engagement)} hint={`${pct(o.engagementRate)} of views`} />
+        <Stat label="Views" value={n(o.views)} />
+        <Stat label="Link clicks" value={n(o.linkClicks)} />
+        <Stat label="New contacts" value={n(o.newContacts)} hint={`${n(o.converted)} became customers`} />
+        <Stat label="Flagged comments" value={n(o.flaggedComments)} />
+        <Stat label="Email opens" value={pct(o.emailOpenRate)} hint={`${pct(o.emailClickRate)} clicked`} />
+      </Grid>
+      <TrendChart
+        title="Day by day"
+        labels={d.series.days}
+        series={[
+          { key: 'engagement', label: 'Engagement', data: d.series.engagement },
+          { key: 'clicks', label: 'Link clicks', data: d.series.clicks },
+          { key: 'contacts', label: 'New contacts', data: d.series.contacts },
+        ]}
+      />
+      {d.links.length > 0 && (
+        <Card title="Most clicked links">
+          <Table size="small" aria-label="Most clicked links">
+            <TableBody>
+              {d.links.map((l) => (
+                <TableRow key={l.id}><TableCell>{l.label ?? 'Untitled link'}</TableCell><TableCell align="right">{n(l.clicks)}</TableCell></TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </Stack>
+  );
+}
+
+function Funnel({ d }: Readonly<{ d: Data }>) {
+  const top = d.funnel.steps[0]?.reached ?? 0;
+  return (
+    <Stack spacing={2}>
+      <Card title="From contact to customer">
+        {d.funnel.steps.length === 0 ? <Empty>No contacts in this window.</Empty> : (
+          <Stack spacing={1}>
+            {d.funnel.steps.map((s, i) => (
+              <Box key={s.stage}>
+                <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+                  <Typography variant="body2">{label(s.stage)}</Typography>
+                  <Typography variant="body2" color="text.secondary">{n(s.reached)}{i > 0 ? ` · ${pct(s.conversion)} of the step before` : ''}</Typography>
+                </Stack>
+                <Box sx={{ height: 10, borderRadius: 5, bgcolor: 'action.hover' }}>
+                  <Box sx={{ height: 10, borderRadius: 5, bgcolor: 'primary.main', width: top ? `${(s.reached / top) * 100}%` : 0 }} />
+                </Box>
+              </Box>
+            ))}
+          </Stack>
+        )}
+      </Card>
+      {d.funnel.timeInStage.length > 0 && (
+        <Card title="Average time in each stage">
+          <Table size="small" aria-label="Average time in each stage">
+            <TableBody>
+              {d.funnel.timeInStage.map((t) => (
+                <TableRow key={t.stage}><TableCell>{label(t.stage)}</TableCell><TableCell align="right">{t.hours >= 48 ? `${Math.round(t.hours / 24)} days` : `${Math.round(t.hours)} hours`}</TableCell></TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </Stack>
+  );
+}
+
+function Content({ d }: Readonly<{ d: Data }>) {
+  const c = d.content;
+  return (
+    <Stack spacing={2}>
+      <Grid>
+        <Stat label="Best hour to post" value={c.bestHour === null ? '—' : hour(c.bestHour)} />
+        <Stat label="Best day to post" value={c.bestWeekday === null ? '—' : WEEKDAYS[c.bestWeekday] ?? '—'} />
+      </Grid>
+      <Card title="Top posts">
+        {c.topPosts.length === 0 ? <Empty>No published posts in this window.</Empty> : (
+          <Table size="small" aria-label="Top posts">
+            <TableHead>
+              <TableRow><TableCell>Post</TableCell><TableCell>Network</TableCell><TableCell align="right">Engagement</TableCell><TableCell align="right">Rate</TableCell></TableRow>
+            </TableHead>
+            <TableBody>
+              {c.topPosts.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell>{p.postUrl ? <Link href={p.postUrl} target="_blank" rel="noopener noreferrer">{p.title ?? 'Untitled post'}</Link> : (p.title ?? 'Untitled post')}</TableCell>
+                  <TableCell>{networkName(p.network)}</TableCell>
+                  <TableCell align="right">{n(p.engagement)}</TableCell>
+                  <TableCell align="right">{pct(p.rate)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+      <TrendChart title="Engagement by hour" type="bar" axis="category" labels={c.byHour.map((_, h) => hour(h))} series={[{ key: 'engagement', label: 'Engagement', data: c.byHour }]} />
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { md: '1fr 1fr' } }}>
+        <TallyTable title="Posts by status" rows={c.byStatus} />
+        <TallyTable title="Posts by format" rows={c.byFormat} />
+      </Box>
+    </Stack>
+  );
+}
+
+function Social({ d }: Readonly<{ d: Data }>) {
+  const s = d.social;
+  return (
+    <Stack spacing={2}>
+      <Card title="Accounts">
+        {s.accounts.length === 0 ? <Empty>No social accounts yet.</Empty> : (
+          <Table size="small" aria-label="Accounts">
+            <TableHead>
+              <TableRow><TableCell>Account</TableCell><TableCell align="right">Followers</TableCell><TableCell align="right">Growth</TableCell><TableCell align="right">Posts</TableCell><TableCell align="right">Engagement rate</TableCell></TableRow>
+            </TableHead>
+            <TableBody>
+              {s.accounts.map((a) => (
+                <TableRow key={a.id}>
+                  <TableCell>{a.name ?? a.handle ?? 'Account'} · {networkName(a.network)}</TableCell>
+                  <TableCell align="right">{n(a.followers)}</TableCell>
+                  <TableCell align="right">{a.growth >= 0 ? '+' : ''}{n(a.growth)}</TableCell>
+                  <TableCell align="right">{n(a.posts)}</TableCell>
+                  <TableCell align="right">{pct(a.engagementRate)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { md: '1fr 1fr' } }}>
+        <TallyTable title="Comment sentiment" rows={s.sentiment} />
+        <TallyTable title="Inbox" rows={s.inboxByStatus} />
+      </Box>
+    </Stack>
+  );
+}
+
+function Contacts({ d }: Readonly<{ d: Data }>) {
+  const c = d.contacts;
+  return (
+    <Stack spacing={2}>
+      <Grid>
+        <Stat label="Contacts" value={n(c.total)} />
+        <Stat label="With email" value={n(c.withEmail)} />
+        <Stat label="With phone" value={n(c.withPhone)} />
+        <Stat label="Opted out" value={n(c.optedOut)} />
+      </Grid>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { md: '1fr 1fr 1fr' } }}>
+        <TallyTable title="Where they came from" rows={c.byOrigin} />
+        <TallyTable title="Stage" rows={c.byStage} />
+        <TallyTable title="City" rows={c.byCity} name={(k) => k || 'Not set'} />
+      </Box>
+    </Stack>
+  );
+}
+
+function Automation({ d }: Readonly<{ d: Data }>) {
+  const a = d.automation;
+  return (
+    <Stack spacing={2}>
+      <Grid>
+        <Stat label="Runs" value={n(a.runs)} />
+        <Stat label="Succeeded" value={pct(a.successRate)} hint={`${n(a.completed)} completed, ${n(a.partial)} partly`} />
+        <Stat label="Failed" value={n(a.failed)} />
+      </Grid>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { md: '1fr 1fr 1fr' } }}>
+        <TallyTable title="Runs by workflow" rows={a.byWorkflow} />
+        <TallyTable title="Sequence enrollments" rows={a.enrollments} />
+        <TallyTable title="Outreach tasks" rows={a.tasks} />
+      </Box>
+    </Stack>
+  );
+}

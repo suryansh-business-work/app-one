@@ -17,6 +17,7 @@ pub fn supported(id: &str) -> bool {
             | "interakt"
             | "twilio-sms"
             | "msg91"
+            | "msg91-otp"
             | "fast2sms"
             | "vonage"
             | "plivo-sms"
@@ -25,6 +26,24 @@ pub fn supported(id: &str) -> bool {
             | "exotel"
             | "plivo-voice"
     )
+}
+
+/// MSG91's OTP widget: it sends the code and checks it, so the code never passes through here.
+const MSG91_OTP_SEND: &str = "https://api.msg91.com/api/v5/widget/sendOtp";
+const MSG91_OTP_REPORT: &str = "https://control.msg91.com/api/v5/report/analytics/p/widget";
+
+/// MSG91 answers a refusal with HTTP 200: `type: "error"`, `{ error }` or `status: "fail"`. The reason, if refused.
+fn msg91_refusal(v: &Value) -> Option<String> {
+    let refused = v["type"] == "error"
+        || v["status"] == "fail"
+        || v.get("error").is_some_and(|e| !e.is_null());
+    refused.then(|| {
+        [&v["message"], &v["error"], &v["errors"]]
+            .into_iter()
+            .map(value_str)
+            .find(|s| !s.is_empty())
+            .unwrap_or_else(|| "no reason given".into())
+    })
 }
 
 /// Digits with the country code (no +): "9876543210" → "919876543210".
@@ -146,6 +165,26 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
             )
             .await?;
             Ok("The auth key works.".into())
+        }
+        "msg91-otp" => {
+            // The widget report of today: refused (in a 200 body) unless the auth key is the widget's.
+            let today: String = mongodb::bson::DateTime::now()
+                .try_to_rfc3339_string()
+                .unwrap_or_default()
+                .chars()
+                .take(10)
+                .collect();
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(MSG91_OTP_REPORT))
+                    .query(&[("startDate", today.as_str()), ("endDate", today.as_str())])
+                    .header("authkey", c.secret("authkey")),
+            )
+            .await?;
+            match msg91_refusal(&v) {
+                Some(reason) => Err(format!("MSG91 refused the auth key: {reason}")),
+                None => Ok("The auth key can read the OTP widget's reports.".into()),
+            }
         }
         "fast2sms" => {
             let v = send_json(
@@ -401,6 +440,24 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                         Ok(Sent::new(value_str(&v["message"]), "sent"))
                     } else {
                         Err(value_str(&v["message"]))
+                    }
+                }
+                "msg91-otp" => {
+                    // MSG91 makes the code and checks it; what comes back is the request id the check is asked about.
+                    let v = send_json(
+                        ctx.http
+                            .post(ctx.url(MSG91_OTP_SEND))
+                            .header("authkey", c.secret("authkey"))
+                            .json(&json!({ "widgetId": c.cfg("widget_id"), "identifier": intl_digits(to)? })),
+                    )
+                    .await?;
+                    if v["type"] == "success" {
+                        Ok(Sent::new(value_str(&v["message"]), "sent"))
+                    } else {
+                        Err(format!(
+                            "MSG91 did not send the code: {}",
+                            msg91_refusal(&v).unwrap_or_else(|| "no reason given".into())
+                        ))
                     }
                 }
                 "fast2sms" => {

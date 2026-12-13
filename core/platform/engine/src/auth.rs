@@ -92,21 +92,9 @@ pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 pub mod tests {
     use super::*;
     use axum::http::HeaderValue;
-    use jsonwebtoken::{EncodingKey, Header, encode};
     use serde_json::json;
 
-    // A throwaway Ed25519 key pair used only by the tests (generated with openssl genpkey -algorithm ed25519).
-    pub const PRIVATE: &str = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAMX1HJTrm16I7I3LRxumyR4tRs9rv8kjp+PY1FZQF58\n-----END PRIVATE KEY-----\n";
-    pub const PUBLIC: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAuBgrLhLm65/wR4C37a1WXXdPjPZrAUBOnl/ip0GNd2w=\n-----END PUBLIC KEY-----\n";
-
-    pub fn token(claims: serde_json::Value) -> String {
-        encode(
-            &Header::new(Algorithm::EdDSA),
-            &claims,
-            &EncodingKey::from_ed_pem(PRIVATE.as_bytes()).unwrap(),
-        )
-        .unwrap()
-    }
+    pub use crate::testing::{PUBLIC, token};
 
     fn headers(token: &str) -> HeaderMap {
         let mut h = HeaderMap::new();

@@ -7,11 +7,19 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
-import { LIMITS, type FormValue } from '../fields.ts';
+import { fileList, LIMITS, type FormValue } from '../fields.ts';
 import { optionLabel } from '../format.ts';
-import type { Field, FieldType } from '../types.ts';
+import type { Field, FieldType, RefLink } from '../types.ts';
+import { FileInput } from './FileInput.tsx';
+import { RefPicker } from './RefPicker.tsx';
 
-type Props = Readonly<{ field: Field; value: FormValue; onChange: (value: FormValue) => void; error?: string }>;
+type Props = Readonly<{
+  field: Field; value: FormValue; onChange: (value: FormValue) => void; error?: string;
+  /** The organization and module of the record, for ref pickers and uploads (default: the open organization). */
+  org?: string; module?: string;
+  /** The linked record of a ref field, from the record's `refs`, so the picker can show its title. */
+  link?: RefLink;
+}>;
 
 const INPUT_TYPE: Partial<Record<FieldType, string>> = { email: 'email', url: 'url', phone: 'tel', date: 'date', datetime: 'datetime-local' };
 const MAX_LENGTH: Partial<Record<FieldType, number>> = { text: LIMITS.text, email: LIMITS.text, phone: 30, url: LIMITS.url, longtext: LIMITS.longtext };
@@ -25,11 +33,19 @@ function currencySymbol(code = 'USD'): string {
 }
 
 /** One form control for a field, chosen by its type. Dates use the browser's own date inputs. */
-export function FieldInput({ field, value, onChange, error }: Props) {
+export function FieldInput({ field, value, onChange, error, org, module, link }: Props) {
   const label = field.required ? field.label : `${field.label} (optional)`;
   const help = error ?? field.help ?? '';
   const text = typeof value === 'string' ? value : '';
-  const list = Array.isArray(value) ? value : [];
+  const list = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+  if (field.type === 'ref') {
+    return <RefPicker field={field} value={text} onChange={onChange} label={label} help={help} error={error} org={org} link={link} />;
+  }
+
+  if (field.type === 'file') {
+    return <FileInput field={field} files={fileList(value)} onChange={onChange} label={label} help={help} error={error} org={org} module={module} />;
+  }
 
   if (field.type === 'boolean') {
     return (

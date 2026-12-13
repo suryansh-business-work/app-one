@@ -22,7 +22,7 @@ type Props = Readonly<{
   filters: Record<string, string>; onFilter: (key: string, value: string) => void;
   deleted: boolean; onDeleted: (value: boolean) => void;
   view: ModuleView; onView: (view: ModuleView) => void;
-  onCreate: () => void;
+  onCreate?: () => void;
 }>;
 
 /** Fields offered as filters: select, multiselect and boolean fields marked `filter`. */
@@ -61,7 +61,7 @@ export function ModuleToolbar({ module, query, onQuery, filters, onFilter, delet
           <ToggleButton value="board" aria-label="Board view"><Tooltip title="Board"><ViewKanban fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
       )}
-      <Button variant="contained" color="inherit" startIcon={<Add />} onClick={onCreate} disabled={deleted}>New {module.singular.toLowerCase()}</Button>
+      {onCreate && <Button variant="contained" color="inherit" startIcon={<Add />} onClick={onCreate} disabled={deleted}>New {module.singular.toLowerCase()}</Button>}
     </Stack>
   );
 }

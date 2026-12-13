@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Sort } from './types.ts';
+import type { FileValue, Sort } from './types.ts';
 
 /** A failed request. `fields` maps field keys to messages; `body` is the parsed error body (409 carries `current`). */
 export class ApiError extends Error {
@@ -114,6 +114,53 @@ export function useApi<T>(path: string | null): ApiState<T> {
 export const orgApi = (org: string) => `/api/o/${encodeURIComponent(org)}`;
 export const moduleApi = (org: string, module: string) => `${orgApi(org)}/m/${encodeURIComponent(module)}`;
 export const recordApi = (org: string, module: string, id: string) => `${moduleApi(org, module)}/${encodeURIComponent(id)}`;
+/** Where a stored file opens (images and PDFs) or downloads (everything else). */
+export const fileUrl = (org: string, id: string) => `${orgApi(org)}/files/${encodeURIComponent(id)}`;
+
+export type UploadTarget = { module: string; field: string };
+
+/**
+ * Uploads one file (`POST /api/o/:org/files`, multipart) and resolves with what a file field stores. With a
+ * target, the server also checks the field's types and size. `onProgress` gets fractions 0..1. Uses
+ * XMLHttpRequest because fetch cannot report upload progress.
+ */
+export function uploadFile(org: string, file: File, target: UploadTarget | null, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<FileValue> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const query = target ? `?${new URLSearchParams(target).toString()}` : '';
+    xhr.open('POST', `${orgApi(org)}/files${query}`);
+    xhr.setRequestHeader('accept', 'application/json');
+    xhr.setRequestHeader('x-portal-request', '1');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(1);
+        resolve(data as FileValue);
+        return;
+      }
+      if (xhr.status === 401 && isObject(data) && typeof data.login === 'string') window.location.assign(loginUrl(data.login, window.location.href));
+      if (xhr.status === 413 && !isObject(data)) reject(new ApiError(413, 'This file is too large.'));
+      else {
+        const error = toApiError(xhr.status, data);
+        reject(error.fields.file ? new ApiError(error.status, error.fields.file, error.fields, error.body) : error);
+      }
+    };
+    xhr.onerror = () => reject(new Error('The upload failed. Check your connection and try again.'));
+    xhr.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'));
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    const form = new FormData();
+    form.append('file', file, file.name);
+    xhr.send(form);
+  });
+}
 
 export type ListQuery = {
   q?: string;

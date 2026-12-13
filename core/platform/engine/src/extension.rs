@@ -41,4 +41,12 @@ pub trait Extension: Send + Sync + 'static {
     fn routes(self: Arc<Self>) -> Router<AppState> {
         Router::new()
     }
+
+    /// Public write routes under `/api` that browsers on other sites call directly (an analytics snippet, a pop-up
+    /// "seen"): they skip the write guard and answer CORS for any origin, without credentials (preflight included).
+    /// So they must never act on the session cookie: they authenticate with a key the caller sends, or take only
+    /// anonymous input, rate limited with `AppState::limiter`. Paths must not overlap `routes`.
+    fn public_routes(self: Arc<Self>) -> Router<AppState> {
+        Router::new()
+    }
 }

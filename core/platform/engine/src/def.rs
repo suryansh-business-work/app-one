@@ -2,6 +2,7 @@
 //! reactions. `scripts/check-portals.mjs` checks the files in CI; `PortalDef::parse` repeats the checks the server
 //! relies on, so a broken definition stops the service at start instead of failing requests later.
 
+use crate::files;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -22,6 +23,10 @@ pub enum FieldType {
     Multiselect,
     Tags,
     Boolean,
+    /// A link to a record of another (or the same) module of this portal: the record's id.
+    Ref,
+    /// Uploaded files: `{ id, name, mime, size }`, or a list of them with `multiple`.
+    File,
 }
 
 impl FieldType {
@@ -70,11 +75,36 @@ pub struct Field {
     #[serde(default)]
     pub filter: bool,
     pub currency: Option<String>,
+    /// `ref`: the module of this portal whose records the field links to.
+    pub module: Option<String>,
+    /// `file`: accepted types (`image/*`, `application/pdf`, …); by default every type in `files::KNOWN_TYPES`.
+    pub accept: Option<Vec<String>>,
+    /// `file`: the largest file in MB (1–25, default 10).
+    pub max_size_mb: Option<u32>,
+    /// `file`: a list of up to `files::MAX_FILES` files instead of one.
+    #[serde(default)]
+    pub multiple: bool,
     #[serde(skip)]
     pub compiled: Option<Regex>,
 }
 
 impl Field {
+    /// Does this `file` field take files of type `mime`?
+    pub fn accepts(&self, mime: &str) -> bool {
+        match &self.accept {
+            Some(list) => list.iter().any(|a| files::mime_matches(a, mime)),
+            None => files::KNOWN_TYPES.contains(&mime),
+        }
+    }
+    /// The largest file this `file` field takes, in bytes.
+    pub fn max_bytes(&self) -> u64 {
+        u64::from(
+            self.max_size_mb
+                .unwrap_or(files::DEFAULT_SIZE_MB)
+                .min(files::MAX_SIZE_MB),
+        ) * 1024
+            * 1024
+    }
     pub fn has_option(&self, value: &str) -> bool {
         self.options.iter().any(|o| o.value == value)
     }
@@ -112,9 +142,31 @@ pub struct Module {
     pub unique: Vec<Vec<String>>,
     pub default_sort: Sort,
     pub fields: Vec<Field>,
+    /// An `email` field naming whose record it is. Organization members (not owners, admins or platform admins)
+    /// see and change only their own records; creating one as a member puts their own email in it.
+    pub owner: Option<String>,
+    /// Who may write the module's records. `extension`: only the portal's own extension routes and reactions
+    /// (they call `Records` directly); the generic module API and the MCP write tools answer 403.
+    #[serde(default)]
+    pub writes: Writes,
+}
+
+/// Who writes a module's records (`"writes"` in the definition; default `api`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Writes {
+    /// The generic module API, MCP, the extension and reactions.
+    #[default]
+    Api,
+    /// Only the extension and reactions: the records follow rules the generic API does not know.
+    Extension,
 }
 
 impl Module {
+    /// May the generic module API and MCP create, change, delete or restore records of this module?
+    pub fn generic_writes(&self) -> bool {
+        self.writes == Writes::Api
+    }
     pub fn field(&self, key: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.key == key)
     }
@@ -220,7 +272,10 @@ pub struct Section {
     pub id: String,
     pub label: String,
     pub kind: SectionKind,
+    /// `module` sections: the module listed. `custom` sections: the module the page works on, if any.
     pub module: Option<String>,
+    /// A heading the navigation puts this section under (sections of one group sit together).
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -336,8 +391,8 @@ impl PortalDef {
         if !slug_ok(&self.id) {
             p.push("id must be lowercase-kebab".into());
         }
-        if self.modules.is_empty() || self.modules.len() > 4 {
-            p.push("use 1 to 4 modules".into());
+        if self.modules.is_empty() || self.modules.len() > MAX_MODULES {
+            p.push(format!("use 1 to {MAX_MODULES} modules"));
         }
         for m in &mut self.modules {
             check_module(m, p);
@@ -346,6 +401,21 @@ impl PortalDef {
         for (i, id) in ids.iter().enumerate() {
             if ids[..i].contains(id) {
                 p.push(format!("duplicate module {id}"));
+            }
+        }
+        for m in &self.modules {
+            for f in m.fields.iter().filter(|f| f.kind == FieldType::Ref) {
+                let Some(target) = f.module.as_deref() else {
+                    continue; // reported by check_module
+                };
+                if !ids.contains(&target) {
+                    p.push(format!("{}.{}: unknown module {target}", m.id, f.key));
+                } else if target == m.id && f.required {
+                    p.push(format!(
+                        "{}.{}: a link to its own module cannot be required",
+                        m.id, f.key
+                    ));
+                }
             }
         }
         for k in &self.kpis {
@@ -376,7 +446,11 @@ impl PortalDef {
             let field = m.field(&w.field);
             let ok = match w.kind {
                 WidgetKind::Group => field.is_some_and(|f| {
-                    f.kind.is_choice() || matches!(f.kind, FieldType::Tags | FieldType::Boolean)
+                    f.kind.is_choice()
+                        || matches!(
+                            f.kind,
+                            FieldType::Tags | FieldType::Boolean | FieldType::Ref
+                        )
                 }),
                 WidgetKind::Trend => {
                     w.field == "createdAt"
@@ -398,8 +472,12 @@ impl PortalDef {
             p.push("the first section must be the overview".into());
         }
         for s in &self.sections {
-            if s.kind == SectionKind::Module
-                && s.module.as_deref().and_then(|m| self.module(m)).is_none()
+            let points_nowhere = s
+                .module
+                .as_deref()
+                .is_some_and(|m| self.module(m).is_none());
+            if (s.kind == SectionKind::Module && s.module.is_none())
+                || (matches!(s.kind, SectionKind::Module | SectionKind::Custom) && points_nowhere)
             {
                 p.push(format!("section {}: unknown module", s.id));
             }
@@ -417,17 +495,38 @@ impl PortalDef {
                 continue;
             };
             for key in r.set.keys() {
-                if m.field(key).is_none() {
-                    p.push(format!("reaction on {}: unknown field {key}", r.on));
+                match m.field(key).map(|f| f.kind) {
+                    None => p.push(format!("reaction on {}: unknown field {key}", r.on)),
+                    // Ids from another portal's event never name this portal's records or files.
+                    Some(FieldType::Ref | FieldType::File) => p.push(format!(
+                        "reaction on {}: cannot set the ref or file field {key}",
+                        r.on
+                    )),
+                    Some(_) => {}
                 }
             }
         }
     }
 }
 
+/// The most modules one portal holds.
+pub const MAX_MODULES: usize = 20;
+/// The most fields one module holds.
+pub const MAX_FIELDS: usize = 32;
+
 fn check_module(m: &mut Module, p: &mut Vec<String>) {
     if !slug_ok(&m.id) {
         p.push(format!("module {}: id must be lowercase-kebab", m.id));
+    }
+    if m.fields.len() < 2 || m.fields.len() > MAX_FIELDS {
+        p.push(format!("{}: use 2 to {MAX_FIELDS} fields", m.id));
+    }
+    if let Some(o) = &m.owner
+        && !m
+            .field(o)
+            .is_some_and(|f| f.kind == FieldType::Email && f.required)
+    {
+        p.push(format!("{}: owner must be a required email field", m.id));
     }
     for f in &mut m.fields {
         if !key_ok(&f.key) {
@@ -442,6 +541,7 @@ fn check_module(m: &mut Module, p: &mut Vec<String>) {
                 Err(_) => p.push(format!("{}.{}: bad pattern", m.id, f.key)),
             }
         }
+        check_link_field(&m.id, f, p);
     }
     let keys: Vec<&str> = m.fields.iter().map(|f| f.key.as_str()).collect();
     for (i, k) in keys.iter().enumerate() {
@@ -469,8 +569,59 @@ fn check_module(m: &mut Module, p: &mut Vec<String>) {
     }
     for set in &m.unique {
         for k in set {
-            if m.field(k).is_none() {
-                p.push(format!("{}: unknown unique field {k}", m.id));
+            match m.field(k).map(|f| f.kind) {
+                None => p.push(format!("{}: unknown unique field {k}", m.id)),
+                Some(FieldType::File) => {
+                    p.push(format!("{}: file field {k} cannot be unique", m.id));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// The properties of `ref` and `file` fields, and the ones they may not have.
+fn check_link_field(module: &str, f: &Field, p: &mut Vec<String>) {
+    let at = format!("{module}.{}", f.key);
+    let is_ref = f.kind == FieldType::Ref;
+    let is_file = f.kind == FieldType::File;
+    if f.module.is_some() != is_ref {
+        p.push(format!(
+            "{at}: module goes with ref fields (and they need one)"
+        ));
+    }
+    if !is_file && (f.accept.is_some() || f.max_size_mb.is_some() || f.multiple) {
+        p.push(format!(
+            "{at}: accept, maxSizeMb and multiple go with file fields"
+        ));
+    }
+    if !(is_ref || is_file) {
+        return;
+    }
+    if f.search {
+        p.push(format!("{at}: ref and file fields cannot be searched"));
+    }
+    if f.default_value.is_some() {
+        p.push(format!("{at}: ref and file fields have no defaultValue"));
+    }
+    if is_file && f.filter {
+        p.push(format!("{at}: file fields cannot be filters"));
+    }
+    if let Some(mb) = f.max_size_mb
+        && !(1..=files::MAX_SIZE_MB).contains(&mb)
+    {
+        p.push(format!(
+            "{at}: maxSizeMb must be 1 to {}",
+            files::MAX_SIZE_MB
+        ));
+    }
+    if let Some(list) = &f.accept {
+        if list.is_empty() {
+            p.push(format!("{at}: accept needs at least one type"));
+        }
+        for a in list {
+            if !files::KNOWN_TYPES.iter().any(|t| files::mime_matches(a, t)) {
+                p.push(format!("{at}: accept {a} is not a supported file type"));
             }
         }
     }
@@ -526,6 +677,133 @@ mod tests {
         let err = PortalDef::parse(&SAMPLE.replace(r#""key": "code""#, r#""key": "version""#))
             .unwrap_err();
         assert!(err.contains("bad field key"));
+    }
+
+    #[test]
+    fn checks_owners_groups_and_limits() {
+        let def = PortalDef::parse(crate::testdata::OWNED).unwrap();
+        assert_eq!(def.modules[0].owner.as_deref(), Some("employee"));
+        assert_eq!(def.sections[1].group.as_deref(), Some("Money"));
+        let err = PortalDef::parse(
+            &crate::testdata::OWNED.replace(r#""owner": "employee""#, r#""owner": "title""#),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("owner must be a required email field"),
+            "{err}"
+        );
+        let err = PortalDef::parse(&crate::testdata::OWNED.replace(
+            r#""kind": "module", "module": "claims""#,
+            r#""kind": "custom", "module": "nope""#,
+        ))
+        .unwrap_err();
+        assert!(err.contains("unknown module"), "{err}");
+        let one = r#"{ "key": "f", "label": "F", "type": "text" }"#;
+        let many = vec![one; MAX_FIELDS]
+            .join(",")
+            .replace(r#""key": "f""#, r#""key": "fx""#);
+        let err = PortalDef::parse(&SAMPLE.replace(
+            r#"{ "key": "value", "label": "Value", "type": "currency", "currency": "INR" },"#,
+            &format!("{many},"),
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains(&format!("use 2 to {MAX_FIELDS} fields")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn reads_who_writes_a_module() {
+        let def = PortalDef::parse(SAMPLE).unwrap();
+        assert!(def.module("deals").unwrap().generic_writes());
+        let locked = SAMPLE.replacen(
+            r#""titleField": "name""#,
+            r#""titleField": "name", "writes": "extension""#,
+            1,
+        );
+        let def = PortalDef::parse(&locked).unwrap();
+        assert_eq!(def.modules[0].writes, Writes::Extension);
+        assert!(!def.modules[0].generic_writes());
+        assert!(
+            PortalDef::parse(&SAMPLE.replacen(
+                r#""titleField": "name""#,
+                r#""titleField": "name", "writes": "nobody""#,
+                1
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_ref_and_file_fields() {
+        let def = PortalDef::parse(crate::testdata::LINKED).unwrap();
+        let m = def.module("employees").unwrap();
+        let team = m.field("team").unwrap();
+        assert_eq!(
+            (team.kind, team.module.as_deref()),
+            (FieldType::Ref, Some("teams"))
+        );
+        let docs = m.field("documents").unwrap();
+        assert!(docs.multiple && docs.accepts("application/pdf") && docs.accepts("image/png"));
+        assert!(!docs.accepts("text/csv"));
+        assert_eq!(docs.max_bytes(), 10 * 1024 * 1024);
+        let logo = def.module("teams").unwrap().field("logo").unwrap();
+        assert_eq!(logo.max_bytes(), 1024 * 1024);
+        assert!(!logo.accepts("application/pdf"));
+    }
+
+    #[test]
+    fn checks_ref_and_file_fields() {
+        let broken = crate::testdata::LINKED
+            .replace(
+                r#""module": "teams", "required""#,
+                r#""module": "ghosts", "required""#,
+            )
+            .replace(
+                r#""module": "employees", "filter""#,
+                r#""module": "employees", "required": true, "search": true, "filter""#,
+            )
+            .replace(r#""maxSizeMb": 1"#, r#""maxSizeMb": 26, "filter": true"#)
+            .replace(r#""application/pdf", "image/*""#, r#""video/mp4""#)
+            .replace(
+                r#""type": "email", "required": true"#,
+                r#""type": "email", "required": true, "module": "teams", "multiple": true"#,
+            );
+        let err = PortalDef::parse(&broken).unwrap_err();
+        for part in [
+            "employees.team: unknown module ghosts",
+            "employees.manager: a link to its own module cannot be required",
+            "employees.manager: ref and file fields cannot be searched",
+            "teams.logo: maxSizeMb must be 1 to 25",
+            "teams.logo: file fields cannot be filters",
+            "employees.documents: accept video/mp4 is not a supported file type",
+            "employees.email: module goes with ref fields",
+            "employees.email: accept, maxSizeMb and multiple go with file fields",
+        ] {
+            assert!(err.contains(part), "{part} missing in {err}");
+        }
+        let no_module = crate::testdata::LINKED.replace(r#", "module": "teams""#, "");
+        assert!(
+            PortalDef::parse(&no_module)
+                .unwrap_err()
+                .contains("employees.team: module goes with ref fields")
+        );
+        let unique_file = crate::testdata::LINKED.replace(r#"[["name"]]"#, r#"[["logo"]]"#);
+        assert!(
+            PortalDef::parse(&unique_file)
+                .unwrap_err()
+                .contains("file field logo cannot be unique")
+        );
+        let reaction = crate::testdata::LINKED.replace(
+            r#""sections":"#,
+            r#""reactions": [{ "on": "crm.deals.created", "action": "create", "module": "employees", "set": { "team": "$id" } }], "sections":"#,
+        );
+        assert!(
+            PortalDef::parse(&reaction)
+                .unwrap_err()
+                .contains("cannot set the ref or file field team")
+        );
     }
 
     #[test]

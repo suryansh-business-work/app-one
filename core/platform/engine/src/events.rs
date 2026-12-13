@@ -25,7 +25,8 @@ pub const OUTBOX: &str = "_outbox";
 pub const INBOX: &str = "_inbox";
 pub const AUDIT: &str = "_events";
 pub const STATS: &str = "_stats";
-pub const MAX_HOPS: u32 = 3;
+/// A source record, its Communications message, the Integrations delivery and the result back: four steps.
+pub const MAX_HOPS: u32 = 4;
 const PREFETCH: u16 = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

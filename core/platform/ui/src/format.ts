@@ -39,6 +39,11 @@ export function optionLabel(field: Field, value: string): string {
 /** Plain-text display of a stored value, by field type (used for titles, board cards and the Undo snackbar). */
 export function displayValue(field: Field, value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
+  if (field.type === 'file') {
+    const files = (Array.isArray(value) ? value : [value]) as Array<{ name?: unknown }>;
+    const names = files.map((file) => (typeof file?.name === 'string' ? file.name : '')).filter(Boolean);
+    return names.length ? names.join(', ') : '—';
+  }
   if (Array.isArray(value)) {
     if (value.length === 0) return '—';
     return value.map((item) => (field.type === 'multiselect' ? optionLabel(field, String(item)) : String(item))).join(', ');
@@ -52,6 +57,19 @@ export function displayValue(field: Field, value: unknown): string {
     case 'datetime': return formatDateTime(text);
     default: return text;
   }
+}
+
+/** "2.4 MB" for a size in bytes. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 }).format(value)} ${units[unit]}`;
 }
 
 /** Initials for an avatar: "Acme Corp" → "AC". */

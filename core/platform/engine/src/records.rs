@@ -5,17 +5,21 @@
 use crate::def::{Dir, FieldType, Module, PortalDef};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Envelope, OUTBOX};
-use crate::values::{FieldErrors, normalize};
+use crate::files;
+use crate::values::{FieldErrors, is_id, normalize};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
 use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
 pub const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
 const BOARD_LIMIT: i64 = 50;
+/// The most records [`Records::all`] returns: a whole organization's people, a year of leave.
+pub const ALL_MAX: i64 = 5000;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +33,9 @@ pub struct RecordView {
     pub version: i64,
     pub deleted_at: Option<String>,
     pub source: Option<String>,
+    /// For each `ref` field with a value: `{ id, title, deleted }` of the linked record (`title` null when it no
+    /// longer exists). Filled by [`Records::with_refs`] for API answers; empty elsewhere.
+    pub refs: Map<String, Value>,
 }
 
 fn iso(d: Option<&Bson>) -> Option<String> {
@@ -57,6 +64,7 @@ impl RecordView {
             version: d.get_i64("version").unwrap_or(0),
             deleted_at: iso(d.get("deletedAt")),
             source: d.get_str("source").ok().map(str::to_owned),
+            refs: Map::new(),
         }
     }
     pub fn json(&self) -> Value {
@@ -89,6 +97,8 @@ pub struct ListQuery {
     pub dir: Option<Dir>,
     pub filters: Vec<(String, String)>,
     pub deleted: bool,
+    /// Only records whose owner field (`Module::owner`) holds this email: a member's view of an owned module.
+    pub owner: Option<String>,
 }
 
 pub enum Outcome {
@@ -126,6 +136,16 @@ fn escape(s: &str) -> String {
 }
 
 impl Records {
+    /// Is `view` visible to a viewer limited to `owner` (None: sees everything)?
+    pub fn owns(module: &Module, owner: Option<&str>, view: &RecordView) -> bool {
+        match (&module.owner, owner) {
+            (Some(field), Some(email)) => {
+                view.values.get(field).and_then(Value::as_str) == Some(email)
+            }
+            _ => true,
+        }
+    }
+
     pub fn coll(&self, module: &str) -> Collection<Document> {
         self.db.collection(module)
     }
@@ -224,6 +244,9 @@ impl Records {
     /// The list filter for a query: search, field filters, deleted or not.
     pub fn list_filter(module: &Module, org: &str, q: &ListQuery) -> ApiResult<Document> {
         let mut and: Vec<Document> = vec![Self::base(org, q.deleted)];
+        if let (Some(field), Some(email)) = (&module.owner, &q.owner) {
+            and.push(doc! { format!("values.{field}"): email });
+        }
         if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             let text: String = text.chars().take(100).collect();
             let pattern = Regex {
@@ -255,6 +278,10 @@ impl Records {
                         )));
                     }
                 },
+                FieldType::Ref if is_id(value) => Bson::String(value.clone()),
+                FieldType::Ref => {
+                    return Err(ApiError::bad_request(format!("{key} takes a record id.")));
+                }
                 _ if field.has_option(value) => Bson::String(value.clone()),
                 _ => {
                     return Err(ApiError::bad_request(format!(
@@ -313,7 +340,179 @@ impl Records {
             .await?
             .try_collect()
             .await?;
-        Ok((docs.iter().map(RecordView::from_doc).collect(), total))
+        let mut items: Vec<RecordView> = docs.iter().map(RecordView::from_doc).collect();
+        self.with_refs(org, module, &mut items).await?;
+        Ok((items, total))
+    }
+
+    /// `(title, deleted)` of the records among `ids` in `module_id`, by id: one query.
+    pub async fn titles(
+        &self,
+        org: &str,
+        module_id: &str,
+        ids: &[String],
+    ) -> ApiResult<HashMap<String, (String, bool)>> {
+        let module = self.module(module_id)?;
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let path = format!("values.{}", module.title_field);
+        let docs: Vec<Document> = self
+            .coll(module_id)
+            .find(doc! { "_id": { "$in": ids }, "orgId": org })
+            .projection(doc! { &path: 1, "deletedAt": 1 })
+            .await?
+            .try_collect()
+            .await?;
+        Ok(docs
+            .iter()
+            .map(|d| {
+                let title = d
+                    .get_document("values")
+                    .ok()
+                    .and_then(|v| v.get_str(&module.title_field).ok())
+                    .unwrap_or_default()
+                    .to_owned();
+                let deleted = !matches!(d.get("deletedAt"), None | Some(Bson::Null));
+                (
+                    d.get_str("_id").unwrap_or_default().to_owned(),
+                    (title, deleted),
+                )
+            })
+            .collect())
+    }
+
+    /// Fills `refs` of `views` (records of `module`): the linked records' titles, one query per linked module.
+    pub async fn with_refs(
+        &self,
+        org: &str,
+        module: &Module,
+        views: &mut [RecordView],
+    ) -> ApiResult<()> {
+        let links: Vec<(&str, &str)> = module
+            .fields
+            .iter()
+            .filter(|f| f.kind == FieldType::Ref)
+            .filter_map(|f| Some((f.key.as_str(), f.module.as_deref()?)))
+            .collect();
+        let mut wanted: HashMap<&str, BTreeSet<String>> = HashMap::new();
+        for (key, target) in &links {
+            for v in views.iter() {
+                if let Some(id) = v.values.get(*key).and_then(Value::as_str) {
+                    wanted.entry(target).or_default().insert(id.to_owned());
+                }
+            }
+        }
+        let mut found: HashMap<&str, HashMap<String, (String, bool)>> = HashMap::new();
+        for (target, ids) in wanted {
+            let ids: Vec<String> = ids.into_iter().collect();
+            found.insert(target, self.titles(org, target, &ids).await?);
+        }
+        for v in views.iter_mut() {
+            for (key, target) in &links {
+                let Some(id) = v.values.get(*key).and_then(Value::as_str) else {
+                    continue;
+                };
+                let hit = found.get(target).and_then(|t| t.get(id));
+                let link = json!({ "id": id, "title": hit.map(|h| &h.0), "deleted": hit.is_none_or(|h| h.1) });
+                v.refs.insert((*key).to_owned(), link);
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks `ref` and `file` values against the database. A linked record must exist in this organization and
+    /// not be deleted; a file must have been uploaded to this organization and fit the field (type and size), and
+    /// takes its stored `{ id, name, mime, size }`. Values that `current` (the record before an update) already
+    /// holds are kept as they are, so a link to a record deleted since does not block other changes.
+    async fn check_links(
+        &self,
+        org: &str,
+        module: &Module,
+        values: &mut Map<String, Value>,
+        current: Option<&Map<String, Value>>,
+    ) -> ApiResult<()> {
+        let mut errors = FieldErrors::new();
+        for f in &module.fields {
+            let Some(value) = values.get(&f.key).filter(|v| !v.is_null()).cloned() else {
+                continue;
+            };
+            let before = current.and_then(|c| c.get(&f.key));
+            match f.kind {
+                FieldType::Ref => {
+                    if before == Some(&value) {
+                        continue;
+                    }
+                    let target = self.module(f.module.as_deref().unwrap_or_default())?;
+                    let id = value.as_str().unwrap_or_default();
+                    let live = self
+                        .coll(&target.id)
+                        .count_documents(doc! { "_id": id, "orgId": org, "deletedAt": Bson::Null })
+                        .await?;
+                    if live == 0 {
+                        errors.insert(
+                            f.key.clone(),
+                            format!("Choose an existing {}.", target.singular.to_lowercase()),
+                        );
+                    }
+                }
+                FieldType::File => {
+                    let as_list = |v: &Value| match v {
+                        Value::Array(a) => a.clone(),
+                        Value::Null => vec![],
+                        one => vec![one.clone()],
+                    };
+                    let kept = before.map(as_list).unwrap_or_default();
+                    let id_of = |v: &Value| v.get("id").and_then(Value::as_str).map(str::to_owned);
+                    let ids: Vec<String> = as_list(&value).iter().filter_map(id_of).collect();
+                    let fresh: Vec<String> = ids
+                        .iter()
+                        .filter(|id| !kept.iter().any(|k| id_of(k).as_ref() == Some(*id)))
+                        .cloned()
+                        .collect();
+                    let stored = files::lookup(&self.db, org, &fresh).await?;
+                    let mut out: Vec<Value> = Vec::new();
+                    let mut problem = None;
+                    for id in &ids {
+                        if let Some(k) = kept.iter().find(|k| id_of(k).as_ref() == Some(id)) {
+                            out.push(k.clone());
+                        } else if let Some(m) = stored.get(id) {
+                            if !f.accepts(&m.mime) {
+                                problem =
+                                    Some(format!("{} does not take {} files.", f.label, m.mime));
+                            } else if m.size > f.max_bytes() {
+                                problem = Some(format!(
+                                    "Use files of at most {} MB.",
+                                    f.max_bytes() / (1024 * 1024)
+                                ));
+                            }
+                            out.push(m.json());
+                        } else {
+                            problem = Some("A file is missing: upload it again.".into());
+                        }
+                    }
+                    match problem {
+                        Some(p) => {
+                            errors.insert(f.key.clone(), p);
+                        }
+                        None => {
+                            let v = if f.multiple {
+                                Value::Array(out)
+                            } else {
+                                out.into_iter().next().unwrap_or(Value::Null)
+                            };
+                            values.insert(f.key.clone(), v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::invalid(errors))
+        }
     }
 
     /// Columns for the board field's options (≤ 50 cards each), and "Other" for records without a known option.
@@ -349,6 +548,7 @@ impl Records {
             "Other".into(),
             bson::bson!({ "$nin": known }),
         ));
+        let mut cards: Vec<RecordView> = Vec::new();
         for (value, label, cond) in specs {
             let filter = doc! { "$and": [base.clone(), { &path: cond }] };
             let total = coll.count_documents(filter.clone()).await?;
@@ -362,10 +562,19 @@ impl Records {
                 .await?
                 .try_collect()
                 .await?;
-            let items: Vec<RecordView> = docs.iter().map(RecordView::from_doc).collect();
-            columns.push(json!({ "value": value, "label": label, "total": total, "items": items }));
+            columns.push((value, label, total, docs.len()));
+            cards.extend(docs.iter().map(RecordView::from_doc));
         }
-        Ok(columns)
+        // Links of every card at once.
+        self.with_refs(org, module, &mut cards).await?;
+        let mut cards = cards.into_iter();
+        Ok(columns
+            .into_iter()
+            .map(|(value, label, total, n)| {
+                let items: Vec<RecordView> = cards.by_ref().take(n).collect();
+                json!({ "value": value, "label": label, "total": total, "items": items })
+            })
+            .collect())
     }
 
     pub async fn get(&self, org: &str, module_id: &str, id: &str) -> ApiResult<Option<RecordView>> {
@@ -375,6 +584,33 @@ impl Records {
             .find_one(doc! { "_id": id, "orgId": org })
             .await?;
         Ok(d.as_ref().map(RecordView::from_doc))
+    }
+
+    /// Every live record of a module whose values equal `matching` (`{ "status": "active" }`), oldest first, at most
+    /// [`ALL_MAX`]. For extensions that work on a whole set (a payroll run, the leave of a year), not for pages.
+    pub async fn all(
+        &self,
+        org: &str,
+        module_id: &str,
+        matching: &Map<String, Value>,
+    ) -> ApiResult<Vec<RecordView>> {
+        self.module(module_id)?;
+        let mut filter = Self::base(org, false);
+        for (k, v) in matching {
+            filter.insert(
+                format!("values.{k}"),
+                bson::to_bson(v).map_err(|e| ApiError::internal(&e))?,
+            );
+        }
+        let docs: Vec<Document> = self
+            .coll(module_id)
+            .find(filter)
+            .sort(doc! { "createdAt": 1, "_id": 1 })
+            .limit(ALL_MAX)
+            .await?
+            .try_collect()
+            .await?;
+        Ok(docs.iter().map(RecordView::from_doc).collect())
     }
 
     pub async fn find_by_source(
@@ -446,7 +682,8 @@ impl Records {
         actor: &Actor,
     ) -> ApiResult<RecordView> {
         let module = self.module(module_id)?;
-        let values = normalize(module, input).map_err(ApiError::invalid)?;
+        let mut values = normalize(module, input).map_err(ApiError::invalid)?;
+        self.check_links(org, module, &mut values, None).await?;
         self.check_unique(org, module, &values, None).await?;
         let now = DateTime::now();
         let record = doc! {
@@ -495,7 +732,9 @@ impl Records {
         if current.version != version {
             return Ok(Outcome::Conflict(current));
         }
-        let values = normalize(module, input).map_err(ApiError::invalid)?;
+        let mut values = normalize(module, input).map_err(ApiError::invalid)?;
+        self.check_links(org, module, &mut values, Some(&current.values))
+            .await?;
         self.check_unique(org, module, &values, Some(id)).await?;
         let changed: Vec<String> = module
             .fields

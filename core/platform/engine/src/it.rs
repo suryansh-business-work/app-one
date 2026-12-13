@@ -1,128 +1,18 @@
 //! Integration tests against a real MongoDB (`TEST_MONGODB_URI`, default the local replica set). Each test uses its
 //! own database and drops it at the end. Events are exercised through `events::handle`, without RabbitMQ.
 
-use crate::auth::{Auth, tests as keys};
-use crate::config::Config;
-use crate::def::PortalDef;
+mod portals;
+
+use crate::auth::Auth;
 use crate::events::{self, Envelope, EventStatus, OUTBOX};
-use crate::records::Records;
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use http_body_util::BodyExt;
 use mongodb::bson::{Document, doc};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-fn uri() -> String {
-    std::env::var("TEST_MONGODB_URI").unwrap_or_else(|_| {
-        "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true".into()
-    })
-}
-
-struct Harness {
-    app: Router,
-    records: Records,
-}
-
-impl Harness {
-    async fn new(def: &str, sso: bool, events_on: bool) -> Self {
-        let def = PortalDef::parse(def).unwrap();
-        let db = format!("it_{}_{}", def.id, uuid::Uuid::new_v4().simple());
-        let mut cfg = Config::for_tests(&def.id, &uri(), &db);
-        if sso {
-            cfg.dev_user = None;
-            cfg.sso_public_key = Some(keys::PUBLIC.as_bytes().to_vec());
-        }
-        if events_on {
-            cfg.amqp_url = Some("amqp://unused".into());
-        }
-        let (records, auth) = crate::connect(def, &cfg, None, std::future::pending::<()>())
-            .await
-            .unwrap();
-        let records = records.unwrap();
-        let app = crate::router(
-            records.clone(),
-            Arc::new(cfg),
-            auth,
-            Arc::new(EventStatus::default()),
-        );
-        Self { app, records }
-    }
-
-    async fn call(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Value>,
-        cookie: Option<&str>,
-    ) -> (StatusCode, Value) {
-        let mut req = Request::builder().method(method.clone()).uri(path);
-        if method != Method::GET {
-            req = req
-                .header("x-portal-request", "1")
-                .header("content-type", "application/json");
-        }
-        if let Some(c) = cookie {
-            req = req.header("cookie", format!("dashapp_sso={c}"));
-        }
-        let req = req
-            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
-            .unwrap();
-        let res = self.app.clone().oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
-    }
-
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
-        self.call(Method::GET, path, None, None).await
-    }
-
-    async fn send(&self, ev: Envelope) {
-        events::handle(&self.records, &ev).await.unwrap();
-    }
-
-    async fn drop(self) {
-        self.records.db.drop().await.unwrap();
-    }
-}
-
-fn org_event(slug: &str, version: i64, name: &str) -> Envelope {
-    Envelope::new(
-        "superadmin.org.upserted",
-        "superadmin",
-        slug,
-        "root@dashapp.cloud",
-        0,
-        json!({
-            "slug": slug, "name": name, "status": "active", "version": version,
-            "logo": { "mime": "image/png", "data": "iVBORw0KGgo=" }
-        }),
-    )
-}
-
-fn member_event(org: &str, email: &str, role: &str, portals: &[&str], version: i64) -> Envelope {
-    Envelope::new(
-        "superadmin.member.upserted",
-        "superadmin",
-        org,
-        "root@dashapp.cloud",
-        0,
-        json!({ "org": org, "email": email, "role": role, "portals": portals, "version": version }),
-    )
-}
-
-fn sso(email: &str, admin: bool) -> String {
-    let now = jsonwebtoken::get_current_timestamp();
-    keys::token(
-        json!({ "sub": email, "email": email, "name": "Tester", "adm": admin, "iss": crate::auth::ISSUER, "aud": crate::auth::AUDIENCE, "iat": now, "exp": now + 600 }),
-    )
-}
+pub(crate) use crate::testing::{Harness, member_event, org_event, sso};
 
 #[tokio::test]
 async fn records_flow_end_to_end() {
@@ -469,6 +359,7 @@ async fn reactions_create_and_update_records() {
         let v = match f.kind {
             crate::def::FieldType::Date => json!("2026-12-20"),
             crate::def::FieldType::Number => json!(2),
+            crate::def::FieldType::Email => json!("asha@acme.com"),
             crate::def::FieldType::Select => json!(
                 f.default_value
                     .clone()
@@ -508,18 +399,25 @@ async fn reactions_create_and_update_records() {
         format!("employee.leave-requests:{}", request.id)
     );
 
-    // HR approves; Employee's request follows.
+    // HR approves through its own action (leave is "writes": "extension"); Employee's request follows.
     let mut v = approval["values"].as_object().unwrap().clone();
     v.insert("status".into(), json!("approved"));
-    let (s, approved) = hr
-        .call(
-            Method::PUT,
-            &format!("/api/o/demo/m/leave/{}", approval["id"].as_str().unwrap()),
-            Some(json!({ "values": v, "version": approval["version"] })),
-            None,
+    let approved = match hr
+        .records
+        .update(
+            "demo",
+            "leave",
+            approval["id"].as_str().unwrap(),
+            &v,
+            approval["version"].as_i64().unwrap(),
+            &crate::records::Actor::person("hr@acme.com"),
         )
-        .await;
-    assert_eq!(s, StatusCode::OK, "{approved}");
+        .await
+        .unwrap()
+    {
+        crate::records::Outcome::Done(r) => serde_json::to_value(r).unwrap(),
+        _ => panic!("the leave approval was not saved"),
+    };
     employee.send(Envelope::new("hr.leave.updated", "hr", "demo", "hr@acme.com", 0, json!({
         "id": approved["id"], "title": "x", "values": approved["values"], "changed": ["status"], "source": approved["source"]
     }))).await;
@@ -541,7 +439,7 @@ async fn reactions_create_and_update_records() {
         3,
         json!({ "id": "zzz", "title": "Loop", "values": request.values, "changed": [] }),
     );
-    looped.hops = 3;
+    looped.hops = crate::events::MAX_HOPS;
     hr.send(looped).await;
     assert_eq!(hr.get("/api/o/demo/m/leave").await.1["total"], 1);
     hr.drop().await;
@@ -700,4 +598,288 @@ async fn events_travel_through_rabbitmq() {
     );
     crm.drop().await;
     finance.drop().await;
+}
+
+/// `owner` modules: members see, change and count only their own records; admins see everyone's.
+#[tokio::test]
+async fn members_see_only_their_own_records_of_owned_modules() {
+    let h = Harness::new(crate::testdata::OWNED, true, false).await;
+    h.send(org_event("acme", 1, "Acme")).await;
+    h.send(member_event(
+        "acme",
+        "asha@acme.com",
+        "member",
+        &["employee"],
+        1,
+    ))
+    .await;
+    h.send(member_event(
+        "acme",
+        "ravi@acme.com",
+        "member",
+        &["employee"],
+        1,
+    ))
+    .await;
+    h.send(member_event("acme", "boss@acme.com", "admin", &[], 1))
+        .await;
+    let (asha, ravi, boss) = (
+        sso("asha@acme.com", false),
+        sso("ravi@acme.com", false),
+        sso("boss@acme.com", false),
+    );
+    let base = "/api/o/acme/m/claims";
+    let add = |who: &str, title: &str, for_whom: &str, amount: f64| {
+        let who = who.to_owned();
+        let body = json!({ "values": { "title": title, "employee": for_whom, "amount": amount } });
+        let h = &h;
+        async move { h.call(Method::POST, base, Some(body), Some(&who)).await }
+    };
+    // A member's own email goes in, whatever they send.
+    let (s, mine) = add(&asha, "Taxi", "ravi@acme.com", 100.0).await;
+    assert_eq!(s, StatusCode::CREATED, "{mine}");
+    assert_eq!(mine["values"]["employee"], "asha@acme.com");
+    let (_, theirs) = add(&ravi, "Lunch", "ravi@acme.com", 50.0).await;
+    // An admin may write for anyone.
+    let (_, by_boss) = add(&boss, "Hotel", "ravi@acme.com", 900.0).await;
+    assert_eq!(by_boss["values"]["employee"], "ravi@acme.com");
+
+    let list = |who: String| {
+        let h = &h;
+        async move { h.call(Method::GET, base, None, Some(&who)).await.1 }
+    };
+    assert_eq!(list(asha.clone()).await["total"], 1);
+    assert_eq!(list(ravi.clone()).await["total"], 2);
+    assert_eq!(list(boss.clone()).await["total"], 3);
+
+    let other = format!("{base}/{}", theirs["id"].as_str().unwrap());
+    for (method, body) in [
+        (Method::GET, None),
+        (
+            Method::PUT,
+            Some(
+                json!({ "values": { "title": "Mine now", "employee": "asha@acme.com" }, "version": 1 }),
+            ),
+        ),
+        (Method::DELETE, None),
+    ] {
+        let (s, _) = h.call(method.clone(), &other, body, Some(&asha)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{method}");
+    }
+    // Editing their own record cannot hand it to someone else.
+    let own = format!("{base}/{}", mine["id"].as_str().unwrap());
+    let (s, edited) = h
+        .call(
+            Method::PUT,
+            &own,
+            Some(json!({ "values": { "title": "Taxi home", "employee": "ravi@acme.com", "amount": 120 }, "version": 1 })),
+            Some(&asha),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{edited}");
+    assert_eq!(edited["values"]["employee"], "asha@acme.com");
+
+    let total = |who: String| {
+        let h = &h;
+        async move {
+            h.call(
+                Method::GET,
+                "/api/o/acme/summary?today=2026-12-12",
+                None,
+                Some(&who),
+            )
+            .await
+            .1["kpis"][0]["value"]
+                .clone()
+        }
+    };
+    assert_eq!(total(asha).await, json!(120.0));
+    assert_eq!(total(ravi).await, json!(950.0));
+    assert_eq!(total(boss).await, json!(1070.0));
+    h.drop().await;
+}
+
+/// `"writes": "extension"`: the generic API refuses every write with 403 (reads still work); `Records` (what the
+/// extension and reactions use) still writes.
+#[tokio::test]
+async fn extension_written_modules_refuse_generic_writes() {
+    let locked = crate::testdata::SAMPLE.replacen(
+        r#""titleField": "name""#,
+        r#""titleField": "name", "writes": "extension""#,
+        1,
+    );
+    let h = Harness::new(&locked, false, false).await;
+    let base = "/api/o/demo/m/deals";
+    let (s, err) = h
+        .post(
+            base,
+            json!({ "values": { "name": "Forged", "stage": "won" } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{err}");
+    assert!(err["error"].as_str().unwrap().contains("Deals"), "{err}");
+    let made = h
+        .records
+        .create(
+            "demo",
+            "deals",
+            json!({ "name": "Real", "stage": "new" })
+                .as_object()
+                .unwrap(),
+            None,
+            &crate::records::Actor::person("ext@portal"),
+        )
+        .await
+        .unwrap();
+    let path = format!("{base}/{}", made.id);
+    let (s, got) = h.get(&path).await;
+    assert_eq!(s, StatusCode::OK, "{got}");
+    assert_eq!(h.get(base).await.1["total"], 1);
+    let (s, _) = h
+        .put(
+            &path,
+            json!({ "values": { "name": "Real", "stage": "won" }, "version": 1 }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = h
+        .call(Method::DELETE, &format!("{path}?version=1"), None, None)
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = h
+        .call(Method::POST, &format!("{path}/restore"), None, None)
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let after = h
+        .records
+        .get("demo", "deals", &made.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (after.version, after.values["stage"].clone()),
+        (1, json!("new"))
+    );
+    h.drop().await;
+}
+
+/// An extension with one guarded and one public write route.
+struct Public;
+
+impl crate::extension::Extension for Public {
+    fn routes(self: Arc<Self>) -> axum::Router<crate::http::AppState> {
+        axum::Router::new().route("/demo/guarded", axum::routing::post(|| async { "ok" }))
+    }
+    fn public_routes(self: Arc<Self>) -> axum::Router<crate::http::AppState> {
+        axum::Router::new().route(
+            "/demo/ping/{org}",
+            axum::routing::post(
+                |axum::extract::State(s): axum::extract::State<crate::http::AppState>,
+                 axum::extract::Path(org): axum::extract::Path<String>,
+                 headers: axum::http::HeaderMap| async move {
+                    let ip = crate::ratelimit::client_ip(&headers);
+                    s.limiter
+                        .check(
+                            "ping",
+                            ip.as_deref(),
+                            &org,
+                            crate::ratelimit::Limit::per_minute(2, 100),
+                        )
+                        .map(|()| "pong")
+                },
+            ),
+        )
+    }
+}
+
+async fn raw(
+    h: &Harness,
+    method: Method,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> axum::response::Response {
+    let mut req = Request::builder().method(method).uri(path);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    h.app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// Public write routes answer other sites (CORS, no write guard) and are rate limited per IP; the extension's other
+/// routes keep the guard.
+#[tokio::test]
+async fn public_routes_take_other_origins_and_rate_limits() {
+    let h = Harness::with_ext(
+        crate::testdata::SAMPLE,
+        false,
+        false,
+        Some(Arc::new(Public)),
+    )
+    .await;
+    let evil = [
+        ("origin", "https://elsewhere.example"),
+        ("x-real-ip", "203.0.113.7"),
+    ];
+    let res = raw(&h, Method::POST, "/api/demo/ping/acme", &evil).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["access-control-allow-origin"], "*");
+    assert!(
+        res.headers()
+            .get("access-control-allow-credentials")
+            .is_none()
+    );
+    let pre = raw(&h, Method::OPTIONS, "/api/demo/ping/acme", &evil).await;
+    assert_eq!(pre.status(), StatusCode::NO_CONTENT);
+    assert!(
+        pre.headers()["access-control-allow-methods"]
+            .to_str()
+            .unwrap()
+            .contains("POST")
+    );
+    assert!(
+        pre.headers()["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("x-analytics-key")
+    );
+    // The third call from one address in a minute is refused; another address still gets in.
+    assert_eq!(
+        raw(&h, Method::POST, "/api/demo/ping/acme", &evil)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        raw(&h, Method::POST, "/api/demo/ping/acme", &evil)
+            .await
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let other = [("x-real-ip", "203.0.113.8")];
+    assert_eq!(
+        raw(&h, Method::POST, "/api/demo/ping/acme", &other)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    // Guarded routes stay guarded and send no CORS headers.
+    let res = raw(&h, Method::POST, "/api/demo/guarded", &evil).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(res.headers().get("access-control-allow-origin").is_none());
+    let res = raw(
+        &h,
+        Method::POST,
+        "/api/demo/guarded",
+        &[("x-portal-request", "1")],
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // So do the engine's own writes.
+    let res = raw(&h, Method::POST, "/api/o/demo/m/deals", &evil).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    h.drop().await;
 }
