@@ -577,7 +577,10 @@ async fn the_newest_gateway_event_wins_whatever_its_timestamp_looks_like() {
     crate::razorpay::remember(db, &at(false, "2026-12-13T07:36:39Z"))
         .await
         .unwrap();
-    assert!(enabled().await, "an older event arriving late changes nothing");
+    assert!(
+        enabled().await,
+        "an older event arriving late changes nothing"
+    );
     h.drop().await;
 }
 
