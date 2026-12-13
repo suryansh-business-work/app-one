@@ -399,18 +399,25 @@ async fn reactions_create_and_update_records() {
         format!("employee.leave-requests:{}", request.id)
     );
 
-    // HR approves; Employee's request follows.
+    // HR approves through its own action (leave is "writes": "extension"); Employee's request follows.
     let mut v = approval["values"].as_object().unwrap().clone();
     v.insert("status".into(), json!("approved"));
-    let (s, approved) = hr
-        .call(
-            Method::PUT,
-            &format!("/api/o/demo/m/leave/{}", approval["id"].as_str().unwrap()),
-            Some(json!({ "values": v, "version": approval["version"] })),
-            None,
+    let approved = match hr
+        .records
+        .update(
+            "demo",
+            "leave",
+            approval["id"].as_str().unwrap(),
+            &v,
+            approval["version"].as_i64().unwrap(),
+            &crate::records::Actor::person("hr@acme.com"),
         )
-        .await;
-    assert_eq!(s, StatusCode::OK, "{approved}");
+        .await
+        .unwrap()
+    {
+        crate::records::Outcome::Done(r) => serde_json::to_value(r).unwrap(),
+        _ => panic!("the leave approval was not saved"),
+    };
     employee.send(Envelope::new("hr.leave.updated", "hr", "demo", "hr@acme.com", 0, json!({
         "id": approved["id"], "title": "x", "values": approved["values"], "changed": ["status"], "source": approved["source"]
     }))).await;

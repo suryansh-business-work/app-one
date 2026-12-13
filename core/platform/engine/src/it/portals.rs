@@ -135,6 +135,32 @@ struct Ctx {
     seeds: HashMap<String, (String, String)>,
     /// (module, field) → `{ id, name, mime, size }` as the upload answered
     files: HashMap<(String, String), Value>,
+    /// module → more (id, title): targets for links in a unique set made only of links, whose values cannot
+    /// otherwise differ between records (set up just before the linking module is exercised).
+    extra: HashMap<String, Vec<(String, String)>>,
+}
+
+impl Ctx {
+    fn title_of(&self, module: &str, id: &str) -> &str {
+        let seed = &self.seeds[module];
+        if seed.0 == id {
+            return &seed.1;
+        }
+        self.extra
+            .get(module)
+            .and_then(|v| v.iter().find(|(i, _)| i == id))
+            .map_or("", |(_, t)| t.as_str())
+    }
+}
+
+/// Is `f` in a unique set of `m` made only of links?
+fn in_link_only_unique(m: &Module, f: &Field) -> bool {
+    m.unique.iter().any(|set| {
+        set.contains(&f.key)
+            && set
+                .iter()
+                .all(|k| m.field(k).is_some_and(|x| x.kind == FieldType::Ref))
+    })
 }
 
 /// A text value of field `f` for record number `n`: the first candidate the engine accepts, so fields with a
@@ -193,6 +219,13 @@ fn sample(m: &Module, f: &Field, n: usize, ctx: &Ctx) -> Value {
             let target = f.module.as_deref().unwrap_or_default();
             if target == m.id && n == 0 {
                 return Value::Null;
+            }
+            if n > 0
+                && target != m.id
+                && in_link_only_unique(m, f)
+                && let Some(more) = ctx.extra.get(target).filter(|v| !v.is_empty())
+            {
+                return json!(more[(n - 1) % more.len()].0);
             }
             ctx.seeds.get(target).map_or(Value::Null, |s| json!(s.0))
         }
@@ -399,9 +432,9 @@ async fn exercise_module(h: &Harness, m: &Module, ctx: &Ctx) {
     }
     for f in m.fields.iter().filter(|f| f.kind == FieldType::Ref) {
         if let Some(id) = a_values.get(&f.key) {
-            let seed = &ctx.seeds[f.module.as_deref().unwrap()];
+            let title = ctx.title_of(f.module.as_deref().unwrap(), id.as_str().unwrap());
             assert_eq!(got["refs"][&f.key]["id"], *id, "{at}.{}", f.key);
-            assert_eq!(got["refs"][&f.key]["title"], seed.1, "{at}.{}", f.key);
+            assert_eq!(got["refs"][&f.key]["title"], title, "{at}.{}", f.key);
             assert_eq!(got["refs"][&f.key]["deleted"], false, "{at}.{}", f.key);
         }
     }
@@ -821,7 +854,55 @@ async fn every_module_and_reaction_of_every_portal_works() {
             );
         }
         for m in &def.modules {
+            // Links in a unique set made only of links need targets of their own per record; they are removed
+            // again afterwards so the target module's own counts are untouched.
+            let targets: Vec<String> = m
+                .fields
+                .iter()
+                .filter(|f| f.kind == FieldType::Ref && in_link_only_unique(m, f))
+                .filter_map(|f| f.module.clone())
+                .filter(|t| *t != m.id)
+                .collect();
+            for t in &targets {
+                let tm = def.module(t).unwrap();
+                let mut more = Vec::new();
+                for i in 0..8 {
+                    let (s, r) = post(
+                        &h,
+                        tm,
+                        &format!("/api/o/{ORG}/m/{t}"),
+                        &values(tm, 20 + i, &ctx),
+                    )
+                    .await;
+                    assert_eq!(
+                        s,
+                        StatusCode::CREATED,
+                        "{file}: extra {t} for {}: {r}",
+                        m.id
+                    );
+                    let title = r["values"][&tm.title_field]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    more.push((r["id"].as_str().unwrap().to_owned(), title));
+                }
+                ctx.extra.insert(t.clone(), more);
+            }
             exercise_module(&h, m, &ctx).await;
+            for t in &targets {
+                let ids: Vec<String> = ctx
+                    .extra
+                    .remove(t)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(i, _)| i)
+                    .collect();
+                h.records
+                    .coll(t)
+                    .delete_many(mongodb::bson::doc! { "_id": { "$in": ids } })
+                    .await
+                    .unwrap();
+            }
         }
 
         // Every KPI and chart answers.

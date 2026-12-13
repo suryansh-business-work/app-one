@@ -148,7 +148,7 @@ async fn hiring_checks_fields_numbers_people_and_writes_history() {
         .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     let v = &p["employee"]["values"];
-    assert_eq!(v["employeeCode"], "EMP0001");
+    assert_eq!(v["employeeCode"], "EMP-0001");
     assert_eq!(v["status"], "active");
     assert_eq!(v["bankAccountMasked"], "•••• 9012");
     let (_, p2) = w
@@ -160,7 +160,7 @@ async fn hiring_checks_fields_numbers_people_and_writes_history() {
         )
         .await;
     assert_eq!(
-        p2["employee"]["values"]["employeeCode"], "EMP0002",
+        p2["employee"]["values"]["employeeCode"], "EMP-0002",
         "the next code was taken"
     );
     assert!(!p["history"].as_array().unwrap().is_empty(), "{p}");
@@ -514,8 +514,8 @@ async fn bank_changes_from_the_employee_portal_are_sealed_on_arrival() {
     );
 
     let reveal = format!("/bank-requests/{}/reveal", req.id);
-    let (s, _) = w.call(&w.hr, Method::POST, &reveal, None).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = w.call(&w.member, Method::POST, &reveal, None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "members cannot reveal");
     let (s, r) = w.call(&w.owner, Method::POST, &reveal, None).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["accountNumber"], "999988887777");
