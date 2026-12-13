@@ -13,16 +13,36 @@ to a screen in `screens.rs` reaches the web and both phones without a release.
 
 | Path | What it is |
 | --- | --- |
-| `composeApp/src/commonMain` | The app: sign-in (`SignIn.kt`), API client (`Api.kt`), state (`AppModel.kt`), shell with org switcher and bottom bar (`App.kt`) |
+| `composeApp/src/commonMain` | The app: sign-in (`SignIn.kt`), API client (`Api.kt`), state (`AppModel.kt`), logo and splash (`PixelCloud.kt`, `Brand.kt`), sign-in form and shell with org switcher and bottom bar (`App.kt`) |
 | `composeApp/src/androidMain` | `MainActivity`, the Keystore-encrypted store, the browser and the `dashappclient://` intent filter |
 | `composeApp/src/iosMain` | `MainViewController`, the Keychain store, `handleDeepLink` for SwiftUI's `onOpenURL` |
 | `iosApp/` | The Xcode project (SwiftUI host, `Info.plist` with the URL scheme) |
 | `../../../sdui/kotlin/sdui-core` | SDUI schema, signals, actions, conditions, the signal feed (no UI) |
 | `../../../sdui/kotlin/sdui-compose` | The Compose renderer, the website theme (light and dark) and `ScreenHost` |
 
+## Splash and logo
+
+The DashApp pixel cloud (the website's animated logo) is drawn in Compose from plain geometry and keyframe maths in
+`PixelCloud.kt` (`DashAppLogo` in `Brand.kt`). Its pixels fade in a wave and the red trails slide, as on the website.
+When the device turns animations off, the cloud stands still (`Platform.reducedMotion`; on Android, the animator
+duration scale).
+
+On launch, Android 12+ (and the compat library on older versions) shows the system splash: the theme's page and the
+still cloud (`res/drawable/ic_pixel_cloud.xml`, also the launcher icon). Then the app's own splash takes over on the
+same background: the animated cloud and the "dashapp.cloud" wordmark. It stays at least 1.2 s (`SPLASH_MS`) and
+until the saved session is restored, then fades to the next screen. Light and dark follow the website theme.
+
 ## Sign-in
 
-1. **Sign in with DashApp** makes a one-time state of 32 random letters and digits (from the platform's secure
+**Email and password.** These are the account DashApp creates when it adds you to an organization; the login details
+arrive by email. The app checks the form, then sends `POST https://app.dashapp.cloud/api/auth/token` with
+`{ "email", "password" }`. The super-admin, which owns accounts and limits attempts, answers with
+`{ token, expiresAt, user }`. Wrong details (401), form problems (400 with `fields`) and too many attempts (429)
+appear under the form as the server words them. The token is then stored and used like the browser sign-in's.
+
+**Sign in with the browser** (single sign-on), the secondary option:
+
+1. **Sign in with the browser** makes a one-time state of 32 random letters and digits (from the platform's secure
    random source), keeps it in the secure store, and opens
    `https://client.dashapp.cloud/api/client/app/handoff?state=<state>` in the system browser.
 2. The portal sends a signed-out person through DashApp sign-in and back to the handoff.

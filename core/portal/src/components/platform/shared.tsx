@@ -56,3 +56,9 @@ export function OrgStatusChip({ status }: Readonly<{ status: string }>) {
 export function RoleChip({ role }: Readonly<{ role: Role }>) {
   return <Chip label={ROLES.find((r) => r.value === role)?.label ?? role} variant={role === 'member' ? 'outlined' : 'filled'} />;
 }
+
+/** What giving someone access did (POST /api/platform/orgs/:slug/access, or `access` on a new organization). */
+export type AccessResult = {
+  email: string; role: 'owner' | 'admin'; account: 'created' | 'existing' | 'reset';
+  emailed: boolean; emailError: string | null; password: string | null;
+};

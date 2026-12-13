@@ -14,7 +14,12 @@ export const signInSchema = z.object({
   password: z.string().min(1, 'Enter your password').max(128),
 });
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password').max(128),
+  newPassword: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
+});
+
+const ISO_DATE =/^\d{4}-\d{2}-\d{2}$/;
 
 /** Optional date of birth as YYYY-MM-DD; an empty string clears it. */
 export const dobSchema = z
@@ -41,3 +46,4 @@ export type SignUpInput = z.infer<typeof signUpSchema>;
 export type SignInInput = z.infer<typeof signInSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;
 export type EmailChangeInput = z.infer<typeof emailChangeSchema>;
+export type PasswordChangeInput = z.infer<typeof passwordChangeSchema>;

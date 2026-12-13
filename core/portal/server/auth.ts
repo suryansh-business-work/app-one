@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MongoServerError, ObjectId } from 'mongodb';
-import { signInSchema, signUpSchema } from './authSchemas.ts';
+import { passwordChangeSchema, signInSchema, signUpSchema } from './authSchemas.ts';
 import { getDb } from './db.ts';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.ts';
 import { cookieSecurity, PUBLIC_MODE, requestIp, signupAllowed } from './publicMode.ts';
 import { describeDevice } from './userAgent.ts';
-import { clearSso, issueSso } from './platform/sso.ts';
+import { clearSso, issueSso, signToken, SSO_TTL_SECONDS } from './platform/sso.ts';
 import { invited, isPlatformAdmin } from './platform/tenants.ts';
 import { HttpError, parseInput } from './validate.ts';
 
@@ -131,7 +131,8 @@ export async function signUp(req: IncomingMessage, res: ServerResponse, body: un
   return toPublic(doc);
 }
 
-export async function signIn(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
+/** Checks an email and password (rate limited, timing-safe for unknown emails); answers the account. */
+async function checkPassword(req: IncomingMessage, body: unknown): Promise<UserDoc> {
   const input = parseInput(signInSchema, body);
   const ip = clientIp(req);
   assertNotRateLimited(ip, input.email);
@@ -144,8 +145,38 @@ export async function signIn(req: IncomingMessage, res: ServerResponse, body: un
   }
   failures.delete(`a:${input.email}`);
   await recordLogin(req, user._id, 'success');
+  return user;
+}
+
+export async function signIn(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<PublicUser> {
+  const user = await checkPassword(req, body);
   await startSession(req, res, user._id);
   return toPublic(user);
+}
+
+/**
+ * `POST /api/auth/token`: the mobile app's email and password sign-in. Answers the portals' sign-in token (the same
+ * Ed25519 JWT as the SSO cookie, 12 hours) for the app to send as `Authorization: Bearer`.
+ */
+export async function issueAppToken(req: IncomingMessage, body: unknown) {
+  const user = await checkPassword(req, body);
+  const admin = isPlatformAdmin(user.email);
+  const now = Math.floor(Date.now() / 1000);
+  const token = signToken({ id: user._id.toHexString(), email: user.email, name: user.name, admin }, now);
+  if (!token) throw new HttpError(503, 'Sign-in for the app is not set up on this server yet');
+  return { token, expiresAt: now + SSO_TTL_SECONDS, user: { email: user.email, name: user.name, admin } };
+}
+
+/** Changes the signed-in person's password after checking the current one; their other sessions end. */
+export async function changePassword(req: IncomingMessage, body: unknown): Promise<{ changed: true; signedOut: number }> {
+  const user = await requireUserDoc(req);
+  const input = parseInput(passwordChangeSchema, body);
+  if (!(await verifyPassword(input.currentPassword, user.passwordHash))) throw new HttpError(400, 'currentPassword: The password is incorrect');
+  if (input.currentPassword === input.newPassword) throw new HttpError(400, 'newPassword: Choose a password different from the current one');
+  await users().updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(input.newPassword), updatedAt: new Date() } });
+  const current = currentTokenHash(req);
+  const removed = await sessions().deleteMany({ userId: user._id, ...(current ? { tokenHash: { $ne: current } } : {}) });
+  return { changed: true, signedOut: removed.deletedCount };
 }
 
 export async function signOut(req: IncomingMessage, res: ServerResponse): Promise<{ signedOut: true }> {

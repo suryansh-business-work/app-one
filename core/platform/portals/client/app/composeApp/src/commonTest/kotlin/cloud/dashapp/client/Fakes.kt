@@ -55,6 +55,7 @@ const val NAV =
 class FakePlatform(
     override val store: SecureStore,
     override val engine: HttpClientEngine,
+    override val reducedMotion: Boolean = true,
 ) : Platform {
     val opened = mutableListOf<String>()
 

@@ -127,7 +127,8 @@ services:
       - portal-data:/data
       - portal-repo:/repo
       - ./sso/private.pem:/run/sso/private.pem:ro
-    networks: [portal, platform]
+    # mail: the Postfix relay for access emails (PORTAL_SMTP_URL).
+    networks: [portal, platform, mail]
 
   # ---- Organization portals (core/platform): <id>.dashapp.cloud, one Rust service and database each ----
   # They share the super-admin's sign-in (an SSO cookie it signs; they hold only the public key) and talk to each

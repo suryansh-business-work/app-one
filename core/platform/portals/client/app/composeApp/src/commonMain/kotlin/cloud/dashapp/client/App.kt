@@ -1,5 +1,26 @@
 package cloud.dashapp.client
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -54,60 +74,149 @@ import cloud.dashapp.sdui.compose.ScreenHost
 import cloud.dashapp.sdui.compose.ThemeMode
 import kotlinx.coroutines.launch
 
+/** How long the splash shows at least, so the cloud's wave is seen once instead of flashing by. */
+const val SPLASH_MS = 1200L
+
 /** The whole app. Platform entry points create the [Platform] and call this. */
 @Composable
 fun App(
     platform: Platform,
     model: AppModel = remember(platform) { AppModel(platform.store, platform.engine) },
+    splashMillis: Long = SPLASH_MS,
 ) {
     val theme by model.theme.collectAsState()
     val phase by model.phase.collectAsState()
+    var splashing by remember { mutableStateOf(splashMillis > 0) }
+    // Sign-in outlives the sign-in screen: success replaces that screen, and its scope with it, mid-way.
+    val appScope = rememberCoroutineScope()
     LaunchedEffect(model) { model.start() }
     LaunchedEffect(model) { DeepLinks.incoming.collect { model.onDeepLink(it) } }
-    DashTheme(theme) {
-        Box(Modifier.fillMaxSize().background(LocalDashPalette.current.page)) {
-            when (val p = phase) {
-                Phase.Starting -> CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("starting"))
-                is Phase.SignedOut -> SignInScreen(p.message) { platform.openUrl(model.beginSignIn()) }
-                is Phase.Failed -> Message(p.message, "Try again") { model.loadSession() }
-                is Phase.NoOrganization ->
-                    Message(
-                        "${p.session.user.email} is not in an organization with the client portal yet. " +
-                            "Ask your DashApp contact to add you.",
-                        "Sign out",
-                    ) { model.signOut() }
-                is Phase.Ready -> Shell(model, p, platform)
+    LaunchedEffect(splashMillis) {
+        delay(splashMillis)
+        splashing = false
+    }
+    CompositionLocalProvider(LocalReducedMotion provides platform.reducedMotion) {
+        DashTheme(theme) {
+            Box(Modifier.fillMaxSize().background(LocalDashPalette.current.page)) {
+                // The splash stays until both its minimum time and the session restore are over, then fades out.
+                Crossfade(targetState = splashing || phase == Phase.Starting && !model.started, label = "splash") { splash ->
+                    if (splash) SplashScreen() else Phases(phase, model, platform, appScope)
+                }
             }
         }
     }
 }
 
 @Composable
+private fun Phases(
+    phase: Phase,
+    model: AppModel,
+    platform: Platform,
+    appScope: CoroutineScope,
+) {
+    Box(Modifier.fillMaxSize()) {
+        when (phase) {
+            Phase.Starting -> CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("starting"))
+            is Phase.SignedOut ->
+                SignInScreen(
+                    message = phase.message,
+                    onPassword = { email, password -> appScope.async { model.signInWithPassword(email, password) }.await() },
+                    onBrowser = { platform.openUrl(model.beginSignIn()) },
+                )
+            is Phase.Failed -> Message(phase.message, "Try again") { model.loadSession() }
+            is Phase.NoOrganization ->
+                Message(
+                    "${phase.session.user.email} is not in an organization with the client portal yet. " +
+                        "Ask your DashApp contact to add you.",
+                    "Sign out",
+                ) { model.signOut() }
+            is Phase.Ready -> Shell(model, phase, platform)
+        }
+    }
+}
+
+/**
+ * Sign-in: email and password (the account DashApp created, whose details came by email), or the browser handoff
+ * for single sign-on.
+ */
+@Composable
 fun SignInScreen(
     message: String?,
-    onSignIn: () -> Unit,
+    onPassword: suspend (email: String, password: String) -> String?,
+    onBrowser: () -> Unit,
 ) {
     val p = LocalDashPalette.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val submit: () -> Unit = {
+        if (!busy) {
+            busy = true
+            problem = null
+            focus.clearFocus()
+            scope.launch {
+                problem = onPassword(email, password)
+                busy = false
+            }
+        }
+    }
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(56.dp).background(p.accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Text("D", color = p.onAccent, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        }
-        Text("DashApp Client", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        DashAppLogo(Modifier.width(132.dp))
+        Wordmark()
         Text(
             "Your projects, payments, support and growth in one place.",
             color = p.textSecondary,
             textAlign = TextAlign.Center,
         )
         message?.let { Text(it, color = p.error, textAlign = TextAlign.Center, modifier = Modifier.testTag("signin:message")) }
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Email") },
+            singleLine = true,
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).testTag("signin:email"),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Password") },
+            singleLine = true,
+            enabled = !busy,
+            visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            trailingIcon = {
+                TextButton(onClick = { shown = !shown }, modifier = Modifier.testTag("signin:show")) { Text(if (shown) "Hide" else "Show") }
+            },
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).testTag("signin:password"),
+        )
+        problem?.let { Text(it, color = p.error, textAlign = TextAlign.Center, modifier = Modifier.testTag("signin:error")) }
         Button(
-            onClick = onSignIn,
+            onClick = submit,
+            enabled = !busy,
             colors = ButtonDefaults.buttonColors(containerColor = p.button, contentColor = p.onButton),
-            modifier = Modifier.testTag("signin"),
-        ) { Text("Sign in with DashApp") }
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).height(48.dp).testTag("signin:submit"),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = p.onButton, strokeWidth = 2.dp)
+            } else {
+                Text("Sign in")
+            }
+        }
+        TextButton(onClick = onBrowser, enabled = !busy, modifier = Modifier.testTag("signin:browser")) {
+            Text("Sign in with the browser", color = p.accentText)
+        }
     }
 }
 

@@ -7,7 +7,9 @@ import { eventsStatus } from './events.ts';
 import {
   createOrg, deleteOrg, getOrg, listOrgs, logo, myOrgs, removeLogo, removeMember, requirePlatformAdmin, setLogo, updateOrg, upsertMember,
 } from './tenants.ts';
-import { HttpError } from '../validate.ts';
+import { z } from 'zod';
+import { HttpError, parseInput } from '../validate.ts';
+import { accessSchema, grantAccess } from './access.ts';
 
 type Route = { method: string; pattern: RegExp; handler: (c: Context) => Promise<unknown>; member?: boolean };
 const SLUG = '([a-z0-9][a-z0-9-]{0,38}[a-z0-9])';
@@ -28,7 +30,21 @@ export const platformRoutes: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/platform\/me$/, member: true, handler: async ({ req }) => myOrgs((await requireUser(req)).email) },
   { method: 'GET', pattern: /^\/api\/platform\/orgs$/, handler: async (c) => { await admin(c); return listOrgs(); } },
-  { method: 'POST', pattern: /^\/api\/platform\/orgs$/, handler: async (c) => createOrg(c.body, await admin(c)) },
+  {
+    // With `admin: { name, email, role, sendEmail }`, the organization is created with its owner or admin, who gets
+    // an account and the login details by email. The admin part is checked before anything is created.
+    method: 'POST', pattern: /^\/api\/platform\/orgs$/, handler: async (c) => {
+      const actor = await admin(c);
+      const person = (c.body as { admin?: unknown } | null)?.admin;
+      if (person !== undefined && person !== null) parseInput(z.object({ admin: accessSchema }), { admin: person });
+      const org = await createOrg(c.body, actor);
+      return person ? { ...org, access: await grantAccess(org.slug, person, actor) } : org;
+    },
+  },
+  {
+    method: 'POST', pattern: new RegExp(`^/api/platform/orgs/${SLUG}/access$`),
+    handler: async (c) => grantAccess(c.params[0] ?? '', c.body, await admin(c)),
+  },
   { method: 'GET', pattern: new RegExp(`^/api/platform/orgs/${SLUG}$`), handler: async (c) => { await admin(c); return getOrg(c.params[0] ?? ''); } },
   { method: 'PUT', pattern: new RegExp(`^/api/platform/orgs/${SLUG}$`), handler: async (c) => updateOrg(c.params[0] ?? '', c.body, await admin(c)) },
   { method: 'DELETE', pattern: new RegExp(`^/api/platform/orgs/${SLUG}$`), handler: async (c) => deleteOrg(c.params[0] ?? '', c.body ?? {}, await admin(c)) },

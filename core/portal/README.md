@@ -48,6 +48,13 @@ On app.dashapp.cloud the portal is also the super-admin of the multi-tenant [org
 - **Organizations** (platform admins only, the `PORTAL_ALLOWED_EMAILS` accounts): add a client organization, upload its
   logo (PNG, JPEG or WebP, up to 256 KB; it shows in the top bar of every portal), and invite people by email with a role:
   owners and admins open every portal, members only the portals ticked for them.
+- **Admin access with emailed login details**: when adding an organization, fill in its owner or admin (on by
+  default), or use **Give admin access** / the key button on a member. They get an account with a temporary password
+  (16 characters, Argon2id-hashed; an existing account keeps its password unless "new temporary password" is ticked,
+  which also ends its sessions) and an email built with MJML (`server/platform/credentialsEmail.ts`, HTML and plain
+  text) with the sign-in link, their email, the password and their portals. Mail goes to `PORTAL_SMTP_URL` (in
+  production the private Postfix relay, `smtp://postfix:587`, from `PORTAL_MAIL_FROM`). When mail is not set up or
+  fails, the temporary password is shown once to the platform admin instead; it is never stored or logged.
 - **Invitations**: an invited email may sign up even when it is not in `PORTAL_ALLOWED_EMAILS`. Invited people see only
   **My organizations** and the portals they may open; the standards and app pages stay with platform admins.
 - **Apps**: every portal as a tree by group, with its use case.
@@ -75,7 +82,10 @@ Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the d
 - Sign up with name, email and password (8–128 characters). Passwords are hashed with Argon2id (19 MiB, 2 passes) using Node's built-in `crypto.argon2`.
 - Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie. Only a SHA-256 hash of the token is stored. Sessions expire after 24 hours idle or 30 days in total, and MongoDB removes expired sessions with a TTL index.
 - Sign-in is rate-limited: 5 failures per account or 20 per IP address in 15 minutes. Wrong passwords and unknown emails get the same message.
-- Every API route except sign-up, sign-in and the session check requires a signed-in user.
+- Every API route except sign-up, sign-in, the app token and the session check requires a signed-in user.
+- The DashApp mobile app signs in with `POST /api/auth/token` (`{ email, password }`, the same checks and rate limits
+  as sign-in) and gets the portals' sign-in token (`{ token, expiresAt, user }`), which it sends as `Authorization:
+  Bearer`.
 
 ## Profile
 
@@ -83,6 +93,7 @@ Open **Profile** from the sidebar or the account menu in the header.
 
 - Change your name and optional date of birth.
 - Change your email after entering your current password. Wrong passwords are rate-limited.
+- Change your password (for example the temporary one from an access email); your other sessions are signed out.
 - Upload, change or remove a profile photo. The browser crops it to a square and resizes it to 256 px, which also removes metadata such as location. The server accepts PNG, JPEG or WebP up to 512 KB and checks the file signature.
 - See your last 10 sign-in events (time, result, browser and OS, IP address) and the number of active sessions, and sign out all other sessions. Login history is deleted automatically after 90 days.
 

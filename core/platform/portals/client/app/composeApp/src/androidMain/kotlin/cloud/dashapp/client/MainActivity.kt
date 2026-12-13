@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -11,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import java.security.GeneralSecurityException
@@ -24,6 +26,8 @@ import javax.crypto.spec.GCMParameterSpec
 /** Android entry point: hands sign-in links to the app and the back button to its route stack. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The system splash (theme page and the still cloud) hands over to the Compose splash at the first frame.
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val platform = AndroidPlatform(this)
@@ -63,6 +67,9 @@ class AndroidPlatform(
     override fun openUrl(url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+
+    override val reducedMotion: Boolean
+        get() = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 }
 
 /** Preferences encrypted with an AES-GCM key that never leaves the Android Keystore. */
