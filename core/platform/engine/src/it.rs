@@ -1,6 +1,7 @@
 //! Integration tests against a real MongoDB (`TEST_MONGODB_URI`, default the local replica set). Each test uses its
 //! own database and drops it at the end. Events are exercised through `events::handle`, without RabbitMQ.
 
+mod mcp;
 mod portals;
 
 use crate::auth::Auth;
