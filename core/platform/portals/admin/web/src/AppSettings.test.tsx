@@ -82,3 +82,52 @@ describe('App settings', () => {
     expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
   });
 });
+
+describe('App settings, more cases', () => {
+  it('reads midnight and morning hours', () => {
+    expect(sample('h:mm a', new Date(2026, 0, 1, 0, 30, 0))).toBe('12:30 AM');
+    expect(sample('hh a', new Date(2026, 0, 1, 9, 0, 0))).toBe('09 AM');
+  });
+
+  it('treats an empty answer as nothing saved and falls back to 18', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: null, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    expect(await screen.findByLabelText('Youngest age to sign up')).toHaveValue('18');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ version: null });
+  });
+
+  it('asks for an age when the field is empty and drops an unticked portal', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { record: stored }, [`PUT ${PATH}`]: { record: stored } });
+    page();
+    const age = await screen.findByLabelText('Youngest age to sign up');
+    await userEvent.clear(age);
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Enter a whole number between 1 and 120')).toBeInTheDocument();
+    await userEvent.type(age, '21');
+    await userEvent.click(screen.getAllByRole('checkbox', { name: 'CRM' })[0]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect((api.to(`PUT ${PATH}`)[0]?.body as { values: { chatPortals: string[] } }).values.chatPortals).toEqual([]);
+  });
+
+  it('shows a refused save with the field errors', async () => {
+    mockApi({
+      [`GET ${PATH}`]: { record: stored },
+      [`PUT ${PATH}`]: { status: 422, body: { error: 'Some fields need attention', fields: { timeZone: 'Unknown time zone' } } },
+    });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Some fields need attention')).toBeInTheDocument();
+    expect(screen.getByText('Unknown time zone')).toBeInTheDocument();
+  });
+
+  it('shows a failed save without field errors', async () => {
+    mockApi({ [`GET ${PATH}`]: { record: stored }, [`PUT ${PATH}`]: { status: 500, body: { error: 'Settings are down' } } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings are down')).toBeInTheDocument();
+    expect(screen.getByLabelText('Date format')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+});

@@ -2,7 +2,7 @@
  * App settings: how dates, times and money read across the organization's apps, the youngest age that may sign up,
  * and which portals appear in chat and in the apps menu. One record per organization, created on the first save.
  */
-import { Card, check, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -32,7 +32,7 @@ export function sample(pattern: string, at = new Date(2026, 2, 7, 14, 5, 9)): st
     dd: pad(at.getDate()), d: String(at.getDate()), HH: pad(at.getHours()), hh: pad(h12), h: String(h12), mm: pad(at.getMinutes()),
     ss: pad(at.getSeconds()), a: at.getHours() < 12 ? 'AM' : 'PM',
   };
-  return pattern.replace(/EEE|yyyy|MMMM|MMM|MM|dd|d|HH|hh|h|mm|ss|a/g, (t) => tokens[t] ?? t);
+  return pattern.replace(/EEE|yyyy|MMMM|MMM|MM|dd|d|HH|hh|h|mm|ss|a/g, (t) => tokens[t]!);
 }
 
 export function AppSettings({ title }: Readonly<{ title: string }>) {
@@ -92,7 +92,7 @@ function Form({ title, answer }: Readonly<{ title: string; answer: SettingsAnswe
     } catch (error) {
       const fields = (error as { fields?: Record<string, string> }).fields;
       if (fields && Object.keys(fields).length) setErrors(fields);
-      setProblem(error instanceof Error ? error.message : 'Saving failed');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

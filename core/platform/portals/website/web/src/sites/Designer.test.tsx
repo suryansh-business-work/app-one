@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { DesignDocument } from '../api.ts';
@@ -124,5 +124,159 @@ describe('Designer', () => {
     mockApi({ [`GET ${DOC}`]: { status: 404, body: { error: 'Not found' } } });
     open();
     expect(await screen.findByText('Not found')).toBeInTheDocument();
+  });
+
+  const every = [
+    { id: 'i1', type: 'image', alt: 'Team photo' }, { id: 'i2', type: 'image', src: '/team.jpg' }, { id: 'i3', type: 'image' },
+    { id: 'u1', type: 'button', text: 'Contact us' }, { id: 'u2', type: 'button' },
+    { id: 'm1', type: 'html', html: '<marquee>Hi</marquee>' }, { id: 'm2', type: 'html' },
+    { id: 'c1', type: 'component', key: 'hero' }, { id: 'c2', type: 'component' },
+    { id: 's1', type: 'spacer', size: 64 }, { id: 's2', type: 'spacer' },
+    { id: 'd1', type: 'divider' }, { id: 't1', type: 'text' }, { id: 'h1', type: 'heading', text: 'First line\nsecond' },
+  ];
+  const summaries = () => within(screen.getByRole('list', { name: 'Blocks' })).getAllByRole('button').filter((b) => !b.getAttribute('aria-label')).map((b) => b.textContent);
+
+  it('sums up every kind of block in the list', async () => {
+    mockApi({ [`GET ${DOC}`]: doc({ draft: { blocks: JSON.stringify(every), html: '', css: '', js: '' } }) });
+    open();
+    await screen.findByRole('list', { name: 'Blocks' });
+    expect(summaries()).toEqual([
+      'ImageTeam photo', 'Image/team.jpg', 'ImageNo image yet', 'ButtonContact us', 'Button', 'HTML<marquee>Hi</marquee>', 'HTML',
+      'Componenthero', 'ComponentChoose a component', 'Spacer64px', 'Spacer32px', 'Divider', 'Paragraph', 'HeadingFirst line',
+    ]);
+  });
+
+  it('edits the fields of each kind of block', async () => {
+    const blocks = [
+      { id: 'h', type: 'heading', text: 'Hi' }, { id: 't', type: 'text', text: 'Body' }, { id: 'l', type: 'list', text: 'a' },
+      { id: 'q', type: 'quote', text: 'Q' }, { id: 'i', type: 'image' }, { id: 'b', type: 'button', text: 'Go', href: '/' },
+      { id: 's', type: 'spacer' }, { id: 'm', type: 'html' }, { id: 'c', type: 'component' },
+    ];
+    const api = mockApi({ [`GET ${DOC}`]: doc({ draft: { blocks: JSON.stringify(blocks), html: '', css: '', js: '' } }), [`PUT ${DOC}/draft`]: { updatedAt: 'x' } });
+    open();
+    await screen.findByRole('list', { name: 'Blocks' });
+    const pick = async (label: string, n: number) => {
+      await userEvent.click(within(screen.getByRole('list', { name: 'Blocks' })).getAllByText(label)[n]!);
+    };
+    const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    await pick('Heading', 0);
+    expect(screen.getByRole('combobox', { name: 'Level' })).toHaveTextContent('Section (H2)');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Level' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Sub-section (H3)' }));
+    type('CSS class', 'lead');
+    await pick('Paragraph', 0);
+    type('Text', 'New body');
+    await pick('List', 0);
+    type(/^Items/, 'a\nb');
+    await pick('Quote', 0);
+    type('Quote', 'Be kind');
+    type('Who said it', 'Asha');
+    await pick('Image', 0);
+    expect(screen.getByLabelText(/^Image address/)).toHaveValue('');
+    type(/^Image address/, '/team.jpg');
+    type('Description for screen readers', 'Team');
+    await pick('Button', 0);
+    type('Label', 'Write to us');
+    type(/^Link/, 'mailto:hi@acme.com');
+    await pick('Spacer', 0);
+    expect(screen.getByLabelText('Height (px)')).toHaveValue(32);
+    type('Height (px)', '');
+    expect(screen.getByLabelText('Height (px)')).toHaveValue(0);
+    type('Height (px)', '48');
+    await pick('HTML', 0);
+    expect(screen.queryByLabelText('CSS class')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('HTML')).toHaveValue('');
+    type('HTML', '<b>raw</b>');
+    await pick('Component', 0);
+    expect(screen.getByRole('combobox', { name: 'Component' })).not.toHaveTextContent('Hero');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await vi.waitFor(() => expect(api.to(`PUT ${DOC}/draft`)).toHaveLength(1));
+    expect((api.to(`PUT ${DOC}/draft`)[0]!.body as { html: string }).html).toBe([
+      '<h3 class="lead">Hi</h3>', '<p>New body</p>', '<ul><li>a</li><li>b</li></ul>', '<blockquote><p>Be kind</p><cite>Asha</cite></blockquote>',
+      '<img src="/team.jpg" alt="Team" loading="lazy">', '<a class="button" href="mailto:hi@acme.com">Write to us</a>',
+      '<div style="height:48px" aria-hidden="true"></div>', '<b>raw</b>',
+    ].join('\n'));
+  });
+
+  it('moves a block down, removes one that is not selected, and empties the list', async () => {
+    const blocks = [{ id: 'a', type: 'text', text: 'One' }, { id: 'b', type: 'text', text: 'Two' }];
+    mockApi({ [`GET ${DOC}`]: doc({ draft: { blocks: JSON.stringify(blocks), html: '', css: '', js: '' } }) });
+    open();
+    await screen.findByText('One');
+    await userEvent.click(screen.getByRole('button', { name: 'Move block 1 down' }));
+    expect(preview()).toContain('<p>Two</p>\n<p>One</p>');
+    await userEvent.click(screen.getByText('One'));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove block 1' }));
+    expect(screen.getByLabelText('Text')).toHaveValue('One');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove block 1' }));
+    expect(screen.getByText('Nothing here yet. Add a block to start.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Text')).not.toBeInTheDocument();
+  });
+
+  it('asks for a published component before one can be placed', async () => {
+    mockApi({ [`GET ${DOC}`]: doc({ components: [] }) });
+    open();
+    await screen.findByText('Welcome');
+    await userEvent.click(screen.getByRole('combobox', { name: 'New block' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Component' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByText('Publish a section component of this site to place it here.')).toBeInTheDocument();
+  });
+
+  it('edits the script of a component and shows a failed save', async () => {
+    const fragment = record({ name: 'Footer', status: 'archived' }, { id: 'f1' });
+    const api = mockApi({
+      [`GET ${API}/documents/fragments/f1`]: doc({ record: fragment, updatedAt: null, draft: { blocks: '', html: '', css: '', js: '' } }),
+      [`PUT ${API}/documents/fragments/f1/draft`]: { status: 500, body: { error: 'The design could not be saved' } },
+    });
+    renderPage(<Designer kind="fragments" id="f1" onClose={() => {}} />, admin);
+    expect(await screen.findByRole('heading', { name: 'Footer' })).toBeInTheDocument();
+    expect(screen.getByText('Archived')).toBeInTheDocument();
+    expect(screen.getByText('Nothing here yet. Add a block to start.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Script' }));
+    fireEvent.change(screen.getByLabelText('Script'), { target: { value: 'track()' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await vi.waitFor(() => expect(api.to(`PUT ${API}/documents/fragments/f1/draft`)).toHaveLength(1));
+    expect(api.to(`PUT ${API}/documents/fragments/f1/draft`)[0]!.body).toMatchObject({ js: 'track()', baseUpdatedAt: null });
+    expect(await screen.findByText('The design could not be saved')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+  });
+
+  it('tells a member when a design has no script', async () => {
+    mockApi({ [`GET ${DOC}`]: doc({ canEditCode: false, draft: { blocks: '', html: '', css: '', js: '' } }) });
+    open(member);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Script' }));
+    expect(screen.getByText("Only the organization's owners and admins can change a design's script.")).toBeInTheDocument();
+  });
+
+  it('publishes without saving when nothing changed, and marks a page live without a published copy', async () => {
+    const api = mockApi({ [`GET ${DOC}`]: doc({ record: record({ title: 'Home', status: 'published' }, { id: 'p1' }) }), [`POST ${DOC}/publish`]: {} });
+    open();
+    expect(await screen.findByText('Published')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    await vi.waitFor(() => expect(api.to(`POST ${DOC}/publish`)).toHaveLength(1));
+    expect(api.to(`PUT ${DOC}/draft`)).toHaveLength(0);
+  });
+
+  it('lists no versions until something is published, and closes the list', async () => {
+    mockApi({ [`GET ${DOC}`]: doc() });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Versions (0)' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Nothing has been published yet.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Restore' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('marks the live version', async () => {
+    const versions = [{ version: 3, publishedAt: '2026-12-09T10:00:00Z', publishedBy: 'asha@acme.com' }];
+    mockApi({ [`GET ${DOC}`]: doc({ versions, published: { html: '', css: '', js: '', version: 3, publishedAt: '2026-12-09T10:00:00Z', publishedBy: 'asha@acme.com' } }) });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Versions (1)' }));
+    expect(within(screen.getByRole('dialog')).getByText('Version 3 (live)')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText('9 Dec 2026 by asha@acme.com')).toBeInTheDocument();
   });
 });

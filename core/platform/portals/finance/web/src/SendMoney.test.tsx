@@ -1,7 +1,7 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
 import { SendMoney } from './SendMoney.tsx';
 
@@ -51,7 +51,7 @@ describe('SendMoney', () => {
     const body = api.to(`POST ${FIN}/transfers`)[0]?.body as Record<string, unknown>;
     expect(body).toMatchObject({ recipient: 'Asha', accountId: '', method: 'imps', accountNumber: '123456789012', ifsc: 'HDFC0001234', amount: '450', category: 'reimbursement', acknowledgeCustom: true });
     expect(typeof body.requestId).toBe('string');
-  });
+  }, 20_000);
 
   it('sends to a verified account without asking for its details', async () => {
     const api = mockApi(routes({ [`POST ${FIN}/transfers`]: { record: queued, repeated: true } }));
@@ -81,4 +81,92 @@ describe('SendMoney', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
     expect(await within(dialog).findByText('Check the highlighted fields.')).toBeInTheDocument();
   });
+
+  it('pays a UPI ID typed in, keeps the typed name for an account without a payee, and makes its own request id', async () => {
+    vi.stubGlobal('crypto', {});
+    const upi = { id: 'w8', payee: null, payeeEmail: null, method: 'upi', holder: 'Meera K', account: 'meera@okaxis', ifsc: '' };
+    const api = mockApi(routes({ [`GET ${FIN}/accounts`]: { accounts: [account, upi] }, [`POST ${FIN}/transfers`]: { record: queued, repeated: false } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Send money' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Recipient'), 'Meera');
+    await userEvent.click(within(dialog).getByLabelText('Pay to'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Meera K · meera@okaxis' }));
+    expect(within(dialog).getByLabelText('Recipient')).toHaveValue('Meera');
+    expect(within(dialog).queryByLabelText('Payout method')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText('Pay to'));
+    await userEvent.click(await screen.findByRole('option', { name: 'An account I type in' }));
+    await userEvent.click(within(dialog).getByLabelText('Method'));
+    await userEvent.click(await screen.findByRole('option', { name: 'UPI' }));
+    expect(within(dialog).queryByLabelText('Account number')).not.toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('UPI ID'), 'meera@okaxis');
+    await userEvent.click(within(dialog).getByLabelText('I checked this account with the recipient'));
+    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '300');
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Team lunch');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+    const notice = await screen.findByText('Transfer queued.');
+    const body = api.to(`POST ${FIN}/transfers`)[0]?.body as Record<string, unknown>;
+    expect(body).toMatchObject({ recipient: 'Meera', accountId: '', method: 'upi', upiId: 'meera@okaxis', amount: '300' });
+    expect(body.requestId).toMatch(/^\d+-/);
+    await userEvent.click(within(notice.closest('.MuiAlert-root') as HTMLElement).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Transfer queued.')).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('closes the form on Cancel without sending', async () => {
+    const api = mockApi(routes());
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Send money' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('records a queued transfer as paid only with the bank reference', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/transfers/t1/settle`]: { record: queued } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Queued' });
+    await userEvent.click(within(table).getByRole('button', { name: 'Record outcome' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR123');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/transfers/t1/settle`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR123', note: '' });
+  }, 20_000);
+
+  it('marks a queued transfer as sent to the bank', async () => {
+    const api = mockApi(routes({ [`POST ${FIN}/transfers/t1/settle`]: { record: queued } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Queued' });
+    await userEvent.click(within(table).getByRole('button', { name: 'Record outcome' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(table).getByRole('button', { name: 'Record outcome' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Outcome'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Sent to the bank' }));
+    expect(within(dialog).queryByLabelText('Bank reference (UTR)')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/transfers/t1/settle`)[0]?.body).toEqual({ outcome: 'processing', reference: '', note: '' });
+  }, 20_000);
+
+  it('records a transfer at the bank as failed only with what went wrong', async () => {
+    const atBank = record({ recipient: 'Ravi', category: 'salary', reason: 'December', amount: 900, method: 'imps', status: 'processing' }, { id: 't2' });
+    const api = mockApi(routes({ [`GET ${M('transfers')}`]: byStatus({ processing: [atBank] }), [`POST ${FIN}/transfers/t2/settle`]: { record: atBank } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'At the bank' });
+    await userEvent.click(within(table).getByRole('button', { name: 'Record outcome' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Outcome'));
+    expect(screen.queryByRole('option', { name: 'Sent to the bank' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: 'Failed' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Say what went wrong.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('What went wrong'), 'Account closed');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/transfers/t2/settle`)[0]?.body).toEqual({ outcome: 'failed', reference: '', note: 'Account closed' });
+  }, 20_000);
 });

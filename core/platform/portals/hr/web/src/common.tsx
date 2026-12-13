@@ -91,14 +91,3 @@ export function Choice({ label, value, onChange, options, error, help, allowEmpt
 export function Row({ children }: Readonly<{ children: ReactNode }>) {
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>{children}</Box>;
 }
-
-/** Keeps only the non-empty strings of a form's values, trimmed (what the API takes for optional text). */
-export function compact<T extends Record<string, unknown>>(values: T): Partial<T> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(values)) {
-    if (typeof v === 'string') {
-      if (v.trim()) out[k] = v.trim();
-    } else if (v !== null && v !== undefined) out[k] = v;
-  }
-  return out as Partial<T>;
-}

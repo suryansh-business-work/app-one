@@ -2,7 +2,7 @@
  * The grievance officer the organization publishes: name, email, phone and address. Everyone sees it; owners and
  * admins change it.
  */
-import { Card, check, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { ApiError, Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -50,9 +50,8 @@ export function GrievanceOfficer({ title }: Readonly<{ title: string }>) {
       setMessage({ ok: true, text: 'Grievance officer saved.' });
       current.reload();
     } catch (e) {
-      const fields = (e as { fields?: Record<string, string> }).fields;
-      if (fields && Object.keys(fields).length) setErrors(fields);
-      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      if (e instanceof ApiError && Object.keys(e.fields).length) setErrors(e.fields);
+      setMessage({ ok: false, text: errorMessage(e) });
     } finally {
       setBusy(false);
     }

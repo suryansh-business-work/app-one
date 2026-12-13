@@ -239,7 +239,7 @@ export function hirePayErrors(pay: PayValues, joinDate: string): Record<string, 
   const parsed = paySchema().safeParse(pay);
   if (!parsed.success) {
     const out: Record<string, string> = {};
-    for (const issue of parsed.error.issues) out[issue.path.map(String).join('.') || '_'] ??= issue.message;
+    for (const issue of parsed.error.issues) out[issue.path.map(String).join('.')] ??= issue.message;
     return out;
   }
   return joinDate && parsed.data.effectiveFrom < joinDate ? { effectiveFrom: MSG.payBeforeJoining } : {};

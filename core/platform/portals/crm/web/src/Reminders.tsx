@@ -134,7 +134,7 @@ function AddReminder({ leadField, onClose, onSave }: Readonly<{
     >
       <TextField size="small" label="What to do" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} error={Boolean(errors.title)} helperText={errors.title} />
       <TextField size="small" label="Due" type="datetime-local" value={draft.dueAt} onChange={(e) => setDraft({ ...draft, dueAt: e.target.value })} error={Boolean(errors.dueAt)} helperText={errors.dueAt} slotProps={{ inputLabel: { shrink: true } }} />
-      {leadField && <FieldInput field={leadField} value={lead} onChange={(v) => setLead(typeof v === 'string' ? v : '')} module="reminders" />}
+      {leadField && <FieldInput field={leadField} value={lead} onChange={(v) => setLead(v as string)} module="reminders" />}
       <TextField size="small" label="Notes (optional)" multiline minRows={2} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
     </FormDialog>
   );

@@ -58,9 +58,8 @@ export function MonitoringSettings({ title }: Readonly<{ title: string }>) {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const save = async (event: FormEvent) => {
+  const save = async (event: FormEvent, form: MonitoringForm) => {
     event.preventDefault();
-    if (!form) return;
     const c = check(monitoringSchema, form);
     setErrors(c.errors);
     setStatus(null);
@@ -78,10 +77,10 @@ export function MonitoringSettings({ title }: Readonly<{ title: string }>) {
     }
   };
 
-  const text = (key: Exclude<keyof MonitoringForm, 'chipEnabled'>, label: string, rows = 1, help?: string) => (
+  const text = (form: MonitoringForm, key: Exclude<keyof MonitoringForm, 'chipEnabled'>, label: string, rows = 1, help?: string) => (
     <TextField
-      label={label} value={form?.[key] ?? ''} multiline={rows > 1} minRows={rows}
-      onChange={(e) => form && setForm({ ...form, [key]: e.target.value })}
+      label={label} value={form[key]} multiline={rows > 1} minRows={rows}
+      onChange={(e) => setForm({ ...form, [key]: e.target.value })}
       error={!!errors[key]} helperText={errors[key] ?? help}
     />
   );
@@ -92,16 +91,16 @@ export function MonitoringSettings({ title }: Readonly<{ title: string }>) {
       {!admin ? <AdminsOnly what="monitoring settings" /> : error ? <Problem error={error} retry={reload} /> : !form ? <Loading /> : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 360px' }, gap: 2, alignItems: 'start' }}>
           <Card>
-            <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e)} noValidate>
+            <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e, form)} noValidate>
               <FormControlLabel control={<Switch checked={form.chipEnabled} onChange={(e) => setForm({ ...form, chipEnabled: e.target.checked })} />} label="Show the notice on upload screens" />
-              {text('chipLabel', 'Notice label', 1, 'Up to 80 characters.')}
-              {text('dialogTitle', 'Title of the explanation')}
-              {text('dialogIntro', 'Introduction', 3)}
-              {text('dialogPoints', 'Points', 4, 'One per line, up to 12.')}
-              {text('dialogFootnote', 'Footnote', 2)}
-              {text('dismissLabel', 'Close button')}
-              {text('scanModel', 'Model', 1, 'The model the image check runs on.')}
-              {text('imagePromptText', 'Image check prompt', 6, 'Kept in the prompt library as monitoring.image-check. It must ask for JSON: { "risk": "low" | "medium" | "high", "summary": "…" }.')}
+              {text(form, 'chipLabel', 'Notice label', 1, 'Up to 80 characters.')}
+              {text(form, 'dialogTitle', 'Title of the explanation')}
+              {text(form, 'dialogIntro', 'Introduction', 3)}
+              {text(form, 'dialogPoints', 'Points', 4, 'One per line, up to 12.')}
+              {text(form, 'dialogFootnote', 'Footnote', 2)}
+              {text(form, 'dismissLabel', 'Close button')}
+              {text(form, 'scanModel', 'Model', 1, 'The model the image check runs on.')}
+              {text(form, 'imagePromptText', 'Image check prompt', 6, 'Kept in the prompt library as monitoring.image-check. It must ask for JSON: { "risk": "low" | "medium" | "high", "summary": "…" }.')}
               {status && <Alert severity={status.ok ? 'success' : 'error'}>{status.text}</Alert>}
               <Button type="submit" variant="contained" disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Saving…' : 'Save'}</Button>
             </Stack>

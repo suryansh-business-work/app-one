@@ -27,6 +27,21 @@ describe('Model spend and prices', () => {
     expect(within(prices).getByText('OpenAI')).toBeInTheDocument();
   });
 
+  it('lists every model with no price, and shows an unknown provider as a dash', async () => {
+    const odd = record({ model: 'local-1', provider: 'homegrown', inputPer1m: 0, outputPer1m: 0 }, { id: 'r2' });
+    mockApi({ [`GET ${API}/models`]: data({ unpricedModels: ['mystery-1', 'mystery-2'], rates: [odd] }) });
+    renderPage(<Models title="Spend and rates" />, { session: admin });
+    expect(await screen.findByRole('alert')).toHaveTextContent('No price is set for mystery-1, mystery-2. Their calls count as $0 until you add one.');
+    const row = within(screen.getByRole('table', { name: 'Prices' })).getAllByRole('row')[1]!;
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('—');
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${API}/models`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
+    renderPage(<Models title="Spend and rates" />, { session: admin });
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
   it('checks a new price and saves it', async () => {
     const api = mockApi({ [`GET ${API}/models`]: data({ rates: [] }), [`POST ${API}/m/rate-cards`]: rate });
     renderPage(<Models title="Spend and rates" />, { session: admin });

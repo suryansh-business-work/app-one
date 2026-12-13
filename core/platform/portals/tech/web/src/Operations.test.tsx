@@ -79,3 +79,87 @@ describe('Environments', () => {
     expect(screen.getByText('1 required key has no value set.')).toBeInTheDocument();
   });
 });
+
+describe('Operations: every state', () => {
+  const fail = { status: 500, body: { error: 'Reports are unavailable' } };
+
+  it('shows each page’s load failure', async () => {
+    mockApi({ [`GET ${TECH}/runtime`]: fail, [`GET ${TECH}/packages`]: fail, [`GET ${TECH}/environments`]: fail });
+    for (const page of [<RuntimeHealth key="r" title="Runtime health" />, <PackageUpdates key="p" title="Package updates" />, <Environments key="e" title="Environments" />]) {
+      const { unmount } = renderPage(page, options());
+      expect(await screen.findByText('Reports are unavailable')).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('says when nothing was reported, and names unknown releases and operations', async () => {
+    const quiet: Runtime = {
+      ...runtime(24),
+      totals: { errors: 0, crashes: 0, warnings: 0, events: 0 },
+      apps: [],
+      routes: [],
+      operations: [{ operation: 'PlaceOrder', failures: 4, lastAt: '2026-12-12T09:50:00Z', lastMessage: 'Timed out' }],
+      deployments: [{ id: 'r2', release: null, environment: null, date: '2026-12-12' }],
+    };
+    mockApi({ [`GET ${TECH}/runtime`]: quiet, [`GET ${M}/runtime-errors`]: emptyPage });
+    renderPage(<RuntimeHealth title="Runtime health" />, options());
+    expect(await screen.findByText('Nothing reported in this window.')).toBeInTheDocument();
+    expect(screen.getByText('No app reported anything.')).toBeInTheDocument();
+    expect(screen.getByText(/Released in this window: \? \(\?, 2026-12-12\)/)).toBeInTheDocument();
+    const ops = screen.getByRole('table', { name: 'Failing operations' });
+    expect(within(ops).getByText('PlaceOrder')).toBeInTheDocument();
+    expect(within(ops).getByText('Timed out')).toBeInTheDocument();
+    expect(screen.getByText('None.')).toBeInTheDocument();
+  });
+
+  it('says when no package is recorded, and shows a failed grading', async () => {
+    mockApi({
+      [`GET ${TECH}/packages`]: { counts: {}, projects: [], items: [] },
+      [`POST ${TECH}/packages/refresh`]: { status: 500, body: { error: 'The registry did not answer.' } },
+      [`GET ${M}/package-updates`]: emptyPage,
+    });
+    renderPage(<PackageUpdates title="Package updates" />, options());
+    expect(await screen.findByText('No packages recorded yet.')).toBeInTheDocument();
+    expect(screen.getByText('Everything is up to date.')).toBeInTheDocument();
+    expect(screen.queryByText(/stored grade/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Grade again' }));
+    expect(await screen.findByText('The registry did not answer.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('The registry did not answer.')).not.toBeInTheDocument();
+  });
+
+  it('counts several stale packages and projects with nothing major', async () => {
+    const stale = (id: string, grade: string) => ({ ...record({ package: id, project: 'api', range: '^1.0.0', latest: '1.2.0' }, { id }), grade, stale: true });
+    mockApi({
+      [`GET ${TECH}/packages`]: { counts: { minor: 1, patch: 1 }, projects: [{ project: 'api', total: 2, outdated: 2, major: 0 }], items: [stale('zod', 'minor'), stale('vite', 'patch')] },
+      [`GET ${M}/package-updates`]: emptyPage,
+    });
+    renderPage(<PackageUpdates title="Package updates" />, options());
+    expect(await screen.findByText(/2 packages have a stored grade/)).toBeInTheDocument();
+    const projects = screen.getByRole('table', { name: 'By project' });
+    expect(within(projects).getByText('2 behind')).toBeInTheDocument();
+    expect(within(projects).queryByText(/major/)).not.toBeInTheDocument();
+  });
+
+  it('says when no key is recorded', async () => {
+    mockApi({ [`GET ${TECH}/environments`]: { environments: [], services: [], missing: 0, rows: [] }, [`GET ${M}/env-keys`]: emptyPage });
+    renderPage(<Environments title="Environments" />, options());
+    expect(await screen.findByText('No keys recorded yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/no value set/)).not.toBeInTheDocument();
+  });
+
+  it('counts several missing keys, names unknown environments and optional keys', async () => {
+    const matrix: EnvMatrix = {
+      environments: ['qa'],
+      services: ['api'],
+      missing: 2,
+      rows: [{ service: 'api', name: 'SENTRY_DSN', cells: { qa: { id: 'k1', present: false, required: false, secret: false, rotatedOn: null } } }],
+    };
+    mockApi({ [`GET ${TECH}/environments`]: matrix, [`GET ${M}/env-keys`]: emptyPage });
+    renderPage(<Environments title="Environments" />, options());
+    expect(await screen.findByText('2 required keys have no value set.')).toBeInTheDocument();
+    const table = screen.getByText('SENTRY_DSN').closest('table')!;
+    expect(within(table).getByText('qa')).toBeInTheDocument();
+    expect(within(table).getByText('Not set')).toBeInTheDocument();
+  });
+});

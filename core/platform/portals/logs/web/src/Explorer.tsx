@@ -4,7 +4,7 @@
  * the logs shown as one.
  */
 import {
-  canManage, CodeBlock, displayValue, formatDateTime, KeyValues, listQuery, LogView, moduleApi, recordApi, request, SectionHeader,
+  canManage, CodeBlock, displayValue, errorMessage, formatDateTime, KeyValues, listQuery, LogView, moduleApi, recordApi, request, SectionHeader,
   StatusChip, useApi, usePortal, withQuery, type Module, type PortalRecord, type RecordPage,
 } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
@@ -138,7 +138,7 @@ export function LogsExplorer({ title, level, description }: Props) {
       download(logExportFilename(level ?? 'all', now), JSON.stringify(buildLogExport(rows.slice(0, EXPORT_LIMIT), level ?? 'all', now), null, 2));
       setNote({ severity: 'success', text: rows.length === 0 ? 'There are no logs to save.' : `Saved ${rows.length} logs.` });
     } catch (e) {
-      setNote({ severity: 'error', text: e instanceof Error ? e.message : 'The logs could not be saved.' });
+      setNote({ severity: 'error', text: errorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -163,10 +163,9 @@ export function LogsExplorer({ title, level, description }: Props) {
       setNote({ severity: 'success', text: `Imported ${created} logs${skipped ? `; ${skipped} were already here` : ''}.` });
       setReloadKey((k) => k + 1);
     } catch (e) {
-      setNote({ severity: 'error', text: e instanceof Error ? e.message : 'The file could not be imported.' });
+      setNote({ severity: 'error', text: errorMessage(e) });
     } finally {
       setBusy(false);
-      if (picker.current) picker.current.value = '';
     }
   };
 
@@ -182,7 +181,11 @@ export function LogsExplorer({ title, level, description }: Props) {
             accept="application/json,.json"
             aria-label="Logs file"
             hidden
-            onChange={(e) => { const file = e.target.files?.[0]; if (file) void importFile(file); }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = ''; // so the same file can be picked again
+              if (file) void importFile(file);
+            }}
           />
         </>
       )}

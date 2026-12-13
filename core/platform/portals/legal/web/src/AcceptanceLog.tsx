@@ -81,8 +81,9 @@ export function AcceptanceForm({ consent = false, onClose, onSaved }: Readonly<{
         select label={consent ? 'Consent forms' : 'Policies'} size="small" fullWidth value={draft.policyIds}
         slotProps={{ select: { multiple: true } }}
         onChange={(e) => {
-          const v = e.target.value as unknown;
-          setDraft((d) => ({ ...d, policyIds: Array.isArray(v) ? (v as string[]) : String(v).split(',') }));
+          // A multiple select always hands over the list of ids, browser autofill included.
+          const ids = e.target.value as unknown as string[];
+          setDraft((d) => ({ ...d, policyIds: ids }));
         }}
         error={Boolean(errors.policyIds)}
         helperText={errors.policyIds ?? (published.data && options.length === 0 ? 'Nothing is published yet.' : undefined)}

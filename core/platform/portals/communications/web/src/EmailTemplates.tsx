@@ -2,7 +2,7 @@
  * Email templates: the list on the left (with how much each was used), an editor on the right with a live preview
  * through the template's fragment, its variables with sample values, and a test send to one address.
  */
-import { check, Card, FormDialog, formatDateTime, SectionHeader, useApi, useDebounced, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { check, Card, errorMessage, FormDialog, formatDateTime, SectionHeader, useApi, useDebounced, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -134,7 +134,7 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
     let live = true;
     render(org, { body: d.body, subject: d.subject, fragment: d.fragment || null, footerNote: d.footerNote, vars: v })
       .then((r) => { if (live) { setPreview(r); setPreviewError(null); } })
-      .catch((e: unknown) => { if (live) setPreviewError(e instanceof Error ? e.message : 'The preview failed'); });
+      .catch((e: unknown) => { if (live) setPreviewError(errorMessage(e)); });
     return () => { live = false; };
   }, [org, settled]);
 
@@ -155,7 +155,7 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
         variables: JSON.stringify(variables),
       }));
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : 'The template was not saved');
+      setSaveError(errorMessage(e));
     } finally {
       setSaving(false);
     }

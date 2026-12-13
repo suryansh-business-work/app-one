@@ -60,4 +60,41 @@ describe('Contact submissions', () => {
     open();
     expect(await screen.findByText('Submissions are unavailable')).toBeInTheDocument();
   });
+
+  it('opens a bare submission from its row, fills the gaps and closes', async () => {
+    const bare = record({ name: 'Lee', email: 'lee@mail.com', formType: 'survey', status: 'odd' }, { id: 's3' });
+    const api = mockApi({ [`GET ${M('submissions')}`]: page([bare]) });
+    open();
+    const rows = await screen.findAllByRole('row');
+    expect(within(rows[1]!).getByText('survey')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('odd')).toBeInTheDocument();
+    await userEvent.click(within(rows[1]!).getByText('Lee'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('survey from Lee')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('—')).toHaveLength(3);
+    expect(within(dialog).getByText('No message.')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Attachments')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
+  });
+
+  it('starts a submission without a status as new', async () => {
+    const fresh = record({ name: 'Mo', email: 'mo@mail.com', formType: 'contact' }, { id: 's4' });
+    mockApi({ [`GET ${M('submissions')}`]: page([fresh]) });
+    open('/o/acme?submission=s4');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('combobox', { name: 'Status' })).toHaveTextContent('New');
+    expect(within(dialog).getByRole('button', { name: 'Save status' })).toBeEnabled();
+  });
+
+  it('filters by status', async () => {
+    const api = mockApi({ [`GET ${M('submissions')}`]: page([]) });
+    open();
+    await screen.findByText('No submissions yet.');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Status' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Spam' }));
+    expect(await screen.findByText('Nothing matches these filters.')).toBeInTheDocument();
+    expect(api.to(`GET ${M('submissions')}`).at(-1)!.query.get('f.status')).toBe('spam');
+  });
 });

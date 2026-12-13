@@ -1,0 +1,245 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Route, Routes, useLocation } from 'react-router-dom';
+import { renderPage, sampleSessionValue as session } from '../testing.tsx';
+import { definition } from '../test/fixtures.ts';
+import type { PortalDefinition, Session } from '../types.ts';
+import { AppLauncher } from './AppLauncher.tsx';
+import { DashAppLogo } from './DashAppLogo.tsx';
+import { Footer } from './Footer.tsx';
+import { OrgAvatar } from './OrgAvatar.tsx';
+import { OrgSwitcher } from './OrgSwitcher.tsx';
+import { BareShell, Shell, visibleSections } from './Shell.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
+import { UserMenu } from './UserMenu.tsx';
+
+const acme = session.orgs[0]!;
+const globex = session.orgs[1]!;
+const admin: Session = { ...session, user: { ...session.user, admin: true } };
+
+const grouped: PortalDefinition = {
+  ...definition,
+  sections: [
+    { id: 'overview', label: 'Overview', kind: 'overview' },
+    { id: 'deals', label: 'Deals', kind: 'module', module: 'deals', group: 'Sales' },
+    { id: 'quotes', label: 'Quotes', kind: 'module', module: 'deals', group: 'Sales' },
+    { id: 'members', label: 'Members', kind: 'members', group: 'Settings' },
+    { id: 'logs', label: 'Logs', kind: 'events', group: 'Settings', admin: true },
+  ],
+};
+
+function Where() {
+  return <output data-testid="where">{useLocation().pathname}</output>;
+}
+
+/** A narrow screen: MUI's breakpoint queries do not match. */
+function narrow() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  }));
+}
+
+afterEach(() => window.localStorage.clear());
+
+describe('visibleSections', () => {
+  it('shows members to owners and admins, and admin sections to platform admins', () => {
+    const ids = (s: Session, org = acme) => visibleSections(grouped, s, org).map((x) => x.id);
+    expect(ids(session)).toEqual(['overview', 'deals', 'quotes', 'members']);
+    expect(ids(session, globex)).toEqual(['overview', 'deals', 'quotes']);
+    expect(ids(admin, globex)).toEqual(['overview', 'deals', 'quotes', 'members', 'logs']);
+  });
+});
+
+describe('Shell', () => {
+  it('shows the sections beside the page on a wide screen, under their group headings', async () => {
+    renderPage(
+      <Shell definition={grouped} session={session} org={acme} section="quotes"><p>Body</p><Routes><Route path="*" element={<Where />} /></Routes></Shell>,
+      { path: '/o/acme/quotes' },
+    );
+    const nav = screen.getByRole('navigation', { name: 'Sections' });
+    expect(within(nav).getByText('Sales')).toBeInTheDocument();
+    expect(within(nav).getByText('Settings')).toBeInTheDocument();
+    expect(within(nav).getAllByText(/^(Sales|Settings)$/)).toHaveLength(2);
+    expect(within(nav).getByRole('link', { name: 'Quotes' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/o/acme');
+    expect(within(nav).queryByText('Logs')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open navigation' })).not.toBeInTheDocument();
+    expect(screen.getByText('Body')).toBeInTheDocument();
+    expect(screen.getByText('AC')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open apps' })).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole('link', { name: 'Deals' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/o/acme/deals');
+  });
+
+  it('puts the sections in a drawer on a narrow screen', async () => {
+    narrow();
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    expect(screen.getByText('CRM', { selector: 'h6' })).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole('link', { name: 'Deals' }));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    await screen.findByRole('navigation', { name: 'Sections' });
+    fireEvent.keyDown(screen.getByRole('presentation'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument());
+  });
+});
+
+describe('BareShell', () => {
+  it('has a header without an organization when signed in', () => {
+    renderPage(<BareShell session={session} portalName="CRM"><p>Message</p></BareShell>);
+    expect(screen.getByRole('button', { name: 'Switch organization' })).toHaveTextContent('Organizations');
+    expect(screen.queryByRole('button', { name: 'Open apps' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
+  });
+
+  it('has only the footer, linking to the default website, without a session', () => {
+    renderPage(<BareShell session={null} portalName="CRM"><p>Message</p></BareShell>);
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument();
+    expect(screen.getByText('Message')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
+  });
+});
+
+describe('Footer and logo', () => {
+  it('links to the given website', () => {
+    renderPage(<Footer website="https://example.dashapp.cloud/" />);
+    expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://example.dashapp.cloud/');
+    expect(screen.getByRole('img', { name: 'dashapp.cloud' })).toHaveAttribute('height', '14');
+  });
+
+  it('draws the logo 16px high by default', () => {
+    renderPage(<DashAppLogo />);
+    const logo = screen.getByRole('img', { name: 'dashapp.cloud' });
+    expect(logo).toHaveAttribute('height', '16');
+    expect(Number(logo.getAttribute('width'))).toBeCloseTo((16 * 340) / 48);
+  });
+});
+
+describe('AppLauncher', () => {
+  it('lists the organization’s portals by group and marks the current one', async () => {
+    renderPage(<AppLauncher apps={session.apps} org={acme} currentId="hr" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open apps' }));
+    const nav = await screen.findByRole('navigation', { name: 'Apps' });
+    expect(within(nav).getByRole('heading', { name: 'Growth' })).toBeInTheDocument();
+    expect(within(nav).getByRole('heading', { name: 'People' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'HR' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'CRM' })).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', 'https://crm.dashapp.cloud/o/acme');
+    expect(within(nav).queryByRole('link', { name: 'Finance' })).not.toBeInTheDocument();
+    fireEvent.keyDown(nav, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Apps' })).not.toBeInTheDocument());
+  });
+
+  it('groups several portals together and says when there are none', async () => {
+    const both = { ...acme, portals: ['crm', 'hr'] };
+    const apps = [...session.apps, { id: 'hr2', name: 'Payroll', group: 'people', summary: 'Pay', url: 'https://pay.dashapp.cloud/' }];
+    const { unmount } = renderPage(<AppLauncher apps={apps} org={{ ...both, portals: ['hr', 'hr2'] }} currentId="crm" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open apps' }));
+    const nav = await screen.findByRole('navigation', { name: 'Apps' });
+    expect(within(nav).getAllByRole('heading')).toHaveLength(1);
+    expect(within(nav).getByRole('link', { name: 'Payroll' })).toHaveAttribute('href', 'https://pay.dashapp.cloud/o/acme');
+    unmount();
+
+    renderPage(<AppLauncher apps={session.apps} org={{ ...acme, portals: [] }} currentId="crm" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open apps' }));
+    expect(await screen.findByText('No other apps in Acme Corp.')).toBeInTheDocument();
+  });
+});
+
+describe('OrgAvatar', () => {
+  it('shows the logo, and the initials when it fails to load', () => {
+    renderPage(<OrgAvatar org={globex} />);
+    const img = screen.getByRole('img', { name: 'Globex logo' });
+    expect(img).toHaveAttribute('src', '/api/orgs/globex/logo?v=1');
+    fireEvent.error(img);
+    expect(screen.queryByRole('img', { name: 'Globex logo' })).not.toBeInTheDocument();
+    expect(screen.getByText('GL')).toBeInTheDocument();
+  });
+
+  it('shows the initials without a logo', () => {
+    renderPage(<OrgAvatar org={acme} />);
+    expect(screen.getByText('AC')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+});
+
+describe('OrgSwitcher', () => {
+  it('stays put when the current organization is picked, and says when nothing matches', async () => {
+    renderPage(<><OrgSwitcher orgs={session.orgs} current={acme} section="deals">Acme Corp</OrgSwitcher><Routes><Route path="*" element={<Where />} /></Routes></>, { path: '/o/acme/deals' });
+    await userEvent.click(screen.getByRole('button', { name: 'Switch organization' }));
+    const list = screen.getByRole('list', { name: 'Organizations' });
+    expect(within(list).getAllByRole('button')[0]).toHaveClass('Mui-selected');
+    await userEvent.click(within(list).getByText('Acme Corp'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/o/acme/deals');
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Organizations' })).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Switch organization' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search organizations' }), 'umbrella');
+    expect(screen.getByText('No organization matches.')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search organizations' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Search organizations' })).not.toBeInTheDocument());
+  });
+
+  it('offers a choice when no organization is open', async () => {
+    renderPage(<><OrgSwitcher orgs={session.orgs} current={null} label="Choose" /><Routes><Route path="*" element={<Where />} /></Routes></>, { path: '/o/umbrella' });
+    const button = screen.getByRole('button', { name: 'Choose' });
+    expect(button).toHaveTextContent('Choose an organization');
+    await userEvent.click(button);
+    await userEvent.click(screen.getByText('Globex'));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/o\/globex$/);
+  });
+});
+
+describe('ThemeToggle', () => {
+  it('shows the device mode while on System and switches to a fixed mode', async () => {
+    renderPage(<ThemeToggle />, { mode: 'system' });
+    await userEvent.click(screen.getByRole('button', { name: 'Theme: System (light)' }));
+    expect(screen.getByRole('menuitemradio', { name: 'System' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'false');
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
+    expect(screen.getByRole('button', { name: 'Theme: Dark' })).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+    expect(window.localStorage.getItem('theme')).toBe('dark');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Theme: Dark' }));
+    expect(screen.getByRole('button', { name: 'Theme: Dark', hidden: true })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  });
+
+  it('shows the light choice', () => {
+    renderPage(<ThemeToggle />, { mode: 'light' });
+    expect(screen.getByRole('button', { name: 'Theme: Light' })).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('UserMenu', () => {
+  it('shows who is signed in and how to sign out', async () => {
+    renderPage(<UserMenu session={session} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByText('asha@acme.com')).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toHaveAttribute('href', 'https://app.dashapp.cloud/logout');
+    expect(within(menu).queryByRole('menuitem', { name: 'Super-admin' })).not.toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  });
+
+  it('links platform admins to the super-admin, and names people without a name by email', async () => {
+    renderPage(<UserMenu session={{ ...admin, user: { ...admin.user, name: '' } }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Account: asha@acme.com' }));
+    expect(screen.getByRole('menuitem', { name: 'Super-admin' })).toHaveAttribute('href', 'https://app.dashapp.cloud/');
+  });
+
+  it('calls an unnamed super-admin "Super-admin"', async () => {
+    renderPage(<UserMenu session={{ ...admin, superadmin: { name: '', url: '/admin' } }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    expect(screen.getByRole('menuitem', { name: 'Super-admin' })).toHaveAttribute('href', '/admin');
+  });
+});

@@ -3,7 +3,7 @@
  * Report a Problem form (categories, prompt, minimum length, screenshots) and the rules for learnings. Everyone
  * sees them; owners and admins change them.
  */
-import { Card, check, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { ApiError, Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -114,13 +114,11 @@ export function Settings({ title }: Readonly<{ title: string }>) {
     if (loaded.data) setDraft(draftOf(loaded.data));
   }, [loaded.data]);
 
-  if (loaded.loading && !loaded.data) return <Loading />;
-  if (loaded.error && !loaded.data) return <Problem error={loaded.error} retry={loaded.reload} />;
-  if (!loaded.data || !draft) return null;
+  if (!loaded.data || !draft) return loaded.error && !loaded.loading ? <Problem error={loaded.error} retry={loaded.reload} /> : <Loading />;
   const readOnly = !loaded.data.canEdit;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setSaved(false);
-    setDraft((d) => (d ? { ...d, [key]: value } : d));
+    setDraft({ ...draft, [key]: value });
   };
   const num = (key: keyof Draft, label: string, help?: string) => (
     <TextField
@@ -151,8 +149,8 @@ export function Settings({ title }: Readonly<{ title: string }>) {
       setDraft(draftOf(next));
       setSaved(true);
     } catch (error) {
-      if (error instanceof Error && 'fields' in error) setErrors((error as { fields: Record<string, string> }).fields);
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      if (error instanceof ApiError) setErrors(error.fields);
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

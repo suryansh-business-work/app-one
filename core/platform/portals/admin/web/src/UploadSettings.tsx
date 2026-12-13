@@ -2,7 +2,7 @@
  * Upload settings: for each surface (the portals, the mobile app, the web app) the largest files allowed, the
  * formats accepted, how images and videos are compressed, and the crop presets people choose from.
  */
-import { Card, check, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -130,7 +130,7 @@ function SurfaceForm({ answer }: Readonly<{ answer: UploadsAnswer }>) {
     } catch (error) {
       const fields = (error as { fields?: Record<string, string> }).fields;
       if (fields && Object.keys(fields).length) setErrors(fields);
-      setProblem(error instanceof Error ? error.message : 'Saving failed');
+      setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }

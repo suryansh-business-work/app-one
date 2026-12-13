@@ -71,10 +71,10 @@ export function UsersDashboard({ title }: Readonly<{ title: string }>) {
                 {f.portals.map((p) => (
                   <Box key={p.id}>
                     <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
-                      <Typography variant="body2">{names.get(p.id) ?? p.id}</Typography>
+                      <Typography variant="body2">{names.get(p.id)}</Typography>
                       <Typography variant="body2" color="text.secondary">{p.count} of {f.total}</Typography>
                     </Stack>
-                    <LinearProgress variant="determinate" value={f.total ? (p.count / f.total) * 100 : 0} aria-label={`${names.get(p.id) ?? p.id} access`} />
+                    <LinearProgress variant="determinate" value={(p.count / f.total) * 100} aria-label={`${names.get(p.id)} access`} />
                   </Box>
                 ))}
               </Stack>

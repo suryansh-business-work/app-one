@@ -93,6 +93,61 @@ describe('API keys', () => {
     expect(screen.queryByDisplayValue(SECRET)).not.toBeInTheDocument();
   });
 
+  it('sends the expiry and notes, and says when the key cannot be copied', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const api = mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: { status: 500, body: { error: 'down' } }, [`POST /api/o/acme/keys`]: { key: active, secret: SECRET } });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Name/), 'Nightly');
+    await userEvent.type(within(dialog).getByLabelText('Expires'), '2999-01-31');
+    await userEvent.type(within(dialog).getByLabelText('Notes'), 'For the nightly export');
+    await userEvent.click(within(dialog).getByLabelText('Write records'));
+    await userEvent.click(within(dialog).getByLabelText('Write records'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    const reveal = await screen.findByRole('dialog', { name: 'Key created' });
+    expect(api.to('POST /api/o/acme/keys')[0]?.body).toEqual({ name: 'Nightly', client: null, scopes: [], expiresOn: '2999-01-31', notes: 'For the nightly export' });
+    await userEvent.click(within(reveal).getByRole('button', { name: 'Copy key' }));
+    expect(await within(reveal).findByText('Could not copy. Select the key and copy it yourself.')).toBeInTheDocument();
+    expect(within(reveal).queryByText('Copied to the clipboard.')).not.toBeInTheDocument();
+  });
+
+  it('shows revoked keys without actions, and says when there are none', async () => {
+    const revoked = record({ name: 'Old CI', keyPrefix: 'dk_live_9z', scopes: ['legacy'], status: 'revoked' }, { id: 'k3' });
+    const api = mockApi({ [`GET ${KEYS}`]: (call: { query: URLSearchParams }) => page(call.query.get('f.status') === 'revoked' ? [] : [revoked]) });
+    show();
+    expect(await screen.findByText('Old CI')).toBeInTheDocument();
+    expect(screen.getByText('Revoked', { selector: '.MuiChip-label' })).toBeInTheDocument();
+    expect(screen.getByText('legacy')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rotate' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Revoked' }));
+    expect(await screen.findByText('No revoked keys.')).toBeInTheDocument();
+    expect(api.calls.at(-1)?.query.get('f.status')).toBe('revoked');
+  });
+
+  it('shows a scopes error from the server, and closes the form on Cancel', async () => {
+    mockApi({ [`GET ${KEYS}`]: page([]), [`GET ${CLIENTS}`]: page([]), [`POST /api/o/acme/keys`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { scopes: 'Pick scopes your plan allows.' } } } });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Name/), 'Deploys');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    expect(await within(dialog).findByText('Pick scopes your plan allows.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('closes the confirm without doing anything on Cancel', async () => {
+    const api = mockApi({ [`GET ${KEYS}`]: page([active]) });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    expect(screen.getByRole('dialog', { name: /Revoke “CI key”\?/ })).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
   it('rotates a key after asking and shows the new key', async () => {
     const api = mockApi({ [`GET ${KEYS}`]: page([active]), [`POST /api/o/acme/keys/k1/rotate`]: { key: active, secret: SECRET, previous: active } });
     show();

@@ -61,3 +61,23 @@ describe('Members dashboard', () => {
     expect(await screen.findByText('Members are down')).toBeInTheDocument();
   });
 });
+
+describe('Members dashboard, more cases', () => {
+  const odd = [{ email: 'guest@acme.com', role: 'guest', portals: ['legacy'] }] as unknown as Member[];
+
+  it('counts a role it does not know', () => {
+    expect(figures(odd, ['crm']).roles).toEqual({ owner: 0, admin: 0, member: 0, guest: 1 });
+  });
+
+  it('shows unknown roles and portals as they are, and an empty answer as no members', async () => {
+    mockApi({ [`GET ${PATH}`]: { items: odd } });
+    const { unmount } = page();
+    const table = await screen.findByRole('table', { name: 'Members' });
+    expect(within(table).getByText('guest')).toBeInTheDocument();
+    expect(within(table).getByText('legacy')).toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${PATH}`]: null });
+    page();
+    expect(await screen.findByText('No members yet.')).toBeInTheDocument();
+  });
+});

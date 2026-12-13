@@ -37,6 +37,26 @@ describe('Email logs', () => {
     await waitFor(() => expect(api.to(`GET ${M}/messages`).length).toBeGreaterThan(1));
   });
 
+  it('says when queuing again fails', async () => {
+    mockApi({ [`GET ${M}/messages`]: list([failed]), [`PUT ${M}/messages/m1`]: { status: 409, body: { error: 'Someone changed this message first.' } } });
+    renderPage(<EmailLogs title="Email logs" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('gone@example.com'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Queue again' }));
+    expect(await screen.findByText('Someone changed this message first.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Queue again' })).toBeEnabled();
+  });
+
+  it('cannot queue again a skipped email that was never rendered', async () => {
+    const bare = record({ recipient: 'quiet@example.com', channel: 'email', subject: 'News', status: 'skipped', category: 'marketing' }, { id: 'm2' });
+    mockApi({ [`GET ${M}/messages`]: list([bare]) });
+    renderPage(<EmailLogs title="Email logs" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('quiet@example.com'));
+    expect(await screen.findByRole('button', { name: 'Queue again' })).toBeDisabled();
+    expect(screen.getByText('Nothing was rendered for this one, so there is nothing to send again.')).toBeInTheDocument();
+    expect(screen.queryByTitle('Email preview')).not.toBeInTheDocument();
+    expect(screen.queryByText('Variables')).not.toBeInTheDocument();
+  });
+
   it('says when nothing was sent', async () => {
     mockApi({ [`GET ${M}/messages`]: list([]) });
     renderPage(<EmailLogs title="Email logs" />, { definition, session: member });

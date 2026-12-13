@@ -2,7 +2,7 @@
  * Email logs: every email message, by status, with its rendered HTML, the values it was filled with, and a way to
  * queue a failed or skipped one again (Integrations then sends it).
  */
-import { KeyValues, LogView, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { errorMessage, KeyValues, LogView, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -30,7 +30,7 @@ function Detail({ org, record, onRetried }: Readonly<{ org: string; record: Port
       setDone(true);
       onRetried();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : 'It could not be queued');
+      setProblem(errorMessage(e));
     } finally {
       setBusy(false);
     }

@@ -54,12 +54,12 @@ function SecretsTable({ title, org }: Readonly<{ title: string; org: string }>) 
     }
     data.reload();
   };
-  const copy = async () => {
-    if (!shown?.value) return;
-    await navigator.clipboard.writeText(shown.value);
+  const copy = async (value: string) => {
+    await navigator.clipboard.writeText(value);
     setCopied(true);
   };
   const close = () => setShown(null);
+  const value = shown?.value ?? null;
 
   return (
     <Stack spacing={2}>
@@ -130,16 +130,16 @@ function SecretsTable({ title, org }: Readonly<{ title: string; org: string }>) 
         <DialogContent>
           {shown?.error && <Alert severity="error">{shown.error}</Alert>}
           {shown && !shown.error && shown.value === null && <Loading />}
-          {shown?.value != null && (
+          {shown && value !== null && (
             <Stack spacing={1}>
               <Typography variant="body2" color="text.secondary">{shown.row.service} · {shown.row.source}</Typography>
-              <Typography aria-label="Key value" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>{shown.value}</Typography>
+              <Typography aria-label="Key value" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>{value}</Typography>
               {copied && <Typography variant="caption" color="success.main">Copied.</Typography>}
             </Stack>
           )}
         </DialogContent>
         <DialogActions>
-          {shown?.value != null && <Button onClick={() => void copy()}>Copy</Button>}
+          {value !== null && <Button onClick={() => void copy(value)}>Copy</Button>}
           <Button onClick={close} variant="contained">Close</Button>
         </DialogActions>
       </Dialog>

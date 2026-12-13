@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Options } from './api.ts';
@@ -108,5 +108,69 @@ describe('Ledger', () => {
     mockApi(routes({ [`GET ${M('ledger')}`]: { items: [], total: 0, page: 1, pageSize: 100 } }));
     page();
     expect(await screen.findByText('No expense recorded yet.')).toBeInTheDocument();
+  });
+
+  it('shows an entry with no amount or payer, a category no option names, and zero totals when they fail to load', async () => {
+    const bare = record({ description: 'Stamp paper', date: '2026-12-04', category: 'OLD_CAT' }, { id: 'l2', version: 1 });
+    const api = mockApi(routes({
+      [`GET ${M('ledger')}`]: { items: [bare], total: 1, page: 1, pageSize: 100 },
+      [`GET ${FIN}/ledger/dashboard`]: { status: 500, body: { error: 'Totals are down.' } },
+      [`PUT ${FIN}/ledger/l2`]: { record: bare },
+    }));
+    page();
+    const row = (await screen.findByText('Stamp paper')).closest('tr')!;
+    expect(within(row).getByText('OLD_CAT')).toBeInTheDocument();
+    expect(within(row).getAllByRole('cell')[3]).toHaveTextContent('—');
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Refunds' }));
+    expect(within(screen.getByRole('dialog')).getByText('No refund received yet.')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('');
+    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '50');
+    await userEvent.click(within(dialog).getByLabelText('Paid with'));
+    await userEvent.click(screen.getByRole('option', { name: 'UPI' }));
+    await userEvent.click(within(dialog).getByLabelText('Will not be paid back'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`PUT ${FIN}/ledger/l2`)[0]?.body).toMatchObject({ amount: 50, category: 'OLD_CAT', paymentMethod: 'UPI', compensatedAmount: 0, compensationRejected: true, version: 1 });
+  }, 20_000);
+
+  it('closes a new expense on Cancel without saving', async () => {
+    const api = mockApi(routes());
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'New expense' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
+  });
+
+  it('adds a refund with its date and note to an entry whose refunds have no note', async () => {
+    const quiet = JSON.stringify([{ id: 'x2', date: '2026-12-03', amount: 100, note: '', at: '' }]);
+    const noted = record({ description: 'Printer', date: '2026-12-02', category: 'TRANSPORT', amount: 1000, refunds: quiet, refundTotal: 100 }, { id: 'l3', version: 2 });
+    const api = mockApi(routes({ [`GET ${M('ledger')}`]: { items: [noted], total: 1, page: 1, pageSize: 100 }, [`POST ${FIN}/ledger/l3/refunds`]: { record: noted } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Refunds' }));
+    const dialog = screen.getByRole('dialog');
+    const list = within(dialog).getByRole('list', { name: 'Refunds' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    const day = within(dialog).getByLabelText('Refund date');
+    await userEvent.clear(day);
+    await userEvent.type(day, '2026-12-06');
+    await userEvent.type(within(dialog).getByLabelText('Refund amount (₹)'), '50');
+    await userEvent.type(within(dialog).getByLabelText('Note'), ' Vendor credit ');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add refund' }));
+    await waitFor(() => expect(api.to(`POST ${FIN}/ledger/l3/refunds`)).toHaveLength(1));
+    expect(api.to(`POST ${FIN}/ledger/l3/refunds`)[0]?.body).toEqual({ date: '2026-12-06', amount: 50, note: 'Vendor credit' });
+  }, 20_000);
+
+  it('shows a failed load with a retry', async () => {
+    mockApi(routes({ [`GET ${M('ledger')}`]: { status: 500, body: { error: 'The ledger is down.' } } }));
+    page();
+    expect(await screen.findByText('The ledger is down.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });

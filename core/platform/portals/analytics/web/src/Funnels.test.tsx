@@ -61,4 +61,31 @@ describe('Funnels', () => {
     expect(await screen.findByText('Every step needs a value.')).toBeInTheDocument();
     expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
   });
+
+  it('clears the form for a saved funnel with no steps, and shows clicks and unnamed steps', async () => {
+    let calls = 0;
+    const api = mockApi({
+      [`GET ${M}/funnels`]: { ...emptyPage, items: [record({}, { id: 'f2' })], total: 1 },
+      [`POST ${API}/funnel`]: () => {
+        calls += 1;
+        if (calls === 1) throw new TypeError('Network down');
+        return { ...result, steps: [{ kind: 'element', value: 'Checkout|pay' }] };
+      },
+    });
+    show(<Funnels title="Funnels" />);
+    await userEvent.type(screen.getByLabelText('Steps'), 'old step');
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Saved funnel' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'f2' }));
+    expect(screen.getByLabelText('Steps')).toHaveValue('');
+    expect(screen.getByLabelText('Days to finish')).toHaveValue(7);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Saved funnel' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Write the steps here' }));
+    await userEvent.type(screen.getByLabelText('Steps'), 'element:Checkout|pay{enter}event:buy');
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(await screen.findByText('1. Click: Checkout|pay')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '2.' })).toBeInTheDocument();
+    expect(api.to(`POST ${API}/funnel`).at(-1)?.query.has('platform')).toBe(false);
+  });
 });

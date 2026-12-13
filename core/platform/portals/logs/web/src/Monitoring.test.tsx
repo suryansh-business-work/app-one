@@ -4,7 +4,9 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import portal from '../../portal.json';
-import { tone } from './api.ts';
+import { openLogId, str, tone } from './api.ts';
+import { custom } from './custom.tsx';
+import { ErrorLogs, LogsExplorer } from './Explorer.tsx';
 import { MessageLogs, PaymentLogs } from './MessageLogs.tsx';
 import { changeText, Monitoring } from './Monitoring.tsx';
 
@@ -61,6 +63,33 @@ describe('Monitoring', () => {
     expect(await screen.findByText('The figures could not be read.')).toBeInTheDocument();
   });
 
+  it('falls back for unnamed errors, unknown channels, missing rates and each severity', async () => {
+    const odd = {
+      ...figures,
+      telemetry: {
+        ...figures.telemetry, byLevel: { error: 1 },
+        topErrors: [{ ...figures.telemetry.topErrors[0]!, errorName: '', summary: 'Home / Nav' }],
+      },
+      messages: [{ channel: 'push', total: 1, sent: 1, delivered: 0, failed: 0, rate: null }],
+      payments: { ...figures.payments, successRate: null },
+      alerts: [
+        { id: 'a2', name: 'Slow pages', pattern: 'web.#', severity: 'warning', matched: 1 },
+        { id: 'a3', name: 'Sign-ins', pattern: 'auth.#', severity: 'info', matched: 0 },
+      ],
+    };
+    mockApi({ [`GET ${PATH}`]: odd });
+    renderPage(<Monitoring title="Monitoring" />, { definition });
+    const errors = await screen.findByRole('table', { name: 'Errors seen most' });
+    expect(errors).toHaveTextContent('Home / Nav');
+    const channels = screen.getByRole('table', { name: 'Messages per channel' });
+    expect(channels).toHaveTextContent('push');
+    expect(channels).toHaveTextContent('—');
+    expect(screen.getByText('Warnings').parentElement).toHaveTextContent('0');
+    const alerts = screen.getByRole('table', { name: 'Alert rules' });
+    expect(alerts).toHaveTextContent('warning');
+    expect(alerts).toHaveTextContent('info');
+  });
+
   it('words the change in errors', () => {
     expect(changeText(0, 0)).toBe('None this period or the one before');
     expect(changeText(3, 0)).toBe('None in the period before');
@@ -96,6 +125,19 @@ describe('Message and payment logs', () => {
     expect(tone('environment', 'staging')).toBe('warn');
     expect(tone('status', 'delivered')).toBe('good');
     expect(tone('mode', 'enforce')).toBe('bad');
+    expect(tone('mode', 'monitor')).toBe('warn');
+    expect(tone('status', 'unknown')).toBeUndefined();
     expect(tone('platform', 'web')).toBeUndefined();
+  });
+
+  it('reads text values and the open log from the address', () => {
+    expect(str('a')).toBe('a');
+    expect(str(3)).toBe('');
+    expect(openLogId('?log=L-1')).toBe('L-1');
+    expect(openLogId('')).toBeNull();
+  });
+
+  it('gives each custom section its page', () => {
+    expect(custom).toEqual({ explorer: LogsExplorer, 'error-logs': ErrorLogs, monitoring: Monitoring, 'message-logs': MessageLogs, 'payment-logs': PaymentLogs });
   });
 });

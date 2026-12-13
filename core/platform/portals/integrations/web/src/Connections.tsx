@@ -56,7 +56,8 @@ type Dialogs =
 function useReturnNotice(): { ok: boolean; text: string } | null {
   const [notice] = useState(() => {
     const q = new URLSearchParams(window.location.search);
-    if (q.has('error')) return { ok: false, text: q.get('error') ?? 'Authorization failed.' };
+    const error = q.get('error');
+    if (error !== null) return { ok: false, text: error || 'Authorization failed.' };
     if (q.has('connected')) return { ok: true, text: 'Authorized. The connection is ready.' };
     return null;
   });
@@ -195,8 +196,12 @@ export function Connections({ title }: Readonly<{ title: string }>) {
   const connections = list.data?.connections ?? [];
   const canManage = list.data?.canManage ?? false;
   const categories = registry.data?.categories ?? [];
-  const inCategory = (p: Provider | undefined) => !!p && (category === 'all' || p.category === category);
-  const shownConnections = connections.filter((c) => inCategory(providers.get(c.provider)));
+  const inCategory = (p: Provider) => category === 'all' || p.category === category;
+  // A connection to a provider the registry no longer lists is not shown.
+  const shownConnections = connections.flatMap((c) => {
+    const provider = providers.get(c.provider);
+    return provider && inCategory(provider) ? [{ c, provider }] : [];
+  });
   const shownProviders = (registry.data?.providers ?? []).filter(inCategory);
   const connectedIn = (id: CategoryId) => connections.filter((c) => providers.get(c.provider)?.category === id && c.status === 'connected').length;
 
@@ -273,24 +278,20 @@ export function Connections({ title }: Readonly<{ title: string }>) {
           </Card>
         ) : (
           <Card variant="outlined">
-            {shownConnections.map((c) => {
-              const provider = providers.get(c.provider);
-              if (!provider) return null;
-              return (
-                <ConnectionRow
-                  key={c.id}
-                  c={c}
-                  provider={provider}
-                  canManage={canManage}
-                  busy={busy === c.id}
-                  onTest={() => test(c)}
-                  onAuthorize={() => startAuthorize(c)}
-                  onSend={() => setDialog({ kind: 'send', provider, connection: c })}
-                  onEdit={() => setDialog({ kind: 'connect', provider, connection: c })}
-                  onDelete={() => setDialog({ kind: 'delete', connection: c })}
-                />
-              );
-            })}
+            {shownConnections.map(({ c, provider }) => (
+              <ConnectionRow
+                key={c.id}
+                c={c}
+                provider={provider}
+                canManage={canManage}
+                busy={busy === c.id}
+                onTest={() => test(c)}
+                onAuthorize={() => startAuthorize(c)}
+                onSend={() => setDialog({ kind: 'send', provider, connection: c })}
+                onEdit={() => setDialog({ kind: 'connect', provider, connection: c })}
+                onDelete={() => setDialog({ kind: 'delete', connection: c })}
+              />
+            ))}
           </Card>
         )}
       </Box>

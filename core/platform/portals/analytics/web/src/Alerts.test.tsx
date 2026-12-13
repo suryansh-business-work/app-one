@@ -13,6 +13,7 @@ describe('statusOf', () => {
     expect(statusOf(undefined, true).label).toBe('Not checked yet');
     expect(statusOf({ checkedAt: null, notifiedAt: null, status: 'triggered', value: 1, change: null, error: null }, true)).toEqual({ label: 'Tripped', tone: 'bad' });
     expect(statusOf({ checkedAt: null, notifiedAt: null, status: 'ok', value: 1, change: null, error: null }, false).label).toBe('Paused');
+    expect(statusOf({ checkedAt: null, notifiedAt: null, status: 'ok', value: 1, change: null, error: null }, true)).toEqual({ label: 'OK', tone: 'good' });
   });
 });
 
@@ -44,5 +45,45 @@ describe('Alerts', () => {
     mockApi({ [`GET ${M}/alerts`]: emptyPage, [`GET ${API}/alerts/state`]: {} });
     show(<Alerts title="Alerts" />);
     expect(await screen.findByText('No alerts yet. Add one below.')).toBeInTheDocument();
+  });
+
+  it('fills in what an alert leaves out, and says how each check went', async () => {
+    const bare = record({}, { id: 'a3' });
+    const odd = record({ name: 'Odd', tile: 'gone-tile', condition: 'sideways', threshold: 1, days: '30' }, { id: 'a4' });
+    const answers: unknown[] = [
+      { status: 'ok', value: 1, change: null, error: null, notified: false },
+      { status: 'error', value: null, change: null, error: 'tile-gone', notified: false },
+      { status: 'error', value: null, change: null, error: 'something-new', notified: false },
+      { status: 500, body: { error: 'The checker is down' } },
+      { status: 'error', value: null, change: null, error: null, notified: false },
+      { status: 'triggered', value: 9, change: null, error: null, notified: false },
+    ];
+    const api = mockApi({
+      [`GET ${M}/alerts`]: { ...emptyPage, items: [bare, odd], total: 2 },
+      [`GET ${API}/alerts/state`]: { a3: { checkedAt: null, notifiedAt: null, status: 'error', value: null, change: null, error: 'odd-thing' } },
+      [`POST ${API}/alerts/a3/check`]: () => answers.shift(),
+    });
+    show(<Alerts title="Alerts" />);
+    expect(await screen.findByText('odd-thing')).toBeInTheDocument();
+    expect(screen.getByText(/gone-tile\s+1/)).toBeInTheDocument();
+    expect(screen.getByText('over the last 7 days')).toBeInTheDocument();
+    expect(screen.getByText('over the last 30 days')).toBeInTheDocument();
+    const check = screen.getAllByRole('button', { name: 'Check now' })[0]!;
+    for (const text of [
+      'The alert is under its line.',
+      'That figure is no longer on its dashboard.',
+      'The alert could not be checked.',
+      'The checker is down',
+    ]) {
+      await userEvent.click(check);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+    await userEvent.click(check);
+    expect(await screen.findByText('The alert could not be checked.')).toBeInTheDocument();
+    await userEvent.click(check);
+    expect(await screen.findByText('The alert tripped.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/alerts/a3/check`)).toHaveLength(6);
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('The alert tripped.')).not.toBeInTheDocument();
   });
 });

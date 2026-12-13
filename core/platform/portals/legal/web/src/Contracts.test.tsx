@@ -1,9 +1,12 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Contracts, ContractView, LOCKED } from './Contracts.tsx';
 import { definition, LEGAL, lease, M, member, page } from './fixtures.ts';
+
+const upload = vi.hoisted(() => vi.fn());
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const list = () => renderPage(<Contracts title="Contracts" />, { definition, session: member });
 const view = (c = lease, onChanged = vi.fn()) => {
@@ -69,5 +72,89 @@ describe('Contracts', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(api.to(`POST ${LEGAL}/contracts/c1/archive`)[0]?.body).toEqual({ version: 3 });
     expect(await screen.findByRole('button', { name: 'Archive' })).toBeDisabled();
+  });
+
+  it('opens a new contract once created, follows its changes, and closes', async () => {
+    const archived = record({ ...lease.values, status: 'archived' }, { id: 'c1', version: 3 });
+    const api = mockApi({ [`GET ${M}/contracts`]: page([lease]), [`POST ${LEGAL}/contracts`]: lease, [`POST ${LEGAL}/contracts/c1/archive`]: archived });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'New contract' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'New contract' }));
+    const form = screen.getByRole('dialog');
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Office lease' } });
+    await userEvent.click(within(form).getByText('Other'));
+    await userEvent.click(await screen.findByText('Lease', { selector: 'li' }));
+    await userEvent.click(within(form).getByText('Draft'));
+    await userEvent.click(await screen.findByText('Active', { selector: 'li' }));
+    await userEvent.click(within(form).getByLabelText('Renews automatically'));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create contract' }));
+    expect(await screen.findByRole('heading', { name: 'Office lease' })).toBeInTheDocument();
+    expect(api.to(`POST ${LEGAL}/contracts`)[0]?.body).toMatchObject({ type: 'lease', status: 'active', autoRenews: true, value: null });
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    await userEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByRole('button', { name: 'Sign' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByText('Landlord LLP'));
+    expect(await screen.findByRole('heading', { name: 'Office lease' })).toBeInTheDocument();
+  });
+
+  it('shows a bare contract with dashes, and a full one with its link, text and signatures', async () => {
+    mockApi({});
+    const bare = record({ title: 'Blank' }, { id: 'c2' });
+    const { unmount } = renderPage(<ContractView contract={bare} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
+    expect(screen.getByText('No content yet.')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(7);
+    expect(screen.getByText('No')).toBeInTheDocument();
+    unmount();
+    const full = record({
+      ...lease.values, autoRenews: true, owner: 'nisha@acme.com', description: 'Ground floor', content: 'Rent is due monthly.', documentUrl: 'https://drive/x',
+      signingStatus: 'signed', signedAt: '2026-11-02T10:00:00Z',
+      signatories: JSON.stringify([{ fullName: 'Nisha Rao', designation: 'Counsel', email: 'n@x.com', signedAt: '2026-11-02T10:00:00Z' }, { fullName: 'Lan Lord', designation: 'Owner', email: 'l@x.com' }]),
+    }, { id: 'c1' });
+    view(full);
+    expect(screen.getByRole('link', { name: 'Open the document' })).toHaveAttribute('href', 'https://drive/x');
+    expect(screen.getByText('Ground floor')).toBeInTheDocument();
+    expect(screen.getByText('Rent is due monthly.')).toBeInTheDocument();
+    expect(screen.getByText('Yes')).toBeInTheDocument();
+    expect(screen.getByText(/Lan Lord \(Owner\) — not signed yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Nisha Rao \(Counsel\) — /)).not.toHaveTextContent('not signed yet');
+  });
+
+  it('edits a contract with no value, and cancels the edit, sign and archive dialogs', async () => {
+    const noValue = record({ title: 'Small job', type: 'vendor', status: 'draft', signingStatus: 'unsigned' }, { id: 'c3', version: 1 });
+    const api = mockApi({ [`PUT ${LEGAL}/contracts/c3`]: noValue });
+    view(noValue);
+    for (const [button, title] of [['Edit', 'Edit contract'], ['Sign', 'Sign “Small job”'], ['Archive', 'Archive contract?']] as const) {
+      await userEvent.click(screen.getByRole('button', { name: button }));
+      const dialog = screen.getAllByRole('dialog').at(-1)!;
+      expect(within(dialog).getByText(title)).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const form = screen.getAllByRole('dialog').at(-1)!;
+    expect(within(form).getByLabelText('Value (₹)')).toHaveValue(null);
+    expect(within(form).getByLabelText('Owner')).toHaveValue('');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.to(`PUT ${LEGAL}/contracts/c3`)).toHaveLength(1));
+    expect(api.to(`PUT ${LEGAL}/contracts/c3`)[0]?.body).toMatchObject({ value: null, owner: '', version: 1 });
+  });
+
+  it('locks the contract once it is signed', async () => {
+    upload.mockResolvedValue({ id: 'f1', name: 'sig.png', mime: 'image/png', size: 3 });
+    const signed = record({ ...lease.values, status: 'active', signingStatus: 'signed' }, { id: 'c1', version: 3 });
+    mockApi({ [`POST ${LEGAL}/sign/contracts/c1`]: signed });
+    const onChanged = view();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign' }));
+    const sign = screen.getAllByRole('dialog').at(-1)!;
+    fireEvent.change(within(sign).getByLabelText('Designation'), { target: { value: 'Counsel' } });
+    await userEvent.click(within(sign).getByRole('tab', { name: 'Upload' }));
+    fireEvent.change(within(sign).getByLabelText('Signature image'), { target: { files: [new File(['x'], 'sig.png', { type: 'image/png' })] } });
+    await userEvent.click(within(sign).getByRole('button', { name: 'Sign' }));
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledWith(signed);
   });
 });

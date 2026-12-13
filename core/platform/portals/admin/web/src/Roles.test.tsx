@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ADMIN, M, member, owner } from './fixtures.ts';
@@ -80,5 +80,83 @@ describe('Roles and permissions', () => {
     expect(api.to(`DELETE ${ADMIN}/roles/r1`)[0]?.query.get('version')).toBe('3');
     await userEvent.click(screen.getByRole('button', { name: /Owner/ }));
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Roles and permissions, more cases', () => {
+  const archived = record({ name: 'Old team', key: 'old', status: 'archived', description: 'Kept for history', permissions: '{"hr":"view"}', permissionCount: 1 }, { id: 'r3', version: 1 });
+  const bare = record({ name: 'Bare', key: 'bare' }, { id: 'r4' });
+  const listOf = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+
+  it('words the counts and shows an archived role', async () => {
+    mockApi({ [`GET ${M}/roles`]: listOf([archived, bare]) });
+    page();
+    expect(await screen.findByText('1 portal · archived')).toBeInTheDocument();
+    expect(screen.getByText('0 portals')).toBeInTheDocument();
+    expect(screen.getByText('Archived')).toBeInTheDocument();
+    expect(screen.getByText('Kept for history')).toBeInTheDocument();
+  });
+
+  it('keeps the saved levels while the list still has the old version', async () => {
+    mockApi({ [`GET ${M}/roles`]: listOf([finance]), [`PUT ${ADMIN}/roles/r1/permissions`]: { ...finance, version: 4, values: { ...finance.values, permissions: '{"finance":"manage","crm":"view","hr":"edit"}' } } });
+    page();
+    await userEvent.click(await screen.findByRole('radio', { name: 'HR: Edit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }));
+    expect(await screen.findByText('Permissions saved.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'HR: Edit' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save permissions' })).toBeDisabled();
+  });
+
+  it('shows a failed save', async () => {
+    mockApi({ [`GET ${M}/roles`]: listOf([finance]), [`PUT ${ADMIN}/roles/r1/permissions`]: { status: 409, body: { error: 'Someone else changed this role' } } });
+    page();
+    await userEvent.click(await screen.findByRole('radio', { name: 'HR: View' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }));
+    expect(await screen.findByText('Someone else changed this role')).toBeInTheDocument();
+  });
+
+  it('edits the details of a role', async () => {
+    const api = mockApi({ [`GET ${M}/roles`]: listOf([finance]), [`PUT ${ADMIN}/roles/r1`]: finance });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit details' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Edit role')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Key')).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('Name'), 's');
+    await userEvent.type(within(dialog).getByLabelText('Description'), 'Pays the bills');
+    await userEvent.click(within(dialog).getByLabelText('Status'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Archived' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`PUT ${ADMIN}/roles/r1`)[0]?.body).toEqual({
+      values: { name: 'Finance teams', key: 'finance', description: 'Pays the bills', status: 'archived' },
+      version: 3,
+    });
+  });
+
+  it('keeps a key typed by hand, and cancels the dialogs', async () => {
+    mockApi({ [`GET ${M}/roles`]: listOf([finance]) });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'New role' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Key'), 'ops');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Operations');
+    expect(within(dialog).getByLabelText('Key')).toHaveValue('ops');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('Roles and permissions, taking access away', () => {
+  it('sees a level set back to no access as a change', async () => {
+    const api = mockApi({ [`GET ${M}/roles`]: { items: [finance], total: 1, page: 1, pageSize: 100 }, [`PUT ${ADMIN}/roles/r1/permissions`]: finance });
+    page();
+    await userEvent.click(await screen.findByRole('radio', { name: 'CRM: No access' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }));
+    await waitFor(() => expect(api.to(`PUT ${ADMIN}/roles/r1/permissions`)).toHaveLength(1));
+    expect(api.to(`PUT ${ADMIN}/roles/r1/permissions`)[0]?.body).toEqual({ permissions: { finance: 'manage' }, version: 3 });
   });
 });

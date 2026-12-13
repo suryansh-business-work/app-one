@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
@@ -89,4 +89,46 @@ describe('Payouts', () => {
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ partnerPayoutMode: 'immediate', supplierPayoutMode: 'immediate', payoutDay: 'mon', payoutTime: '17:30' });
   });
+
+  it('releases part of a request for a period with nothing collected yet', async () => {
+    const period = record({ payee: 'Asha Rao', kind: 'contractor', periodStart: '2026-11-01', periodEnd: '2026-11-30', amountRequested: 2000, status: 'pending' }, { id: 'p3' });
+    const api = mockApi(routes({ [`GET ${M('payouts')}`]: byStatus({ pending: [period] }), [`POST ${FIN}/payouts/p3/review`]: { record: period } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Waiting for review' });
+    expect(within(within(table).getByText('Asha Rao').closest('tr')!).getAllByRole('cell')[1]).toHaveTextContent(' – ');
+    await userEvent.click(within(table).getByRole('button', { name: 'Review' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/^Asked for .*\.$/)).not.toHaveTextContent('collected');
+    await userEvent.click(within(dialog).getByLabelText('Release'));
+    await userEvent.click(await screen.findByRole('option', { name: 'In part' }));
+    await userEvent.type(within(dialog).getByLabelText('Amount to release (₹)'), '1200');
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Half the hours are disputed');
+    expect(within(dialog).queryByLabelText('Who funds the shortfall')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/payouts/p3/review`)[0]?.body).toEqual({
+      status: 'approved', approvalType: 'partial', approvedAmount: 1200, approvalReason: 'Half the hours are disputed', fundingNote: '',
+    });
+  }, 20_000);
+
+  it('cancels a review and a payout, and records a failed payout with what went wrong', async () => {
+    const unasked = record({ payee: 'Blank Ltd', kind: 'supplier', status: 'pending' }, { id: 'p4' });
+    const api = mockApi(routes({ [`GET ${M('payouts')}`]: byStatus({ pending: [unasked], approved: [approved] }), [`POST ${FIN}/payouts/p2/paid`]: { record: approved } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Record payout' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Record payout' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Outcome'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Failed' }));
+    await userEvent.type(within(dialog).getByLabelText('What went wrong'), 'IFSC rejected');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/payouts/p2/paid`)[0]?.body).toEqual({ outcome: 'failed', reference: '', note: 'IFSC rejected' });
+    expect(api.calls.filter((c) => c.path.endsWith('/review'))).toHaveLength(0);
+  }, 20_000);
 });

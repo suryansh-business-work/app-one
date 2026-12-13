@@ -40,4 +40,42 @@ describe('Deductions', () => {
     expect(screen.getByLabelText('GST rate (%)')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
+
+  it('saves an empty GSTIN as none, and shows the server refusing a field', async () => {
+    const api = mockApi({ [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: settingsAnswer() });
+    renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
+    const gst = await cardOf('GST');
+    await userEvent.click(await within(gst).findByRole('button', { name: 'Save' }));
+    expect(await within(gst).findByText('Saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ gstRegistered: false, gstin: null, gstPct: 18 });
+    api.set(`PUT ${FIN}/settings`, { status: 422, body: { error: 'Check the highlighted fields.', fields: { gstPct: 'GST is 5, 12, 18 or 28.' } } });
+    await userEvent.click(within(gst).getByRole('button', { name: 'Save' }));
+    expect(await within(gst).findByText('Check the highlighted fields.')).toBeInTheDocument();
+    expect(within(gst).getByText('GST is 5, 12, 18 or 28.')).toBeInTheDocument();
+    expect(within(gst).queryByText('Saved.')).not.toBeInTheDocument();
+  });
+
+  it('shows a failed save that names no field', async () => {
+    mockApi({ [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: { status: 500, body: { error: 'Settings could not be saved.' } } });
+    renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
+    const card = await cardOf('Deductions');
+    await userEvent.click(await within(card).findByRole('button', { name: 'Save' }));
+    expect(await within(card).findByText('Settings could not be saved.')).toBeInTheDocument();
+    expect(within(card).getByText('Up to 30%.')).toBeInTheDocument();
+  });
+
+  it('shows a failed load', async () => {
+    mockApi({ [`GET ${FIN}/settings`]: { status: 500, body: { error: 'Settings are not answering.' } } });
+    renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
+    expect(await screen.findAllByText('Settings are not answering.')).toHaveLength(2);
+  });
+
+  it('shows a save that never reached the server', async () => {
+    mockApi({ [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: () => { throw new TypeError('Failed to fetch'); } });
+    renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
+    const card = await cardOf('Deductions');
+    await userEvent.click(await within(card).findByRole('button', { name: 'Save' }));
+    expect(await within(card).findByText('Failed to fetch')).toBeInTheDocument();
+    expect(within(card).queryByText('Saved.')).not.toBeInTheDocument();
+  });
 });

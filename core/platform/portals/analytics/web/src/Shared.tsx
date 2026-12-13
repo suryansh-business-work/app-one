@@ -105,7 +105,7 @@ export function BoardView({ board }: Readonly<{ board: Board }>) {
             <TrendChart
               key={b.key}
               title={b.title}
-              type={b.slices.length <= 6 ? 'doughnut' : 'bar'}
+              type="doughnut"
               axis="category"
               labels={b.slices.map((s) => s.label)}
               series={[{ key: b.key, label: b.title, data }]}

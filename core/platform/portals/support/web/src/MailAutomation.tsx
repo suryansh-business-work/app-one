@@ -3,7 +3,7 @@
  * ticket (or a problem report) and answers the sender with its reply, which must carry the ticket reference.
  * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview), the reply time.
  */
-import { canManage, Card, check, formatDateTime, FormDialog, moduleApi, request, SectionHeader, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, SectionHeader, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -57,7 +57,7 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
       />
       {!manager && <Alert severity="info">Only owners and admins change mail automation.</Alert>}
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No support mailboxes yet.</Empty>
         ) : (
           <Table size="small" aria-label="Mailboxes">
@@ -133,7 +133,7 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
       const made = await previewMail(org.slug, { mailbox: str(v.mailbox), replyTemplate, slaMinHours: Number(slaMinHours) || 24, slaMaxHours: Number(slaMaxHours) || 48 });
       setPreview(made.text);
     } catch (error) {
-      setPreviewProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setPreviewProblem(errorMessage(error));
     }
   };
 
@@ -150,7 +150,7 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
               slaMinHours: Number(slaMinHours), slaMaxHours: Number(slaMaxHours), version: mailbox.version,
             });
           } catch (error) {
-            if (error instanceof Error && 'fields' in error) setErrors((error as { fields: Record<string, string> }).fields);
+            if (error instanceof ApiError) setErrors(error.fields);
             throw error;
           }
           onDone();

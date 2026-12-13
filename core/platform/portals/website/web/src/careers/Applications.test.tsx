@@ -57,4 +57,26 @@ describe('Applications', () => {
     open();
     expect(await screen.findByText('Applications are unavailable')).toBeInTheDocument();
   });
+
+  it('shows an unknown status as it is, and closes an application unchanged', async () => {
+    const odd = record({ name: 'Lee', email: 'lee@mail.com', role: 'Designer', status: 'withdrawn' }, { id: 'a3' });
+    mockApi({ [`GET ${M('applications')}`]: page([odd]) });
+    open();
+    const rows = await screen.findAllByRole('row');
+    expect(within(rows[1]!).getByText('withdrawn')).toBeInTheDocument();
+    await userEvent.click(within(rows[1]!).getByText('Lee'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByText('—')).toHaveLength(3);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('starts an application without a status as new', async () => {
+    const fresh = record({ name: 'Mo', email: 'mo@mail.com', role: 'Designer' }, { id: 'a4' });
+    mockApi({ [`GET ${M('applications')}`]: page([fresh]) });
+    open('/o/acme?application=a4');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('combobox', { name: 'Status' })).toHaveTextContent('New');
+    expect(within(dialog).getByRole('button', { name: 'Save status' })).toBeEnabled();
+  });
 });

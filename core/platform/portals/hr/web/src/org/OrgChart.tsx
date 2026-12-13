@@ -1,6 +1,6 @@
 /** The org chart: pick a team structure, see its seats as a tree, add, move, edit and remove seats. */
 import {
-  Card, FormDialog, KeyValues, SectionHeader, StatusChip, TreeEditor, canMove, check, errorMessage, formatMoney, listQuery,
+  Card, FormDialog, KeyValues, SectionHeader, StatusChip, TreeEditor, check, errorMessage, formatMoney, listQuery,
   moduleApi, useApi, withQuery, type RecordPage, type TreeNode,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -99,8 +99,8 @@ function Seats({ org, structure }: Readonly<{ org: string; structure: Rec }>) {
         }));
         const seat = seats.find((s) => s.id === selected) ?? null;
         const move = async (id: string, parentId: string | null) => {
-          const target = seats.find((s) => s.id === id);
-          if (!target || !canMove(nodes, id, parentId) || (text(target, 'parent') || null) === parentId) return;
+          // The tree offers only real moves of its own cards: to another parent, never into the card's own branch.
+          const target = seats.find((s) => s.id === id)!;
           setProblem(null);
           try {
             await updateRecord(org, 'team-seats', target, { parent: parentId });

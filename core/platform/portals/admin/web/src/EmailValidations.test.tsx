@@ -114,3 +114,87 @@ describe('Email validations', () => {
     expect(api.to(`POST ${ADMIN}/email-validations/e2/revalidate`)).toHaveLength(1);
   });
 });
+
+describe('Email validations, more cases', () => {
+  const odd = record({ email: 'who@acme.com', verdict: 'unknown' }, { id: 'e4', createdBy: 'robot@acme.com' });
+  const blank = record({ email: 'blank@acme.com' }, { id: 'e5' });
+  const many = (n: number) => Array.from({ length: n }, (_, i) => record({ email: `p${i}@acme.com`, verdict: 'valid' }, { id: `m${i}` }));
+
+  it('shows nothing when the stats answer is empty, and an unknown failing test by its key', async () => {
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: null });
+    const { unmount } = page();
+    await waitFor(() => expect(screen.queryByLabelText('Loading')).not.toBeInTheDocument());
+    expect(screen.queryByText('Checks')).not.toBeInTheDocument();
+    unmount();
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: { ...stats, failing: [{ key: 'greylisted', count: 2 }] } });
+    page();
+    expect(await screen.findByText('greylisted')).toBeInTheDocument();
+  });
+
+  it('shows unknown and missing verdicts, and who made the check', async () => {
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: pageOf([odd, blank]) });
+    page();
+    await userEvent.click(screen.getByRole('button', { name: 'Log' }));
+    const row = (await screen.findByRole('button', { name: 'who@acme.com' })).closest('tr')!;
+    expect(within(row).getByText('unknown')).toBeInTheDocument();
+    expect(within(row).getByText('robot@acme.com')).toBeInTheDocument();
+    const blankRow = screen.getByRole('button', { name: 'blank@acme.com' }).closest('tr')!;
+    expect(within(blankRow).getAllByText('—')).toHaveLength(2);
+  });
+
+  it('searches the log, pages through it and shows a failed or empty one', async () => {
+    const api = mockApi({
+      [`GET ${ADMIN}/email-validations/stats`]: stats,
+      [`GET ${M}/email-validations`]: (c: { query: URLSearchParams }) =>
+        c.query.get('q') === 'none' ? pageOf([]) : { items: many(25), total: 30, page: Number(c.query.get('page')), pageSize: 25 },
+    });
+    page();
+    await userEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('1–25 of 30')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('26–30 of 30')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('1–25 of 30')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Search'), 'none');
+    expect(await screen.findByText('No checks match.')).toBeInTheDocument();
+    expect(api.to(`GET ${M}/email-validations`).at(-1)?.query.get('page')).toBe('1');
+  });
+
+  it('shows a failed log', async () => {
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: { status: 500, body: { error: 'Log is down' } } });
+    page();
+    await userEvent.click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Log is down')).toBeInTheDocument();
+  });
+
+  it('closes the dialogs, and names an unknown test by its key', async () => {
+    mockApi({
+      [`GET ${ADMIN}/email-validations/stats`]: stats,
+      [`GET ${M}/email-validations`]: pageOf([good]),
+      [`POST ${ADMIN}/email-validations`]: { record: good, checks: [{ key: 'greylisted', passed: false }] },
+    });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Check an email' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Check an email' }));
+    await userEvent.type(within(screen.getByRole('dialog')).getByLabelText('Email'), 'asha@acme.com');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check' }));
+    const result = await screen.findByRole('dialog', { name: 'asha@acme.com' });
+    expect(within(result).getByText('greylisted')).toBeInTheDocument();
+    expect(within(result).getByText('Failed')).toBeInTheDocument();
+    await userEvent.click(within(result).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('lets a member close a check with the button', async () => {
+    mockApi({ [`GET ${ADMIN}/email-validations/stats`]: stats, [`GET ${M}/email-validations`]: pageOf([good]) });
+    page(member);
+    await userEvent.click(screen.getByRole('button', { name: 'Log' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'asha@acme.com' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});

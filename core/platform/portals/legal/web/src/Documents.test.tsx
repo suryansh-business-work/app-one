@@ -1,10 +1,13 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DocumentDetail, Documents, LOCKED } from './Documents.tsx';
 import { definition, LEGAL, M, member, nda, page, signedNda } from './fixtures.ts';
 import { categoryOfType } from './schemas.ts';
+
+const upload = vi.hoisted(() => vi.fn());
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const list = () => renderPage(<Documents title="Documents" />, { definition, session: member });
 const detail = (doc = nda) => renderPage(<DocumentDetail document={doc} onClose={() => {}} onChanged={() => {}} />, { definition, session: member });
@@ -108,5 +111,115 @@ describe('Documents', () => {
     detail();
     await userEvent.click(await screen.findByRole('button', { name: 'Clone' }));
     expect(await screen.findByRole('heading', { name: 'Copy of Vendor NDA' })).toBeInTheDocument();
+  });
+
+  it('opens a listed document, follows its changes and closes it; a new one can be cancelled', async () => {
+    mockApi({
+      [`GET ${M}/documents`]: page([nda]),
+      [`GET ${LEGAL}/documents/d1/versions`]: { items: [] },
+      [`GET ${LEGAL}/documents/d2/versions`]: { items: [] },
+      [`POST ${LEGAL}/documents/d1/clone`]: record({ ...nda.values, title: 'Copy of Vendor NDA' }, { id: 'd2' }),
+    });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'New document' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByText('Vendor NDA'));
+    expect(await screen.findByRole('heading', { name: 'Vendor NDA' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clone' }));
+    expect(await screen.findByRole('heading', { name: 'Copy of Vendor NDA' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('takes a type of its own and a category picked by hand', async () => {
+    const api = mockApi({ [`GET ${M}/documents`]: page([]), [`POST ${LEGAL}/documents`]: nda, [`GET ${LEGAL}/documents/d1/versions`]: { items: [] } });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'New document' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Document name'), { target: { value: 'House rules' } });
+    const type = within(dialog).getByLabelText('Document type');
+    await userEvent.type(type, 'Offer Lett{ArrowDown}{Enter}');
+    expect(type).toHaveValue('Offer Letter');
+    await userEvent.click(within(dialog).getByText('Employment and HR'));
+    await userEvent.click(await screen.findByText('Minutes and internal', { selector: 'li' }));
+    await userEvent.clear(type);
+    // Enter on a type of its own keeps it and submits the form.
+    await userEvent.type(type, 'Rules{Enter}');
+    await waitFor(() => expect(api.to(`POST ${LEGAL}/documents`)).toHaveLength(1));
+    expect(api.to(`POST ${LEGAL}/documents`)[0]?.body).toEqual({ title: 'House rules', documentType: 'Rules', category: 'internal', description: '', content: '' });
+  });
+
+  it('shows a bare document with dashes, its description and every wording', async () => {
+    const bare = record({ title: 'Blank', description: 'Nothing here yet', active: false, signatories: JSON.stringify([{ fullName: 'Ravi', designation: 'CEO', initials: 'R', email: 'r@x.com' }]) }, { id: 'd1' });
+    const old = record({ content: '' }, { id: 'v2' });
+    mockApi({ [`GET ${LEGAL}/documents/d1/versions`]: { items: [old] } });
+    detail(bare);
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(await screen.findByText(/Version — · replaced .* by someone/)).toBeInTheDocument();
+    expect(screen.getByText('Nothing here yet')).toBeInTheDocument();
+    expect(screen.getByText('No content yet.')).toBeInTheDocument();
+    expect(screen.getByText('Inactive')).toBeInTheDocument();
+    expect(screen.getByText(/Ravi \(CEO, R\) — not signed yet/)).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByLabelText('Active')).not.toBeChecked();
+  });
+
+  it('shows a failed history and a failed action', async () => {
+    mockApi({
+      [`GET ${LEGAL}/documents/d1/versions`]: { status: 500, body: { error: 'History is down' } },
+      [`POST ${LEGAL}/documents/d1/clone`]: { status: 409, body: { error: 'Cannot clone now' } },
+    });
+    detail();
+    expect(await screen.findByText('History is down')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clone' }));
+    expect(await screen.findByText('Cannot clone now')).toBeInTheDocument();
+  });
+
+  it('prints the wording safely, copies it, and does nothing when the window is blocked', async () => {
+    mockApi({ [`GET ${LEGAL}/documents/d1/versions`]: { items: [] } });
+    const write = vi.fn();
+    const win = { document: { write, close: vi.fn() }, print: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValueOnce(win as unknown as Window).mockReturnValueOnce(null);
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    detail(record({ ...nda.values, title: 'A & B <"x">', content: 'Line > one' }, { id: 'd1' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Print' }));
+    expect(write.mock.calls[0]?.[0]).toContain('<h1>A &amp; B &lt;&quot;x&quot;&gt;</h1>Line &gt; one');
+    expect(win.print).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: 'Print' }));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: 'Copy text' }));
+    expect(writeText).toHaveBeenCalledWith('Line > one');
+  });
+
+  it('opens and cancels the edit, sign and delete dialogs, and signs', async () => {
+    mockApi({ [`GET ${LEGAL}/documents/d1/versions`]: { items: [] } });
+    const onChanged = vi.fn();
+    renderPage(<DocumentDetail document={nda} onClose={() => {}} onChanged={onChanged} />, { definition, session: member });
+    for (const [button, title] of [['Edit', 'Edit document'], ['Sign', 'Sign “Vendor NDA”'], ['Delete', 'Delete document?']] as const) {
+      await userEvent.click(screen.getByRole('button', { name: button }));
+      const dialog = screen.getAllByRole('dialog').at(-1)!;
+      expect(within(dialog).getByText(title)).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    }
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('locks the document once it is signed', async () => {
+    upload.mockResolvedValue({ id: 'f1', name: 'sig.png', mime: 'image/png', size: 3 });
+    mockApi({ [`GET ${LEGAL}/documents/d1/versions`]: { items: [] }, [`POST ${LEGAL}/sign/documents/d1`]: signedNda });
+    const onChanged = vi.fn();
+    renderPage(<DocumentDetail document={nda} onClose={() => {}} onChanged={onChanged} />, { definition, session: member });
+    await userEvent.click(screen.getByRole('button', { name: 'Sign' }));
+    const sign = screen.getAllByRole('dialog').at(-1)!;
+    fireEvent.change(within(sign).getByLabelText('Designation'), { target: { value: 'Counsel' } });
+    await userEvent.click(within(sign).getByRole('tab', { name: 'Upload' }));
+    fireEvent.change(within(sign).getByLabelText('Signature image'), { target: { files: [new File(['x'], 'sig.png', { type: 'image/png' })] } });
+    await userEvent.click(within(sign).getByRole('button', { name: 'Sign' }));
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledWith(signedNda);
   });
 });

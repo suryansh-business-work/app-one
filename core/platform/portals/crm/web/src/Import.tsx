@@ -81,8 +81,7 @@ export function Import({ title }: Readonly<{ title: string }>) {
     setMapping(autoMatch(headers, fields));
   };
 
-  const run = async () => {
-    if (!file) return;
+  const run = async (file: Parsed) => {
     if (!mapping.name) return setProblem('Match the Name field to a column.');
     setProblem(null);
     setBusy(true);
@@ -129,7 +128,7 @@ export function Import({ title }: Readonly<{ title: string }>) {
             ))}
           </Box>
           <Stack direction="row" sx={{ gap: 1, mt: 2 }}>
-            <Button variant="contained" color="inherit" disabled={busy} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${file.rows.length} rows`}</Button>
+            <Button variant="contained" color="inherit" disabled={busy} onClick={() => void run(file)}>{busy ? 'Importing…' : `Import ${file.rows.length} rows`}</Button>
             <Button color="inherit" onClick={() => setFile(null)}>Choose another file</Button>
           </Stack>
         </Card>

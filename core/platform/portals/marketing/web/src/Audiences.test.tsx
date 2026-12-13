@@ -1,8 +1,10 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { Audiences } from './Audiences.tsx';
+import { useState } from 'react';
+import type { Group } from './api.ts';
+import { Audiences, GroupsEditor } from './Audiences.tsx';
 import { groupsProblem, ruleProblem } from './filters.ts';
 import { API, definition, member } from './fixtures.ts';
 
@@ -107,5 +109,276 @@ describe('Audiences', () => {
     expect(await screen.findByText(/^Fixed on/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add people' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+  });
+});
+
+function Harness({ start }: Readonly<{ start: Group[] }>) {
+  const [groups, setGroups] = useState(start);
+  return <><GroupsEditor groups={groups} onChange={setGroups} /><output aria-label="groups">{JSON.stringify(groups)}</output></>;
+}
+const shown = () => JSON.parse(screen.getByLabelText('groups').textContent ?? '[]') as Group[];
+const choose = async (label: string, option: string) => {
+  await userEvent.click(screen.getByLabelText(label));
+  await userEvent.click(await screen.findByRole('option', { name: option }));
+};
+
+describe('GroupsEditor', () => {
+  it('edits fields, comparisons and values of each kind', async () => {
+    render(<Harness start={[{ match: 'all', rules: [{ field: 'city', op: 'contains', value: '' }] }, { match: 'all', rules: [{ field: 'name', op: 'set' }] }]} />);
+    await choose('Group 1 matches', 'Any of these');
+    expect(shown()[0]!.match).toBe('any');
+    expect(shown()[1]!.match).toBe('all');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 1 value'), 'x');
+    expect(shown()[0]!.rules[0]!.value).toBe('x');
+
+    await choose('Group 1 filter 1 field', 'Stage');
+    expect(shown()[0]!.rules[0]).toEqual({ field: 'stage', op: 'in', value: '', values: [] });
+    await choose('Group 1 filter 1 values', 'New');
+    await userEvent.keyboard('{Escape}');
+    expect(shown()[0]!.rules[0]!.values).toEqual(['new']);
+
+    await choose('Group 1 filter 1 field', 'Tags');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 1 values'), 'vip, ,gold');
+    expect(shown()[0]!.rules[0]!.values).toEqual(['vip', 'gold']);
+    expect(screen.getByLabelText('Group 1 filter 1 values')).toHaveValue('vip, ,gold');
+    await choose('Group 1 filter 1 how', 'has none of');
+    expect(screen.getByLabelText('Group 1 filter 1 values')).toHaveValue('');
+
+    await choose('Group 1 filter 1 field', 'Score');
+    await choose('Group 1 filter 1 how', 'is between');
+    expect(screen.getByLabelText('Group 1 filter 1 from')).toHaveAttribute('type', 'number');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 1 to'), '9');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 1 from'), '1');
+    expect(shown()[0]!.rules[0]!.values).toEqual(['1', '9']);
+    await choose('Group 1 filter 1 how', 'is at least');
+    expect(screen.getByLabelText('Group 1 filter 1 value')).toHaveAttribute('type', 'number');
+
+    await choose('Group 1 filter 1 field', 'Added');
+    await choose('Group 1 filter 1 how', 'is between');
+    expect(screen.getByLabelText('Group 1 filter 1 from')).toHaveAttribute('type', 'date');
+
+    await choose('Group 1 filter 1 field', 'Opted out of WhatsApp');
+    expect(screen.queryByLabelText('Group 1 filter 1 value')).toBeNull();
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Add filter' })[1]!);
+    expect(shown()[1]!.rules).toHaveLength(2);
+    expect(shown()[0]!.rules).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove group 2 filter 1' }));
+    expect(shown()[1]!.rules).toEqual([{ field: 'city', op: 'contains', value: '' }]);
+    expect(shown()[0]!.rules).toHaveLength(1);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove group' })[0]!);
+    expect(shown()).toHaveLength(1);
+  });
+
+  it('treats an unknown field as text and stops at the limits', async () => {
+    const many: Group[] = Array.from({ length: 10 }, () => ({ match: 'all' as const, rules: [{ field: 'name', op: 'set' }, { field: 'name', op: 'set' }] }));
+    many[0] = { match: 'all', rules: [{ field: 'shoe', op: 'contains', value: '' }, { field: 'name', op: 'set' }] };
+    render(<Harness start={many} />);
+    expect(screen.getByRole('button', { name: 'Add group' })).toBeDisabled();
+    for (const b of screen.getAllByRole('button', { name: 'Add filter' })) expect(b).toBeDisabled();
+    await userEvent.click(screen.getByLabelText('Group 1 filter 1 how'));
+    expect(await screen.findByRole('option', { name: 'does not contain' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByLabelText('Group 1 filter 1 field'));
+    expect(screen.getAllByRole('option')).toHaveLength(17);
+  });
+});
+
+describe('Audiences, more', () => {
+  it('shows every kind of list row, opens one, goes back and deletes one', async () => {
+    const plain = record({ name: 'Picked', description: 'By hand', kind: 'list', mode: 'odd', rules: '' }, { id: 'a2' });
+    const all = record({ name: 'All', kind: 'crm', mode: 'growing', rules: '[]', owner: 'x@acme.com', memberCount: 4 }, { id: 'a3' });
+    const api = mockApi({
+      [`GET ${API}/m/audiences`]: page([plain, all]),
+      [`DELETE ${API}/m/audiences/a2`]: {},
+      [`GET ${API}/audiences/a3/members`]: { items: [], total: 0, page: 1, pageSize: 25, list: all },
+    });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    expect(await screen.findByText('By hand')).toBeInTheDocument();
+    expect(screen.getByText('Hand-picked')).toBeInTheDocument();
+    expect(screen.getByText('Everyone')).toBeInTheDocument();
+    expect(screen.getByText('Live add-only')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
+    await userEvent.click(screen.getByText('All'));
+    expect(await screen.findByText('Nobody is in this list yet.')).toBeInTheDocument();
+    expect(screen.getByText('0 people right now')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Back to lists' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Picked' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Picked' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.to(`DELETE ${API}/m/audiences/a2`)).toHaveLength(1));
+    await waitFor(() => expect(api.to(`GET ${API}/m/audiences`).length).toBeGreaterThanOrEqual(3));
+  });
+
+  it('makes a hand-picked list without filters, and can be cancelled', async () => {
+    const picked = record({ name: 'Picked', kind: 'list', mode: 'live', rules: '[]' }, { id: 'a9' });
+    const api = mockApi({
+      [`GET ${API}/m/audiences`]: page([]),
+      [`POST ${API}/m/audiences`]: picked,
+      [`POST ${API}/audiences/a9/refresh`]: { list: picked },
+      [`GET ${API}/audiences/a9/members`]: { items: [], total: 0, page: 1, pageSize: 25, list: picked },
+    });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByRole('button', { name: 'New list' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New list' }));
+    await userEvent.click(screen.getByLabelText(/^Hand-picked/));
+    expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.type(screen.getByLabelText('List name'), 'Picked');
+    await userEvent.type(screen.getByLabelText('Description'), '  VIPs ');
+    await userEvent.clear(screen.getByLabelText('Owner'));
+    await userEvent.click(screen.getByRole('button', { name: 'Create list' }));
+    expect(await screen.findByText('Pick who owns this list')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Owner'), 'boss@acme.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Create list' }));
+    expect(await screen.findByText('Nobody is in this list yet.')).toBeInTheDocument();
+    expect((api.to(`POST ${API}/m/audiences`)[0]?.body as { values: unknown }).values).toMatchObject({ kind: 'list', rules: '[]', description: 'VIPs', owner: 'boss@acme.com', match: 'all' });
+  });
+
+  it('combines groups, refuses an unfinished preview and shows a failed one', async () => {
+    const api = mockApi({ [`GET ${API}/m/audiences`]: page([]), [`POST ${API}/audiences/preview`]: { status: 400, body: { error: 'Too many filters' } } });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByRole('button', { name: 'New list' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add group' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Group 1, filter 1: Type what to look for')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/audiences/preview`)).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText('Group 1 filter 1 value'), 'pune');
+    await userEvent.click(screen.getByRole('button', { name: 'Add group' }));
+    await userEvent.type(screen.getByLabelText('Group 2 filter 1 value'), 'goa');
+    await choose('Groups combine with', 'Any group (or)');
+    await userEvent.click(screen.getByLabelText(/^Contacts from the CRM/));
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Too many filters')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/audiences/preview`)[0]?.body).toMatchObject({ kind: 'crm', match: 'any' });
+  });
+
+  it('shows a members error and nothing when the list is gone', async () => {
+    mockApi({ [`GET ${API}/m/audiences`]: page([pune]), [`GET ${API}/audiences/a1/members`]: { status: 500, body: { error: 'Members are not available' } } });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('Pune contacts'));
+    expect(await screen.findByText('Members are not available')).toBeInTheDocument();
+  });
+
+  it('renders nothing when the answer has no list', async () => {
+    const api = mockApi({ [`GET ${API}/m/audiences`]: page([pune]), [`GET ${API}/audiences/a1/members`]: { items: [], total: 0, page: 1, pageSize: 25 } });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('Pune contacts'));
+    await waitFor(() => expect(api.to(`GET ${API}/audiences/a1/members`)).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('Pune contacts')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Back to lists' })).toBeNull();
+  });
+
+  it('refreshes, searches, pages, duplicates and handles failures on a live list', async () => {
+    const bare = record({ name: 'Ravi' }, { id: 'c3' });
+    const marked = { ...asha, mark: 'manual' };
+    let refreshOk = false;
+    const api = mockApi({
+      [`GET ${API}/m/audiences`]: page([pune]),
+      [`GET ${API}/audiences/a1/members`]: (c: { query: URLSearchParams }) => (c.query.get('q') === 'zz'
+        ? { items: [], total: 0, page: 1, pageSize: 25, counts, list: pune }
+        : { items: [marked, bare], total: 60, page: Number(c.query.get('page')), pageSize: 25, list: pune }),
+      [`POST ${API}/audiences/a1/refresh`]: () => (refreshOk ? { list: pune } : { status: 409, body: { error: 'Refresh is already running' } }),
+      [`POST ${API}/audiences/a1/duplicate`]: { list: record({ name: 'Copy', mode: 'fixed' }, { id: 'a5' }) },
+      [`GET ${API}/audiences/a5/members`]: { items: [], total: 0, page: 1, pageSize: 25, list: record({ name: 'Copy', mode: 'fixed' }, { id: 'a5' }) },
+    });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('Pune contacts'));
+    expect(await screen.findByText('Asha (added)')).toBeInTheDocument();
+    expect(screen.getByText('60 people right now')).toBeInTheDocument();
+    expect(screen.getAllByText('—')).toHaveLength(5);
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText('Refresh is already running')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Refresh is already running')).toBeNull();
+    refreshOk = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(api.to(`GET ${API}/audiences/a1/members`).length).toBeGreaterThanOrEqual(2));
+
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]!);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await userEvent.type(screen.getByLabelText('Search people'), 'zz');
+    expect(await screen.findByText('No one matches that search.')).toBeInTheDocument();
+    expect(screen.getByText('1 with email · 0 opted out')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    let dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    dialog = screen.getByRole('dialog');
+    const name = within(dialog).getByLabelText('Name of the copy');
+    expect(name).toHaveValue('Pune contacts (fixed)');
+    await userEvent.clear(name);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    expect(await within(dialog).findByText('Give the list a name')).toBeInTheDocument();
+    await userEvent.type(name, 'Copy');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    expect(await screen.findByRole('heading', { name: 'Copy' })).toBeInTheDocument();
+    expect(api.to(`POST ${API}/audiences/a1/duplicate`)[0]?.body).toMatchObject({ name: 'Copy' });
+  });
+
+  it('searches candidates, unpicks one and closes the dialog', async () => {
+    const bob = record({ name: 'Bob', email: 'bob@example.com' }, { id: 'c2' });
+    const noMail = record({ name: 'Cy' }, { id: 'c4' });
+    mockApi({
+      [`GET ${API}/m/audiences`]: page([pune]),
+      [`GET ${API}/audiences/a1/members`]: { items: [asha], total: 1, page: 1, pageSize: 25, counts, list: pune },
+      [`GET ${API}/audiences/a1/candidates`]: (c: { query: URLSearchParams }) => (c.query.get('q') ? { items: [], total: 0, page: 1, pageSize: 25 } : { items: [bob, noMail], total: 2, page: 1, pageSize: 25 }),
+    });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('Pune contacts'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add people' }));
+    const dialog = screen.getByRole('dialog');
+    const cy = await within(dialog).findByLabelText('Cy');
+    await userEvent.click(cy);
+    expect(within(dialog).getByRole('button', { name: 'Add 1' })).toBeInTheDocument();
+    await userEvent.click(cy);
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Search contacts'), 'zz');
+    expect(await within(dialog).findByText('No one matches that search.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says when everyone eligible is already in', async () => {
+    mockApi({
+      [`GET ${API}/m/audiences`]: page([pune]),
+      [`GET ${API}/audiences/a1/members`]: { items: [asha], total: 1, page: 1, pageSize: 25, counts, list: pune },
+      [`GET ${API}/audiences/a1/candidates`]: { items: [], total: 0, page: 1, pageSize: 25 },
+    });
+    renderPage(<Audiences title="Audiences" />, { definition, session: member });
+    await userEvent.click(await screen.findByText('Pune contacts'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add people' }));
+    expect(await screen.findByText('Everyone eligible is already in this list.')).toBeInTheDocument();
+  });
+});
+
+describe('GroupsEditor, empty values', () => {
+  it('starts filters that have no values yet and edits the right one', async () => {
+    render(<Harness start={[{ match: 'all', rules: [
+      { field: 'name', op: 'contains' }, { field: 'stage', op: 'in' }, { field: 'tags', op: 'in' }, { field: 'score', op: 'between' }, { field: 'createdAt', op: 'between' },
+    ] }]} />);
+    expect(screen.getByLabelText('Group 1 filter 1 value')).toHaveValue('');
+    expect(screen.getByLabelText('Group 1 filter 3 values')).toHaveValue('');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 4 from'), '2');
+    await userEvent.type(screen.getByLabelText('Group 1 filter 5 to'), '2026-01-02');
+    expect(shown()[0]!.rules[3]!.values).toEqual(['2', '']);
+    expect(shown()[0]!.rules[4]!.values).toEqual(['', '2026-01-02']);
+    expect(shown()[0]!.rules[0]).toEqual({ field: 'name', op: 'contains' });
+    await choose('Group 1 filter 2 values', 'Lost');
+    expect(shown()[0]!.rules[1]!.values).toEqual(['lost']);
   });
 });

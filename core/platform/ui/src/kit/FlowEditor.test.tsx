@@ -120,3 +120,94 @@ describe('FlowEditor', () => {
     expect(screen.getByText('This flow has no steps yet.')).toBeInTheDocument();
   });
 });
+
+describe('FlowEditor details', () => {
+  it('skips ids already taken when adding', () => {
+    const g: FlowGraph = { nodes: [{ id: 'send-2', kind: 'send', x: 0, y: 0 }], edges: [] };
+    expect(addFlowNode(g, 'send').id).toBe('send-3');
+  });
+
+  it('drags a card on the canvas and stops on pointer up or leave', () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    const canvas = screen.getByRole('application', { name: 'Flow canvas' });
+    // A move with no card held changes nothing.
+    fireEvent.pointerMove(canvas, { clientX: 50, clientY: 50 });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send m' }), { clientX: 30, clientY: 270 });
+    fireEvent.pointerMove(canvas, { clientX: 110, clientY: 300 });
+    expect(onChange.mock.lastCall?.[0].nodes[2]).toMatchObject({ x: 100, y: 290 });
+    fireEvent.pointerUp(canvas);
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 300 });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Send m' }), { clientX: 110, clientY: 300 });
+    fireEvent.pointerLeave(canvas);
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 300 });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes with the Delete key, ignores other keys, and clears the selection on a canvas click', () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    const card = screen.getByRole('button', { name: 'Send m' });
+    fireEvent.keyDown(card, { key: ' ' });
+    expect(screen.getByRole('region', { name: 'Step settings' })).toHaveTextContent('Sends a message');
+    fireEvent.keyDown(card, { key: 'a' });
+    expect(onChange).not.toHaveBeenCalled();
+    // A click on a card is not a click on the canvas.
+    fireEvent.click(card);
+    expect(screen.getByRole('region', { name: 'Step settings' })).toHaveTextContent('Sends a message');
+    fireEvent.click(screen.getByRole('application', { name: 'Flow canvas' }));
+    expect(screen.getByText('Select a step to see its settings and where it leads.')).toBeInTheDocument();
+    fireEvent.keyDown(card, { key: 'Delete' });
+    expect(onChange.mock.lastCall?.[0].nodes.map((n: FlowNode) => n.id)).toEqual(['s', 'c']);
+  });
+
+  it('ends a flow, lets an exit end it, and asks for a first step when empty', async () => {
+    const onChange = vi.fn();
+    const start: FlowGraph = { nodes: [{ id: 'c', kind: 'check', x: 0, y: 0 }, { id: 'x', kind: 'stop', x: 0, y: 120 }], edges: [{ from: 'c', exit: 'yes', to: 'x' }] };
+    renderPage(<Harness onChange={onChange} start={start} />);
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^stop x/ }));
+    expect(screen.getByText('The flow ends here.')).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Check c/ }));
+    await userEvent.click(screen.getByRole('combobox', { name: /Then \(Yes\)/ }));
+    await userEvent.click(screen.getByRole('option', { name: 'End the flow' }));
+    expect(onChange.mock.lastCall?.[0].edges).toEqual([]);
+  });
+
+  it('says to add a first step on an empty editable flow', () => {
+    renderPage(<FlowEditor graph={{ nodes: [], edges: [] }} kinds={kinds} exitsOf={exitsOf} onChange={() => {}} />);
+    expect(screen.getByText('Add a first step from the buttons above.')).toBeInTheDocument();
+  });
+
+  it('read only: selects but never moves, counts problems, and names unknown exits', () => {
+    const onSelect = vi.fn();
+    const g: FlowGraph = {
+      nodes: [{ id: 'c', kind: 'check', x: 0, y: 0 }, { id: 'm', kind: 'send', x: 0, y: 120 }],
+      edges: [{ from: 'c', exit: 'maybe', to: 'm' }, { from: 'c', exit: 'yes', to: 'gone' }],
+    };
+    const { container } = renderPage(
+      <FlowEditor
+        graph={g} kinds={kinds} exitsOf={exitsOf} readOnly onChange={() => {}} onSelect={onSelect} selected="c"
+        issues={[{ node: 'c', message: 'One' }, { node: 'c', message: 'Two' }, { node: 'ghost', message: 'About a removed step' }]}
+      />,
+    );
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
+    expect(screen.getByText('About a removed step')).toBeInTheDocument();
+    const card = screen.getByRole('button', { name: 'Check c, 2 problems' });
+    fireEvent.pointerDown(card, { clientX: 5, clientY: 5 });
+    expect(onSelect).toHaveBeenCalledWith('c');
+    fireEvent.keyDown(card, { key: 'ArrowDown' });
+    fireEvent.keyDown(card, { key: 'Delete' });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    // The arrow to a missing step is not drawn; the one through an unknown exit is labelled with its id.
+    expect(container.querySelectorAll('svg g')).toHaveLength(1);
+    expect(container.querySelector('svg text')).toHaveTextContent('maybe');
+    expect(screen.getByRole('combobox', { name: /Then \(Yes\)/ })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('names a step of an unknown kind by its kind', () => {
+    renderPage(<FlowEditor graph={{ nodes: [{ id: 'z', kind: 'mystery', x: 0, y: 0 }], edges: [] }} kinds={kinds} exitsOf={exitsOf} />);
+    expect(screen.getByRole('button', { name: 'mystery z' })).toBeInTheDocument();
+  });
+});

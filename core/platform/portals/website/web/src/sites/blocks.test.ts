@@ -52,3 +52,43 @@ describe('blocks', () => {
     expect(doc).not.toContain('<script');
   });
 });
+
+describe('every block', () => {
+  it('starts each type with its defaults', () => {
+    expect(newBlock('text')).toMatchObject({ type: 'text', text: 'Write something here.' });
+    expect(newBlock('image')).toMatchObject({ type: 'image', src: '', alt: '' });
+    expect(newBlock('button')).toMatchObject({ type: 'button', text: 'Learn more', href: '/' });
+    expect(newBlock('list')).toMatchObject({ type: 'list', text: 'First point\nSecond point' });
+    expect(newBlock('quote')).toMatchObject({ type: 'quote', text: 'A quote.', cite: '' });
+    expect(newBlock('spacer')).toMatchObject({ type: 'spacer', size: 32 });
+    expect(newBlock('html')).toMatchObject({ type: 'html', html: '<div></div>' });
+    expect(newBlock('component')).toMatchObject({ type: 'component', key: '' });
+    const divider = newBlock('divider');
+    expect(divider.type).toBe('divider');
+    expect(Object.keys(divider).sort()).toEqual(['id', 'type']);
+  });
+
+  it('draws blocks that have no values yet', () => {
+    expect(toHtml([
+      b({ type: 'heading' }), b({ type: 'text' }), b({ type: 'image', src: '/team.jpg' }), b({ type: 'button' }), b({ type: 'list' }),
+      b({ type: 'quote' }), b({ type: 'spacer' }), b({ type: 'html' }), b({ type: 'component' }),
+    ])).toBe([
+      '<h2></h2>', '<p></p>', '<img src="/team.jpg" alt="" loading="lazy">', '<a class="button" href="#"></a>', '<ul></ul>',
+      '<blockquote><p></p></blockquote>', '<div style="height:32px" aria-hidden="true"></div>',
+    ].join('\n'));
+  });
+
+  it('gives saved blocks without an id a new one', () => {
+    const [block] = parseBlocks(JSON.stringify([{ type: 'divider' }]));
+    expect(block!.id).toMatch(/^b/);
+  });
+
+  it('adds a component’s CSS once when it is placed twice', () => {
+    const doc = previewDocument({
+      html: '<cms-fragment data-key="hero"></cms-fragment><cms-fragment data-key="hero"></cms-fragment>', css: '', siteCss: '',
+      components: [{ key: 'hero', html: '<section>Hero</section>', css: '.hero{}' }],
+    });
+    expect(doc).toContain('<section>Hero</section><section>Hero</section>');
+    expect(doc).toContain('<style>.hero{}</style>');
+  });
+});

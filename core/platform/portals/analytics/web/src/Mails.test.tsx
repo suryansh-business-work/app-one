@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { API, M, emptyPage, member, show } from './fixtures.ts';
 import { Mails, offsetLabel, scheduleSchema } from './Mails.tsx';
+import { viewerOffset } from './Period.tsx';
 
 const olga = record({ name: 'Olga', email: 'olga@acme.com', pages: ['revenue', 'costs'], frequency: 'daily', days: '7', active: true }, { id: 's1' });
 const settings = { enabled: true, time: '09:00', weekday: 1, offset: 330 };
@@ -62,5 +63,57 @@ describe('Mails', () => {
     expect(await screen.findByLabelText('Send at')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save schedule' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send now' })).not.toBeInTheDocument();
+  });
+
+  it('starts an unset schedule in the viewer time zone, and saves it off with a new day and zone', async () => {
+    const answers: unknown[] = [
+      { status: 422, body: { error: 'Check the highlighted fields.', fields: { time: 'Pick a time on the quarter hour' } } },
+      () => { throw new TypeError('Network down'); },
+      { enabled: false, time: '09:00', weekday: 5, offset: -210 },
+    ];
+    const api = mockApi({
+      [`GET ${API}/mail-settings`]: { enabled: false, time: '09:00', weekday: 1, offset: 0 },
+      [`PUT ${API}/mail-settings`]: () => {
+        const next = answers.shift();
+        return typeof next === 'function' ? (next as () => unknown)() : next;
+      },
+      [`GET ${M}/mail-subscribers`]: emptyPage,
+      [`GET ${API}/mail-state`]: {},
+    });
+    show(<Mails title="Analytics mails" />);
+    expect(await screen.findByRole('combobox', { name: 'Time zone' })).toHaveTextContent(offsetLabel(viewerOffset()));
+    const toggle = screen.getByLabelText('Send scheduled mails');
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Weekly mails go on' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Friday' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Time zone' }));
+    await userEvent.click(screen.getByRole('option', { name: 'UTC-03:30' }));
+    const save = screen.getByRole('button', { name: 'Save schedule' });
+    await userEvent.click(save);
+    expect(await screen.findByText('Pick a time on the quarter hour')).toBeInTheDocument();
+    expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument();
+    await userEvent.click(save);
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+    await userEvent.click(save);
+    expect(await screen.findByText('Saved. Scheduled mails are off.')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/mail-settings`).at(-1)?.body).toEqual({ enabled: false, time: '09:00', weekday: 5, offset: -210 });
+  });
+
+  it('fills in what a subscriber leaves out, and says when a send fails', async () => {
+    mockApi({
+      [`GET ${API}/mail-settings`]: settings,
+      [`GET ${M}/mail-subscribers`]: { ...emptyPage, items: [record({ active: false }, { id: 's2' })], total: 1 },
+      [`GET ${API}/mail-state`]: {},
+      [`POST ${API}/mail-subscribers/s2/send`]: { status: 500, body: { error: 'The mailer is down' } },
+    });
+    show(<Mails title="Analytics mails" />);
+    expect(await screen.findByText('Weekly, last 7 days (paused)')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
+    expect(await screen.findByText('The mailer is down')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('The mailer is down')).not.toBeInTheDocument();
   });
 });

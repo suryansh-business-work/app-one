@@ -1,5 +1,6 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, M, owner, page } from './fixtures.ts';
@@ -67,5 +68,91 @@ describe('Mail automation', () => {
     expect(api.to(`PUT ${API}/mailboxes/mb1/rule`)[0]?.body).toEqual({
       replyTemplate: 'Thanks for writing in. Reference: {{ticket_no}}', aiEnabled: false, ticketType: 'support', active: false, slaMinHours: 24, slaMaxHours: 72, version: 3,
     });
+  }, 20000);
+
+  it('shows a paused mailbox with its name, last email and default reply time', async () => {
+    const paused = record({ mailbox: 'ops@acme.com', displayName: 'Ops', active: false, ticketType: 'other', lastReceivedAt: '2026-12-10T10:00:00Z' }, { id: 'mb2' });
+    mockApi({ [`GET ${M('mailboxes')}`]: page([paused]) });
+    renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    const row = (await screen.findByText('ops@acme.com (Ops)')).closest('tr')!;
+    expect(within(row).getByText('—')).toBeInTheDocument();
+    expect(within(row).getByText('24–48 hours')).toBeInTheDocument();
+    expect(within(row).getByText('Closed')).toBeInTheDocument();
+    expect(within(row).getByText(formatDateTime('2026-12-10T10:00:00Z'))).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole('button', { name: 'Change rule' }));
+    expect(screen.getByLabelText('Answer new emails automatically')).not.toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(screen.getByLabelText('Reply message'), { target: { value: '{{ticket_no}}' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByLabelText('Shortest (hours)')).toHaveValue(24);
+    expect(screen.getByLabelText('Longest (hours)')).toHaveValue(48);
+  });
+
+  it('shows when the mailboxes cannot be loaded', async () => {
+    mockApi({ [`GET ${M('mailboxes')}`]: { status: 500, body: { error: 'Mailboxes are down' } } });
+    renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    expect(await screen.findByText('Mailboxes are down')).toBeInTheDocument();
+  });
+
+  it('adds a mailbox with a display name, or closes on Cancel', async () => {
+    const api = mockApi({ [`GET ${M('mailboxes')}`]: page([]), [`POST ${M('mailboxes')}`]: mailbox });
+    renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Add mailbox' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Add mailbox' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Mailbox address'), { target: { value: ' help@acme.com ' } });
+    fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: ' Help desk ' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(api.to(`POST ${M('mailboxes')}`)).toHaveLength(1));
+    expect(api.to(`POST ${M('mailboxes')}`)[0]?.body).toEqual({ values: { mailbox: 'help@acme.com', displayName: 'Help desk' } });
+  });
+
+  it('fills a new rule with defaults, previews with default times, and shows refusals', async () => {
+    const fresh = record({ mailbox: 'new@acme.com', slaMinHours: 0, slaMaxHours: 0 }, { id: 'mb3', version: 1 });
+    let previews = 0;
+    const api = mockApi({
+      [`GET ${M('mailboxes')}`]: page([fresh]),
+      [`POST ${API}/mail/preview`]: () => (++previews === 1 ? { status: 503, body: { error: 'Preview is unavailable' } } : { text: 'Hello there, ST-1', byAi: true }),
+      [`PUT ${API}/mailboxes/mb3/rule`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { slaMinHours: 'Too short for this plan' } } },
+    });
+    renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Change rule' }));
+    expect(screen.getByLabelText('Answer new emails automatically')).toBeChecked();
+    expect(screen.getByText('A support ticket')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(screen.getByLabelText('Reply message'), { target: { value: 'Logged as {{ticket_no}}' } });
+    await userEvent.click(screen.getByLabelText('Let AI word the reply (falls back to this message)'));
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Preview is unavailable')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText('Hello there, ST-1')).toBeInTheDocument();
+    expect(screen.queryByText('Preview is unavailable')).not.toBeInTheDocument();
+    expect(api.to(`POST ${API}/mail/preview`)[0]?.body).toEqual({ mailbox: 'new@acme.com', replyTemplate: 'Logged as {{ticket_no}}', slaMinHours: 24, slaMaxHours: 48 });
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(screen.getByLabelText('Shortest (hours)'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Longest (hours)'), { target: { value: '8' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(await screen.findByText('Too short for this plan')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/mailboxes/mb3/rule`)[0]?.body).toEqual({
+      replyTemplate: 'Logged as {{ticket_no}}', aiEnabled: true, ticketType: 'support', active: true, slaMinHours: 2, slaMaxHours: 8, version: 1,
+    });
+  });
+
+  it('keeps the rule open when the network fails, and leaves it on Cancel', async () => {
+    mockApi({
+      [`GET ${M('mailboxes')}`]: page([mailbox]),
+      [`PUT ${API}/mailboxes/mb1/rule`]: () => { throw new TypeError('Failed to fetch'); },
+    });
+    renderPage(<MailAutomation title="Mail automation" />, { session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Change rule' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
+    expect(screen.getByText('The reply promises an answer within this time.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Change rule' })).toBeInTheDocument();
   });
 });

@@ -16,9 +16,9 @@ export function Loading() {
 }
 
 /** A load that failed, with a way to try again. */
-export function Problem({ error, retry }: Readonly<{ error: Error; retry?: () => void }>) {
+export function Problem({ error, retry }: Readonly<{ error: Error; retry: () => void }>) {
   return (
-    <Alert severity="error" action={retry && <Button color="inherit" size="small" onClick={retry}>Try again</Button>}>
+    <Alert severity="error" action={<Button color="inherit" size="small" onClick={retry}>Try again</Button>}>
       {error.message}
     </Alert>
   );

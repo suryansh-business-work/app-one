@@ -3,7 +3,7 @@
  * wording kept as a version. A document can be cloned, printed, switched off and signed; once signed it is locked.
  */
 import {
-  Card, check, FormDialog, formatDateTime, KeyValues, LogView, StatusChip, useApi, usePortal, type PortalRecord,
+  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, StatusChip, useApi, usePortal, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -103,7 +103,7 @@ export function DocumentForm({ document, onClose, onSaved }: Readonly<{ document
       <Autocomplete
         freeSolo
         options={DOCUMENT_TYPES}
-        groupBy={(o) => (typeof o === 'string' ? '' : o.group)}
+        groupBy={(o) => o.group}
         getOptionLabel={(o) => (typeof o === 'string' ? o : o.label)}
         inputValue={draft.documentType}
         onInputChange={(_, value) => setDraft((d) => ({ ...d, documentType: value, category: categoryOfType(value) ?? d.category }))}
@@ -131,11 +131,13 @@ function SignatoryList({ record }: Readonly<{ record: PortalRecord }>) {
   );
 }
 
+const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
 /** A printable copy of the wording in a new window. */
 export function printDocument(record: PortalRecord) {
   const win = window.open('', '_blank');
   if (!win) return;
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ESCAPES[c] as string);
   win.document.write(`<!doctype html><title>${esc(str(record.values.title))}</title><body style="font-family:serif;max-width:720px;margin:40px auto;white-space:pre-wrap"><h1>${esc(str(record.values.title))}</h1>${esc(str(record.values.content))}</body>`);
   win.document.close();
   win.print();
@@ -157,7 +159,7 @@ export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ docu
     try {
       changed(await work());
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : String(e));
+      setProblem(errorMessage(e));
     }
   };
 

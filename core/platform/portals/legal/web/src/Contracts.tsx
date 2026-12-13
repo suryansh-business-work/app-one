@@ -25,7 +25,7 @@ export const LOCKED = 'This contract is signed and can no longer be edited.';
 
 export function Contracts({ title }: Readonly<{ title: string }>) {
   const module = useModule('contracts');
-  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<PortalRecord | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const refresh = () => setReloadKey((k) => k + 1);
@@ -42,13 +42,13 @@ export function Contracts({ title }: Readonly<{ title: string }>) {
         reloadKey={reloadKey}
         onOpen={setOpen}
         empty="No contracts yet."
-        actions={<Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New contract</Button>}
+        actions={<Button variant="contained" color="inherit" onClick={() => setCreating(true)}>New contract</Button>}
       />
-      {editing && (
+      {creating && (
         <ContractForm
-          contract={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
-          onSaved={(c) => { setEditing(null); refresh(); setOpen(c); }}
+          contract={null}
+          onClose={() => setCreating(false)}
+          onSaved={(c) => { setCreating(false); refresh(); setOpen(c); }}
         />
       )}
       {open && <ContractView key={open.id} contract={open} onClose={() => setOpen(null)} onChanged={(c) => { refresh(); setOpen(c); }} />}

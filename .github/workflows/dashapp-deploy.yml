@@ -141,7 +141,9 @@ jobs:
           cache-dependency-path: core/platform/package-lock.json
       - run: npm ci
       - run: npm run check
-      - run: npm test
+      - name: Web tests with 100% coverage gate (lines, statements, functions, branches)
+        run: npm run coverage
+      - run: npm test --workspace sdui/web --workspace portals/client/web --if-present
       - run: npm run typecheck
       - run: npm run build
 

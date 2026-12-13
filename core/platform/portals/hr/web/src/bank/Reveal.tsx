@@ -1,5 +1,5 @@
 /** A sealed bank account number: the masked tail, and for owners and admins a Reveal action (each reveal is audited). */
-import { canManage, usePortal } from '@dashapp/platform-ui';
+import { canManage, errorMessage, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -25,7 +25,7 @@ export function RevealNumber({ masked, path }: Props) {
       const r = await hrPost<{ accountNumber: string }>(org.slug, path);
       setShown(r.accountNumber);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The number could not be shown.');
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

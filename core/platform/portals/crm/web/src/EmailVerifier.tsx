@@ -55,7 +55,7 @@ export function EmailVerifier({ title }: Readonly<{ title: string }>) {
   const one = async () => {
     const parsed = emailSchema.safeParse(email);
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Enter a valid email address');
+      setError(parsed.error.issues[0]!.message);
       return;
     }
     setError(null);

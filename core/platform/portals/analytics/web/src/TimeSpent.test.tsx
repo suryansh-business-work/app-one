@@ -1,5 +1,6 @@
 import { mockApi } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { TimeSpentAnswer } from './api.ts';
 import { API, show, window2 } from './fixtures.ts';
@@ -30,5 +31,18 @@ describe('TimeSpent', () => {
     mockApi({ [`GET ${API}/time-spent`]: { ...answer, timeSpent: { ...answer.timeSpent, sessions: 0 } } });
     show(<TimeSpent title="Time spent" />);
     expect(await screen.findByText('No sessions in this period.')).toBeInTheDocument();
+  });
+
+  it('leaves out the days-active hint without a figure, and names unknown bands and platforms as sent', async () => {
+    mockApi({ [`GET ${API}/time-spent`]: { ...answer, timeSpent: { ...answer.timeSpent, avgDaysActive: null, dailyBands: [{ key: 'over-2h', count: 2 }], platforms: [{ key: '', timeMs: 60_000 }] } } });
+    show(<TimeSpent title="Time spent" />);
+    expect(await screen.findByText('1 h')).toBeInTheDocument();
+    expect(screen.queryByText(/days on average/)).not.toBeInTheDocument();
+    const bands = screen.getByRole('heading', { name: 'People by daily time' }).closest<HTMLElement>('.MuiCard-root')!;
+    await userEvent.click(within(bands).getByRole('button', { name: 'Table' }));
+    expect(within(bands).getByRole('cell', { name: 'over-2h' })).toBeInTheDocument();
+    const platforms = screen.getByRole('heading', { name: 'Time by platform (minutes)' }).closest<HTMLElement>('.MuiCard-root')!;
+    await userEvent.click(within(platforms).getByRole('button', { name: 'Table' }));
+    expect(within(platforms).getByRole('cell', { name: 'Not given' })).toBeInTheDocument();
   });
 });

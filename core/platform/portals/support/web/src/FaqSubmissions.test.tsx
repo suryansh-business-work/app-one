@@ -1,7 +1,7 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FaqSubmissions } from './FaqSubmissions.tsx';
 import { agent, API, M, page } from './fixtures.ts';
 
@@ -49,5 +49,58 @@ describe('FAQ submissions', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ignore' }));
     expect(await screen.findByText('This question is already an FAQ.')).toBeInTheDocument();
     expect(api.to(`POST ${API}/faq-submissions/q1/ignore`)).toHaveLength(1);
+  });
+
+  it('shows an anonymous question without a page, and sets a question aside', async () => {
+    const anon = record({ question: 'Do you ship abroad?', status: 'new' }, { id: 'q2' });
+    const api = mockApi({ [`GET ${M('faq-submissions')}`]: page([anon]), [`POST ${API}/faq-submissions/q2/ignore`]: { submission: anon } });
+    render();
+    const row = (await screen.findByText('Do you ship abroad?')).closest('tr')!;
+    expect(within(row).getByText('Anonymous')).toBeInTheDocument();
+    expect(within(row).getByText('—')).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole('button', { name: 'Ignore' }));
+    await vi.waitFor(() => expect(api.to(`GET ${M('faq-submissions')}`)).toHaveLength(2));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('offers no Ignore for a question already set aside, and none at all for an answered one', async () => {
+    mockApi({
+      [`GET ${M('faq-submissions')}`]: page([
+        record({ question: 'Set aside', status: 'ignored' }, { id: 'q3' }),
+        record({ question: 'Answered', status: 'converted' }, { id: 'q4' }),
+      ]),
+    });
+    render();
+    const aside = (await screen.findByText('Set aside')).closest('tr')!;
+    expect(within(aside).getByRole('button', { name: 'Answer as FAQ' })).toBeInTheDocument();
+    expect(within(aside).queryByRole('button', { name: 'Ignore' })).not.toBeInTheDocument();
+    expect(within(screen.getByText('Answered').closest('tr')!).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('shows when the questions cannot be loaded', async () => {
+    mockApi({ [`GET ${M('faq-submissions')}`]: { status: 500, body: { error: 'Questions are down' } } });
+    render();
+    expect(await screen.findByText('Questions are down')).toBeInTheDocument();
+  });
+
+  it('publishes an edited question in another category, hidden, or closes on Cancel', async () => {
+    const api = mockApi({
+      [`GET ${M('faq-submissions')}`]: page([asked]),
+      [`POST ${API}/faq-submissions/q1/convert`]: { submission: asked, faq: record({}, { id: 'f1' }) },
+    });
+    render();
+    await userEvent.click(await screen.findByRole('button', { name: 'Answer as FAQ' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer as FAQ' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'How long do refunds take?' } });
+    fireEvent.change(within(dialog).getByLabelText('Answer'), { target: { value: 'Five working days.' } });
+    await userEvent.click(within(dialog).getByLabelText('Category'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Billing' }));
+    await userEvent.click(within(dialog).getByLabelText('Show it on the help pages'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish FAQ' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${API}/faq-submissions/q1/convert`)[0]?.body).toEqual({ question: 'How long do refunds take?', answer: 'Five working days.', category: 'billing', active: false });
   });
 });

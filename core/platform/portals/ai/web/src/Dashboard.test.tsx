@@ -39,6 +39,16 @@ describe('AI dashboard', () => {
     expect(screen.getByText('2 of 3')).toBeInTheDocument();
   });
 
+  it('says when a failure gave no reason and shows unknown risk levels as they are', async () => {
+    mockApi({ [`GET ${API}/overview`]: overview({
+      recentErrors: [{ id: 'u2', at: '2026-12-02T10:00:00Z', model: 'gpt-4o-mini', task: 'support.reply', error: '' }],
+      monitoring: { scanned: 1, flagged: 0, blocked: 0, failed: 0, byRisk: [{ key: 'unknown', count: 1 }] },
+    }) });
+    renderPage(<Dashboard title="Dashboard" />, { session: admin });
+    expect(await screen.findByText('No reason given')).toBeInTheDocument();
+    expect(screen.getByText('unknown: 1')).toBeInTheDocument();
+  });
+
   it('warns about models with no price and reloads for another range', async () => {
     const api = mockApi({ [`GET ${API}/overview`]: overview({ unpricedModels: ['mystery-1'] }) });
     renderPage(<Dashboard title="Dashboard" />, { session: admin });

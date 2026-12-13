@@ -3,7 +3,7 @@
  * the open chat (`?chat=<id>`) on the right with its messages, a reply box and the actions: pick it up, close,
  * reopen with a reason, turn it into a ticket, download the transcript. The inbox refreshes itself.
  */
-import { Card, check, formatDateTime, SectionHeader, useApi, usePortal, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, SectionHeader, useApi, usePortal, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
@@ -48,7 +48,7 @@ export function LiveChat({ title }: Readonly<{ title: string }>) {
             <Tab value="active" label="Active" />
             <Tab value="closed" label="Closed" />
           </Tabs>
-          {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+          {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
             <Empty>No {status} chats.</Empty>
           ) : (
             <List dense aria-label="Chats">
@@ -91,9 +91,7 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
     if (unread > 0) void chatAction(org.slug, id, 'read').then(onChanged, () => undefined);
   }, [unread, org.slug, id, onChanged]);
 
-  if (loaded.loading && !data) return <Card><Loading /></Card>;
-  if (loaded.error && !data) return <Card><Problem error={loaded.error} retry={loaded.reload} /></Card>;
-  if (!data) return null;
+  if (!data) return <Card>{loaded.error && !loaded.loading ? <Problem error={loaded.error} retry={loaded.reload} /> : <Loading />}</Card>;
   const v = data.chat.values;
   const status = str(v.status);
 
@@ -105,7 +103,7 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
       onChanged();
       return true;
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setProblem(errorMessage(error));
       return false;
     } finally {
       setBusy(false);

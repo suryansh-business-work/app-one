@@ -63,12 +63,14 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
           </Stack>
         </Box>
       ))}
-      <Menu anchorEl={menu?.anchor} open={!!menu} onClose={() => setMenu(null)}>
-        <MenuItem disabled>Move to</MenuItem>
-        {columns.filter((column) => column.value !== '' && column.value !== current).map((column) => (
-          <MenuItem key={column.value} onClick={() => { if (menu) onMove?.(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
-        ))}
-      </Menu>
+      {menu && onMove && (
+        <Menu anchorEl={menu.anchor} open onClose={() => setMenu(null)}>
+          <MenuItem disabled>Move to</MenuItem>
+          {columns.filter((column) => column.value !== '' && column.value !== current).map((column) => (
+            <MenuItem key={column.value} onClick={() => { onMove(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
+          ))}
+        </Menu>
+      )}
     </Box>
   );
 }

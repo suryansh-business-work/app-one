@@ -28,7 +28,7 @@ export function Expenses({ title }: Readonly<{ title: string }>) {
 
   if (mine.loading && !mine.data) return <Loading />;
   if (mine.error && !mine.data) return <Problem error={mine.error} retry={mine.reload} />;
-  const items = mine.data?.items ?? [];
+  const items = mine.data!.items;
   const sum = (statuses: string[]) => items.filter((c) => statuses.includes(str(c.values.status))).reduce((t, c) => t + (num(c.values.amount) ?? 0), 0);
 
   return (

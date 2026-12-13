@@ -66,6 +66,63 @@ describe('Slack workspace', () => {
     expect(await screen.findByRole('heading', { name: '#alerts' })).toBeInTheDocument();
   });
 
+  it('adds a private channel with its ID and purpose next to the others', async () => {
+    const made = record({ name: 'alerts', channelId: 'C0AL', purpose: 'Pager', private: true, active: true }, { id: 'c3' });
+    const api = mockApi({ ...routes(), [`POST ${M}/slack-channels`]: made });
+    open();
+    await screen.findByRole('list', { name: 'Messages' });
+    await userEvent.click(screen.getByRole('button', { name: 'Add channel' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Channel name/), 'alerts');
+    await userEvent.type(within(dialog).getByLabelText(/Channel ID/), 'C0AL');
+    await userEvent.type(within(dialog).getByLabelText('Purpose'), 'Pager');
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Private channel' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M}/slack-channels`)[0]?.body).toEqual({ values: { name: 'alerts', channelId: 'C0AL', purpose: 'Pager', private: true, active: true } });
+    const channels = screen.getByRole('list', { name: 'Channels' });
+    expect(within(channels).getAllByRole('button').map((b) => b.textContent)).toEqual(['#supportNew tickets', '#opsPrivate', '#alertsPrivate · Pager']);
+    expect(await screen.findByRole('heading', { name: '#alerts' })).toBeInTheDocument();
+  });
+
+  it('warns about a switched-off channel with nothing posted, and says when a post fails', async () => {
+    const old = record({ name: 'old', active: false }, { id: 'c4' });
+    mockApi({
+      ...routes([old]),
+      [`GET ${M}/slack-messages`]: page([]),
+      [`GET ${API}/slack/summary`]: { ...summary, failed: 0 },
+      [`POST ${M}/slack-messages`]: { status: 403, body: { error: 'Only members can post.' } },
+    });
+    open();
+    expect(await screen.findByText('This channel is switched off: alerts do not go to it.')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing posted to this channel yet.')).toBeInTheDocument();
+    expect(screen.queryByText('Usually the bot is not in the channel')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Message #old'), 'Hello');
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findByText('Only members can post.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Message #old')).toHaveValue('Hello');
+  });
+
+  it('shows failed channels and a failed conversation', async () => {
+    const api = mockApi({ ...routes(), [`GET ${M}/slack-messages`]: { status: 500, body: { error: 'The messages could not be read.' } } });
+    const view = open();
+    expect(await screen.findByText('The messages could not be read.')).toBeInTheDocument();
+    view.unmount();
+    api.set(`GET ${M}/slack-channels`, { status: 500, body: { error: 'The channels could not be read.' } });
+    open();
+    expect(await screen.findByText('The channels could not be read.')).toBeInTheDocument();
+  });
+
+  it('closes the new-channel form on Cancel without adding anything', async () => {
+    const api = mockApi(routes());
+    open();
+    await screen.findByRole('list', { name: 'Messages' });
+    await userEvent.click(screen.getByRole('button', { name: 'Add channel' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${M}/slack-channels`)).toHaveLength(0);
+  });
+
   it('names a channel by its ID when known and titles a message by its first line', () => {
     expect(channelTarget(ops)).toBe('C0OPS');
     expect(channelTarget(support)).toBe('#support');

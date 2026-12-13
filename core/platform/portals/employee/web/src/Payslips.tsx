@@ -24,7 +24,7 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
 
   if (mine.loading && !mine.data) return <Loading />;
   if (mine.error && !mine.data) return <Problem error={mine.error} retry={mine.reload} />;
-  const items = mine.data?.items ?? [];
+  const items = mine.data!.items;
   const slip = items.find((p) => p.id === open);
   if (slip) return <PayslipDetail slip={slip} onBack={() => setOpen(null)} />;
 

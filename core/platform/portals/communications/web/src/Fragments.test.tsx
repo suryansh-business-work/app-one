@@ -58,6 +58,47 @@ describe('Fragments', () => {
     expect(screen.getByText('No template uses this fragment yet.')).toBeInTheDocument();
   });
 
+  it('lists every template of a switched-off fragment, and says when a save fails', async () => {
+    const off = record({ ...general.values, active: false }, { id: 'f1', version: 2 });
+    const receipt = record({ name: 'receipt', channel: 'email', fragment: 'f1' }, { id: 't2' });
+    mockApi({
+      [`GET ${M}/fragments`]: page([off]), [`GET ${M}/templates`]: page([welcome, receipt]),
+      [`PUT ${M}/fragments/f1`]: { status: 409, body: { error: 'Someone saved this fragment first.' } },
+    });
+    open();
+    const list = await screen.findByRole('list', { name: 'Fragments' });
+    await userEvent.click(within(list).getByText('General (off)'));
+    expect(screen.getByText('Used by 2 templates: welcome, receipt')).toBeInTheDocument();
+    expect(screen.getByText('Switched off, its templates send without a header and footer.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Description'), 'The usual one');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Someone saved this fragment first.')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  it('shows a failed list, and counts no templates when they fail to load', async () => {
+    const api = mockApi({ [`GET ${M}/fragments`]: { status: 500, body: { error: 'The database is not answering.' } }, [`GET ${M}/templates`]: { status: 500, body: { error: 'down' } } });
+    const view = open();
+    expect(await screen.findByText('The database is not answering.')).toBeInTheDocument();
+    view.unmount();
+    api.set(`GET ${M}/fragments`, page([general]));
+    open();
+    expect(await screen.findByText('general · 0 templates')).toBeInTheDocument();
+  });
+
+  it('checks a new fragment before creating it, and closes the form on Cancel', async () => {
+    const api = mockApi(routes());
+    open();
+    await screen.findByText('General');
+    await userEvent.click(screen.getByRole('button', { name: 'New fragment' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await within(dialog).findByText('Give the fragment a name of at least 2 characters')).toBeInTheDocument();
+    expect(api.to(`POST ${M}/fragments`)).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('fills the footer sentence in the preview', () => {
     expect(fragmentPreview('<h1>A</h1>', '<p>{{ footer_note }}</p>')).toContain('<p>You get this email because you have an account with us.</p>');
     expect(fragmentPreview('', '').startsWith('<p style')).toBe(true);

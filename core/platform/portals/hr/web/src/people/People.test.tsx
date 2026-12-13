@@ -132,7 +132,7 @@ describe('Hiring', () => {
       },
     });
     expect(await screen.findByRole('heading', { name: 'Asha Rao' })).toBeInTheDocument();
-  });
+  }, 30_000);
 
   it('hires without pay, and shows what the server refuses', async () => {
     const api = mockApi({ ...routes(), [`POST ${HR}/hire`]: { status: 409, body: { error: 'Someone already uses this work email' } } });

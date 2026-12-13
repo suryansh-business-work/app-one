@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  decisionSchema, extraSchema, limitSchema, monitoringSchema, rateSchema, requestSchema, settingsSchema, targetSchema, testSchema, toNumber,
+} from './schemas.ts';
+
+/** The messages a schema gives for a value, by field. */
+const errors = (schema: { safeParse: (v: unknown) => { success: boolean; error?: { issues: Array<{ path: PropertyKey[]; message: string }> } } }, value: unknown) => {
+  const r = schema.safeParse(value);
+  return r.success ? {} : Object.fromEntries(r.error!.issues.map((i) => [i.path.join('.'), i.message]));
+};
+
+const limit = { limitUsd: '', limitTokens: '', unlimited: false, note: '' };
+const settings = {
+  enabled: true, period: 'month', defaultPersonUsd: '5', defaultPersonTokens: '', defaultChannelUsd: '50', exemptFeatures: '',
+  emailAdmins: true, emailPeople: false, alertEmails: '', utcOffsetMinutes: '330',
+};
+const rate = { model: 'gpt', provider: '', inputPer1m: '1', outputPer1m: '2' };
+const monitoring = {
+  chipEnabled: true, chipLabel: '', dialogTitle: '', dialogIntro: '', dialogPoints: '', dialogFootnote: '', dismissLabel: '', scanModel: '',
+  imagePromptText: 'Check the image for anything unsafe.',
+};
+const test = { contactName: '', contactEmail: '', contactPhone: '', subject: '', text: 'hi', replies: '' };
+
+describe('AI form checks', () => {
+  it('reads blank amounts as not set', () => {
+    expect(toNumber('  ')).toBeNull();
+    expect(toNumber('2.5')).toBe(2.5);
+  });
+
+  it('checks limit amounts and tokens', () => {
+    expect(errors(limitSchema, limit)).toEqual({});
+    expect(errors(limitSchema, { ...limit, limitUsd: 'abc' })).toEqual({ limitUsd: 'Enter a number.' });
+    expect(errors(limitSchema, { ...limit, limitUsd: '-1' })).toEqual({ limitUsd: 'Enter 0 or more.' });
+    expect(errors(limitSchema, { ...limit, limitUsd: '100001' })).toEqual({ limitUsd: 'Enter 100000 or less.' });
+    expect(errors(limitSchema, { ...limit, limitTokens: '0' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
+    expect(errors(limitSchema, { ...limit, limitTokens: '1.5' })).toEqual({ limitTokens: 'Enter a whole number of 1 or more.' });
+    expect(errors(limitSchema, { ...limit, limitTokens: '1000' })).toEqual({});
+  });
+
+  it('needs an amount for extra money', () => {
+    expect(errors(extraSchema, { amountUsd: '', note: '' })).toEqual({ amountUsd: 'Enter an amount.' });
+    expect(errors(extraSchema, { amountUsd: '0.001', note: '' })).toEqual({ amountUsd: 'Enter 0.01 or more.' });
+  });
+
+  it('checks a request for more', () => {
+    const reason = 'For the launch week';
+    expect(errors(requestSchema, { amountUsd: '', reason })).toEqual({ amountUsd: 'Enter an amount in USD' });
+    expect(errors(requestSchema, { amountUsd: '0', reason })).toEqual({ amountUsd: 'Enter at least 0.01 USD' });
+    expect(errors(requestSchema, { amountUsd: '200000', reason })).toEqual({ amountUsd: 'The most you can ask for is 100000 USD' });
+    expect(errors(requestSchema, { amountUsd: '5', reason })).toEqual({});
+  });
+
+  it('checks a decision', () => {
+    const base = { approve: true, amountUsd: '5', mode: 'this-period', note: '' };
+    expect(errors(decisionSchema, base)).toEqual({});
+    expect(errors(decisionSchema, { ...base, amountUsd: 'x' })).toEqual({ amountUsd: 'Enter a number.' });
+    expect(errors(decisionSchema, { ...base, amountUsd: '0' })).toEqual({ amountUsd: 'Enter 0.01 or more.' });
+    expect(errors(decisionSchema, { ...base, amountUsd: '100001' })).toEqual({ amountUsd: 'Enter 100000 or less.' });
+    expect(errors(decisionSchema, { ...base, approve: false })).toEqual({ note: 'Say why you decline.' });
+    expect(errors(decisionSchema, { ...base, approve: false, note: 'Not now' })).toEqual({});
+  });
+
+  it('checks who a limit is for', () => {
+    expect(errors(targetSchema, { scope: 'person', target: 'asha' })).toEqual({ target: "Enter the person's email." });
+    expect(errors(targetSchema, { scope: 'app', target: 'x'.repeat(61) })).toEqual({ target: 'Enter the app or portal id, e.g. crm.' });
+    expect(errors(targetSchema, { scope: 'app', target: 'crm' })).toEqual({});
+  });
+
+  it('checks the limit settings', () => {
+    expect(errors(settingsSchema, settings)).toEqual({});
+    expect(errors(settingsSchema, { ...settings, defaultPersonTokens: '0' })).toEqual({ defaultPersonTokens: 'Enter a whole number of 1 or more.' });
+    expect(errors(settingsSchema, { ...settings, alertEmails: 'a@b.co, nope' })).toEqual({ alertEmails: 'Enter email addresses separated by commas.' });
+    expect(errors(settingsSchema, { ...settings, utcOffsetMinutes: '900' })).toHaveProperty('utcOffsetMinutes');
+  });
+
+  it('checks a rate card', () => {
+    expect(errors(rateSchema, rate)).toEqual({});
+    expect(errors(rateSchema, { ...rate, inputPer1m: '-1', outputPer1m: '' })).toEqual({ inputPer1m: 'Cannot be negative', outputPer1m: 'Enter a number' });
+    expect(errors(rateSchema, { ...rate, inputPer1m: 'x', outputPer1m: '-2' })).toEqual({ inputPer1m: 'Enter a number', outputPer1m: 'Cannot be negative' });
+  });
+
+  it('checks the upload notice points', () => {
+    expect(errors(monitoringSchema, { ...monitoring, dialogPoints: 'one\n\ntwo' })).toEqual({});
+    expect(errors(monitoringSchema, { ...monitoring, dialogPoints: Array.from({ length: 13 }, (_, i) => `p${i}`).join('\n') })).toEqual({ dialogPoints: 'Use 12 points at most.' });
+    expect(errors(monitoringSchema, { ...monitoring, dialogPoints: 'x'.repeat(301) })).toEqual({ dialogPoints: 'Keep each point to 300 characters.' });
+  });
+
+  it('checks the test contact email', () => {
+    expect(errors(testSchema, test)).toEqual({});
+    expect(errors(testSchema, { ...test, contactEmail: 'ravi' })).toEqual({ contactEmail: 'Enter an email address.' });
+    expect(errors(testSchema, { ...test, contactEmail: 'ravi@acme.com' })).toEqual({});
+  });
+});

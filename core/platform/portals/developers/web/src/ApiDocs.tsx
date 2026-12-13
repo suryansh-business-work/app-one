@@ -2,7 +2,7 @@
  * API docs: how to call the organization's portals (sign-in, errors, paging, events) and every endpoint with its
  * parameters, a curl to copy, a sample answer and a live Try it.
  */
-import { Card, CodeBlock, SectionHeader, usePortal } from '@dashapp/platform-ui';
+import { Card, CodeBlock, errorMessage, SectionHeader, usePortal } from '@dashapp/platform-ui';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import PlayArrow from '@mui/icons-material/PlayArrow';
 import Accordion from '@mui/material/Accordion';
@@ -112,7 +112,7 @@ export function TryIt({ endpoint, apiKey, values, onValues }: TryProps) {
     try {
       body = buildBody(endpoint, values);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The body is not valid JSON.');
+      setError(errorMessage(e));
       return;
     }
     setBusy(true);
@@ -125,7 +125,7 @@ export function TryIt({ endpoint, apiKey, values, onValues }: TryProps) {
       setStatus(res.status);
       setAnswer(res.status === 204 ? '' : await res.text());
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The request failed.');
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

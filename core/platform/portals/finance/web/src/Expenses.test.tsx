@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Expenses } from './Expenses.tsx';
@@ -55,4 +55,28 @@ describe('Expenses', () => {
     await screen.findByRole('table', { name: 'To review' });
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
+
+  it('approves without a note, and needs a pay day', async () => {
+    const anonymous = record({ description: 'Printer ink', amount: 300, category: 'office', date: '2026-12-02', status: 'submitted' }, { id: 'e3' });
+    const api = mockApi(routes({
+      [`GET ${M('expenses')}`]: byStatus({ submitted: [anonymous], approved: [approved] }),
+      [`POST ${FIN}/expenses/e3/review`]: { record: anonymous },
+    }));
+    page();
+    const review = await screen.findByRole('table', { name: 'To review' });
+    expect(within(review).getByText('—')).toBeInTheDocument();
+    await userEvent.click(within(review).getByRole('button', { name: 'Review' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/expenses/e3/review`)[0]?.body).toEqual({ decision: 'approved', note: '' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Mark paid' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.clear(within(dialog).getByLabelText('Paid on'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
+    expect(await within(dialog).findByText('Pick the day it was paid.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/expenses/e2/paid`)).toHaveLength(0);
+  }, 20_000);
 });

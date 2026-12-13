@@ -3,7 +3,7 @@
  * replies and internal notes, status, priority, category and assignee, the first-reply time, reopening within the
  * window, the customer's rating and the transcript.
  */
-import { Card, check, formatDateTime, FormDialog, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -58,7 +58,7 @@ function TicketQueue({ title, onOpen }: Readonly<{ title: string; onOpen: (id: s
         </ToggleButtonGroup>
       </Box>
       <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : (list.data?.items.length ?? 0) === 0 ? (
+        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No tickets match.</Empty>
         ) : (
           <Table size="small" aria-label="Tickets">
@@ -158,9 +158,7 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
   const [assignee, setAssignee] = useState<string | null>(null);
 
   const data = fresh ?? loaded.data;
-  if (loaded.loading && !data) return <Loading />;
-  if (loaded.error && !data) return <Problem error={loaded.error} retry={loaded.reload} />;
-  if (!data) return null;
+  if (!data) return loaded.error && !loaded.loading ? <Problem error={loaded.error} retry={loaded.reload} /> : <Loading />;
   const t = data.ticket;
   const v = t.values;
   const status = str(v.status);
@@ -172,7 +170,7 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
       setFresh(await run());
       return true;
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Something went wrong');
+      setProblem(errorMessage(error));
       return false;
     } finally {
       setBusy(false);

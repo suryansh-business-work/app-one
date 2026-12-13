@@ -46,4 +46,24 @@ describe('Newsletter', () => {
     open();
     expect(await screen.findByText('Subscribers are unavailable')).toBeInTheDocument();
   });
+
+  it('says when only the latest 200 are counted and fills gaps in a row', async () => {
+    const odd = record({ email: 'lee@mail.com', signupSource: 'kiosk', status: 'unsubscribed', unsubscribedAt: 'some day' }, { id: 'n3' });
+    const bare = record({ email: 'mo@mail.com', status: 'unsubscribed' }, { id: 'n4' });
+    mockApi({ [`GET ${M('subscribers')}`]: { ...page([odd, bare]), total: 250 } });
+    open();
+    const rows = await screen.findAllByRole('row');
+    expect(screen.getByText('Of the latest 200')).toBeInTheDocument();
+    expect(within(rows[1]!).getAllByText('—')).toHaveLength(2);
+    expect(within(rows[1]!).getByText('Unsubscribed')).toBeInTheDocument();
+    expect(within(rows[2]!).getByText('Unsubscribed')).toBeInTheDocument();
+  });
+
+  it('shows why unsubscribing failed', async () => {
+    mockApi({ [`GET ${M('subscribers')}`]: page([on]), [`PUT ${R('subscribers', 'n1')}`]: { status: 409, body: { error: 'Someone else changed this subscriber' } } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsubscribe asha@mail.com' }));
+    expect(await screen.findByText('Someone else changed this subscriber')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unsubscribe asha@mail.com' })).toBeEnabled();
+  });
 });

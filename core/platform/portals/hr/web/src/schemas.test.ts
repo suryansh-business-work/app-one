@@ -62,6 +62,7 @@ describe('org chart', () => {
   it('names a team structure', () => {
     expect(check(structureSchema, { name: ' ', description: '' }).errors).toEqual({ name: 'Give the team a name.' });
     expect(check(structureSchema, { name: 'Sales', description: '' }).value).toEqual({ name: 'Sales', active: true });
+    expect(check(structureSchema, { name: 'Sales', description: ' Field team ' }).value).toEqual({ name: 'Sales', active: true, description: 'Field team' });
   });
 
   it('titles a seat, keeps its cost at 0 or more and names who fills it', () => {
@@ -74,6 +75,9 @@ describe('org chart', () => {
     expect(check(seatSchema, { ...emptySeat(), title: 'Lead', monthlyCost: '90000', sortOrder: '2' }).value).toEqual({
       title: 'Lead', kind: 'role', person: null, department: null, employmentType: null, status: 'vacant',
       monthlyCost: 90000, sortOrder: 2, responsibilities: null, notes: null,
+    });
+    expect(check(seatSchema, { ...emptySeat(), title: 'Lead', status: 'filled', person: 'e1', department: 'Sales', notes: 'Hiring' }).value).toMatchObject({
+      person: 'e1', department: 'Sales', status: 'filled', monthlyCost: null, sortOrder: null, notes: 'Hiring',
     });
   });
 });
@@ -92,6 +96,8 @@ describe('settings', () => {
       weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30,
       draftLeadDays: 5, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
     });
+    expect(check(settingsSchema, { ...values, trackingStartYear: '2024' }).value).toMatchObject({ trackingStartYear: 2024 });
+    expect(check(settingsSchema, { ...values, trackingStartYear: '2200' }).errors).toEqual({ trackingStartYear: 'Between 2000 and 2100' });
   });
 
   it('checks each rule', () => {

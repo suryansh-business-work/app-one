@@ -4,6 +4,9 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import portal from '../../portal.json';
+import { ApiDocs } from './ApiDocs.tsx';
+import { ApiKeys } from './ApiKeys.tsx';
+import { custom } from './custom.tsx';
 import { IntegrationLogs, logTone } from './IntegrationLogs.tsx';
 import { outcomeTone, RequestLogs } from './RequestLogs.tsx';
 
@@ -50,6 +53,11 @@ describe('Request logs', () => {
     expect(outcomeTone('method', 'get')).toBeUndefined();
     expect(logTone('status', 'retrying')).toBe('warn');
     expect(logTone('kind', 'callback')).toBe('info');
+    expect(logTone('origin', 'website')).toBeUndefined();
+  });
+
+  it('gives each custom section its page', () => {
+    expect(custom).toEqual({ 'api-keys': ApiKeys, 'api-requests': RequestLogs, 'api-docs': ApiDocs, 'integration-logs': IntegrationLogs });
   });
 });
 

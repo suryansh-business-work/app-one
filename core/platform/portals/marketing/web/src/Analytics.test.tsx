@@ -86,3 +86,87 @@ describe('Analytics', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
+
+const sparse: Data = {
+  ...data,
+  overview: { ...data.overview, followerGrowth: -12 },
+  links: [{ id: 'l2', label: null, clicks: 1 }],
+  funnel: { steps: [], timeInStage: [] },
+  content: { ...data.content, topPosts: [{ id: 'p2', title: null, network: null, day: '2026-12-01', engagement: 1, rate: 0, views: null, postUrl: null }, { id: 'p3', title: null, network: 'x', day: '2026-12-02', engagement: 1, rate: 1, views: null, postUrl: 'https://social.example.com/p/3' }], bestHour: null, bestWeekday: null, byStatus: [{ key: '', count: 0 }], byFormat: [] },
+  social: { accounts: [], sentiment: [], inboxByStatus: [] },
+};
+const noInsights = { insights: [], pipeline: [], links: [] };
+
+describe('Analytics, more', () => {
+  it('shows sparse figures and empty tables on every tab', async () => {
+    mockApi({ [`GET ${API}/analytics`]: sparse, [`GET ${API}/insights`]: noInsights });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText('-12 in 30 days')).toBeInTheDocument();
+    expect(screen.getByText('Untitled link')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Funnel' }));
+    expect(screen.getByText('No contacts in this window.')).toBeInTheDocument();
+    expect(screen.queryByText('Average time in each stage')).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'Content' }));
+    expect(screen.getAllByText('—')).toHaveLength(4);
+    expect(screen.getAllByText('Untitled post')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Untitled post' })).toHaveAttribute('href', 'https://social.example.com/p/3');
+    expect(screen.getByText('Not set')).toBeInTheDocument();
+    expect(screen.getByText('None yet.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Social' }));
+    expect(screen.getByText('No social accounts yet.')).toBeInTheDocument();
+  });
+
+  it('handles a funnel that starts at zero, short stages, odd weekdays and unnamed accounts', async () => {
+    const odd: Data = {
+      ...data,
+      funnel: { steps: [{ stage: 'new', reached: 0, conversion: 0 }, { stage: 'won-back', reached: 0, conversion: 0 }], timeInStage: [{ stage: 'new', hours: 5 }] },
+      content: { ...data.content, topPosts: [], bestWeekday: 9 },
+      social: { ...data.social, accounts: [
+        { id: 'a1', name: null, network: 'x', handle: '@acme', followers: 1, growth: 0, posts: 0, engagement: 0, engagementRate: 0, status: null },
+        { id: 'a2', name: null, network: null, handle: null, followers: 1, growth: 2, posts: 0, engagement: 0, engagementRate: 0, status: null },
+      ] },
+    };
+    mockApi({ [`GET ${API}/analytics`]: odd, [`GET ${API}/insights`]: noInsights });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Funnel' }));
+    expect(screen.getByText('Won back')).toBeInTheDocument();
+    expect(screen.getByText('5 hours')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Content' }));
+    expect(screen.getByText('No published posts in this window.')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Social' }));
+    expect(screen.getByText('@acme · X')).toBeInTheDocument();
+    expect(screen.getByText('Account · —')).toBeInTheDocument();
+    expect(screen.getByText('+0')).toBeInTheDocument();
+  });
+
+  it('toggles networks and the window, and shows insights without a section link', async () => {
+    const api = mockApi({
+      [`GET ${API}/analytics`]: data,
+      [`GET ${API}/insights`]: { insights: [{ key: 'a', severity: 'info', text: 'All good.', section: null }, { key: 'b', severity: 'success', text: 'Clicks are up.', section: 'analytics' }], pipeline: [], links: [] },
+    });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText('Clicks are up.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '30 days' }));
+    expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'Instagram' }));
+    await userEvent.click(screen.getByRole('button', { name: 'X' }));
+    await vi.waitFor(() => expect(api.to(`GET ${API}/analytics`).at(-1)?.query.get('networks')).toBe('instagram,x'));
+    await userEvent.click(screen.getByRole('button', { name: 'Instagram' }));
+    await vi.waitFor(() => expect(api.to(`GET ${API}/analytics`).at(-1)?.query.get('networks')).toBe('x'));
+    await userEvent.click(screen.getByRole('button', { name: 'All networks' }));
+    await vi.waitFor(() => expect(api.to(`GET ${API}/analytics`).at(-1)?.query.get('networks')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'All networks' })).toBeNull();
+  });
+
+  it('tries again after a failed load', async () => {
+    let fail = true;
+    mockApi({ [`GET ${API}/analytics`]: () => (fail ? { status: 500, body: { error: 'Database is down' } } : data), [`GET ${API}/insights`]: noInsights });
+    renderPage(<Analytics title="Analytics" />, { definition, session: member });
+    expect(await screen.findByText(/Database is down/)).toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('1,200')).toBeInTheDocument();
+  });
+});

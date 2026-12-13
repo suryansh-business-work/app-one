@@ -55,4 +55,62 @@ describe('Tracking', () => {
   it('writes an example request with the key', () => {
     expect(sample('https://analytics.example.test', 'pak_x')).toContain("x-analytics-key: pak_x");
   });
+
+  it('asks for a source before any key can be made', async () => {
+    mockApi({ [`GET ${M}/sources`]: emptyPage, [`GET ${API}/keys`]: { keys: [] } });
+    show(<Tracking title="Tracking setup" />);
+    expect(await screen.findByText(/Add a source below first/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New key' })).toBeDisabled();
+  });
+
+  it('names sources it cannot find, shows revoked keys, and keeps a key when the question is declined', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const api = mockApi({
+      [`GET ${M}/sources`]: { ...emptyPage, items: [record({}, { id: 'src2' })], total: 1 },
+      [`GET ${API}/keys`]: { keys: [{ ...key, id: 'k2', sourceId: 'gone' }, { ...key, id: 'k3', prefix: 'pak_old', revokedAt: '2026-12-02T10:00:00Z' }] },
+    });
+    show(<Tracking title="Tracking setup" />);
+    expect(await screen.findAllByText('Deleted source')).toHaveLength(2);
+    expect(screen.getByText('Revoked')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    expect(confirm).toHaveBeenCalledWith('Revoke pak_1234abcd…? Apps using it stop sending at once.');
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'New key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Source' }));
+    expect(screen.getByRole('option', { name: 'src2' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('option', { name: 'src2' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says when a key could not be revoked', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mockApi({
+      [`GET ${M}/sources`]: { ...emptyPage, items: [web], total: 1 },
+      [`GET ${API}/keys`]: { keys: [key] },
+      [`POST ${API}/keys/k1/revoke`]: { status: 409, body: { error: 'That key is already revoked' } },
+    });
+    show(<Tracking title="Tracking setup" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByText('That key is already revoked')).toBeInTheDocument();
+  });
+
+  it('hides the new key once it is dismissed', async () => {
+    mockApi({
+      [`GET ${M}/sources`]: { ...emptyPage, items: [web], total: 1 },
+      [`GET ${API}/keys`]: { keys: [] },
+      [`POST ${API}/keys`]: { ...key, key: 'pak_secret' },
+    });
+    show(<Tracking title="Tracking setup" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'New key' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Source' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Web app' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    expect(await screen.findByLabelText('Example request')).toHaveTextContent('pak_secret');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByLabelText('New key')).not.toBeInTheDocument();
+  });
 });

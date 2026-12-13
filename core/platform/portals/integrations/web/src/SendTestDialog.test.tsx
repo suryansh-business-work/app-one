@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SendTestDialog } from './SendTestDialog.tsx';
@@ -77,5 +77,108 @@ describe('Send a test', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Post' }));
     expect(await screen.findByText(/the bot is not in that channel/)).toBeInTheDocument();
     expect(onSent).not.toHaveBeenCalled();
+  });
+});
+
+describe('Send a test, by channel', () => {
+  it('rings the agent first, then the customer', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Calling.' } });
+    open(provider('exotel', 'voice'));
+    fireEvent.change(screen.getByLabelText(/Your phone/), { target: { value: '+911' } });
+    fireEvent.change(screen.getByLabelText(/Customer phone/), { target: { value: '+912' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Call' }));
+    expect(await screen.findByText(/Calling\./)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open' })).not.toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ agent: '+911', to: '+912' });
+  });
+
+  it('uploads a YouTube video with a title, description and video URL', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Uploaded.' } });
+    open(provider('youtube', 'social'));
+    expect(screen.getByLabelText(/Description/)).not.toBeRequired();
+    expect(screen.getByLabelText(/Video URL/)).toBeRequired();
+    expect(screen.queryByLabelText(/^Link/)).not.toBeInTheDocument();
+    expect(screen.getByText('A public URL the network can download.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Video title/), { target: { value: 'Launch' } });
+    fireEvent.change(screen.getByLabelText(/Description/), { target: { value: 'Our launch' } });
+    fireEvent.change(screen.getByLabelText(/Video URL/), { target: { value: 'https://cdn.acme.com/v.mp4' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText(/Uploaded\./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ title: 'Launch', body: 'Our launch', mediaUrl: 'https://cdn.acme.com/v.mp4' });
+  });
+
+  it('asks Instagram for a public JPEG and no link', () => {
+    mockApi({});
+    open(provider('instagram', 'social'));
+    expect(screen.queryByLabelText(/Video title/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Post text/)).toBeRequired();
+    expect(screen.getByLabelText(/Image URL/)).toBeRequired();
+    expect(screen.getByText('Instagram posts need a public JPEG.')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Link/)).not.toBeInTheDocument();
+  });
+
+  it('lets other networks add a link to a post', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Published.' } });
+    open(provider('facebook', 'social'));
+    expect(screen.getByLabelText(/Image URL/)).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText(/Post text/), { target: { value: 'Hello' } });
+    fireEvent.change(screen.getByLabelText(/^Link/), { target: { value: 'https://acme.com' } });
+    fireEvent.change(screen.getByLabelText(/Image URL/), { target: { value: 'https://acme.com/a.jpg' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText(/Published\./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ body: 'Hello', link: 'https://acme.com', mediaUrl: 'https://acme.com/a.jpg' });
+  });
+
+  it('sends an email with a subject and no template', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Sent.' } });
+    open(provider('resend', 'email'));
+    expect(screen.getByLabelText(/To \(email\)/)).toHaveAttribute('type', 'email');
+    expect(screen.getByLabelText(/To \(email\)/)).toHaveAttribute('placeholder', 'name@example.com');
+    expect(screen.queryByLabelText(/Template/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/To \(email\)/), { target: { value: 'a@acme.com' } });
+    fireEvent.change(screen.getByLabelText(/Subject/), { target: { value: 'Hi' } });
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'Body' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/Sent\./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ to: 'a@acme.com', subject: 'Hi', body: 'Body' });
+  });
+
+  it('sends a WhatsApp template with its variables, the message then optional', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Sent.' } });
+    open(provider('meta-whatsapp', 'whatsapp'));
+    expect(screen.getByLabelText(/To \(phone\)/)).toHaveAttribute('type', 'tel');
+    expect(screen.queryByLabelText(/Subject/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^Message/)).toBeRequired();
+    fireEvent.change(screen.getByLabelText(/To \(phone\)/), { target: { value: '+911' } });
+    fireEvent.change(screen.getByLabelText(/^Template/), { target: { value: 'order_ready' } });
+    const variables = screen.getByLabelText(/Template variables/);
+    expect(variables).not.toBeRequired();
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/Sent\./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ to: '+911', template: 'order_ready' });
+  });
+
+  it('shows a failed request, and Close closes', async () => {
+    mockApi({ [SEND]: { status: 502, body: { error: 'Provider unreachable' } } });
+    const onClose = vi.fn();
+    renderPage(<SendTestDialog org="acme" connection={connection} provider={provider('slack', 'chat')} onClose={onClose} onSent={() => undefined} />);
+    fireEvent.change(screen.getByLabelText(/Channel/), { target: { value: '#a' } });
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'x' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findByText('Provider unreachable')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows "Sending…" while it sends', async () => {
+    let finish: (value: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (finish = resolve)));
+    open(provider('slack', 'chat'));
+    fireEvent.change(screen.getByLabelText(/Channel/), { target: { value: '#a' } });
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'x' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findByRole('button', { name: 'Sending…' })).toBeDisabled();
+    finish(new Response(JSON.stringify({ ok: true, message: 'Posted.' }), { status: 200 }));
+    expect(await screen.findByText(/Posted\./)).toBeInTheDocument();
   });
 });

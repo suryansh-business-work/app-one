@@ -25,7 +25,7 @@ const NO_CANVAS = 'Your browser could not make the signature image. Upload one i
 
 /** Initials from a full name: "Nisha Rao" → "NR". */
 export const initialsOf = (name: string): string =>
-  name.trim().split(/\s+/).filter(Boolean).map((w) => w[0]?.toUpperCase() ?? '').join('').slice(0, 12);
+  name.trim().split(/\s+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase()).join('').slice(0, 12);
 
 function canvasFile(canvas: HTMLCanvasElement): Promise<File> {
   return new Promise((resolve, reject) => {
@@ -54,21 +54,21 @@ function typedCanvas(text: string): HTMLCanvasElement {
 }
 
 function DrawPad({ canvasRef, onDrawn }: Readonly<{ canvasRef: RefObject<HTMLCanvasElement | null>; onDrawn: (drawn: boolean) => void }>) {
-  const drawing = useRef(false);
+  // The pen while a stroke is in progress; null between strokes.
+  const pen = useRef<CanvasRenderingContext2D | null>(null);
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     return { x: ((e.clientX - box.left) / (box.width || WIDTH)) * WIDTH, y: ((e.clientY - box.top) / (box.height || HEIGHT)) * HEIGHT };
   };
-  const ctx = () => canvasRef.current?.getContext('2d') ?? null;
   return (
     <Stack spacing={1}>
       <Box
         component="canvas" ref={canvasRef} width={WIDTH} height={HEIGHT} aria-label="Draw your signature"
         sx={{ width: '100%', maxWidth: WIDTH, aspectRatio: `${WIDTH} / ${HEIGHT}`, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'common.white', touchAction: 'none', cursor: 'crosshair' }}
         onPointerDown={(e: PointerEvent<HTMLCanvasElement>) => {
-          const c = ctx();
+          const c = e.currentTarget.getContext('2d');
           if (!c) return;
-          drawing.current = true;
+          pen.current = c;
           const p = point(e);
           c.lineWidth = 2.5;
           c.lineCap = 'round';
@@ -77,20 +77,20 @@ function DrawPad({ canvasRef, onDrawn }: Readonly<{ canvasRef: RefObject<HTMLCan
           c.moveTo(p.x, p.y);
         }}
         onPointerMove={(e: PointerEvent<HTMLCanvasElement>) => {
-          const c = ctx();
-          if (!drawing.current || !c) return;
+          const c = pen.current;
+          if (!c) return;
           const p = point(e);
           c.lineTo(p.x, p.y);
           c.stroke();
           onDrawn(true);
         }}
-        onPointerUp={() => { drawing.current = false; }}
-        onPointerLeave={() => { drawing.current = false; }}
+        onPointerUp={() => { pen.current = null; }}
+        onPointerLeave={() => { pen.current = null; }}
       />
       <Box>
         <Button size="small" onClick={() => {
-          const c = ctx();
-          if (c && canvasRef.current) c.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+          const el = canvasRef.current as HTMLCanvasElement;
+          el.getContext('2d')?.clearRect(0, 0, el.width, el.height);
           onDrawn(false);
         }}>Clear</Button>
       </Box>
@@ -107,7 +107,7 @@ type Props = Readonly<{
 
 export function SignDialog({ module, record, onClose, onSigned }: Props) {
   const { org, session } = usePortal();
-  const [draft, setDraft] = useState({ fullName: session.user.name ?? '', designation: '', initials: initialsOf(session.user.name ?? '') });
+  const [draft, setDraft] = useState({ fullName: session.user.name, designation: '', initials: initialsOf(session.user.name) });
   const [method, setMethod] = useState<Method>('draw');
   const [typed, setTyped] = useState('');
   const [drawn, setDrawn] = useState(false);
@@ -120,8 +120,8 @@ export function SignDialog({ module, record, onClose, onSigned }: Props) {
   const image = async (): Promise<File> => {
     if (method === 'upload') return upload as File;
     if (method === 'type') return canvasFile(typedCanvas(typed.trim()));
-    if (!canvas.current) throw new Error(NO_CANVAS);
-    return canvasFile(canvas.current);
+    // The draw tab is showing, so its canvas is mounted.
+    return canvasFile(canvas.current as HTMLCanvasElement);
   };
 
   return (

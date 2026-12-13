@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
@@ -46,4 +46,21 @@ describe('Rentals', () => {
     await screen.findByRole('table', { name: 'Out on rent' });
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
   });
+
+  it('closes a returned rental with notes and no claim; Cancel closes without saving', async () => {
+    const plain = record({ item: 'Tripod', rentAmount: 100, status: 'booked', startDate: '2026-12-05', endDate: '2026-12-06' }, { id: 'r2' });
+    const api = mockApi(routes({ [`GET ${M('rentals')}`]: byStatus({ booked: [plain] }), [`POST ${FIN}/rentals/r2/close`]: { record: plain } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Out on rent' });
+    expect(within(within(table).getByText('Tripod').closest('tr')!).getAllByRole('cell')[1]).toHaveTextContent('—');
+    await userEvent.click(within(table).getByRole('button', { name: 'Close' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(table).getByRole('button', { name: 'Close' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Notes'), ' Came back clean ');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close rental' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/rentals/r2/close`)[0]?.body).toEqual({ outcome: 'returned', damageClaim: 0, notes: 'Came back clean' });
+  }, 20_000);
 });

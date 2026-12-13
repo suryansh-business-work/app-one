@@ -4,7 +4,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import portal from '../../portal.json';
-import { ApiDocs } from './ApiDocs.tsx';
+import { ApiDocs, TryIt } from './ApiDocs.tsx';
 import { API_ENDPOINTS, buildBody, buildCurl, buildPath } from './apiReference.ts';
 
 const definition = portal as PortalDefinition;
@@ -19,6 +19,7 @@ describe('the API reference', () => {
   it('builds the body from JSON and numbers and refuses bad JSON', () => {
     expect(buildBody(endpoint('update'), { values: '{ "name": "A" }', version: '3' })).toEqual({ values: { name: 'A' }, version: 3 });
     expect(buildBody(endpoint('list'), {})).toBeNull();
+    expect(buildBody(endpoint('update'), { version: 'v3' })).toEqual({ version: 'v3' });
     expect(() => buildBody(endpoint('create'), { values: '{ name: A }' })).toThrow('values is not valid JSON.');
   });
 
@@ -80,6 +81,38 @@ describe('API docs', () => {
     expect(init.method).toBe('POST');
     expect((init.headers as Record<string, string>)['x-portal-request']).toBe('1');
     expect(init.body).toBe('{"values":{"name":"Hook"}}');
+  });
+
+  it('shows "Sending…" while waiting, and only the status for an empty answer', async () => {
+    let answer: (r: Response) => void = () => {};
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ApiDocs title="API docs" />, { definition });
+    await userEvent.click(screen.getByRole('button', { name: 'DELETE /api/o/{org}/m/{module}/{id}' }));
+    const panel = screen.getByRole('region');
+    expect(within(panel).getByText('This changes real data in this organization.')).toBeInTheDocument();
+    for (const [name, value] of [['module', 'webhooks'], ['id', 'r1']] as const) {
+      const field = within(panel).getByLabelText(new RegExp(`^${name} \\(path\\)`));
+      await userEvent.clear(field);
+      await userEvent.type(field, value);
+    }
+    await userEvent.click(within(panel).getByRole('button', { name: 'Send request' }));
+    expect(within(panel).getByRole('button', { name: 'Sending…' })).toBeDisabled();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)['content-type']).toBeUndefined();
+    answer(new Response(null, { status: 204 }));
+    expect(await within(panel).findByText('Status 204')).toBeInTheDocument();
+    expect(within(panel).queryByLabelText('Response')).not.toBeInTheDocument();
+  });
+
+  it('blocks Try it until every required parameter is filled', async () => {
+    const onValues = vi.fn();
+    renderPage(<TryIt endpoint={endpoint('read')} apiKey="" values={{}} onValues={onValues} />, { definition });
+    expect(screen.getByLabelText(/id \(path\)/)).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/id \(path\)/), 'r');
+    expect(onValues).toHaveBeenCalledWith({ id: 'r' });
   });
 
   it('says when the request could not be sent', async () => {

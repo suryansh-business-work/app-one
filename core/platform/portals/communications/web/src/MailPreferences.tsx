@@ -68,10 +68,9 @@ function ChangeDialog({ org, channel, initialEmail, onClose, onSaved }: Readonly
 }
 
 function Person({ org, email, channel }: Readonly<{ org: string; email: string; channel: string }>) {
-  const { data, error, loading, reload } = useApi<PersonPreferences>(personPath(org, email, channel));
+  const { data, error, reload } = useApi<PersonPreferences>(personPath(org, email, channel));
   if (error) return <Problem error={error} retry={reload} />;
-  if (loading && !data) return <Loading />;
-  if (!data) return null;
+  if (!data) return <Loading />;
   return (
     <Stack spacing={1}>
       <Table size="small" aria-label={`Preferences of ${data.email}`}>

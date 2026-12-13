@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
@@ -86,4 +86,42 @@ describe('Withdrawals', () => {
     expect(await screen.findByText('Enter a whole number from 0 to 1000000.')).toBeInTheDocument();
     expect(api.to(`PUT ${FIN}/settings`)).toHaveLength(0);
   });
+
+  it('cancels a decision, shows an empty log and one with notes, and records a paid payout only with its UTR', async () => {
+    const unasked = record({ payee: 'Sita', payeeType: 'affiliate', method: 'upi', upiId: 'sita@okbank', accountVerified: true, status: 'pending' }, { id: 'w5' });
+    const noLog = record({ payee: 'Arun', payeeType: 'partner', approvedAmount: 500, method: 'upi', upiId: 'arun@okbank', accountVerified: true, status: 'partially-approved' }, { id: 'w3' });
+    const noted = JSON.stringify([{ at: '2026-12-02T10:00:00Z', by: 'priya@acme.com', action: 'processing', note: 'Bank asked for KYC' }]);
+    const atBank = record({ payee: 'Lata', payeeType: 'supplier', approvedAmount: 700, method: 'upi', upiId: 'lata@okbank', accountVerified: true, status: 'processing', log: noted }, { id: 'w4' });
+    const api = mockApi(routes({
+      [`GET ${M('withdrawals')}`]: byStatus({ pending: [unasked], 'partially-approved': [noLog], processing: [atBank] }),
+      [`POST ${FIN}/withdrawals/w3/settle`]: { record: noLog },
+    }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    expect(within(screen.getByRole('dialog')).queryByText('This account is not verified.')).not.toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    const part = screen.getByRole('table', { name: 'Approved in part, to pay' });
+    await userEvent.click(within(part).getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('Nothing has happened yet.')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(screen.getByRole('table', { name: 'At the bank' })).getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText(/ · Bank asked for KYC$/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.click(within(part).getByRole('button', { name: 'Record payout' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(part).getByRole('button', { name: 'Record payout' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR77');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/withdrawals/w3/settle`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR77', note: '' });
+  }, 30_000);
 });

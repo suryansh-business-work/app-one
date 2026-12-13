@@ -71,4 +71,53 @@ describe('Bank account', () => {
       accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'ICIC0000001', bankName: 'ICICI Bank', reason: '', proof,
     });
   });
+  it('shows a failed load with a retry', async () => {
+    const api = mockApi({ [`GET ${ME}`]: { status: 500, body: { error: 'The server is down.' } }, [`GET ${ME}/records/bank-changes`]: { items: [] } });
+    page();
+    expect(await screen.findByText('The server is down.')).toBeInTheDocument();
+    api.set(`GET ${ME}`, meAnswer());
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('••••9012')).toBeInTheDocument();
+  });
+
+  it('is read-only once the employment has ended, and says when HR has no account or the history failed', async () => {
+    const { profile } = meAnswer();
+    const values = { ...profile!.values, status: 'exited', bankAccountName: '', bankAccountMasked: '', ifsc: '', bankName: '' };
+    mockApi({
+      [`GET ${ME}`]: meAnswer({ profile: { ...profile!, values } }),
+      [`GET ${ME}/records/bank-changes`]: { status: 500, body: { error: 'History is unavailable.' } },
+    });
+    page();
+    expect(await screen.findByText('Your employment has ended, so your bank details are read-only.')).toBeInTheDocument();
+    expect(screen.getByText('HR has no salary account for you yet.')).toBeInTheDocument();
+    expect(await screen.findByText('History is unavailable.')).toBeInTheDocument();
+    expect(screen.getByText('No changes yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change account' })).toBeDisabled();
+  });
+
+  it('shows HR\'s note on a decided change, and a short account number as it is', async () => {
+    const rejected = record({ accountName: 'Asha Rao', accountNumber: '9012', ifsc: 'ICIC0000001', status: 'rejected', hrNote: 'The cheque is unreadable' }, { id: 'b2' });
+    mockApi({ [`GET ${ME}`]: meAnswer(), [`GET ${ME}/records/bank-changes`]: { items: [rejected] } });
+    page();
+    expect(await screen.findByText('Asha Rao · 9012')).toBeInTheDocument();
+    expect(screen.getByText('Rejected')).toBeInTheDocument();
+    expect(screen.getByText('HR: The cheque is unreadable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change account' })).toBeEnabled();
+  });
+
+  it('shows a failed upload, ignores an empty pick, and closes without sending', async () => {
+    upload.mockRejectedValueOnce(new Error('The file is too large.'));
+    const api = mockApi({ [`GET ${ME}`]: meAnswer(), [`GET ${ME}/records/bank-changes`]: { items: [] } });
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Change account' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Proof'), { target: { files: [] } });
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Proof'), { target: { files: [new File(['img'], 'cheque.png', { type: 'image/png' })] } });
+    expect(await within(dialog).findByText('The file is too large.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Upload proof (image or PDF)')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.to(`POST ${ME}/bank-changes`)).toHaveLength(0);
+  });
 });

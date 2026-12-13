@@ -1,7 +1,7 @@
 /** The Finance forms' checks, the same limits and messages the server enforces (server/src/rules.rs). */
 import { dates, z } from '@dashapp/platform-ui';
 
-const twoDecimals = (s: string) => !s.includes('.') || (s.split('.')[1] ?? '').length <= 2;
+const twoDecimals = (s: string) => !/^[^.]*\.[^.]{3}/.test(s);
 const amountText = (min: number, message: string) =>
   z.string().trim().refine((s) => s !== '' && Number.isFinite(Number(s)) && Number(s) >= min, message).refine(twoDecimals, 'Use at most two decimal places.');
 

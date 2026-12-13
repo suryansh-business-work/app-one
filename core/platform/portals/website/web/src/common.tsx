@@ -88,17 +88,6 @@ export function Row({ children }: Readonly<{ children: ReactNode }>) {
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>{children}</Box>;
 }
 
-/** The non-empty trimmed strings and the other set values of a form (what the API takes for optional fields). */
-export function compact<T extends Record<string, unknown>>(values: T): Partial<T> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(values)) {
-    if (typeof v === 'string') {
-      if (v.trim()) out[k] = v.trim();
-    } else if (v !== null && v !== undefined) out[k] = v;
-  }
-  return out as Partial<T>;
-}
-
 /** "12 Dec 2026" for an ISO time; '' for none. */
 export function day(iso: string | null | undefined): string {
   if (!iso) return '';

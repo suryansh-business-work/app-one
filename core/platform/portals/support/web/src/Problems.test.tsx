@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, M, page, settings, ticket } from './fixtures.ts';
@@ -81,5 +81,70 @@ describe('Reported problems', () => {
     mockApi({ [`GET ${M('problems')}/p1`]: { status: 404, body: { error: 'This record does not exist.' } } });
     detail();
     expect(await screen.findByText('This record does not exist.')).toBeInTheDocument();
+  });
+
+  it('shows a bare report in the list, searches, and opens it from the row or the button', async () => {
+    const bare = record({ reporter: 'Kiran', message: 'Odd', platform: 'fax', status: 'open' }, { id: 'p2' });
+    const api = mockApi({ [`GET ${M('problems')}`]: page([bare]), [`GET ${M('problems')}/p2`]: bare });
+    list();
+    const row = (await screen.findByText('Kiran')).closest('tr')!;
+    expect(within(row).getAllByText('—')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'odd' } });
+    await waitFor(() => expect(api.to(`GET ${M('problems')}`).at(-1)?.query.get('q')).toBe('odd'));
+    await userEvent.click(within(screen.getByText('Kiran').closest('tr')!).getByText('Odd'));
+    expect(await screen.findByText('Report · Problem')).toBeInTheDocument();
+    expect(screen.getByText('No screenshots.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '← All reports' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Report' }));
+    expect(await screen.findByText('Report · Problem')).toBeInTheDocument();
+  });
+
+  it('shows when the list cannot be loaded', async () => {
+    mockApi({ [`GET ${M('problems')}`]: { status: 500, body: { error: 'Reports are down' } } });
+    list();
+    expect(await screen.findByText('Reports are down')).toBeInTheDocument();
+  });
+
+  it('still checks a report when the settings are missing, and closes on Cancel', async () => {
+    const api = mockApi({ [`GET ${M('problems')}`]: page([]), [`GET ${API}/settings`]: { status: 500, body: { error: 'Settings are down' } } });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'Report a problem' }));
+    let dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('Settings are down')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Send report' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'not-an-email' } });
+    fireEvent.change(within(dialog).getByLabelText('What happened'), { target: { value: 'Short' } });
+    fireEvent.submit(within(dialog).getByLabelText('Reporter').closest('form')!);
+    expect(await within(dialog).findByText('Please write at least 10 characters')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a valid email')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/problems`)).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Report a problem' }));
+    dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByLabelText('Platform'));
+    await userEvent.click(await screen.findByRole('option', { name: 'iOS' }));
+    expect(within(dialog).getByText('iOS')).toBeInTheDocument();
+  });
+
+  it('follows up a bare emailed report, after a refused first try', async () => {
+    const bare = record({ reporter: 'Kiran', message: 'Odd', platform: 'email', status: 'resolved', screenshots: [{ id: 'f9' }, 'junk'] }, { id: 'p1', version: 2 });
+    let tries = 0;
+    const api = mockApi({
+      [`GET ${M('problems')}/p1`]: bare,
+      [`POST ${API}/tickets`]: () => (++tries === 1 ? { status: 503, body: { error: 'Tickets are down' } } : { ticket }),
+      [`PUT ${M('problems')}/p1`]: record({ ...bare.values, ticket: 't1' }, { id: 'p1', version: 3 }),
+    });
+    detail();
+    expect(await screen.findByRole('img', { name: 'Screenshot' })).toHaveAttribute('src', '/api/o/acme/files/f9');
+    expect(screen.getAllByText('Email')).toHaveLength(2); // the email label and the platform
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Open a ticket' }));
+    expect(await screen.findByText('Tickets are down')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open a ticket' }));
+    expect(await screen.findByText('Followed up as a ticket.')).toBeInTheDocument();
+    expect(screen.queryByText('Tickets are down')).not.toBeInTheDocument();
+    expect(api.to(`POST ${API}/tickets`)[1]?.body).toMatchObject({ subject: 'Reported problem', channel: 'email', category: 'other', email: '', phone: '' });
+    expect((api.to(`PUT ${M('problems')}/p1`)[0]?.body as { values: Record<string, unknown> }).values).toMatchObject({ ticket: 't1', status: 'resolved' });
   });
 });

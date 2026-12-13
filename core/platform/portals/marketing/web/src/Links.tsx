@@ -228,20 +228,23 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
         <>
           <TrendChart title="Clicks per day" labels={stats.daily.map(([d]) => d)} series={[{ key: 'clicks', label: 'Clicks', data: stats.daily.map(([, n]) => n) }]} />
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
-            {BREAKDOWNS.map(([key, name]) => (
-              <Paper key={key} variant="outlined" sx={{ p: 2 }}>
-                <Typography variant="h3" component="h3" gutterBottom>{name}</Typography>
-                {(stats.breakdowns[key] ?? []).length === 0 ? <Empty>Not recorded.</Empty> : (
-                  <Table size="small" aria-label={name}>
-                    <TableBody>
-                      {(stats.breakdowns[key] ?? []).map(([k, n]) => (
-                        <TableRow key={k}><TableCell>{k}</TableCell><TableCell align="right">{n}</TableCell></TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
-              </Paper>
-            ))}
+            {BREAKDOWNS.map(([key, name]) => {
+              const rows = stats.breakdowns[key] ?? [];
+              return (
+                <Paper key={key} variant="outlined" sx={{ p: 2 }}>
+                  <Typography variant="h3" component="h3" gutterBottom>{name}</Typography>
+                  {rows.length === 0 ? <Empty>Not recorded.</Empty> : (
+                    <Table size="small" aria-label={name}>
+                      <TableBody>
+                        {rows.map(([k, n]) => (
+                          <TableRow key={k}><TableCell>{k}</TableCell><TableCell align="right">{n}</TableCell></TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </Paper>
+              );
+            })}
           </Box>
         </>
       )}

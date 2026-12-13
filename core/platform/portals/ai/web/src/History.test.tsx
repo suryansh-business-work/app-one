@@ -36,6 +36,24 @@ describe('Usage history', () => {
     expect(screen.getAllByText('Nobody used their own AI app in this period.')).toHaveLength(2);
   });
 
+  it('filters by channel and app, and shows unknown channels as they are', async () => {
+    const api = mockApi({ [`GET ${API}/limits/history`]: { ...history, byChannel: [group('kiosk', { name: '' })] } });
+    renderPage(<History title="History" />, { session: admin });
+    expect(await screen.findByRole('table', { name: 'History by channel' })).toHaveTextContent('kiosk');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Channel' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Mobile app' }));
+    await waitFor(() => expect(api.to(`GET ${API}/limits/history`).at(-1)?.query.get('channel')).toBe('mobile'));
+    await userEvent.type(screen.getByLabelText('App'), 'crm');
+    await waitFor(() => expect(api.to(`GET ${API}/limits/history`).at(-1)?.query.get('app')).toBe('crm'));
+  });
+
+  it('shows a failed load of the own-subscription calls', async () => {
+    mockApi({ [`GET ${API}/limits/history`]: history, [`GET ${API}/limits/subscriptions`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
+    renderPage(<History title="History" />, { session: admin });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Own subscriptions' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
   it('shows a failed load', async () => {
     mockApi({ [`GET ${API}/limits/history`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
     renderPage(<History title="History" />, { session: admin });

@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { definition, LEGAL, M, member, owner, page, privacy } from './fixtures.ts';
@@ -123,5 +123,121 @@ describe('Consents', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create consent form' }));
     await waitFor(() => expect(api.to(`POST ${LEGAL}/policies`)).toHaveLength(1));
     expect(api.to(`POST ${LEGAL}/policies`)[0]?.body).toMatchObject({ category: 'consent', slug: 'photo-consent' });
+  });
+});
+
+describe('Policies, more', () => {
+  it('opens a listed policy, saves it and closes another', async () => {
+    const terms = record({ ...privacy.values, title: 'Terms', policyNo: 'POL-000002', slug: 'terms', status: 'draft' }, { id: 'p2', version: 1 });
+    const api = mockApi({ [`GET ${M}/policies`]: page([privacy, terms]), [`PUT ${LEGAL}/policies/p2`]: { policy: terms, notified: 0 } });
+    list();
+    await userEvent.click(await screen.findByText('Terms'));
+    let dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Edit policy')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByText('Terms'));
+    dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`PUT ${LEGAL}/policies/p2`)[0]?.body).toMatchObject({ slug: 'terms', version: 1, notify: false });
+    await waitFor(() => expect(api.to(`GET ${M}/policies`).length).toBeGreaterThan(1));
+  });
+
+  it('records a consent from the consents page, or cancels it', async () => {
+    const consentForm = record({ title: 'Photo consent', status: 'published', category: 'consent' }, { id: 'p3' });
+    const api = mockApi({ [`GET ${M}/policies`]: page([consentForm]), [`POST ${LEGAL}/acceptances`]: { items: [] } });
+    renderPage(<Consents title="Consents" />, { definition, session: member });
+    expect(await screen.findByText('The wording people agree to when they give consent. Each consent is recorded with the exact wording and the name it was signed with.')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Record consent' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Record consent' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'a@x.com' } });
+    fireEvent.change(within(dialog).getByLabelText('Signed as'), { target: { value: 'Asha' } });
+    await userEvent.click(within(dialog).getByLabelText('Consent forms'));
+    await userEvent.click(await screen.findByText('Photo consent', { selector: 'li' }));
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${LEGAL}/acceptances`)[0]?.body).toMatchObject({ method: 'consent', signedName: 'Asha', policyIds: ['p3'] });
+  });
+
+  it('fills in a sparse policy and changes its category, status, slug and acceptance', async () => {
+    const sparse = record({ title: 'Old', policyNo: 'POL-000009', requiresAcceptance: false, content: 'x' }, { id: 'p9', version: 7, updatedBy: 'boss@acme.com' });
+    const api = mockApi({ [`PUT ${LEGAL}/policies/p9`]: { policy: sparse, notified: 0 } });
+    const onSaved = vi.fn();
+    renderPage(<PolicyForm policy={sparse} consent={false} onClose={() => {}} onSaved={onSaved} />, { definition, session: owner });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('POL-000009 · last edited by boss@acme.com')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Version history (1)' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Order')).toHaveValue(0);
+    expect(within(dialog).getByLabelText('People must accept it')).not.toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'New title' } });
+    expect(within(dialog).getByLabelText('Slug')).toHaveValue('');
+    fireEvent.change(within(dialog).getByLabelText('Slug'), { target: { value: 'old' } });
+    fireEvent.change(within(dialog).getByLabelText('Order'), { target: { value: '' } });
+    await userEvent.click(within(dialog).getByText('Other'));
+    await userEvent.click(await screen.findByText('Security', { selector: 'li' }));
+    await userEvent.click(within(dialog).getByText('Draft'));
+    await userEvent.click(await screen.findByText('Retired', { selector: 'li' }));
+    await userEvent.click(within(dialog).getByLabelText('People must accept it'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.to(`PUT ${LEGAL}/policies/p9`)[0]?.body).toMatchObject({
+      title: 'New title', slug: 'old', category: 'security', status: 'retired', requiresAcceptance: true, sortOrder: 0, version: 7,
+    });
+  });
+
+  it('counts who accepted while loading, says when one person did, and cannot notify nobody', async () => {
+    let answer = { count: 1, alreadyNotified: false, lastNotifiedAt: null, lastNotifiedCount: null };
+    mockApi({ [`GET ${LEGAL}/policies/p1/reach`]: () => answer });
+    const { unmount } = renderPage(<PolicyForm policy={privacy} consent={false} onClose={() => {}} onSaved={() => {}} />, { definition, session: owner });
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Content'), { target: { value: 'Changed.' } });
+    expect(screen.getByText('Counting who accepted it…')).toBeInTheDocument();
+    expect(await screen.findByText('1 person has accepted this policy.')).toBeInTheDocument();
+    unmount();
+    answer = { ...answer, count: 0 };
+    renderPage(<PolicyForm policy={privacy} consent={false} onClose={() => {}} onSaved={() => {}} />, { definition, session: owner });
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Content'), { target: { value: 'Changed.' } });
+    expect(await screen.findByText('0 people have accepted this policy.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Tell everyone who accepted this policy about the change')).toBeDisabled();
+  });
+
+  it('shows a history that failed, is empty, or has a wording with no author or text', async () => {
+    const bare = { id: 'w1', versionNo: 1, title: 'Privacy Policy', slug: 'privacy-policy', content: '', contentHash: 'c'.repeat(64), editedBy: '', createdAt: '2026-10-01T10:00:00Z', isCurrent: false };
+    const api = mockApi({ [`GET ${LEGAL}/policies/p1/versions`]: { status: 500, body: { error: 'History is down' } } });
+    form();
+    await userEvent.click(screen.getByRole('button', { name: 'Version history (2)' }));
+    expect(await screen.findByText('History is down')).toBeInTheDocument();
+    api.set(`GET ${LEGAL}/policies/p1/versions`, { items: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No versions yet.')).toBeInTheDocument();
+    await userEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    api.set(`GET ${LEGAL}/policies/p1/versions`, { items: [bare] });
+    await userEvent.click(screen.getByRole('button', { name: 'Version history (2)' }));
+    expect(await screen.findByText(/Version 1 · .* · unknown author/)).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
+  });
+
+  it('says when everyone was already told, counts several people, and can be cancelled', async () => {
+    const api = mockApi({
+      [`GET ${LEGAL}/policies/p1/reach`]: { count: 3, alreadyNotified: true, lastNotifiedAt: '2026-11-01T10:00:00Z', lastNotifiedCount: 3 },
+      [`POST ${LEGAL}/policies/p1/notify`]: { policy: privacy, notified: 3 },
+    });
+    form();
+    await userEvent.click(screen.getByRole('button', { name: 'Send change notice' }));
+    let confirm = screen.getAllByRole('dialog').at(-1)!;
+    expect(await within(confirm).findByText('Everyone who accepted this policy has already been told about this wording.')).toBeInTheDocument();
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    api.set(`GET ${LEGAL}/policies/p1/reach`, { count: 3, alreadyNotified: false, lastNotifiedAt: null, lastNotifiedCount: null });
+    await userEvent.click(screen.getByRole('button', { name: 'Send change notice' }));
+    confirm = screen.getAllByRole('dialog').at(-1)!;
+    expect(await within(confirm).findByText(/goes to the 3 people who accepted it/)).toBeInTheDocument();
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Send notice' }));
+    expect(await screen.findByText('Change notice queued for 3 people.')).toBeInTheDocument();
   });
 });

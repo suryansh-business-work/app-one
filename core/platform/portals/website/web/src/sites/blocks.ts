@@ -81,7 +81,6 @@ export function blockHtml(b: Block): string {
     case 'spacer': return `<div${cls(b)} style="height:${Math.max(0, Math.min(400, Math.round(b.size ?? 32)))}px" aria-hidden="true"></div>`;
     case 'html': return b.html ?? '';
     case 'component': return b.key && COMPONENT_KEY.test(b.key) ? `<cms-fragment data-key="${b.key}"></cms-fragment>` : '';
-    default: return '';
   }
 }
 

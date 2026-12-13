@@ -62,4 +62,27 @@ describe('Expenses', () => {
       version: 3,
     });
   });
+
+  it('shows a failed load with a retry', async () => {
+    const api = mockApi({ [`GET ${MINE}`]: { status: 500, body: { error: 'The server is down.' } } });
+    page();
+    expect(await screen.findByText('The server is down.')).toBeInTheDocument();
+    api.set(`GET ${MINE}`, { items: [open] });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Client lunch')).toBeInTheDocument();
+  });
+
+  it('shows a category it does not know as it is, and edits a claim with no amount yet', async () => {
+    const odd = record({ description: 'Gift for client', employee: 'asha@acme.com', category: 'gifts', date: '2026-11-05', status: 'submitted' }, { id: 'e4' });
+    const api = mockApi({ [`GET ${MINE}`]: { items: [odd] } });
+    page();
+    expect(await screen.findByText('gifts')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Edit expense claim' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue(null);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.to(`PUT ${MODULE}/e4`)).toHaveLength(0);
+  });
 });

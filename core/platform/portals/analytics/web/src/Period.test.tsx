@@ -40,4 +40,25 @@ describe('PeriodBar', () => {
     expect(screen.getByText('The start must be on or before the end')).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('opens on a range it was given, applies it, and goes back to a preset', async () => {
+    const onChange = vi.fn();
+    const value = { days: 30, from: '2026-11-01', to: '2026-11-30', platform: 'web' };
+    renderPage(<PeriodBar value={value} onChange={onChange} />);
+    expect(screen.getByLabelText('From')).toHaveValue('2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onChange).toHaveBeenLastCalledWith(value);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Period' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Last year' }));
+    expect(onChange).toHaveBeenLastCalledWith({ days: 365, platform: 'web' });
+    expect(screen.queryByLabelText('From')).not.toBeInTheDocument();
+  });
+
+  it('asks for both dates', async () => {
+    renderPage(<PeriodBar value={{ days: 30, platform: 'all' }} onChange={vi.fn()} />);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Period' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Dates…' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getAllByText('Use a date like 2026-12-31')).toHaveLength(2);
+  });
 });
