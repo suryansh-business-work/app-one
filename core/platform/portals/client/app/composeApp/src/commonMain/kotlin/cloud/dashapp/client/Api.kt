@@ -21,6 +21,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.decodeFromJsonElement
 
 /** The signed-in person and the organizations they may open the client portal in (`GET /api/session`). */
@@ -44,6 +49,24 @@ data class SessionOrg(
     val role: String = "member",
 )
 
+
+/** The super-admin's answer to an email and password: a session token for the portals (`POST /api/auth/token`). */
+@Serializable
+data class TokenGrant(
+    val token: String = "",
+    val expiresAt: Long = 0,
+)
+
+/** What a password sign-in gave: a token, or the problem to show. */
+sealed interface PasswordResult {
+    data class Granted(
+        val token: String,
+    ) : PasswordResult
+
+    data class Refused(
+        val message: String,
+    ) : PasswordResult
+}
 /** A failed call the app shows as it is. */
 class ApiException(
     val status: Int,
@@ -56,6 +79,7 @@ class ApiClient(
     private val token: () -> String?,
     private val onUnauthorized: () -> Unit,
     private val base: String = Config.BASE_URL,
+    private val authBase: String = Config.AUTH_URL,
 ) : SduiClient {
     private val http =
         HttpClient(engine) {
@@ -100,6 +124,44 @@ class ApiClient(
         return SduiJson.decodeFromJsonElement(reply.body)
     }
 
+    /**
+     * Trades an email and password for a session token at the super-admin ([authBase]), which owns accounts. No
+     * Bearer header and no 401 sign-out: this is the sign-in itself.
+     */
+    suspend fun passwordToken(
+        email: String,
+        password: String,
+    ): PasswordResult {
+        val body = buildJsonObject {
+            put("email", email)
+            put("password", password)
+        }
+        val res =
+            http.request("$authBase/api/auth/token") {
+                method = HttpMethod.Post
+                header(HttpHeaders.Accept, "application/json")
+                // The super-admin refuses any write without it (its cross-site guard), the sign-in included.
+                header("x-portal-request", "1")
+                setBody(TextContent(body.toString(), ContentType.Application.Json))
+            }
+        val status = res.status.value
+        val json =
+            try {
+                SduiJson.parseToJsonElement(res.bodyAsText())
+            } catch (_: SerializationException) {
+                JsonNull
+            }
+        val grant = if (status == OK) runCatching { SduiJson.decodeFromJsonElement<TokenGrant>(json) }.getOrNull() else null
+        if (grant != null && grant.token.isNotEmpty()) return PasswordResult.Granted(grant.token)
+        val obj = json as? JsonObject
+        val fields = (obj?.get("fields") as? JsonObject)?.values?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val error = (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val message =
+            fields.firstOrNull()
+                ?: error.ifEmpty { if (status == OK) "Sign-in failed. Try again." else "The server answered $status." }
+        return PasswordResult.Refused(message)
+    }
+
     suspend fun session(): Session = read("/api/session")
 
     suspend fun nav(org: String): Nav = read("/api/o/$org/client/nav")
@@ -113,6 +175,7 @@ class ApiClient(
 
     companion object {
         private const val UNAUTHORIZED = 401
+        private const val OK = 200
         private const val TIMEOUT_MS = 45_000L
         private const val WAIT = "25"
 

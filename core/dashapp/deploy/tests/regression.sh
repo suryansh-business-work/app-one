@@ -68,6 +68,7 @@ check "workflow bundles exactly the files ci-deploy.sh installs" test -n "$ci_fi
 check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ] || exit 1; done"
 check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
 check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
+check "rollback never removes the portal database" bash -c "grep -q \"grep -vx 'portal-mongo'\" ci-deploy.sh && grep -q \"up -d portal-mongo api website portal\" ci-deploy.sh"
 check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
 check "compose pins every organization portal image to IMAGE_TAG" test "$(grep -c 'dashapp-portal-[a-z]*:\${IMAGE_TAG:-latest}' docker-compose.yml)" = "$(grep -c '"port": 91' ../../platform/catalog/apps.json)"
 check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
@@ -106,6 +107,7 @@ check "deploy.sh generates the integrations encryption key once" bash -c "grep -
 check "deploy.sh shares the server's keys with the Tech container only" bash -c "grep -q 'install -m 400 -o 65532 -g 65532 platform/tech-secrets.list.tmp platform/tech-secrets.list' deploy.sh && grep -q './platform/tech-secrets.list:/run/dashapp/secrets.list:ro' docker-compose.yml && grep -q 'TECH_SECRETS_FILE: /run/dashapp/secrets.list' docker-compose.yml"
 check "deploy.sh generates the HR bank sealing key once" bash -c "grep -q \"grep -q '^HR_SEAL_KEY=' platform/hr.env\" deploy.sh && grep -q 'HR_SEAL_KEY=%s' deploy.sh"
 check "deploy.sh generates the payments key once and shares it with the client portal only" bash -c "grep -q \"grep -q '^PAYMENTS_KEY=' platform/tech.env\" deploy.sh && grep -q 'PAYMENTS_KEY=%s' deploy.sh && grep -q \"grep '^PAYMENTS_KEY=' platform/tech.env >> platform/client.env.tmp\" deploy.sh"
+check "the super-admin sends access emails through the private Postfix relay" bash -c "grep -q 'PORTAL_SMTP_URL=smtp://postfix:587' deploy.sh && grep -q 'networks: \[portal, platform, mail\]' docker-compose.yml"
 check "the platform certificate is expanded when a portal is added" bash -c "grep -q 'if ! platform_cert_covers; then' deploy.sh && grep -q -- '--expand --cert-name platform.dashapp.cloud' deploy.sh"
 check "compose leaves container variables to the container (\$\$VAR, not \$VAR)" bash -c "! grep -nE '(^|[^\$])\\\$[A-Z_]{3,}' docker-compose.yml | grep -v '\${IMAGE_TAG'"
 check "deploy.sh declares the event exchanges before topic permissions" bash -c "awk '/import_definitions/{d=NR} /set_topic_permissions/{t=NR} END{exit !(d && t && d < t)}' deploy.sh && grep -q '\"name\":\"dashapp.events\",\"vhost\":\"/\",\"type\":\"topic\",\"durable\":true' deploy.sh && grep -q '\"name\":\"dashapp.dlx\",\"vhost\":\"/\",\"type\":\"direct\",\"durable\":true' deploy.sh"

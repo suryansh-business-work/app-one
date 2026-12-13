@@ -1,12 +1,15 @@
 import DeleteOutline from '@mui/icons-material/DeleteOutlineOutlined';
 import Edit from '@mui/icons-material/EditOutlined';
+import Key from '@mui/icons-material/KeyOutlined';
 import PersonAdd from '@mui/icons-material/PersonAddOutlined';
+import AdminPanel from '@mui/icons-material/AdminPanelSettingsOutlined';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import { useState } from 'react';
 import { api } from '../../api.ts';
+import { AccessDialog } from './AccessDialog.tsx';
 import { MemberDialog } from './MemberDialog.tsx';
 import { RoleChip, type Catalog, type Member, type OrgDetail } from './shared.tsx';
 
@@ -16,6 +19,7 @@ type Props = Readonly<{ org: OrgDetail; catalog: Catalog | null; onChanged: () =
 export function MembersCard({ org, catalog, onChanged }: Props) {
   const [editing, setEditing] = useState<Member | 'new' | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
+  const [access, setAccess] = useState<Member | 'new' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const portalName = (id: string) => catalog?.apps.find((a) => a.id === id)?.name ?? id;
@@ -40,8 +44,9 @@ export function MembersCard({ org, catalog, onChanged }: Props) {
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', rowGap: 1 }}>
           <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
             <Typography variant="h6" component="h3">Members ({org.members.length})</Typography>
-            <Typography variant="caption" color="text.secondary">An invited person signs up at this site with that email, then sees this organization.</Typography>
+            <Typography variant="caption" color="text.secondary">Give admin access to create their account and email the login details, or invite a person who signs up with that email.</Typography>
           </Box>
+          <Button variant="outlined" startIcon={<AdminPanel />} onClick={() => setAccess('new')}>Give admin access</Button>
           <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setEditing('new')}>Invite person</Button>
         </Stack>
         {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
@@ -80,6 +85,7 @@ export function MembersCard({ org, catalog, onChanged }: Props) {
                       )}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      <Tooltip title="Send login details"><IconButton onClick={() => setAccess(m)} aria-label={`Send login details to ${m.email}`}><Key fontSize="small" /></IconButton></Tooltip>
                       <Tooltip title="Edit role and portals"><IconButton onClick={() => setEditing(m)} aria-label={`Edit ${m.email}`}><Edit fontSize="small" /></IconButton></Tooltip>
                       <Tooltip title="Remove from organization"><IconButton color="error" onClick={() => setRemoving(m)} aria-label={`Remove ${m.email}`}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
@@ -94,6 +100,12 @@ export function MembersCard({ org, catalog, onChanged }: Props) {
         <MemberDialog
           slug={org.slug} orgName={org.name} member={editing === 'new' ? null : editing} catalog={catalog}
           onClose={() => setEditing(null)} onSaved={() => { setEditing(null); onChanged(); }}
+        />
+      )}
+      {access && (
+        <AccessDialog
+          slug={org.slug} orgName={org.name} member={access === 'new' ? null : access}
+          onClose={() => setAccess(null)} onDone={() => { setAccess(null); onChanged(); }}
         />
       )}
       <Dialog open={removing !== null} onClose={busy ? undefined : () => setRemoving(null)} fullWidth maxWidth="xs" aria-labelledby="remove-member-title">

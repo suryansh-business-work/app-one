@@ -25,7 +25,7 @@ export class ApiError extends Error {
       message.split('; ').flatMap((part) => {
         const separator = part.indexOf(': ');
         const field = part.slice(0, separator);
-        return separator > 0 && /^\w+$/.test(field) ? [[field, part.slice(separator + 2)]] : [];
+        return separator > 0 && /^\w+(\.\w+)*$/.test(field) ? [[field, part.slice(separator + 2)]] : [];
       }),
     );
   }

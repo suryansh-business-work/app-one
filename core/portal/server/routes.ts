@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { findAgentBinary, isSkillLinked, linkSkill, type AgentKind } from './agents.ts';
-import { currentUserDoc, refreshSso, requireUser, signIn, signOut, signUp, toPublic } from './auth.ts';
+import { changePassword, currentUserDoc, issueAppToken, refreshSso, requireUser, signIn, signOut, signUp, toPublic } from './auth.ts';
 import { isPlatformAdmin } from './platform/tenants.ts';
 import { startChange } from './changeApp.ts';
 import { APPS_DIR, REPO_ROOT, SKILL_DIR } from './config.ts';
@@ -49,6 +49,8 @@ function openFolder(target: string): void {
 export const routes: Route[] = [
   { method: 'POST', pattern: /^\/api\/auth\/signup$/, public: true, handler: async ({ req, res, body }) => signUp(req, res, body) },
   { method: 'POST', pattern: /^\/api\/auth\/signin$/, public: true, handler: async ({ req, res, body }) => signIn(req, res, body) },
+  { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
+  { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
   {
     method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req, res }) => {
       const status = dbStatus();
@@ -62,6 +64,8 @@ export const routes: Route[] = [
   { member: true, method: 'GET', pattern: /^\/api\/profile$/, handler: async ({ req }) => getProfile(req) },
   { member: true, method: 'PUT', pattern: /^\/api\/profile$/, handler: async ({ req, body }) => updateProfile(req, body) },
   { member: true, method: 'PUT', pattern: /^\/api\/profile\/email$/, handler: async ({ req, body }) => changeEmail(req, body) },
+  { member: true, method: 'PUT', pattern: /^\/api\/profile\/password$/, handler: async ({ req, body }) => changePassword(req, body) },
+  { member: true, method: 'PUT', pattern: /^\/api\/profile\/password$/, handler: async ({ req, body }) => changePassword(req, body) },
   { member: true, method: 'POST', pattern: /^\/api\/profile\/sessions\/revoke-others$/, handler: async ({ req }) => signOutOtherSessions(req) },
   { member: true, method: 'POST', pattern: /^\/api\/profile\/photo$/, handler: async ({ req, body }) => uploadPhoto(req, body) },
   { member: true, method: 'DELETE', pattern: /^\/api\/profile\/photo$/, handler: async ({ req }) => deletePhoto(req) },

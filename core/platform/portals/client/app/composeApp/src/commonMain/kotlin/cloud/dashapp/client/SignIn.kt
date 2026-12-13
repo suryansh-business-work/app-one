@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 object Config {
     const val BASE_URL = "https://client.dashapp.cloud"
 
+    /** The super-admin, which owns accounts and passwords: email and password sign-in trades them for a token here. */
+    const val AUTH_URL = "https://app.dashapp.cloud"
+
     /** The URL scheme the app registers (AndroidManifest.xml, Info.plist) for the sign-in callback. */
     const val SCHEME = "dashappclient"
 }

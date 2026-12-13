@@ -69,6 +69,9 @@ PORTAL_REPO_URL=https://github.com/suryansh-business-work/app-one.git
 PORTAL_ALLOWED_EMAILS=
 EOF
 fi
+# Access emails (login details for new organization admins) go through the Postfix relay on the private mail network.
+grep -q '^PORTAL_SMTP_URL=' portal.env || printf 'PORTAL_SMTP_URL=smtp://postfix:587\n' >> portal.env
+grep -q '^PORTAL_MAIL_FROM=' portal.env || printf 'PORTAL_MAIL_FROM=DashApp <no-reply@dashapp.cloud>\n' >> portal.env
 # Who may sign up on the portal comes from the PORTAL_ALLOWED_EMAILS GitHub secret, installed by ci-deploy.sh.
 if [ -f portal-allowed-emails ]; then
   allowed=$(tr -d '\r\n ' < portal-allowed-emails)

@@ -49,8 +49,8 @@ class AppUiTest {
             val platform = FakePlatform(store, portal.engine)
             val model = AppModel(store, portal.engine, newState = { "STATE123" })
             setContent { App(platform, model) }
-            waitForTag("signin")
-            onNodeWithTag("signin").performClick()
+            waitForTag("signin:browser")
+            onNodeWithTag("signin:browser").performClick()
             assertEquals(listOf("https://client.dashapp.cloud/api/client/app/handoff?state=STATE123"), platform.opened)
 
             DeepLinks.deliver("dashappclient://signed-in?token=tok&state=STATE123")
@@ -75,7 +75,7 @@ class AppUiTest {
             assertEquals("Dark", store[SecureStore.THEME])
             onNodeWithTag("account").performClick()
             onNodeWithTag("signout").performClick()
-            waitForTag("signin")
+            waitForTag("signin:browser")
             assertNull(store[SecureStore.TOKEN])
         }
 
@@ -96,7 +96,7 @@ class AppUiTest {
             setContent { App(FakePlatform(store, portal.engine)) }
             waitForText("is not in an organization")
             onNodeWithText("Sign out").performClick()
-            waitForTag("signin")
+            waitForTag("signin:browser")
         }
 
     @Test
