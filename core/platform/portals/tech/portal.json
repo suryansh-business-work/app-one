@@ -2157,6 +2157,12 @@
       "group": "Security"
     },
     {
+      "id": "secrets",
+      "label": "Server keys",
+      "kind": "custom",
+      "group": "Security"
+    },
+    {
       "id": "settings",
       "label": "Settings",
       "kind": "custom",

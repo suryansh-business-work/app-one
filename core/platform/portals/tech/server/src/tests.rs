@@ -44,7 +44,7 @@ impl World {
 }
 
 async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Tech))).await;
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Tech::default()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "olga@acme.com", "owner", &["tech"], 1))
         .await;
@@ -652,5 +652,78 @@ async fn the_table_token_reads_as_its_owner() {
         .await;
     let (s, _) = w.h.get(&url(&fresh)).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn server_keys_are_for_platform_admins_and_every_reveal_is_logged() {
+    use crate::secrets::{SecretsFile, parse};
+    let path = std::env::temp_dir().join(format!("tech-secrets-{}.list", std::process::id()));
+    std::fs::write(
+        &path,
+        "platform/hr.env:HR_SEAL_KEY=c2VhbGVkLWtleQ==\nrabbitmq.env:RABBITMQ_DEFAULT_PASS=rabbit-pass-1\n",
+    )
+    .unwrap();
+    let tech = Tech {
+        secrets: SecretsFile(Some(path.clone())),
+    };
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(tech))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "olga@acme.com", "owner", &["tech"], 1))
+        .await;
+    let owner = sso("olga@acme.com", false);
+    let root = sso("root@dashapp.cloud", true);
+    let list = format!("/api/o/{ORG}/tech/secrets");
+    let hr_key = parse(&std::fs::read_to_string(&path).unwrap())[0]
+        .id
+        .clone();
+    let reveal = format!("/api/o/{ORG}/tech/secrets/{hr_key}/reveal");
+
+    // Organization owners never see the server's keys.
+    let (s, _) = h.call(Method::GET, &list, None, Some(&owner)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = h.call(Method::POST, &reveal, None, Some(&owner)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // Platform admins see the list without any value.
+    let (s, l) = h.call(Method::GET, &list, None, Some(&root)).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert_eq!(l["configured"], true);
+    assert_eq!(l["secrets"].as_array().unwrap().len(), 2);
+    assert_eq!(l["secrets"][0]["name"], "HR_SEAL_KEY");
+    assert_eq!(l["secrets"][0]["service"], "HR portal");
+    assert_eq!(l["secrets"][0]["fingerprint"].as_str().unwrap().len(), 12);
+    assert!(l["secrets"][0]["note"].is_string());
+    let text = l.to_string();
+    assert!(
+        !text.contains("c2VhbGVkLWtleQ") && !text.contains("rabbit-pass-1"),
+        "{text}"
+    );
+
+    // A reveal answers the value and is logged.
+    let (s, r) = h.call(Method::POST, &reveal, None, Some(&root)).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["value"], "c2VhbGVkLWtleQ==");
+    let (s, _) = h
+        .call(
+            Method::POST,
+            &format!("/api/o/{ORG}/tech/secrets/0000000000000000/reveal"),
+            None,
+            Some(&root),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, l) = h.call(Method::GET, &list, None, Some(&root)).await;
+    assert_eq!(l["reveals"].as_array().unwrap().len(), 1, "{l}");
+    assert_eq!(l["reveals"][0]["name"], "HR_SEAL_KEY");
+    assert_eq!(l["reveals"][0]["by"], "root@dashapp.cloud");
+    h.drop().await;
+    let _ = std::fs::remove_file(&path);
+
+    // Without a mounted file the page says so.
+    let w = world().await;
+    let (s, l) = w.h.call(Method::GET, &list, None, Some(&root)).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert_eq!(l["configured"], false);
     w.h.drop().await;
 }

@@ -131,6 +131,17 @@ PORTAL_AMQP_PASSWORD=$ap
 PORTAL_AMQP_URL=amqp://superadmin:$ap@rabbitmq:5672/%2f
 ENV
 fi
+# The server's keys for platform admins in the Tech portal (Server keys): every generated password, key and token, one
+# "<file>:<NAME>=<value>" per line, rewritten on each deploy and readable only by the Tech container (distroless nonroot).
+{
+  for f in mongo.env api.env mailflare.env portal-mongo.env portal.env platform-mongo.env rabbitmq.env platform/*.env; do
+    [ -f "$f" ] || continue
+    grep -E '^[A-Z0-9_]*(PASSWORD|_KEY|TOKEN|_PASS)=' "$f" | sed "s|^|$f:|" || true
+  done
+  printf 'sso/private.pem:SSO_PRIVATE_KEY=%s\n' "$(base64 -w0 sso/private.pem)"
+} > platform/tech-secrets.list.tmp
+install -m 400 -o 65532 -g 65532 platform/tech-secrets.list.tmp platform/tech-secrets.list
+rm -f platform/tech-secrets.list.tmp
 umask 022
 
 # ---- Certificates (HTTP-01 via webroot; Nginx keeps serving the challenge path) ----

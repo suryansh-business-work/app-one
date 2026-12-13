@@ -4,6 +4,7 @@ import { FeatureFlags } from './FeatureFlags.tsx';
 import { Environments, PackageUpdates, RuntimeHealth } from './Operations.tsx';
 import { BlockedClients, RateLimits, Systems } from './RateLimits.tsx';
 import { AccountDeletions, Backups, VerificationRequests } from './Security.tsx';
+import { Secrets } from './Secrets.tsx';
 import { Settings } from './Settings.tsx';
 
 /** Pages for the `custom` sections in portal.json. */
@@ -21,5 +22,6 @@ export const custom: CustomSections = {
   'login-verifications': VerificationRequests,
   'deletion-requests': AccountDeletions,
   backups: Backups,
+  secrets: Secrets,
   settings: Settings,
 };

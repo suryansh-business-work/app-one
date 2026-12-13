@@ -221,3 +221,13 @@ export type EnvMatrix = {
   rows: Array<{ service: string; name: string; cells: Record<string, EnvCell> }>;
 };
 export const environmentsPath = (org: string) => at(org, '/environments');
+
+// ---- Secrets (the server's keys, platform admins only) ----
+
+export type SecretRow = { id: string; name: string; source: string; service: string; fingerprint: string; length: number; note: string | null };
+export type SecretReveal = { name: string; source: string; by: string; at: string | null };
+export type SecretList = { configured: boolean; writtenAt?: string | null; secrets: SecretRow[]; reveals: SecretReveal[] };
+
+export const secretsPath = (org: string) => at(org, '/secrets');
+export const revealSecret = (org: string, secretId: string) =>
+  request<{ id: string; name: string; source: string; value: string }>(`${secretsPath(org)}/${id(secretId)}/reveal`, { method: 'POST' });

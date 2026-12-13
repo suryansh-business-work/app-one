@@ -3,7 +3,8 @@
 //! keys, backups, runtime errors, sign-in verifications, package updates). The definition (`../portal.json`) holds
 //! the records; this crate adds the calculations and workflows on top: flag targeting and rollout, staging/production
 //! DNS comparison, certificate and domain expiry, the rate-limit tester and simulator, deletion scheduling, the backup
-//! schedule, runtime health, package grading, settings and the personal table API token.
+//! schedule, runtime health, package grading, settings, the personal table API token, and the server's keys for
+//! platform admins (Secrets).
 
 mod clock;
 mod deletions;
@@ -14,6 +15,7 @@ mod ratelimit;
 mod routes;
 mod runtime;
 mod schedule;
+mod secrets;
 mod settings;
 mod store;
 #[cfg(test)]
@@ -24,7 +26,11 @@ use portal_engine::records::Records;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-pub struct Tech;
+/// `secrets`: the server's keys file (`TECH_SECRETS_FILE`), when the deployment mounts one.
+#[derive(Default)]
+pub struct Tech {
+    pub secrets: secrets::SecretsFile,
+}
 
 impl Extension for Tech {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
@@ -32,12 +38,16 @@ impl Extension for Tech {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        let secrets = self.secrets.clone();
+        routes::router(self).merge(secrets::router(secrets))
     }
 }
 
 const DEFINITION: &str = include_str!("../../portal.json");
 
 fn main() -> ExitCode {
-    portal_engine::run_with(DEFINITION, Some(Arc::new(Tech)))
+    let tech = Tech {
+        secrets: secrets::SecretsFile(std::env::var_os("TECH_SECRETS_FILE").map(Into::into)),
+    };
+    portal_engine::run_with(DEFINITION, Some(Arc::new(tech)))
 }
