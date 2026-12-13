@@ -76,7 +76,7 @@ if [ -f portal-allowed-emails ]; then
 fi
 
 # ---- Organization portals (core/platform): SSO key pair, RabbitMQ, their MongoDB and one env file per portal ----
-PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee"
+PORTALS="admin analytics logs ai integrations crm marketing website communications finance legal support tech developers hr employee client"
 install -d -m 0755 sso platform
 if [ ! -f sso/private.pem ]; then
   # The super-admin signs the dashapp_sso cookie with the private key; the portals only verify it.
@@ -122,6 +122,15 @@ fi
 if ! grep -q '^HR_SEAL_KEY=' platform/hr.env; then
   printf 'HR_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/hr.env
 fi
+# Tech seals the Razorpay secrets with PAYMENTS_KEY and Client opens them: the same line in both files, nowhere else.
+# Losing it means pasting the Razorpay secrets into Tech → Payments again.
+if ! grep -q '^PAYMENTS_KEY=' platform/tech.env; then
+  printf 'PAYMENTS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/tech.env
+fi
+grep -v '^PAYMENTS_KEY=' platform/client.env > platform/client.env.tmp || true
+grep '^PAYMENTS_KEY=' platform/tech.env >> platform/client.env.tmp
+install -m 600 platform/client.env.tmp platform/client.env
+rm -f platform/client.env.tmp
 if ! grep -q '^PORTAL_AMQP_PASSWORD=' portal.env; then
   ap=$(rand 40)
   cat >> portal.env <<ENV

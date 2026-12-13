@@ -284,6 +284,13 @@ services:
     ports:
       - "127.0.0.1:9116:8080"
 
+  portal-client:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-client:${IMAGE_TAG:-latest}
+    env_file: platform/client.env
+    ports:
+      - "127.0.0.1:9117:8080"
+
 networks:
   backend:
   frontend:

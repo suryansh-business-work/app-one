@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": [
     "ui",
+    "sdui/web",
     "portals/*/web"
   ],
   "scripts": {
@@ -15,5 +16,8 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2"
   }
 }

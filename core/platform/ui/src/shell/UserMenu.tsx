@@ -21,7 +21,7 @@ export function UserMenu({ session }: Readonly<{ session: Session }>) {
   return (
     <>
       <IconButton aria-label={`Account: ${name}`} aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>
-        <Avatar sx={{ width: 26, height: 26, fontSize: 11, fontWeight: 700, bgcolor: tokens.button }}>{initials(name)}</Avatar>
+        <Avatar sx={{ width: 26, height: 26, fontSize: 11, fontWeight: 700, bgcolor: tokens.button, color: tokens.onButton }}>{initials(name)}</Avatar>
       </IconButton>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         <Box sx={{ px: 2, py: 0.75, maxWidth: 260 }}>

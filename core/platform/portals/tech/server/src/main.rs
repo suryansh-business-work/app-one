@@ -4,13 +4,14 @@
 //! the records; this crate adds the calculations and workflows on top: flag targeting and rollout, staging/production
 //! DNS comparison, certificate and domain expiry, the rate-limit tester and simulator, deletion scheduling, the backup
 //! schedule, runtime health, package grading, settings, the personal table API token, and the server's keys for
-//! platform admins (Secrets).
+//! platform admins (Secrets), and the Razorpay account clients pay with (Payments).
 
 mod clock;
 mod deletions;
 mod dns;
 mod flags;
 mod packages;
+mod payments;
 mod ratelimit;
 mod routes;
 mod runtime;
@@ -30,6 +31,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Tech {
     pub secrets: secrets::SecretsFile,
+    /// `PAYMENTS_KEY`: seals the Razorpay secrets for the Client portal.
+    pub payments: payments::Payments,
 }
 
 impl Extension for Tech {
@@ -39,7 +42,10 @@ impl Extension for Tech {
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         let secrets = self.secrets.clone();
-        routes::router(self).merge(secrets::router(secrets))
+        let payments = self.payments.clone();
+        routes::router(self)
+            .merge(secrets::router(secrets))
+            .merge(payments::router(payments))
     }
 }
 
@@ -48,6 +54,7 @@ const DEFINITION: &str = include_str!("../../portal.json");
 fn main() -> ExitCode {
     let tech = Tech {
         secrets: secrets::SecretsFile(std::env::var_os("TECH_SECRETS_FILE").map(Into::into)),
+        payments: payments::Payments::from_env(),
     };
     portal_engine::run_with(DEFINITION, Some(Arc::new(tech)))
 }

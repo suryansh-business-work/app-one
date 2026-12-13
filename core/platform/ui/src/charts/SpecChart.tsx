@@ -13,7 +13,8 @@ import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, Filler, Legend
 import { useState } from 'react';
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import { formatValue } from '../format.ts';
-import { tokens } from '../theme.ts';
+import { useTheme } from '@mui/material/styles';
+import { paletteOf, tokens } from '../theme.ts';
 import type { ChartSpec } from '../types.ts';
 import { axisLabel, seriesColor, summarize } from './chartTheme.ts';
 
@@ -28,6 +29,9 @@ const prefersReducedMotion = () => typeof window.matchMedia === 'function' && wi
 /** Renders a server chart spec with Chart.js, with a text takeaway and a "Table" alternative. */
 export function SpecChart({ spec, height = 200 }: Props) {
   const [asTable, setAsTable] = useState(false);
+  const theme = useTheme();
+  const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
+  const c = paletteOf(theme);
   const summary = summarize(spec);
   const empty = summary === 'No data yet.';
   // A doughnut is only for up to six parts of a whole; otherwise bars read better.
@@ -37,20 +41,20 @@ export function SpecChart({ spec, height = 200 }: Props) {
   const single = spec.series.length === 1;
 
   const datasets = spec.series.map((series, index) => {
-    const color = seriesColor(index);
+    const color = seriesColor(index, mode);
     if (type === 'line') return { label: series.label, data: series.data, borderColor: color, backgroundColor: `${color}1A`, borderWidth: 2, fill: single, tension: 0.3, pointRadius: 0, pointHoverRadius: 3 };
-    if (type === 'doughnut') return { label: series.label, data: series.data, backgroundColor: spec.labels.map((_, i) => seriesColor(i)), borderColor: tokens.card, borderWidth: 2 };
+    if (type === 'doughnut') return { label: series.label, data: series.data, backgroundColor: spec.labels.map((_, i) => seriesColor(i, mode)), borderColor: c.card, borderWidth: 2 };
     return { label: series.label, data: series.data, backgroundColor: color, borderRadius: 2, maxBarThickness: 22 };
   });
-  const valueAxis = { beginAtZero: true, grid: { color: tokens.border }, border: { display: false }, ticks: { color: tokens.textMuted, precision: 0, callback: (value: string | number) => fmt(Number(value)) } };
-  const categoryAxis = { grid: { display: false }, ticks: { color: tokens.textMuted, maxTicksLimit: spec.axis === 'date' ? 8 : 12, autoSkip: true } };
+  const valueAxis = { beginAtZero: true, grid: { color: c.border }, border: { display: false }, ticks: { color: c.textMuted, precision: 0, callback: (value: string | number) => fmt(Number(value)) } };
+  const categoryAxis = { grid: { display: false }, ticks: { color: c.textMuted, maxTicksLimit: spec.axis === 'date' ? 8 : 12, autoSkip: true } };
   const options = {
     responsive: true,
     maintainAspectRatio: false,
     animation: prefersReducedMotion() ? (false as const) : undefined,
     interaction: { mode: type === 'doughnut' ? ('nearest' as const) : ('index' as const), intersect: false },
     plugins: {
-      legend: { display: type === 'doughnut' || !single, position: 'bottom' as const, labels: { color: tokens.textSecondary, boxWidth: 8, boxHeight: 8 } },
+      legend: { display: type === 'doughnut' || !single, position: 'bottom' as const, labels: { color: c.textSecondary, boxWidth: 8, boxHeight: 8 } },
       tooltip: { callbacks: { label: (item: { dataset: { label?: string }; raw: unknown; label: string }) => `${type === 'doughnut' ? item.label : item.dataset.label ?? ''}: ${fmt(Number(item.raw))}` } },
     },
     scales: type === 'doughnut' ? {} : { x: categoryAxis, y: valueAxis },

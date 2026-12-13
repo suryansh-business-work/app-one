@@ -1,14 +1,22 @@
 # DashApp organization portals
 
-Sixteen independent portals, one per subdomain (`crm.dashapp.cloud`, `hr.dashapp.cloud`, …), for the client organizations
+Seventeen independent portals, one per subdomain (`crm.dashapp.cloud`, `hr.dashapp.cloud`, …), for the client organizations
 that the super-admin (`app.dashapp.cloud`, code in `core/portal`) creates. Each portal is its own microservice: its own
 container, its own MongoDB database and database user, its own RabbitMQ queue and user. Portals never call each other;
 they talk only through RabbitMQ events.
 
 **Stack:** every portal's web app is React 19 + MUI 9 (Vite), built on the shared `@dashapp/platform-ui` package
-(header with the organization switcher and search, app launcher, compact navigation, tables, boards, charts; light mode
-by default, the website's design). Each portal's API server is Rust (axum, MongoDB, RabbitMQ via lapin, MCP via rmcp).
+(header with the organization switcher and search, app launcher, compact navigation, tables, boards, charts; the
+website's design in light and dark mode). Each portal's API server is Rust (axum, MongoDB, RabbitMQ via lapin, MCP via rmcp).
 The header shows the selected organization's logo; the footer shows the dashapp.cloud logo.
+
+**Light and dark mode.** The header's theme button offers System (the default: follows the device), Light and Dark.
+The choice is the website's own: `localStorage.theme` is `light` or `dark` (absent for System), and the cookie
+`dashapp_theme` (`system`, `light` or `dark`; `Domain=.dashapp.cloud`, one year) carries it across the website and every
+portal, read first. The colours are the website's tokens (`core/dashapp/website/src/styles/base/_tokens.scss`):
+`palettes.light` and `palettes.dark` in `ui/src/theme.ts`. In `sx`, use `tokens.*`, which are CSS variables
+(`var(--dash-card)`) that follow the mode; code that needs a concrete colour (Chart.js, a canvas, MUI's `alpha()`) reads
+`paletteOf(theme)` instead.
 
 ```
 core/platform/
@@ -22,6 +30,8 @@ core/platform/
   portals/<id>/server/src/   the portal's engine `Extension`: routes and jobs the generic API cannot do
   portals/<id>/README.md     the portal's modules, routes, reactions, who writes what, and tests
   portals/integrations/      provider adapters, OAuth, encrypted keys (see below)
+  portals/client/            the client space: SDUI screens (Rust), the web portal and the Kotlin app (app/)
+  sdui/                      server-driven UI: Rust builders and checker, React renderer, Kotlin runtime and Compose renderer
   docs/duncit-port.md        where each portal's features came from, and what is still open
   scripts/check-portals.mjs  validates every definition and the reactions between them
   Dockerfile, docker-bake.hcl  one image per portal: suryanshbusiness/dashapp-portal-<id>
@@ -304,3 +314,10 @@ Production ([core/dashapp/deploy](../dashapp/deploy/)) runs one `portal-<id>` co
 So a new portal host goes live in two steps: add its DNS A record, then run the deploy workflow on `main`.
 Adding a portal: add it to `catalog/apps.json`, `portals/<id>/` (`npm run gen:web`, `node scripts/gen-servers.mjs`),
 the bake matrix, and `core/dashapp/deploy/tests/regression.sh` tells you every deploy file still to update.
+
+## Client (`client.dashapp.cloud`) and server-driven UI
+
+The client space (dashboard, projects, payments, support chat, sales and marketing analysis) is built from SDUI
+screens the Rust server sends (`portals/client/server/src/screens.rs`); the web portal (React + MUI, `@dashapp/sdui`) and
+the DashApp Client app (Kotlin Multiplatform, Android and iOS) render the same JSON. Open screens refresh through server
+signals (a long poll). The format, components and actions: `sdui/README.md`; the portal: `portals/client/README.md`.

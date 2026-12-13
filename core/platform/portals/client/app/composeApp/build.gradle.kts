@@ -1,0 +1,132 @@
+import io.gitlab.arturbosch.detekt.Detekt
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// DashApp Client for Android and iOS: the client portal's SDUI screens (core/platform/portals/client/server) rendered
+// with sdui-compose, signed in through the DashApp handoff and kept live by the server's signals.
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kover)
+    alias(libs.plugins.detekt)
+}
+
+kotlin {
+    androidTarget { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+    // Host target for the shared tests only (Compose UI tests and Kover on the JVM, no emulator). Nothing ships for it.
+    jvm { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = "ComposeApp"
+            isStatic = true
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            implementation(project(":sdui-compose"))
+            implementation(libs.ktor.client.core)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
+        }
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.ktor.client.okhttp)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
+        }
+        jvmMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.ktor.client.mock)
+            implementation(libs.compose.ui.test)
+        }
+        jvmTest.dependencies {
+            implementation(libs.kotlinx.coroutines.swing)
+            implementation(compose.desktop.currentOs)
+        }
+    }
+}
+
+android {
+    namespace = "cloud.dashapp.client"
+    compileSdk = libs.versions.android.compileSdk.get().toInt()
+
+    defaultConfig {
+        applicationId = "cloud.dashapp.client"
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        targetSdk = libs.versions.android.targetSdk.get().toInt()
+        versionName = providers.gradleProperty("APP_VERSION_NAME").get()
+        versionCode = providers.gradleProperty("APP_BUILD_NUMBER").orElse("1").get().toInt()
+    }
+
+    // Release signing comes from the environment; without it the release build is unsigned.
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    signingConfigs {
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1,INDEX.LIST,io.netty.versions.properties}" }
+    }
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                // Platform entry points and stores that need a device (Android Keystore, iOS Keychain, the browser).
+                classes(
+                    "cloud.dashapp.client.MainActivity",
+                    "cloud.dashapp.client.MainViewControllerKt",
+                    "cloud.dashapp.client.KeystoreStore",
+                    "cloud.dashapp.client.AndroidPlatform",
+                    "cloud.dashapp.client.Platform_jvmKt",
+                )
+                // Composables: covered by the UI tests in jvmTest; the rules live in plain classes.
+                annotatedBy("androidx.compose.runtime.Composable")
+            }
+        }
+        verify {
+            rule {
+                bound { minValue = 95 }
+            }
+        }
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    source.setFrom(files("src"))
+}
+
+tasks.withType<Detekt>().configureEach {
+    include("**/*.kt")
+    jvmTarget = "17"
+}

@@ -32,10 +32,22 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "bug", "label": "Bug" },
-            { "value": "feature", "label": "Feature" },
-            { "value": "improvement", "label": "Improvement" },
-            { "value": "task", "label": "Task" }
+            {
+              "value": "bug",
+              "label": "Bug"
+            },
+            {
+              "value": "feature",
+              "label": "Feature"
+            },
+            {
+              "value": "improvement",
+              "label": "Improvement"
+            },
+            {
+              "value": "task",
+              "label": "Task"
+            }
           ]
         },
         {
@@ -47,10 +59,22 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "low", "label": "Low" },
-            { "value": "medium", "label": "Medium" },
-            { "value": "high", "label": "High" },
-            { "value": "urgent", "label": "Urgent" }
+            {
+              "value": "low",
+              "label": "Low"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "high",
+              "label": "High"
+            },
+            {
+              "value": "urgent",
+              "label": "Urgent"
+            }
           ]
         },
         {
@@ -62,11 +86,26 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "backlog", "label": "Backlog" },
-            { "value": "to-do", "label": "To do" },
-            { "value": "in-progress", "label": "In progress" },
-            { "value": "in-review", "label": "In review" },
-            { "value": "done", "label": "Done" }
+            {
+              "value": "backlog",
+              "label": "Backlog"
+            },
+            {
+              "value": "to-do",
+              "label": "To do"
+            },
+            {
+              "value": "in-progress",
+              "label": "In progress"
+            },
+            {
+              "value": "in-review",
+              "label": "In review"
+            },
+            {
+              "value": "done",
+              "label": "Done"
+            }
           ]
         },
         {
@@ -146,10 +185,22 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "planned", "label": "Planned" },
-            { "value": "in-progress", "label": "In progress" },
-            { "value": "released", "label": "Released" },
-            { "value": "rolled-back", "label": "Rolled back" }
+            {
+              "value": "planned",
+              "label": "Planned"
+            },
+            {
+              "value": "in-progress",
+              "label": "In progress"
+            },
+            {
+              "value": "released",
+              "label": "Released"
+            },
+            {
+              "value": "rolled-back",
+              "label": "Rolled back"
+            }
           ]
         },
         {
@@ -161,8 +212,14 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "staging", "label": "Staging" },
-            { "value": "production", "label": "Production" }
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "production",
+              "label": "Production"
+            }
           ]
         },
         {
@@ -215,10 +272,22 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "sev1", "label": "SEV1 – outage" },
-            { "value": "sev2", "label": "SEV2 – major" },
-            { "value": "sev3", "label": "SEV3 – minor" },
-            { "value": "sev4", "label": "SEV4 – cosmetic" }
+            {
+              "value": "sev1",
+              "label": "SEV1 – outage"
+            },
+            {
+              "value": "sev2",
+              "label": "SEV2 – major"
+            },
+            {
+              "value": "sev3",
+              "label": "SEV3 – minor"
+            },
+            {
+              "value": "sev4",
+              "label": "SEV4 – cosmetic"
+            }
           ]
         },
         {
@@ -230,10 +299,22 @@
           "list": true,
           "filter": true,
           "options": [
-            { "value": "investigating", "label": "Investigating" },
-            { "value": "identified", "label": "Identified" },
-            { "value": "monitoring", "label": "Monitoring" },
-            { "value": "resolved", "label": "Resolved" }
+            {
+              "value": "investigating",
+              "label": "Investigating"
+            },
+            {
+              "value": "identified",
+              "label": "Identified"
+            },
+            {
+              "value": "monitoring",
+              "label": "Monitoring"
+            },
+            {
+              "value": "resolved",
+              "label": "Resolved"
+            }
           ]
         },
         {
@@ -280,7 +361,8 @@
       "name": "Feature flags",
       "singular": "Feature flag",
       "description": "Switches that turn features on for everyone, some people, a share of users or one environment.",
-      "titleField": "name", "writes": "extension",
+      "titleField": "name",
+      "writes": "extension",
       "unique": [
         [
           "key"
@@ -346,9 +428,18 @@
           "label": "Environments",
           "type": "multiselect",
           "options": [
-            { "value": "development", "label": "Development" },
-            { "value": "staging", "label": "Staging" },
-            { "value": "production", "label": "Production" }
+            {
+              "value": "development",
+              "label": "Development"
+            },
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "production",
+              "label": "Production"
+            }
           ],
           "help": "Leave empty for every environment."
         },
@@ -422,10 +513,22 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "active", "label": "Active" },
-            { "value": "pending", "label": "Pending" },
-            { "value": "transferring", "label": "Transferring" },
-            { "value": "expired", "label": "Expired" }
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "transferring",
+              "label": "Transferring"
+            },
+            {
+              "value": "expired",
+              "label": "Expired"
+            }
           ],
           "required": true,
           "defaultValue": "active",
@@ -499,14 +602,38 @@
           "label": "Type",
           "type": "select",
           "options": [
-            { "value": "a", "label": "A" },
-            { "value": "aaaa", "label": "AAAA" },
-            { "value": "cname", "label": "CNAME" },
-            { "value": "mx", "label": "MX" },
-            { "value": "txt", "label": "TXT" },
-            { "value": "ns", "label": "NS" },
-            { "value": "srv", "label": "SRV" },
-            { "value": "caa", "label": "CAA" }
+            {
+              "value": "a",
+              "label": "A"
+            },
+            {
+              "value": "aaaa",
+              "label": "AAAA"
+            },
+            {
+              "value": "cname",
+              "label": "CNAME"
+            },
+            {
+              "value": "mx",
+              "label": "MX"
+            },
+            {
+              "value": "txt",
+              "label": "TXT"
+            },
+            {
+              "value": "ns",
+              "label": "NS"
+            },
+            {
+              "value": "srv",
+              "label": "SRV"
+            },
+            {
+              "value": "caa",
+              "label": "CAA"
+            }
           ],
           "required": true,
           "defaultValue": "a",
@@ -624,10 +751,22 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "active", "label": "Active" },
-            { "value": "pending", "label": "Pending" },
-            { "value": "expired", "label": "Expired" },
-            { "value": "revoked", "label": "Revoked" }
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "expired",
+              "label": "Expired"
+            },
+            {
+              "value": "revoked",
+              "label": "Revoked"
+            }
           ],
           "required": true,
           "defaultValue": "active",
@@ -673,7 +812,8 @@
       "name": "Rate-limit rules",
       "singular": "Rate-limit rule",
       "description": "How many requests each caller may make, per surface, app, operation or path.",
-      "titleField": "name", "writes": "extension",
+      "titleField": "name",
+      "writes": "extension",
       "defaultSort": {
         "field": "priority",
         "dir": "asc"
@@ -706,8 +846,14 @@
           "label": "Mode",
           "type": "select",
           "options": [
-            { "value": "enforce", "label": "Enforce" },
-            { "value": "monitor", "label": "Monitor only" }
+            {
+              "value": "enforce",
+              "label": "Enforce"
+            },
+            {
+              "value": "monitor",
+              "label": "Monitor only"
+            }
           ],
           "required": true,
           "defaultValue": "enforce",
@@ -727,15 +873,42 @@
           "label": "Surface",
           "type": "select",
           "options": [
-            { "value": "all", "label": "All surfaces" },
-            { "value": "native", "label": "Native app" },
-            { "value": "mweb", "label": "Mobile web" },
-            { "value": "portal", "label": "Portal" },
-            { "value": "admin-portal", "label": "Admin portal" },
-            { "value": "website", "label": "Website" },
-            { "value": "api", "label": "Public API" },
-            { "value": "server", "label": "Server" },
-            { "value": "unknown", "label": "Unknown" }
+            {
+              "value": "all",
+              "label": "All surfaces"
+            },
+            {
+              "value": "native",
+              "label": "Native app"
+            },
+            {
+              "value": "mweb",
+              "label": "Mobile web"
+            },
+            {
+              "value": "portal",
+              "label": "Portal"
+            },
+            {
+              "value": "admin-portal",
+              "label": "Admin portal"
+            },
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "api",
+              "label": "Public API"
+            },
+            {
+              "value": "server",
+              "label": "Server"
+            },
+            {
+              "value": "unknown",
+              "label": "Unknown"
+            }
           ],
           "required": true,
           "defaultValue": "all",
@@ -755,10 +928,22 @@
           "label": "Channel",
           "type": "select",
           "options": [
-            { "value": "all", "label": "All channels" },
-            { "value": "graphql", "label": "GraphQL" },
-            { "value": "rest", "label": "REST" },
-            { "value": "socket", "label": "Socket" }
+            {
+              "value": "all",
+              "label": "All channels"
+            },
+            {
+              "value": "graphql",
+              "label": "GraphQL"
+            },
+            {
+              "value": "rest",
+              "label": "REST"
+            },
+            {
+              "value": "socket",
+              "label": "Socket"
+            }
           ],
           "required": true,
           "defaultValue": "all",
@@ -769,9 +954,18 @@
           "label": "Audience",
           "type": "select",
           "options": [
-            { "value": "all", "label": "Everyone" },
-            { "value": "anonymous", "label": "Signed out" },
-            { "value": "authenticated", "label": "Signed in" }
+            {
+              "value": "all",
+              "label": "Everyone"
+            },
+            {
+              "value": "anonymous",
+              "label": "Signed out"
+            },
+            {
+              "value": "authenticated",
+              "label": "Signed in"
+            }
           ],
           "required": true,
           "defaultValue": "all",
@@ -788,10 +982,22 @@
           "label": "Operation type",
           "type": "select",
           "options": [
-            { "value": "all", "label": "All" },
-            { "value": "query", "label": "Query" },
-            { "value": "mutation", "label": "Mutation" },
-            { "value": "subscription", "label": "Subscription" }
+            {
+              "value": "all",
+              "label": "All"
+            },
+            {
+              "value": "query",
+              "label": "Query"
+            },
+            {
+              "value": "mutation",
+              "label": "Mutation"
+            },
+            {
+              "value": "subscription",
+              "label": "Subscription"
+            }
           ],
           "defaultValue": "all"
         },
@@ -806,13 +1012,34 @@
           "label": "Methods",
           "type": "multiselect",
           "options": [
-            { "value": "get", "label": "GET" },
-            { "value": "post", "label": "POST" },
-            { "value": "put", "label": "PUT" },
-            { "value": "patch", "label": "PATCH" },
-            { "value": "delete", "label": "DELETE" },
-            { "value": "head", "label": "HEAD" },
-            { "value": "options", "label": "OPTIONS" }
+            {
+              "value": "get",
+              "label": "GET"
+            },
+            {
+              "value": "post",
+              "label": "POST"
+            },
+            {
+              "value": "put",
+              "label": "PUT"
+            },
+            {
+              "value": "patch",
+              "label": "PATCH"
+            },
+            {
+              "value": "delete",
+              "label": "DELETE"
+            },
+            {
+              "value": "head",
+              "label": "HEAD"
+            },
+            {
+              "value": "options",
+              "label": "OPTIONS"
+            }
           ]
         },
         {
@@ -820,13 +1047,34 @@
           "label": "Count per",
           "type": "select",
           "options": [
-            { "value": "ip", "label": "IP address" },
-            { "value": "user", "label": "User" },
-            { "value": "device", "label": "Device" },
-            { "value": "ip-user", "label": "IP and user" },
-            { "value": "api-key", "label": "API key" },
-            { "value": "system", "label": "Calling system" },
-            { "value": "global", "label": "Everyone together" }
+            {
+              "value": "ip",
+              "label": "IP address"
+            },
+            {
+              "value": "user",
+              "label": "User"
+            },
+            {
+              "value": "device",
+              "label": "Device"
+            },
+            {
+              "value": "ip-user",
+              "label": "IP and user"
+            },
+            {
+              "value": "api-key",
+              "label": "API key"
+            },
+            {
+              "value": "system",
+              "label": "Calling system"
+            },
+            {
+              "value": "global",
+              "label": "Everyone together"
+            }
           ],
           "required": true,
           "defaultValue": "ip",
@@ -837,9 +1085,18 @@
           "label": "Algorithm",
           "type": "select",
           "options": [
-            { "value": "fixed-window", "label": "Fixed window" },
-            { "value": "sliding-window", "label": "Sliding window" },
-            { "value": "token-bucket", "label": "Token bucket" }
+            {
+              "value": "fixed-window",
+              "label": "Fixed window"
+            },
+            {
+              "value": "sliding-window",
+              "label": "Sliding window"
+            },
+            {
+              "value": "token-bucket",
+              "label": "Token bucket"
+            }
           ],
           "required": true,
           "defaultValue": "sliding-window"
@@ -925,13 +1182,34 @@
           "label": "Counted per",
           "type": "select",
           "options": [
-            { "value": "ip", "label": "IP address" },
-            { "value": "user", "label": "User" },
-            { "value": "device", "label": "Device" },
-            { "value": "ip-user", "label": "IP and user" },
-            { "value": "api-key", "label": "API key" },
-            { "value": "system", "label": "Calling system" },
-            { "value": "global", "label": "Everyone together" }
+            {
+              "value": "ip",
+              "label": "IP address"
+            },
+            {
+              "value": "user",
+              "label": "User"
+            },
+            {
+              "value": "device",
+              "label": "Device"
+            },
+            {
+              "value": "ip-user",
+              "label": "IP and user"
+            },
+            {
+              "value": "api-key",
+              "label": "API key"
+            },
+            {
+              "value": "system",
+              "label": "Calling system"
+            },
+            {
+              "value": "global",
+              "label": "Everyone together"
+            }
           ],
           "required": true,
           "defaultValue": "ip",
@@ -943,15 +1221,42 @@
           "label": "Surface",
           "type": "select",
           "options": [
-            { "value": "all", "label": "All surfaces" },
-            { "value": "native", "label": "Native app" },
-            { "value": "mweb", "label": "Mobile web" },
-            { "value": "portal", "label": "Portal" },
-            { "value": "admin-portal", "label": "Admin portal" },
-            { "value": "website", "label": "Website" },
-            { "value": "api", "label": "Public API" },
-            { "value": "server", "label": "Server" },
-            { "value": "unknown", "label": "Unknown" }
+            {
+              "value": "all",
+              "label": "All surfaces"
+            },
+            {
+              "value": "native",
+              "label": "Native app"
+            },
+            {
+              "value": "mweb",
+              "label": "Mobile web"
+            },
+            {
+              "value": "portal",
+              "label": "Portal"
+            },
+            {
+              "value": "admin-portal",
+              "label": "Admin portal"
+            },
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "api",
+              "label": "Public API"
+            },
+            {
+              "value": "server",
+              "label": "Server"
+            },
+            {
+              "value": "unknown",
+              "label": "Unknown"
+            }
           ],
           "defaultValue": "unknown",
           "list": true,
@@ -982,9 +1287,18 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "blocked", "label": "Blocked" },
-            { "value": "lifted", "label": "Lifted" },
-            { "value": "expired", "label": "Expired" }
+            {
+              "value": "blocked",
+              "label": "Blocked"
+            },
+            {
+              "value": "lifted",
+              "label": "Lifted"
+            },
+            {
+              "value": "expired",
+              "label": "Expired"
+            }
           ],
           "required": true,
           "defaultValue": "blocked",
@@ -1026,7 +1340,8 @@
       "name": "Account deletions",
       "singular": "Account deletion request",
       "description": "People who asked for their account to be deleted, and when it will be.",
-      "titleField": "email", "writes": "extension",
+      "titleField": "email",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "scheduledDeleteAt",
@@ -1053,10 +1368,22 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "pending", "label": "Pending" },
-            { "value": "completed", "label": "Deleted" },
-            { "value": "cancelled", "label": "Cancelled" },
-            { "value": "rejected", "label": "Rejected" }
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "completed",
+              "label": "Deleted"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            },
+            {
+              "value": "rejected",
+              "label": "Rejected"
+            }
           ],
           "required": true,
           "defaultValue": "pending",
@@ -1068,10 +1395,22 @@
           "label": "Asked through",
           "type": "select",
           "options": [
-            { "value": "app", "label": "App" },
-            { "value": "website", "label": "Website" },
-            { "value": "email", "label": "Email" },
-            { "value": "support", "label": "Support" }
+            {
+              "value": "app",
+              "label": "App"
+            },
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "support",
+              "label": "Support"
+            }
           ],
           "defaultValue": "app",
           "filter": true
@@ -1150,9 +1489,18 @@
           "label": "Environment",
           "type": "select",
           "options": [
-            { "value": "development", "label": "Development" },
-            { "value": "staging", "label": "Staging" },
-            { "value": "production", "label": "Production" }
+            {
+              "value": "development",
+              "label": "Development"
+            },
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "production",
+              "label": "Production"
+            }
           ],
           "required": true,
           "defaultValue": "production",
@@ -1235,9 +1583,18 @@
           "label": "Kind",
           "type": "select",
           "options": [
-            { "value": "scheduled", "label": "Scheduled" },
-            { "value": "manual", "label": "Manual" },
-            { "value": "uploaded", "label": "Uploaded" }
+            {
+              "value": "scheduled",
+              "label": "Scheduled"
+            },
+            {
+              "value": "manual",
+              "label": "Manual"
+            },
+            {
+              "value": "uploaded",
+              "label": "Uploaded"
+            }
           ],
           "required": true,
           "defaultValue": "manual",
@@ -1249,11 +1606,26 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "running", "label": "Running" },
-            { "value": "completed", "label": "Completed" },
-            { "value": "failed", "label": "Failed" },
-            { "value": "restored", "label": "Restored" },
-            { "value": "expired", "label": "Expired" }
+            {
+              "value": "running",
+              "label": "Running"
+            },
+            {
+              "value": "completed",
+              "label": "Completed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "restored",
+              "label": "Restored"
+            },
+            {
+              "value": "expired",
+              "label": "Expired"
+            }
           ],
           "required": true,
           "defaultValue": "completed",
@@ -1332,10 +1704,22 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "open", "label": "Open" },
-            { "value": "investigating", "label": "Investigating" },
-            { "value": "resolved", "label": "Resolved" },
-            { "value": "dismissed", "label": "Dismissed" }
+            {
+              "value": "open",
+              "label": "Open"
+            },
+            {
+              "value": "investigating",
+              "label": "Investigating"
+            },
+            {
+              "value": "resolved",
+              "label": "Resolved"
+            },
+            {
+              "value": "dismissed",
+              "label": "Dismissed"
+            }
           ],
           "required": true,
           "defaultValue": "open",
@@ -1347,10 +1731,22 @@
           "label": "Severity",
           "type": "select",
           "options": [
-            { "value": "low", "label": "Low" },
-            { "value": "medium", "label": "Medium" },
-            { "value": "high", "label": "High" },
-            { "value": "critical", "label": "Critical" }
+            {
+              "value": "low",
+              "label": "Low"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "high",
+              "label": "High"
+            },
+            {
+              "value": "critical",
+              "label": "Critical"
+            }
           ],
           "required": true,
           "defaultValue": "medium",
@@ -1424,9 +1820,18 @@
           "label": "Level",
           "type": "select",
           "options": [
-            { "value": "error", "label": "Error" },
-            { "value": "warning", "label": "Warning" },
-            { "value": "info", "label": "Info" }
+            {
+              "value": "error",
+              "label": "Error"
+            },
+            {
+              "value": "warning",
+              "label": "Warning"
+            },
+            {
+              "value": "info",
+              "label": "Info"
+            }
           ],
           "required": true,
           "defaultValue": "error",
@@ -1476,9 +1881,18 @@
           "label": "Environment",
           "type": "select",
           "options": [
-            { "value": "development", "label": "Development" },
-            { "value": "staging", "label": "Staging" },
-            { "value": "production", "label": "Production" }
+            {
+              "value": "development",
+              "label": "Development"
+            },
+            {
+              "value": "staging",
+              "label": "Staging"
+            },
+            {
+              "value": "production",
+              "label": "Production"
+            }
           ],
           "defaultValue": "production",
           "filter": true
@@ -1502,7 +1916,8 @@
       "name": "Login verifications",
       "singular": "Login verification",
       "description": "Sign-in checks for staff, and the exceptions people ask for when a check fails.",
-      "titleField": "email", "writes": "extension",
+      "titleField": "email",
+      "writes": "extension",
       "defaultSort": {
         "field": "attemptedAt",
         "dir": "desc"
@@ -1527,10 +1942,22 @@
           "label": "Check",
           "type": "select",
           "options": [
-            { "value": "email-code", "label": "Email code" },
-            { "value": "sms-code", "label": "SMS code" },
-            { "value": "location", "label": "Location" },
-            { "value": "device", "label": "Known device" }
+            {
+              "value": "email-code",
+              "label": "Email code"
+            },
+            {
+              "value": "sms-code",
+              "label": "SMS code"
+            },
+            {
+              "value": "location",
+              "label": "Location"
+            },
+            {
+              "value": "device",
+              "label": "Known device"
+            }
           ],
           "required": true,
           "defaultValue": "location",
@@ -1542,9 +1969,18 @@
           "label": "Outcome",
           "type": "select",
           "options": [
-            { "value": "passed", "label": "Passed" },
-            { "value": "failed", "label": "Failed" },
-            { "value": "pending", "label": "Pending" }
+            {
+              "value": "passed",
+              "label": "Passed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "pending",
+              "label": "Pending"
+            }
           ],
           "required": true,
           "defaultValue": "passed",
@@ -1590,10 +2026,22 @@
           "label": "Exception",
           "type": "select",
           "options": [
-            { "value": "none", "label": "None" },
-            { "value": "pending", "label": "Waiting" },
-            { "value": "approved", "label": "Approved" },
-            { "value": "rejected", "label": "Rejected" }
+            {
+              "value": "none",
+              "label": "None"
+            },
+            {
+              "value": "pending",
+              "label": "Waiting"
+            },
+            {
+              "value": "approved",
+              "label": "Approved"
+            },
+            {
+              "value": "rejected",
+              "label": "Rejected"
+            }
           ],
           "required": true,
           "defaultValue": "none",
@@ -1655,9 +2103,18 @@
           "label": "Kind",
           "type": "select",
           "options": [
-            { "value": "dependency", "label": "Dependency" },
-            { "value": "dev-dependency", "label": "Dev dependency" },
-            { "value": "peer-dependency", "label": "Peer dependency" }
+            {
+              "value": "dependency",
+              "label": "Dependency"
+            },
+            {
+              "value": "dev-dependency",
+              "label": "Dev dependency"
+            },
+            {
+              "value": "peer-dependency",
+              "label": "Peer dependency"
+            }
           ],
           "required": true,
           "defaultValue": "dependency",
@@ -1681,12 +2138,30 @@
           "label": "Update",
           "type": "select",
           "options": [
-            { "value": "major", "label": "Major" },
-            { "value": "minor", "label": "Minor" },
-            { "value": "patch", "label": "Patch" },
-            { "value": "up-to-date", "label": "Up to date" },
-            { "value": "internal", "label": "Internal" },
-            { "value": "unknown", "label": "Unknown" }
+            {
+              "value": "major",
+              "label": "Major"
+            },
+            {
+              "value": "minor",
+              "label": "Minor"
+            },
+            {
+              "value": "patch",
+              "label": "Patch"
+            },
+            {
+              "value": "up-to-date",
+              "label": "Up to date"
+            },
+            {
+              "value": "internal",
+              "label": "Internal"
+            },
+            {
+              "value": "unknown",
+              "label": "Unknown"
+            }
           ],
           "defaultValue": "unknown",
           "list": true,
@@ -1697,10 +2172,22 @@
           "label": "Status",
           "type": "select",
           "options": [
-            { "value": "open", "label": "Open" },
-            { "value": "planned", "label": "Planned" },
-            { "value": "updated", "label": "Updated" },
-            { "value": "ignored", "label": "Ignored" }
+            {
+              "value": "open",
+              "label": "Open"
+            },
+            {
+              "value": "planned",
+              "label": "Planned"
+            },
+            {
+              "value": "updated",
+              "label": "Updated"
+            },
+            {
+              "value": "ignored",
+              "label": "Ignored"
+            }
           ],
           "required": true,
           "defaultValue": "open",
@@ -1726,6 +2213,73 @@
           "key": "notes",
           "label": "Notes",
           "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "payment-gateways",
+      "name": "Payment gateways",
+      "singular": "Payment gateway",
+      "description": "The Razorpay account DashApp collects client invoices with. Secrets are sealed; only platform admins change it.",
+      "titleField": "name",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text",
+          "required": true,
+          "defaultValue": "razorpay",
+          "list": true
+        },
+        {
+          "key": "keyId",
+          "label": "Key id",
+          "type": "text",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "mode",
+          "label": "Mode",
+          "type": "select",
+          "required": true,
+          "defaultValue": "test",
+          "list": true,
+          "options": [
+            {
+              "value": "test",
+              "label": "Test"
+            },
+            {
+              "value": "live",
+              "label": "Live"
+            }
+          ]
+        },
+        {
+          "key": "enabled",
+          "label": "Taking payments",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true
+        },
+        {
+          "key": "credentials",
+          "label": "Sealed secrets",
+          "type": "longtext",
+          "help": "The key secret and webhook secret, encrypted with PAYMENTS_KEY. Never shown."
         }
       ]
     }
@@ -2161,6 +2715,14 @@
       "label": "Server keys",
       "kind": "custom",
       "group": "Security"
+    },
+    {
+      "id": "payments",
+      "label": "Payments",
+      "kind": "custom",
+      "module": "payment-gateways",
+      "group": "Security",
+      "admin": true
     },
     {
       "id": "settings",

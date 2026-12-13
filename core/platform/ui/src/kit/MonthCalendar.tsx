@@ -15,8 +15,8 @@ export type CalendarEvent = { id: string; from: string; to: string; title: strin
 const TONES: Record<NonNullable<CalendarEvent['tone']>, { bg: string; fg: string }> = {
   accent: { bg: tokens.accentSoft, fg: tokens.accentText },
   violet: { bg: tokens.violetSoft, fg: tokens.violet },
-  success: { bg: 'rgb(6 118 71 / 0.1)', fg: tokens.success },
-  warning: { bg: 'rgb(138 90 0 / 0.1)', fg: tokens.warning },
+  success: { bg: 'color-mix(in srgb, var(--dash-success) 12%, transparent)', fg: tokens.success },
+  warning: { bg: 'color-mix(in srgb, var(--dash-warning) 14%, transparent)', fg: tokens.warning },
   muted: { bg: tokens.raised, fg: tokens.textSecondary },
 };
 

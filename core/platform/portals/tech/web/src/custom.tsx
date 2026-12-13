@@ -4,6 +4,7 @@ import { FeatureFlags } from './FeatureFlags.tsx';
 import { Environments, PackageUpdates, RuntimeHealth } from './Operations.tsx';
 import { BlockedClients, RateLimits, Systems } from './RateLimits.tsx';
 import { AccountDeletions, Backups, VerificationRequests } from './Security.tsx';
+import { Payments } from './Payments.tsx';
 import { Secrets } from './Secrets.tsx';
 import { Settings } from './Settings.tsx';
 
@@ -23,5 +24,6 @@ export const custom: CustomSections = {
   'deletion-requests': AccountDeletions,
   backups: Backups,
   secrets: Secrets,
+  payments: Payments,
   settings: Settings,
 };

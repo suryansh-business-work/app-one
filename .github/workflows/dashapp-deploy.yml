@@ -145,6 +145,26 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  client-app:
+    name: Client app and shared SDUI in Kotlin (tests, coverage gates, Android build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core/platform/portals/client/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew
+      - run: >-
+          ./gradlew --no-daemon
+          :sdui-core:jvmTest :sdui-compose:jvmTest :composeApp:jvmTest :composeApp:testDebugUnitTest
+          :sdui-core:koverVerifyJvm :sdui-compose:koverVerifyJvm :composeApp:koverVerifyJvm
+          :composeApp:assembleDebug
+
   infra:
     name: Deployment regression checks
     runs-on: ubuntu-latest
@@ -154,7 +174,7 @@ jobs:
 
   images:
     name: Build and push images
-    needs: [server, website, portal, platform, infra]
+    needs: [server, website, portal, platform, client-app, infra]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -30,6 +30,7 @@
     { "id": "tech", "name": "Tech", "group": "product", "icon": "tech", "port": 9112, "summary": "Engineering issues, releases and incidents, feature flags, domains and DNS, SSL certificates, rate limits, account deletions, backups, runtime health and security checks." },
     { "id": "developers", "name": "Developers", "group": "product", "icon": "developers", "port": 9113, "summary": "API clients and keys with scopes, request logs, webhooks and integrations for builders." },
     { "id": "hr", "name": "HR", "group": "people", "icon": "hr", "port": 9114, "summary": "People from hire to exit with history and compensation, org chart, hiring, leave and balances, payroll runs with payslips, and sealed bank-detail changes." },
-    { "id": "employee", "name": "Employee", "group": "people", "icon": "employee", "port": 9115, "summary": "Self-service for every employee: my record, leave, payslips, bank-detail changes, targets, expense claims, requests and the team calendar." }
+    { "id": "employee", "name": "Employee", "group": "people", "icon": "employee", "port": 9115, "summary": "Self-service for every employee: my record, leave, payslips, bank-detail changes, targets, expense claims, requests and the team calendar." },
+    { "id": "client", "name": "Client", "group": "operations", "icon": "client", "port": 9117, "summary": "The client space: dashboard, projects with milestones and updates, invoices and payments, support tickets with live chat, and CRM and marketing results measured against sales standards. Also in the DashApp Client app for Android and iOS." }
   ]
 }

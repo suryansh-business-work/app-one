@@ -8,15 +8,17 @@ import ListItemText from '@mui/material/ListItemText';
 import ListSubheader from '@mui/material/ListSubheader';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
+import { useTheme } from '@mui/material/styles';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { canManage, sectionPath } from '../context.ts';
-import { theme, tokens } from '../theme.ts';
+import { tokens } from '../theme.ts';
 import type { PortalDefinition, Section, Session, SessionOrg } from '../types.ts';
 import { AppLauncher } from './AppLauncher.tsx';
 import { Footer } from './Footer.tsx';
 import { OrgAvatar } from './OrgAvatar.tsx';
 import { OrgSwitcher } from './OrgSwitcher.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
 import { UserMenu } from './UserMenu.tsx';
 
 export const HEADER_HEIGHT = 48;
@@ -24,7 +26,7 @@ export const NAV_WIDTH = 200;
 
 /** Sections this person sees: the members section only for organization owners and admins. */
 export function visibleSections(definition: PortalDefinition, session: Session, org: SessionOrg): Section[] {
-  return definition.sections.filter((section) => section.kind !== 'members' || canManage(session, org));
+  return definition.sections.filter((section) => (section.kind !== 'members' || canManage(session, org)) && (!section.admin || session.user.admin));
 }
 
 type HeaderProps = Readonly<{ session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void }>;
@@ -47,6 +49,7 @@ export function Header({ session, org, portalName, section, onMenu }: HeaderProp
         </Typography>
       </Box>
       {org && <AppLauncher apps={session.apps} org={org} currentId={session.portal.id} />}
+      <ThemeToggle />
       <UserMenu session={session} />
     </Box>
   );
@@ -85,6 +88,7 @@ type ShellProps = Readonly<{ definition: PortalDefinition; session: Session; org
 
 /** Header, section navigation (a drawer under 900px), main content and footer. */
 export function Shell({ definition, session, org, section, children }: ShellProps) {
+  const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
   const [open, setOpen] = useState(false);
   const sections = visibleSections(definition, session, org);

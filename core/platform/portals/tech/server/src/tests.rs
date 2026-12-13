@@ -666,6 +666,7 @@ async fn server_keys_are_for_platform_admins_and_every_reveal_is_logged() {
     .unwrap();
     let tech = Tech {
         secrets: SecretsFile(Some(path.clone())),
+        ..Tech::default()
     };
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(tech))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
@@ -726,4 +727,130 @@ async fn server_keys_are_for_platform_admins_and_every_reveal_is_logged() {
     assert_eq!(s, StatusCode::OK, "{l}");
     assert_eq!(l["configured"], false);
     w.h.drop().await;
+}
+
+#[tokio::test]
+async fn platform_admins_set_the_razorpay_account_with_sealed_secrets() {
+    use crate::payments::{AAD, Payments};
+    use base64::Engine;
+    use portal_engine::seal::{DEV_KEY, Sealer};
+    let sealer = Sealer::from_base64(DEV_KEY, "PAYMENTS_KEY").unwrap();
+    let tech = Tech {
+        payments: Payments(Some(Arc::new(sealer.clone()))),
+        ..Tech::default()
+    };
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(tech))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    h.send(member_event(ORG, "olga@acme.com", "owner", &["tech"], 1))
+        .await;
+    let owner = sso("olga@acme.com", false);
+    let root = sso("root@dashapp.cloud", true);
+    let url = format!("/api/o/{ORG}/tech/payments");
+
+    let (s, _) = h.call(Method::GET, &url, None, Some(&owner)).await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "organization owners do not set how clients pay"
+    );
+    let (s, _) = h
+        .call(
+            Method::PUT,
+            &url,
+            Some(json!({ "keyId": "rzp_test_x" })),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    let (s, v) = h.call(Method::GET, &url, None, Some(&root)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["configured"], true);
+    assert_eq!(v["keySecretSet"], false);
+    assert_eq!(
+        v["webhookUrl"],
+        "https://client.dashapp.cloud/api/client/razorpay/webhook"
+    );
+
+    let (s, e) = h
+        .call(
+            Method::PUT,
+            &url,
+            Some(json!({ "keyId": "pk_live_nope" })),
+            Some(&root),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert!(e["fields"]["keyId"].is_string());
+    assert!(
+        e["fields"]["keySecret"].is_string(),
+        "both secrets are needed the first time"
+    );
+    assert!(e["fields"]["webhookSecret"].is_string());
+
+    let body = json!({ "keyId": " rzp_live_AbC123 ", "keySecret": "top-secret-value", "webhookSecret": "hook-secret", "enabled": true });
+    let (s, v) = h.call(Method::PUT, &url, Some(body), Some(&root)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["keyId"], "rzp_live_AbC123");
+    assert_eq!(v["mode"], "live");
+    assert_eq!(v["keySecretSet"], true);
+    assert_eq!(v["webhookSecretSet"], true);
+    assert!(
+        !v.to_string().contains("top-secret-value"),
+        "the page never gets a secret back"
+    );
+
+    // The record (and so its events and the audit log) holds only ciphertext, which opens with PAYMENTS_KEY.
+    let rows = h
+        .records
+        .all(ORG, "payment-gateways", &Map::new())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let stored = Value::Object(rows[0].values.clone()).to_string();
+    assert!(
+        !stored.contains("top-secret-value") && !stored.contains("hook-secret"),
+        "{stored}"
+    );
+    let sealed = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(rows[0].values["credentials"].as_str().unwrap())
+        .unwrap();
+    let open = sealer.open(&sealed, AAD).unwrap();
+    assert_eq!(open["keySecret"], "top-secret-value");
+
+    // Changing the key id keeps the secrets already set; switching off stops payments.
+    let (s, v) = h
+        .call(
+            Method::PUT,
+            &url,
+            Some(json!({ "keyId": "rzp_test_Zz9", "enabled": false })),
+            Some(&root),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["mode"], "test");
+    assert_eq!(v["enabled"], false);
+    assert_eq!(v["keySecretSet"], true);
+    let rows = h
+        .records
+        .all(ORG, "payment-gateways", &Map::new())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "one record, updated");
+    h.drop().await;
+}
+
+#[tokio::test]
+async fn payments_need_the_payments_key() {
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Tech::default()))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    let root = sso("root@dashapp.cloud", true);
+    let url = format!("/api/o/{ORG}/tech/payments");
+    let (s, v) = h.call(Method::GET, &url, None, Some(&root)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["configured"], false);
+    let body = json!({ "keyId": "rzp_test_a", "keySecret": "s", "webhookSecret": "w" });
+    let (s, _) = h.call(Method::PUT, &url, Some(body), Some(&root)).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    h.drop().await;
 }

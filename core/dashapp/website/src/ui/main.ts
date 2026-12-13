@@ -76,13 +76,18 @@ function initTheme(): void {
     const next = root.dataset['theme'] === 'dark' ? 'light' : 'dark';
     root.dataset['theme'] = next;
     try { localStorage.setItem('theme', next); } catch { /* not saved */ }
+    // Shared with the portals on *.dashapp.cloud, which read the same cookie.
+    const domain = location.hostname.endsWith('dashapp.cloud') ? '; Domain=.dashapp.cloud' : '';
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `dashapp_theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax${domain}${secure}`;
     button.setAttribute('aria-label', label());
     track('theme_change', { theme: next });
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
     let saved: string | null = null;
     try { saved = localStorage.getItem('theme'); } catch { saved = null; }
-    if (!saved) root.dataset['theme'] = e.matches ? 'dark' : 'light';
+    const shared = /(?:^|; )dashapp_theme=(light|dark)/.exec(document.cookie);
+    if (!saved && !shared) root.dataset['theme'] = e.matches ? 'dark' : 'light';
   });
 }
 

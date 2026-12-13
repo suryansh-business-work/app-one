@@ -59,7 +59,8 @@ impl Auth {
         match self {
             Self::Dev(u) => Some(u.clone()),
             Self::Sso { key, validation } => {
-                let token = cookie(headers, COOKIE)?;
+                // Browsers send the cookie; the Kotlin app sends the same token as a bearer token.
+                let token = cookie(headers, COOKIE).or_else(|| bearer(headers))?;
                 let claims = decode::<Claims>(token, key, validation).ok()?.claims;
                 let email = claims.email.trim().to_lowercase();
                 crate::values::is_email(&email).then(|| User {
@@ -74,6 +75,17 @@ impl Auth {
             }
         }
     }
+}
+
+/// The token of an `Authorization: Bearer <token>` header (the Kotlin app's sign-in).
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
 }
 
 /// The value of one cookie from the `Cookie` headers.
@@ -161,6 +173,30 @@ pub mod tests {
                 admin: false
             }
         );
+    }
+
+    #[test]
+    fn accepts_a_bearer_token_and_prefers_the_cookie() {
+        let auth = Auth::sso(PUBLIC.as_bytes()).unwrap();
+        let mut h = HeaderMap::new();
+        let t = token(claims(json!({})));
+        h.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {t}")).unwrap(),
+        );
+        assert_eq!(auth.user(&h).unwrap().email, "asha@acme.com");
+        h.insert("authorization", HeaderValue::from_static("Bearer "));
+        assert!(auth.user(&h).is_none());
+        h.insert("authorization", HeaderValue::from_static("Basic abc"));
+        assert!(auth.user(&h).is_none());
+        h.insert("authorization", HeaderValue::from_static("Bearer garbage"));
+        assert!(auth.user(&h).is_none());
+        let mut both = headers(&token(claims(json!({ "email": "cookie@acme.com" }))));
+        both.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {t}")).unwrap(),
+        );
+        assert_eq!(auth.user(&both).unwrap().email, "cookie@acme.com");
     }
 
     #[test]

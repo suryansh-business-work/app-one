@@ -1,0 +1,1236 @@
+{
+  "id": "client",
+  "name": "Client",
+  "description": "Your projects, invoices and payments, support conversations and sales and marketing results in one place.",
+  "modules": [
+    {
+      "id": "projects",
+      "name": "Projects",
+      "singular": "Project",
+      "description": "Work delivered for the organization, with its status and progress.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "summary",
+          "label": "Summary",
+          "type": "longtext"
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "planning",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "planning",
+              "label": "Planning"
+            },
+            {
+              "value": "in-progress",
+              "label": "In progress"
+            },
+            {
+              "value": "on-hold",
+              "label": "On hold"
+            },
+            {
+              "value": "completed",
+              "label": "Completed"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "progress",
+          "label": "Progress %",
+          "type": "number",
+          "defaultValue": 0,
+          "list": true
+        },
+        {
+          "key": "startDate",
+          "label": "Start",
+          "type": "date"
+        },
+        {
+          "key": "dueDate",
+          "label": "Due",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "manager",
+          "label": "Project manager",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "budget",
+          "label": "Budget",
+          "type": "currency",
+          "currency": "INR"
+        }
+      ]
+    },
+    {
+      "id": "milestones",
+      "name": "Milestones",
+      "singular": "Milestone",
+      "description": "The steps of a project, in order.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "dueDate",
+        "dir": "asc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "ref",
+          "module": "projects",
+          "required": true,
+          "filter": true,
+          "list": true
+        },
+        {
+          "key": "dueDate",
+          "label": "Due",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "pending",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "in-progress",
+              "label": "In progress"
+            },
+            {
+              "value": "done",
+              "label": "Done"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "project-updates",
+      "name": "Project updates",
+      "singular": "Project update",
+      "description": "Progress notes the team posts on a project.",
+      "titleField": "title",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "ref",
+          "module": "projects",
+          "required": true,
+          "filter": true,
+          "list": true
+        },
+        {
+          "key": "body",
+          "label": "Update",
+          "type": "longtext"
+        },
+        {
+          "key": "author",
+          "label": "Posted by",
+          "type": "text",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "invoices",
+      "name": "Invoices",
+      "singular": "Invoice",
+      "description": "What the organization owes, from issue to payment.",
+      "titleField": "title",
+      "boardField": "status",
+      "unique": [
+        [
+          "number"
+        ]
+      ],
+      "defaultSort": {
+        "field": "issueDate",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "title",
+          "label": "For",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "number",
+          "label": "Invoice no.",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "ref",
+          "module": "projects",
+          "filter": true
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true,
+          "help": "Total including GST."
+        },
+        {
+          "key": "issueDate",
+          "label": "Issued",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "dueDate",
+          "label": "Due",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "issued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "issued",
+              "label": "Issued"
+            },
+            {
+              "value": "payment-submitted",
+              "label": "Payment submitted"
+            },
+            {
+              "value": "paid",
+              "label": "Paid"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "paidOn",
+          "label": "Paid on",
+          "type": "date"
+        },
+        {
+          "key": "payUrl",
+          "label": "Payment link",
+          "type": "url",
+          "help": "A payment page (UPI, card) the client can open."
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Payments",
+      "singular": "Payment",
+      "description": "Payments the client reports against an invoice, confirmed by the team.",
+      "titleField": "reference",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "UTR, transaction id or cheque number."
+        },
+        {
+          "key": "invoice",
+          "label": "Invoice",
+          "type": "ref",
+          "module": "invoices",
+          "required": true,
+          "filter": true,
+          "list": true
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "method",
+          "label": "Method",
+          "type": "select",
+          "required": true,
+          "defaultValue": "upi",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "upi",
+              "label": "UPI"
+            },
+            {
+              "value": "bank-transfer",
+              "label": "Bank transfer"
+            },
+            {
+              "value": "card",
+              "label": "Card"
+            },
+            {
+              "value": "cheque",
+              "label": "Cheque"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            },
+            {
+              "value": "razorpay",
+              "label": "Razorpay (online)"
+            }
+          ]
+        },
+        {
+          "key": "paidOn",
+          "label": "Paid on",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "submitted",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "submitted",
+              "label": "Submitted"
+            },
+            {
+              "value": "confirmed",
+              "label": "Confirmed"
+            },
+            {
+              "value": "rejected",
+              "label": "Rejected"
+            }
+          ]
+        },
+        {
+          "key": "submittedBy",
+          "label": "Submitted by",
+          "type": "email"
+        },
+        {
+          "key": "decisionNote",
+          "label": "Team note",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "tickets",
+      "name": "Tickets",
+      "singular": "Ticket",
+      "description": "Support requests and their conversation with the team.",
+      "titleField": "subject",
+      "boardField": "status",
+      "unique": [
+        [
+          "number"
+        ]
+      ],
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "number",
+          "label": "Ticket no.",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "select",
+          "required": true,
+          "defaultValue": "general",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "general",
+              "label": "General"
+            },
+            {
+              "value": "billing",
+              "label": "Billing"
+            },
+            {
+              "value": "project",
+              "label": "Project"
+            },
+            {
+              "value": "technical",
+              "label": "Technical"
+            },
+            {
+              "value": "feature-request",
+              "label": "Feature request"
+            }
+          ]
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "select",
+          "required": true,
+          "defaultValue": "normal",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "low",
+              "label": "Low"
+            },
+            {
+              "value": "normal",
+              "label": "Normal"
+            },
+            {
+              "value": "high",
+              "label": "High"
+            },
+            {
+              "value": "urgent",
+              "label": "Urgent"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "open",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "open",
+              "label": "Open"
+            },
+            {
+              "value": "awaiting-client",
+              "label": "Awaiting your reply"
+            },
+            {
+              "value": "resolved",
+              "label": "Resolved"
+            },
+            {
+              "value": "closed",
+              "label": "Closed"
+            }
+          ]
+        },
+        {
+          "key": "requester",
+          "label": "Opened by",
+          "type": "email",
+          "list": true
+        },
+        {
+          "key": "project",
+          "label": "Project",
+          "type": "ref",
+          "module": "projects",
+          "filter": true
+        },
+        {
+          "key": "lastMessageAt",
+          "label": "Last message",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "messageCount",
+          "label": "Messages",
+          "type": "number",
+          "defaultValue": 0
+        },
+        {
+          "key": "lastFrom",
+          "label": "Last from",
+          "type": "select",
+          "options": [
+            {
+              "value": "client",
+              "label": "Client"
+            },
+            {
+              "value": "team",
+              "label": "Team"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ticket-messages",
+      "name": "Ticket messages",
+      "singular": "Ticket message",
+      "description": "The chat of each ticket, between the client and the team.",
+      "titleField": "author",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "asc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "author",
+          "label": "From",
+          "type": "email",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "ticket",
+          "label": "Ticket",
+          "type": "ref",
+          "module": "tickets",
+          "required": true,
+          "filter": true,
+          "list": true
+        },
+        {
+          "key": "authorName",
+          "label": "Name",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Side",
+          "type": "select",
+          "required": true,
+          "defaultValue": "client",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "client",
+              "label": "Client"
+            },
+            {
+              "value": "team",
+              "label": "Team"
+            }
+          ]
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "deals",
+      "name": "Deals",
+      "singular": "Deal",
+      "description": "A copy of the organization's CRM deals, kept current from the CRM portal's events for the sales analysis.",
+      "titleField": "name",
+      "boardField": "stage",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Deal",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "stage",
+          "label": "Stage",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "discovery",
+              "label": "Discovery"
+            },
+            {
+              "value": "proposal",
+              "label": "Proposal"
+            },
+            {
+              "value": "negotiation",
+              "label": "Negotiation"
+            },
+            {
+              "value": "won",
+              "label": "Won"
+            },
+            {
+              "value": "lost",
+              "label": "Lost"
+            }
+          ]
+        },
+        {
+          "key": "probability",
+          "label": "Probability %",
+          "type": "number"
+        },
+        {
+          "key": "expectedClose",
+          "label": "Expected close",
+          "type": "date"
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "text"
+        },
+        {
+          "key": "lostReason",
+          "label": "Lost reason",
+          "type": "text"
+        },
+        {
+          "key": "openedOn",
+          "label": "Opened",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "closedOn",
+          "label": "Closed",
+          "type": "date",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "leads",
+      "name": "Leads",
+      "singular": "Lead",
+      "description": "A copy of the organization's CRM leads, kept current from the CRM portal's events.",
+      "titleField": "name",
+      "boardField": "stage",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Lead",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "company",
+          "label": "Company",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "stage",
+          "label": "Stage",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "new",
+              "label": "New"
+            },
+            {
+              "value": "contacted",
+              "label": "Contacted"
+            },
+            {
+              "value": "qualified",
+              "label": "Qualified"
+            },
+            {
+              "value": "converted",
+              "label": "Converted"
+            },
+            {
+              "value": "lost",
+              "label": "Lost"
+            }
+          ]
+        },
+        {
+          "key": "leadSource",
+          "label": "Source",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "website",
+              "label": "Website"
+            },
+            {
+              "value": "referral",
+              "label": "Referral"
+            },
+            {
+              "value": "social",
+              "label": "Social"
+            },
+            {
+              "value": "ads",
+              "label": "Ads"
+            },
+            {
+              "value": "event",
+              "label": "Event"
+            },
+            {
+              "value": "outbound",
+              "label": "Outbound"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "score",
+          "label": "Score",
+          "type": "number"
+        },
+        {
+          "key": "createdOn",
+          "label": "Created",
+          "type": "date",
+          "list": true
+        },
+        {
+          "key": "convertedOn",
+          "label": "Converted",
+          "type": "date"
+        }
+      ]
+    },
+    {
+      "id": "campaigns",
+      "name": "Campaigns",
+      "singular": "Campaign",
+      "description": "A copy of the organization's marketing campaigns, kept current from the Marketing portal's events.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Campaign",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "social",
+              "label": "Social"
+            },
+            {
+              "value": "search-ads",
+              "label": "Search ads"
+            },
+            {
+              "value": "display-ads",
+              "label": "Display ads"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "push",
+              "label": "Push"
+            },
+            {
+              "value": "events",
+              "label": "Events"
+            },
+            {
+              "value": "content",
+              "label": "Content"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "planned",
+              "label": "Planned"
+            },
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            },
+            {
+              "value": "completed",
+              "label": "Completed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "budget",
+          "label": "Budget",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "spend",
+          "label": "Spend",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "leads",
+          "label": "Leads",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "recipients",
+          "label": "Recipients",
+          "type": "number"
+        },
+        {
+          "key": "opens",
+          "label": "Opens",
+          "type": "number"
+        },
+        {
+          "key": "clicks",
+          "label": "Clicks",
+          "type": "number"
+        },
+        {
+          "key": "unsubscribes",
+          "label": "Unsubscribes",
+          "type": "number"
+        },
+        {
+          "key": "startDate",
+          "label": "Start",
+          "type": "date"
+        },
+        {
+          "key": "endDate",
+          "label": "End",
+          "type": "date"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "active-projects",
+      "label": "Active projects",
+      "module": "projects",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "planning",
+            "in-progress"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Planned or in progress",
+      "featured": true
+    },
+    {
+      "id": "outstanding",
+      "label": "Outstanding",
+      "module": "invoices",
+      "kind": "sum",
+      "field": "amount",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "issued",
+            "payment-submitted"
+          ]
+        }
+      ],
+      "format": "currency",
+      "hint": "Invoiced and not yet paid",
+      "featured": true
+    },
+    {
+      "id": "open-tickets",
+      "label": "Open tickets",
+      "module": "tickets",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "open",
+            "awaiting-client"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Waiting on the team or on you",
+      "featured": true
+    },
+    {
+      "id": "pipeline",
+      "label": "Open pipeline",
+      "module": "deals",
+      "kind": "sum",
+      "field": "value",
+      "where": [
+        {
+          "field": "stage",
+          "op": "in",
+          "value": [
+            "discovery",
+            "proposal",
+            "negotiation"
+          ]
+        }
+      ],
+      "format": "currency",
+      "hint": "Value of deals not yet won or lost"
+    }
+  ],
+  "widgets": [
+    {
+      "id": "projects-by-status",
+      "title": "Projects by status",
+      "module": "projects",
+      "kind": "group",
+      "field": "status",
+      "chart": "bar",
+      "description": "Projects in each status.",
+      "featured": true
+    },
+    {
+      "id": "tickets-by-status",
+      "title": "Tickets by status",
+      "module": "tickets",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Support tickets in each status."
+    },
+    {
+      "id": "deals-by-stage",
+      "title": "Deal value by stage",
+      "module": "deals",
+      "kind": "group",
+      "field": "stage",
+      "sumField": "value",
+      "chart": "bar",
+      "description": "Value of deals in each stage."
+    }
+  ],
+  "sections": [
+    {
+      "id": "dashboard",
+      "label": "Dashboard",
+      "kind": "overview"
+    },
+    {
+      "id": "projects",
+      "label": "Projects",
+      "kind": "custom",
+      "module": "projects"
+    },
+    {
+      "id": "payments",
+      "label": "Payments",
+      "kind": "custom",
+      "module": "invoices"
+    },
+    {
+      "id": "support",
+      "label": "Support",
+      "kind": "custom",
+      "module": "tickets"
+    },
+    {
+      "id": "insights",
+      "label": "Sales & marketing",
+      "kind": "custom",
+      "module": "deals"
+    },
+    {
+      "id": "projects-records",
+      "label": "Projects",
+      "kind": "module",
+      "module": "projects",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "milestones",
+      "label": "Milestones",
+      "kind": "module",
+      "module": "milestones",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "project-updates",
+      "label": "Project updates",
+      "kind": "module",
+      "module": "project-updates",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "invoices",
+      "label": "Invoices",
+      "kind": "module",
+      "module": "invoices",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "payment-records",
+      "label": "Payments",
+      "kind": "module",
+      "module": "payments",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "tickets",
+      "label": "Tickets",
+      "kind": "module",
+      "module": "tickets",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "ticket-messages",
+      "label": "Ticket messages",
+      "kind": "module",
+      "module": "ticket-messages",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "deals",
+      "label": "Deals",
+      "kind": "module",
+      "module": "deals",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "leads",
+      "label": "Leads",
+      "kind": "module",
+      "module": "leads",
+      "group": "Team records",
+      "admin": true
+    },
+    {
+      "id": "campaigns",
+      "label": "Campaigns",
+      "kind": "module",
+      "module": "campaigns",
+      "group": "Team records",
+      "admin": true
+    }
+  ]
+}
