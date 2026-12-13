@@ -250,3 +250,30 @@ if [ -z "${SERVICES:-}" ]; then
 fi
 docker compose up -d ${SERVICES:+--no-deps} ${SERVICES:-}
 docker compose ps
+
+# ---- Organization portals: wait for every one to answer /health ----
+# A portal listens only after building its indexes, which a release with new modules makes slow on the first start.
+# Each portal gets up to 10 minutes; one still not answering has its last log lines printed (they land in the deploy
+# workflow's output, masked) and the deploy carries on, so ci-deploy.sh decides whether to roll back.
+if [ -z "${SERVICES:-}" ]; then
+  waiting=""
+  for svc in $(docker compose config --services | grep '^portal-'); do
+    port=$(docker compose port "$svc" 8080 2>/dev/null | awk -F: '{print $NF}')
+    [ -n "$port" ] && waiting="$waiting $svc:$port"
+  done
+  for _ in $(seq 1 120); do
+    still=""
+    for sp in $waiting; do
+      curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${sp##*:}/health" || still="$still $sp"
+    done
+    waiting=$still
+    [ -z "$waiting" ] && break
+    sleep 5
+  done
+  for sp in $waiting; do
+    echo "== ${sp%%:*} is not answering /health; its last log lines:" >&2
+    # The workflow output is public: passwords in URLs and email addresses are masked.
+    docker compose logs --no-color --tail 40 "${sp%%:*}" 2>&1 |
+      sed -E 's#://[^/@ ]+@#://***@#g; s#[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}#<email>#g' >&2 || true
+  done
+fi
