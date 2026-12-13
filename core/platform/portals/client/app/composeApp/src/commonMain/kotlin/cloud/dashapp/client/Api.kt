@@ -140,6 +140,8 @@ class ApiClient(
             http.request("$authBase/api/auth/token") {
                 method = HttpMethod.Post
                 header(HttpHeaders.Accept, "application/json")
+                // The super-admin refuses any write without it (its cross-site guard), the sign-in included.
+                header("x-portal-request", "1")
                 setBody(TextContent(body.toString(), ContentType.Application.Json))
             }
         val status = res.status.value

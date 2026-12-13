@@ -101,6 +101,7 @@ class PasswordSignInTest {
             val sent = portal.seen.first()
             assertEquals("https://app.dashapp.cloud/api/auth/token", sent.url.toString())
             assertNull(sent.headers[HttpHeaders.Authorization])
+            assertEquals("1", sent.headers["x-portal-request"])
             assertEquals("""{"email":"asha@acme.com","password":"s3cret pass"}""", portal.bodyOf(0))
             assertEquals("Bearer jwt.ok", portal.seen[1].headers[HttpHeaders.Authorization])
         }
