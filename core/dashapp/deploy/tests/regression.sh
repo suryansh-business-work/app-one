@@ -69,6 +69,15 @@ check "every bundled file exists" bash -c "for f in $ci_files; do [ -f \"\$f\" ]
 check "ci-deploy.sh accepts only 'deploy <40-hex sha>'" grep -q '\^\[0-9a-f\]{40}\$' ci-deploy.sh
 check "ci-deploy.sh never installs secrets" bash -c "! sed -n 's/^FILES=(\(.*\))\$/\1/p' ci-deploy.sh | grep -Eq '\.env|keyfile'"
 check "rollback never removes the portal database" bash -c "grep -q \"grep -vx 'portal-mongo'\" ci-deploy.sh && grep -q \"up -d portal-mongo api website portal\" ci-deploy.sh"
+# 2026-12-13: deploy.sh's portal wait looped over every `portal-*` service, portal-mongo included; it publishes no port
+# 8080, so `port=$(docker compose port ...)` failed under set -euo pipefail and every deploy rolled back.
+check "every portal-* service loop skips the portal database" bash -c "! grep -h \"grep '^portal-'\" deploy.sh ci-deploy.sh | grep -v \"grep -vx 'portal-mongo'\""
+check "deploy.sh's portal port lookup cannot end the deploy" bash -c "grep 'port=\$(docker compose port' deploy.sh | grep -q '|| true\$'"
+check "deploy.sh's portal wait gets past a service without port 8080" bash -c '
+  sed -n "/^  waiting=\"\"/,/^  done/p" deploy.sh > "$1/loop.sh"
+  grep -q "docker compose port" "$1/loop.sh" || exit 1
+  docker() { if [ "$2" = config ]; then printf "%s\n" mongo portal-mongo portal-admin portal; elif [ "$3" = portal-admin ]; then echo 127.0.0.1:9101; else return 1; fi; }
+  set -euo pipefail; . "$1/loop.sh"; [ "$waiting" = " portal-admin:9101" ]' _ "$(mktemp -d)"
 check "ci-deploy frees unused images before writing anything" bash -c "awk '/docker image prune -af/{print NR; exit}' ci-deploy.sh | xargs -I{} test {} -lt \$(grep -n '^tmp=\$(mktemp' ci-deploy.sh | cut -d: -f1)"
 check "ci-deploy never prunes containers or volumes" bash -c "! grep -Eq 'system prune|volume prune|container prune' ci-deploy.sh"
 check "every MongoDB gets 64000 open files (1024 runs out with the portals' collections)" test "$(grep -A3 "image: mongo:8" docker-compose.yml | grep -c "nofile: { soft: 64000, hard: 64000 }")" = "$(grep -c "image: mongo:8" docker-compose.yml)"
