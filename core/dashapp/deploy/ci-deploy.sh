@@ -18,6 +18,13 @@ fi
 exec 9>/var/lock/dashapp-deploy.lock
 flock -w 900 9 || { echo "another deploy is still running" >&2; exit 1; }
 
+# Every release pulls ~20 images tagged with its commit; untagged-only pruning never removes them and the disk
+# fills up. Before anything is written, remove the images and build cache no container uses: the running release
+# (the rollback target) keeps its images. Containers and volumes are never touched here.
+docker image prune -af >/dev/null 2>&1 || true
+docker builder prune -af >/dev/null 2>&1 || true
+df -h / | tail -1
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 head -c 10000000 | tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions
@@ -57,7 +64,7 @@ healthy() {
 
 cd "$DIR"
 if bash deploy.sh && healthy; then
-  docker image prune -f >/dev/null
+  docker image prune -af >/dev/null 2>&1 || true  # the previous release is no longer needed
   free -m
   echo "deployed $sha"
   exit 0
