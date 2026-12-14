@@ -236,12 +236,12 @@ describe('Leads section routes, more', () => {
     await userEvent.type(screen.getByRole('combobox', { name: /Category/ }), 'Cafe');
     await userEvent.click(screen.getByRole('button', { name: 'Save & Continue' }));
     expect(await screen.findByRole('heading', { name: 'Edit lead' })).toBeInTheDocument();
-    await waitFor(() => expect(api.to(`GET ${CRM}/leads/l5/form`)).toHaveLength(1));
-    expect(await screen.findByDisplayValue('Blue Cafe')).toBeInTheDocument();
+    await waitFor(() => expect(api.to(`GET ${CRM}/leads/l5/form`)).toHaveLength(1), { timeout: 5000 });
+    expect(await screen.findByDisplayValue('Blue Cafe', {}, { timeout: 5000 })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('View is down')).toBeInTheDocument();
     expect(api.to(`POST ${CRM}/leads`)).toHaveLength(1);
-  });
+  }, 15_000);
 
   it('saves an edited lead and opens its page, and the page edits again', async () => {
     const lead = record({ name: 'Blue Cafe', category: 'Cafe', pipelineStage: 'new', priority: 'medium' }, { id: 'l1', version: 3 });

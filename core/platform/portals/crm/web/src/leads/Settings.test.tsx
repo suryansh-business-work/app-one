@@ -124,11 +124,15 @@ describe('Lead stages page', () => {
   it('shows why saving failed', async () => {
     const api = mockApi({ [`GET ${CRM}/settings/stages`]: stagesAnswer(true, {}), [`PUT ${CRM}/settings/stages`]: { status: 409, body: { error: 'Someone else changed the stages.' } } });
     renderPage(<LeadStages title="Lead stages" />, { session: owner, definition });
-    await userEvent.click(await screen.findByRole('button', { name: 'Save stages' }, { timeout: 5000 }));
+    // The button stays disabled until the stages load; a slow machine can find it before then.
+    const save = await screen.findByRole('button', { name: 'Save stages' }, { timeout: 5000 });
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 5000 });
+    await userEvent.click(save);
     expect(await screen.findByText('Someone else changed the stages.')).toBeInTheDocument();
     api.set(`PUT ${CRM}/settings/stages`, () => {
       throw 'offline';
     });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save stages' })).toBeEnabled(), { timeout: 5000 });
     await userEvent.click(screen.getByRole('button', { name: 'Save stages' }));
     expect(await screen.findByText('Saving failed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
