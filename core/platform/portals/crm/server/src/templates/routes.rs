@@ -3,7 +3,7 @@
 
 use super::service::{self, NewAsset, TemplateInput};
 use super::theme::Theme;
-use super::{ai, mjml};
+use super::{ai, mjml, videos};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, post, put};
@@ -30,6 +30,22 @@ pub fn router() -> Router<AppState> {
         .route(
             "/o/{org}/crm/email-templates/{id}/images/{file}",
             delete(remove_image),
+        )
+        .route(
+            "/o/{org}/crm/email-templates/{id}/videos",
+            get(list_videos).post(start_video),
+        )
+        .route(
+            "/o/{org}/crm/email-templates/{id}/videos/uploads/{upload}/finish",
+            post(finish_video),
+        )
+        .route(
+            "/o/{org}/crm/email-templates/{id}/videos/uploads/{upload}/{n}",
+            put(video_chunk),
+        )
+        .route(
+            "/o/{org}/crm/email-templates/{id}/videos/{video}",
+            delete(remove_video),
         )
         .route(
             "/o/{org}/crm/email-templates/{id}/send-test",
@@ -373,6 +389,75 @@ async fn remove_image(
     let w = who(&state, &headers, &org).await?;
     let r = service::remove_image(&state, &org, &id, &file, &w.email).await?;
     Ok(Json(service::template_view(&state, &org, &r)))
+}
+
+#[derive(Deserialize)]
+struct VideoStart {
+    name: String,
+    size: u64,
+}
+
+#[derive(Deserialize)]
+struct VideoChunk {
+    data: String,
+}
+
+async fn list_videos(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    service::template(&state, &org, &id).await?;
+    let videos = videos::list(&state, &org, &id).await?;
+    Ok(Json(
+        json!({ "videos": videos, "maxMb": videos::MAX_VIDEO_MB }),
+    ))
+}
+
+async fn start_video(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(b): Json<VideoStart>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    Ok(Json(
+        videos::start(&state, &org, &id, &b.name, b.size, &w.email).await?,
+    ))
+}
+
+async fn video_chunk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id, upload, n)): Path<(String, String, String, u64)>,
+    Json(b): Json<VideoChunk>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    Ok(Json(
+        videos::put_chunk(&state, &org, &id, &upload, n, &b.data).await?,
+    ))
+}
+
+async fn finish_video(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id, upload)): Path<(String, String, String)>,
+) -> Res {
+    let w = who(&state, &headers, &org).await?;
+    Ok(Json(
+        videos::finish(&state, &org, &id, &upload, &w.email).await?,
+    ))
+}
+
+async fn remove_video(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id, video)): Path<(String, String, String)>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    videos::remove(&state, &org, &id, &video).await?;
+    Ok(Json(json!({ "removed": video })))
 }
 
 #[derive(Deserialize)]

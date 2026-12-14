@@ -1,8 +1,10 @@
 //! The images CRM emails show, served without a session so a mail app can load them: `GET
 //! /api/crm-email/{org}/files/{id}` (only a file the brand library or a template holds) and `GET
-//! /api/crm-email/{org}/logo` (the organization's logo). Nothing else of the organization is reachable here.
+//! /api/crm-email/{org}/logo` (the organization's logo), and `GET /api/crm-email/{org}/videos/{id}` (a video of a live template,
+//! linked from its emails). Nothing else of the organization is reachable here.
 
 use super::service::{ASSETS, TEMPLATES};
+use super::videos;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -19,6 +21,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/crm-email/{org}/files/{id}", get(file))
         .route("/crm-email/{org}/logo", get(logo))
+        .route("/crm-email/{org}/videos/{id}", get(video))
 }
 
 fn missing() -> ApiError {
@@ -100,4 +103,11 @@ async fn logo(State(state): State<AppState>, Path(org): Path<String>) -> ApiResu
         .await?
         .ok_or_else(missing)?;
     Ok(image(&mime, bytes))
+}
+
+async fn video(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    videos::serve(&state, &org, &id).await
 }

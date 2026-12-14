@@ -155,6 +155,15 @@ describe('Shell', () => {
     renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
     expect(screen.getByRole('button', { name: 'Collapse menu to icons' })).toBeInTheDocument();
   });
+
+  it('expands from icon mode back to the full menu with its button', () => {
+    window.localStorage.setItem('dashapp.nav.mode', '"icon"');
+    renderPage(<Shell definition={grouped} session={session} org={acme} section="overview"><p>Body</p></Shell>);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand menu' }));
+    expect(screen.getByRole('button', { name: 'Collapse menu to icons' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search menu' })).toBeInTheDocument();
+    expect(window.localStorage.getItem('dashapp.nav.mode')).toBe('"full"');
+  });
 });
 
 describe('sectionIcon', () => {

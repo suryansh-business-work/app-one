@@ -92,10 +92,9 @@ export function SurveysTab({ leadId }: Readonly<{ leadId: string }>) {
   const survey = surveys.find((s) => s.id === picked) ?? null;
 
   const generate = async () => {
-    if (!survey) return;
     setBusy(true);
     try {
-      const r = await createSurveyLink(org.slug, leadId, survey.id);
+      const r = await createSurveyLink(org.slug, leadId, survey!.id);
       const copied = await copy(r.url);
       setLink({ url: r.url, copied });
       notifySuccess(copied ? 'Link copied to the clipboard.' : 'Link generated.');

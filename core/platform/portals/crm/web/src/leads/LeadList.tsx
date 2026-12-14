@@ -1,13 +1,23 @@
 /**
- * The leads table (Duncit's lead lists, one for every lead type): server-side search, filters, sort and pages, saved
- * views, the quality ring with its quick view, duplicate chips, email status badges, red rows under 50 points,
- * Nearby, Recalculate scores (a background job) and delete with a confirm.
+ * The leads table (Duncit's lead lists, one for every lead type): the page tools of Duncit's LeadsToolbar (Manage
+ * services, Fill with AI, Template, Import, Export), server-side search, filters, sort and pages, saved views, the
+ * quality ring with its quick view, duplicate chips, email status badges, red rows under 50 points, Nearby (a
+ * position, or a city and area of the location list), Locate leads and Recalculate scores (background jobs) and
+ * delete with a confirm.
  */
 import {
-  createEmailStatusStore, DataTable, EmailStatusBadge, EmailStatusProvider, formatDate, JobsDrawer, notifyError, notifySuccess, ScoreQuickView, SectionHeader, StatusChip,
+  createEmailStatusStore, DataTable, sectionPath, useStaffSearch, EmailStatusBadge, EmailStatusProvider, formatDate, JobsDrawer, notifyError, notifySuccess, ScoreQuickView, SectionHeader, StatusChip,
   useApi, useConfirm, usePortal, type DataColumn, type FetchRows,
 } from '@dashapp/platform-ui';
+import AutoFixHigh from '@mui/icons-material/AutoFixHigh';
+import Description from '@mui/icons-material/Description';
+import FileDownload from '@mui/icons-material/FileDownload';
+import FileUpload from '@mui/icons-material/FileUpload';
+import Handyman from '@mui/icons-material/Handyman';
 import Alert from '@mui/material/Alert';
+import Dialog from '@mui/material/Dialog';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
@@ -15,9 +25,11 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { stagesPath, type StagesAnswer } from '../api.ts';
 import { labelOf, QualificationChip, StageChip, useLeadTypes } from '../common.tsx';
-import { deleteLead, emailStatuses, listLeads, startRescore, tableQuery, verifyEmail, type LeadRow } from './api.ts';
+import { deleteLead, emailStatuses, leadsPath, listLeads, metaPath, startLocate, startRescore, tableQuery, verifyEmail, type FormMeta, type LeadRow } from './api.ts';
+import { FileImport, FillWithAi, useImportFields } from './import/ImportPage.tsx';
 import { distanceText } from './model.ts';
 import { NearbyChip, NearbyDialog, resultText, type NearSearch } from './Nearby.tsx';
 
@@ -40,8 +52,52 @@ export function firstMobile(row: LeadRow): string {
   }
 }
 
+/** Duncit's LeadsToolbar: the page tools beside the title. */
+export function LeadsToolbar({ onManageServices, onFillWithAi, onDownloadTemplate, onImport, onExport }: Readonly<{
+  onManageServices: () => void; onFillWithAi: () => void; onDownloadTemplate: () => void; onImport: () => void; onExport: () => void;
+}>) {
+  return (
+    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+      <Tooltip title="Manage the catalogue of services offered"><Button variant="outlined" startIcon={<Handyman />} onClick={onManageServices}>Manage Services</Button></Tooltip>
+      <Tooltip title="Paste a free-text description and let AI populate the form"><Button variant="outlined" color="secondary" startIcon={<AutoFixHigh />} onClick={onFillWithAi}>Fill with AI</Button></Tooltip>
+      <Tooltip title="Download a blank Excel template with instructions"><Button variant="outlined" startIcon={<Description />} onClick={onDownloadTemplate}>Template</Button></Tooltip>
+      <Button variant="outlined" startIcon={<FileUpload />} onClick={onImport}>Import</Button>
+      <Tooltip title="Download every lead as an Excel file"><Button variant="outlined" startIcon={<FileDownload />} onClick={onExport}>Export all</Button></Tooltip>
+    </Stack>
+  );
+}
+
+/** Import or Fill with AI in a dialog over the list; the list reloads when it closes. */
+function ToolDialog({ tool, onClose }: Readonly<{ tool: 'import' | 'ai'; onClose: () => void }>) {
+  const fields = useImportFields();
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="lead-tool-title">
+      <DialogTitle id="lead-tool-title">{tool === 'import' ? 'Import leads' : 'Fill with AI'}</DialogTitle>
+      <DialogContent>
+        {fields.error && <Alert severity="error">{fields.error.message}</Alert>}
+        {fields.data && (tool === 'import' ? <FileImport fields={fields.data.fields} /> : <FillWithAi fields={fields.data.fields} />)}
+        <Stack direction="row" sx={{ justifyContent: 'flex-end', mt: 2 }}><Button onClick={onClose}>Close</Button></Stack>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Starts a download of `href` (the template or the export). */
+function download(href: string) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: string; onOpen: (id: string) => void; onEdit: (id: string) => void; onNew: () => void }>) {
   const { org, definition } = usePortal();
+  const navigate = useNavigate();
+  const meta = useApi<FormMeta>(metaPath(org.slug));
+  const staff = useStaffSearch('', { limit: 50 });
+  const [tool, setTool] = useState<'import' | 'ai' | null>(null);
   const confirm = useConfirm();
   const stages = useApi<StagesAnswer>(stagesPath(org.slug));
   const types = useLeadTypes();
@@ -65,6 +121,16 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
   const leads = definition.modules.find((m) => m.id === 'leads');
   const optionsOf = (key: string) => (leads?.fields.find((f) => f.key === key)?.options ?? []).map((o) => ({ value: o.value, label: o.label }));
   const stageList = stages.data?.stages ?? [];
+  const staffOptions = staff.items.map((m) => ({ value: m.email, label: m.name || m.email }));
+  const categoryOptions = [...new Set(meta.data?.categories ?? [])].map((c) => ({ value: c, label: c }));
+  const locate = async () => {
+    try {
+      await startLocate(org.slug);
+      notifySuccess('Locating leads on the map. Follow it in Background jobs.');
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : 'The job could not start');
+    }
+  };
 
   const fetchRows = useCallback<FetchRows<LeadRow>>(async (query, signal) => {
     const page = await listLeads(org.slug, tableQuery({ ...query, sort: near && (!query.sort || query.sort.field === 'nextFollowUp') ? { field: 'distanceKm', dir: 'asc' } : query.sort }, near), signal);
@@ -120,8 +186,8 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
       },
     },
     { field: 'priority', header: 'Priority', type: 'enum', options: optionsOf('priority'), value: (r) => str(r.values.priority), render: (r) => <PriorityChip value={str(r.values.priority)} label={labelOf(optionsOf('priority'), str(r.values.priority))} /> },
-    { field: 'category', header: 'Category', hidden: true, value: (r) => str(r.values.category) },
-    { field: 'assigneeName', header: 'Assigned to', value: (r) => r.assigneeName || str(r.values.owner) },
+    { field: 'category', header: 'Category', type: 'enum', options: categoryOptions, hidden: true, value: (r) => str(r.values.category) },
+    { field: 'assignee', header: 'Assigned to', type: 'enum', options: staffOptions, render: (r) => r.assigneeName || str(r.values.owner), exportValue: (r) => r.assigneeName || str(r.values.owner) || null },
     { field: 'nextFollowUp', header: 'Next follow-up', type: 'date', value: (r) => str(r.values.nextFollowUp) || null, render: (r) => (str(r.values.nextFollowUp) ? formatDate(str(r.values.nextFollowUp)) : '') },
     { field: 'createdAt', header: 'Created', type: 'date', value: (r) => r.createdAt, render: (r) => formatDate(r.createdAt) },
     {
@@ -142,8 +208,10 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
     },
     { field: 'qualification', header: 'Qualification', type: 'enum', hidden: true, options: [{ value: 'qualified', label: 'Qualified' }, { value: 'not-qualified', label: 'Not qualified' }, { value: 'pending-verification', label: 'Pending verification' }], value: (r) => r.quality?.qualification ?? '' },
     { field: 'verification', header: 'Verification', type: 'enum', hidden: true, options: [{ value: 'verified', label: 'Verified' }, { value: 'in-progress', label: 'In progress' }, { value: 'unverified', label: 'Unverified' }], value: (r) => r.quality?.verification ?? '' },
-    { field: 'followers', header: 'Followers', type: 'number', hidden: true, value: (r) => (r.values.profile ? (JSON.parse(str(r.values.profile) || '{}') as { followers?: number }).followers ?? null : null) },
-    { field: 'members', header: 'Members', type: 'number', hidden: true, value: (r) => (r.values.profile ? (JSON.parse(str(r.values.profile) || '{}') as { members?: number }).members ?? null : null) },
+    { field: 'classification', header: 'Classification', hidden: true, value: (r) => r.quality?.classificationLabel || null },
+    { field: 'failedGates', header: 'Failed gates', type: 'boolean', hidden: true, value: (r) => (r.quality ? r.quality.failedGates.length > 0 : null), render: (r) => (r.quality?.failedGates.length ? r.quality.failedGates.join(', ') : '') },
+    { field: 'followers', header: 'Followers', type: 'number', hidden: true, value: (r) => r.followers ?? null },
+    { field: 'members', header: 'Members', type: 'number', hidden: true, value: (r) => r.members ?? null },
     ...(near ? [{
       field: 'distanceKm', header: 'Distance', type: 'number' as const, value: (r: LeadRow) => r.distanceKm,
       render: (r: LeadRow) => (r.distanceKm === null ? '' : <Tooltip title={`Located by ${r.geoPrecision ?? 'pin'}`}><span>{distanceText(r.distanceKm)} · {(r.geoPrecision ?? 'pin').toUpperCase()}</span></Tooltip>),
@@ -168,10 +236,19 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
           actions={(
             <Stack direction="row" spacing={1}>
               <JobsDrawer kind="lead-rescore" title="Score recalculations" />
+              <JobsDrawer kind="lead-locate" title="Locating leads" />
               <Button variant="contained" color="inherit" onClick={onNew}>New lead</Button>
             </Stack>
           )}
         />
+        <LeadsToolbar
+          onManageServices={() => navigate(sectionPath(org.slug, 'services-offered'))}
+          onFillWithAi={() => setTool('ai')}
+          onDownloadTemplate={() => download(`${leadsPath(org.slug)}/import-template`)}
+          onImport={() => setTool('import')}
+          onExport={() => download(`/api/o/${encodeURIComponent(org.slug)}/m/leads/export?format=xlsx`)}
+        />
+        {tool && <ToolDialog tool={tool} onClose={() => { setTool(null); refetch.current?.(); }} />}
         {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
         {near && (
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
@@ -200,6 +277,7 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
           toolbarActions={(
             <Stack direction="row" spacing={1}>
               <Button color="inherit" onClick={() => setNearOpen(true)}>Nearby</Button>
+              <Button color="inherit" onClick={() => void locate()}>Locate leads</Button>
               <Button color="inherit" onClick={() => void rescore().catch((e: unknown) => setError(String(e)))}>Recalculate scores</Button>
             </Stack>
           )}

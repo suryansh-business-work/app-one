@@ -137,7 +137,7 @@ export function TemplateEditor({ id }: Readonly<{ id: string }>) {
   };
 
   const onFiles = (t: Template) => {
-    setTemplate((cur) => (cur ? { ...cur, version: t.version, images: t.images, attachments: t.attachments, updatedAt: t.updatedAt } : t));
+    setTemplate((cur) => ({ ...cur!, version: t.version, images: t.images, attachments: t.attachments, updatedAt: t.updatedAt }));
   };
 
   const values = previewValues(draft.audience === 'static' ? [] : template.available, draft.variables);
@@ -184,6 +184,7 @@ export function TemplateEditor({ id }: Readonly<{ id: string }>) {
       </Box>
 
       <AttachmentsSection
+        templateId={template.id}
         attachments={template.attachments}
         busy={saving}
         onChange={async (change: { attachmentIds?: string[]; addAttachments?: string[] }) => {

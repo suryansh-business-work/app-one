@@ -3,7 +3,7 @@
 //! later stage, replacing the pipeline, deleting a lead or a dynamic field) also needs `confirm: true`.
 
 use crate::leads::model::Contact;
-use crate::leads::service::{self, Near};
+use crate::leads::service;
 use crate::leads::table::{Filter, Query};
 use crate::leads::{RESCORE_JOB, settings};
 use crate::rules::CustomField;
@@ -59,6 +59,31 @@ pub struct SearchArgs {
     /// Nearby: radius in km, 0.5 to 50 (default 5).
     #[serde(default)]
     pub radius_km: Option<f64>,
+    /// Nearby around a city of the location list (crm_list_locations) instead of lat and lng.
+    #[serde(default)]
+    pub city: Option<String>,
+    /// Nearby around an area of that city.
+    #[serde(default)]
+    pub area: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocationsArgs {
+    /// The whole list: `[{ name, lat, lng, areas: [{ name, lat, lng }] }]` (it replaces the current one).
+    pub cities: Vec<super::places::Location>,
+    /// The revision read with crm_list_locations; a stale one is refused.
+    pub revision: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TitlesArgs {
+    /// The lead type (crm_get_lead options.leadTypes), or "" for any.
+    #[serde(default)]
+    pub lead_type: String,
+    /// The lead's category.
+    pub category: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -228,10 +253,7 @@ pub fn tools() -> Vec<McpTool> {
                     dir: a.dir,
                     filters: a.filters,
                 };
-                let near = match (a.lat, a.lng) {
-                    (Some(lat), Some(lng)) => Some(Near { lat, lng, radius_km: a.radius_km.unwrap_or(5.0) }),
-                    _ => None,
-                };
+                let near = super::routes::near_centre(&call.state.records, &call.org, a.lat, a.lng, a.city.as_deref(), a.area.as_deref(), a.radius_km).await?;
                 service::table(&call.state.records, &call.org, &q, near).await
             },
         ),
@@ -424,6 +446,40 @@ pub fn tools() -> Vec<McpTool> {
             },
         ),
     ];
+    list.extend([
+        McpTool::read(
+            "crm_list_locations",
+            "Lists the location list leads are placed from (cities with their centre and areas), with its revision. A lead sits on its map-link pin, else its area's centre, else its city's.",
+            |call: ToolCall, _a: NoArgs| async move {
+                let (cities, revision) = store::locations_of(&call.state.records.db, &call.org).await?;
+                Ok(json!({ "cities": cities, "revision": revision }))
+            },
+        ),
+        McpTool::write(
+            "crm_save_locations",
+            "Replaces the location list, then places every lead again in the background. Show the user the old and new list first.",
+            |call: ToolCall, a: LocationsArgs| async move {
+                let (cities, revision, job) = super::save_locations(&call.state.records, &call.org, &a.cities, a.revision, &by(&call)).await?;
+                Ok(json!({ "cities": cities, "revision": revision, "job": job }))
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "crm_locate_leads",
+            "Starts the background job that places every lead on the map again (1000 a step); follow it in the jobs list.",
+            |call: ToolCall, _a: NoArgs| async move {
+                let job = call.state.records.jobs().start(&call.org, NewJob::new(super::LOCATE_JOB, "Locate leads on the map", &by(&call)).url("/leads")).await?;
+                Ok(json!(job))
+            },
+        ),
+        McpTool::read(
+            "crm_lead_service_titles",
+            "The Services Offered catalogue titles the lead form offers for a lead type and category.",
+            |call: ToolCall, a: TitlesArgs| async move {
+                Ok(json!({ "titles": super::service_titles(&call.state.records, &call.org, &a.lead_type, &a.category).await? }))
+            },
+        ),
+    ]);
     list.extend(super::detail_mcp::tools());
     list.extend(super::tab_mcp::tools());
     list.extend(super::report_mcp::tools());

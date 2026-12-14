@@ -70,9 +70,12 @@ async fn campaigns(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
+    Query(q): Query<detail::CampaignQuery>,
 ) -> Res {
     author(&state, &headers, &org).await?;
-    Ok(Json(detail::campaigns(&state.records, &org, &id).await?))
+    Ok(Json(
+        detail::campaigns(&state.records, &org, &id, &q).await?,
+    ))
 }
 
 async fn list_notes(

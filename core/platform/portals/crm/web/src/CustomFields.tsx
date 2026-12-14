@@ -1,5 +1,6 @@
 /**
- * Dynamic fields: extra fields on leads, for the lead types they apply to. A field's key is made from its label once
+ * Dynamic fields: extra fields on every lead (one Leads set: a field shows on every lead type; saving a field that
+ * was scoped to some types makes it show on all of them). A field's key is made from its label once
  * and never changes, so values already on leads stay with it. Drag rows (or use the arrows) to reorder; the switch
  * turns a field on or off at once; a switched-off field keeps its saved values but leaves the form.
  */
@@ -9,7 +10,6 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import FormGroup from '@mui/material/FormGroup';
 import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
@@ -26,13 +26,13 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { fieldsPath, type CustomField, type FieldKind, type FieldsAnswer, type Option } from './api.ts';
-import { Empty, labelOf, Loading, Problem } from './common.tsx';
+import { Empty, Loading, Problem } from './common.tsx';
 import { deleteField, reorderFields, saveField } from './leads/api.ts';
 import { fieldSchema } from './schemas.ts';
 
 export const KINDS: Record<FieldKind, string> = { text: 'Text', textarea: 'Long text', number: 'Number', boolean: 'Yes / no', date: 'Date', select: 'Select' };
 
-const blank = (types: Option[]): CustomField => ({ key: '', label: '', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: types.map((t) => t.value), required: false, active: true });
+const blank = (): CustomField => ({ key: '', label: '', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true });
 
 /** A value made from a label, as the server makes keys ("Loud Music" → "loud-music"). */
 export const slug = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
@@ -89,7 +89,7 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
       <SectionHeader
         title={title}
         description="Extra fields on the lead form, for the lead types you pick. Drag to reorder."
-        actions={manage ? <Button variant="contained" color="inherit" onClick={() => setEditing(blank(a.leadTypes))}>Add field</Button> : undefined}
+        actions={manage ? <Button variant="contained" color="inherit" onClick={() => setEditing(blank())}>Add field</Button> : undefined}
       />
       {!manage && <Alert severity="info">Only owners and admins can change dynamic fields.</Alert>}
       <Card>
@@ -100,7 +100,6 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
                 {manage && <TableCell sx={{ width: 96 }}>Order</TableCell>}
                 <TableCell>Label</TableCell>
                 <TableCell>Kind</TableCell>
-                <TableCell>Applies to</TableCell>
                 <TableCell>Active</TableCell>
                 <TableCell />
               </TableRow>
@@ -137,11 +136,6 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
                   </TableCell>
                   <TableCell>{KINDS[f.kind]}</TableCell>
                   <TableCell>
-                    <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
-                      {f.leadTypes.length ? f.leadTypes.map((t) => <Chip key={t} size="small" variant="outlined" label={labelOf(a.leadTypes, t)} />) : <Chip size="small" variant="outlined" label="All" />}
-                    </Stack>
-                  </TableCell>
-                  <TableCell>
                     <Switch
                       checked={f.active}
                       disabled={!manage}
@@ -166,7 +160,6 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
       {editing && (
         <FieldDialog
           field={editing}
-          leadTypes={a.leadTypes}
           onClose={() => setEditing(null)}
           onSave={async (f) => {
             await saveField(org.slug, f);
@@ -198,8 +191,8 @@ function OptionsEditor({ options, onChange, error }: Readonly<{ options: Option[
   );
 }
 
-export function FieldDialog({ field, leadTypes, onClose, onSave }: Readonly<{ field: CustomField; leadTypes: Option[]; onClose: () => void; onSave: (f: CustomField) => Promise<void> }>) {
-  const [draft, setDraft] = useState<CustomField>(() => ({ ...field, leadTypes: field.leadTypes.length ? field.leadTypes : leadTypes.map((t) => t.value) }));
+export function FieldDialog({ field, onClose, onSave }: Readonly<{ field: CustomField; onClose: () => void; onSave: (f: CustomField) => Promise<void> }>) {
+  const [draft, setDraft] = useState<CustomField>(() => ({ ...field, leadTypes: [] }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (patch: Partial<CustomField>) => setDraft((d) => ({ ...d, ...patch }));
   return (
@@ -211,7 +204,6 @@ export function FieldDialog({ field, leadTypes, onClose, onSave }: Readonly<{ fi
         const next = { ...draft, label: draft.label.trim(), options: draft.kind === 'select' ? draft.options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), value: o.value.trim() || slug(o.label) })) : [], multi: draft.kind === 'select' && draft.multi };
         const c = check(fieldSchema, next);
         const found: Record<string, string> = c.ok ? {} : { ...c.errors };
-        if (leadTypes.length > 0 && next.leadTypes.length === 0) found.leadTypes = 'Pick at least one lead type';
         if (Object.keys(found).length) return { fields: found };
         setErrors({});
         await onSave(next);
@@ -233,21 +225,6 @@ export function FieldDialog({ field, leadTypes, onClose, onSave }: Readonly<{ fi
       <TextField size="small" label="Placeholder (optional)" value={draft.placeholder} onChange={(e) => set({ placeholder: e.target.value })} error={Boolean(errors.placeholder)} helperText={errors.placeholder} />
       <TextField size="small" label="Default value (optional)" value={draft.defaultValue} onChange={(e) => set({ defaultValue: e.target.value })} helperText={draft.kind === 'select' && draft.multi ? 'Option values, separated by commas' : undefined} />
       <TextField size="small" label="Hint (optional)" value={draft.hint} onChange={(e) => set({ hint: e.target.value })} error={Boolean(errors.hint)} helperText={errors.hint} />
-      {leadTypes.length > 0 && (
-        <>
-          <Typography variant="subtitle2">Applies to</Typography>
-          <FormGroup row>
-            {leadTypes.map((t) => (
-              <FormControlLabel
-                key={t.value}
-                label={t.label}
-                control={<Checkbox checked={draft.leadTypes.includes(t.value)} onChange={(e) => set({ leadTypes: e.target.checked ? [...draft.leadTypes, t.value] : draft.leadTypes.filter((x) => x !== t.value) })} />}
-              />
-            ))}
-          </FormGroup>
-          {errors.leadTypes && <FormHelperText error>{errors.leadTypes}</FormHelperText>}
-        </>
-      )}
       <FormControlLabel label="Required" control={<Checkbox checked={draft.required} onChange={(e) => set({ required: e.target.checked })} />} />
       <FormControlLabel label="Active" control={<Checkbox checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />} />
     </FormDialog>

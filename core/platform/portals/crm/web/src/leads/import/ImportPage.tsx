@@ -76,7 +76,7 @@ function Result({ r, onAgain }: Readonly<{ r: ImportResult; onAgain: () => void 
   );
 }
 
-function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
+export function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
   const { org } = usePortal();
   const [step, setStep] = useState<'file' | 'map' | 'done'>('file');
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -105,11 +105,10 @@ function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
   };
   const missing = missingRequired(map, fields);
   const run = async () => {
-    if (!sheet || missing.length > 0) return;
     setBusy(true);
     setError('');
     try {
-      setResult(await importRows(org.slug, mappedRows(sheet, map)));
+      setResult(await importRows(org.slug, mappedRows(sheet!, map)));
       setStep('done');
     } catch (e) {
       setError((e as Error).message);
@@ -168,7 +167,7 @@ function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
 
 const GRID = ['name', 'company', 'contactName', 'phone', 'email', 'city', 'leadType'] as const;
 
-function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
+export function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
   const { org } = usePortal();
   const [text, setText] = useState('');
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -191,10 +190,9 @@ function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
     }
   };
   const create = async () => {
-    if (!rows) return;
     setBusy(true);
     try {
-      setResult(await importRows(org.slug, rows, 1));
+      setResult(await importRows(org.slug, rows!, 1));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -233,9 +231,14 @@ function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
   );
 }
 
-export function ImportPage({ title }: Readonly<{ title: string }>) {
+/** The import fields (the template's columns). */
+export function useImportFields() {
   const { org } = usePortal();
-  const f = useApi<{ fields: ImportField[]; maxRows: number }>(`${crmPath(org.slug)}/leads/import-fields`);
+  return useApi<{ fields: ImportField[]; maxRows: number }>(`${crmPath(org.slug)}/leads/import-fields`);
+}
+
+export function ImportPage({ title }: Readonly<{ title: string }>) {
+  const f = useImportFields();
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Bring leads in from a spreadsheet or from text, and take them out to Excel." />

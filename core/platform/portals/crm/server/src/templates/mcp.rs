@@ -3,7 +3,7 @@
 
 use super::service::{self, NewAsset, TemplateInput};
 use super::theme::Theme;
-use super::{ai, mjml};
+use super::{ai, mjml, videos};
 use portal_engine::mcp::{McpTool, ToolCall};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -129,6 +129,15 @@ struct AssetArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct VideoArgs {
+    /// The template's id.
+    template_id: String,
+    /// The video's id (from get_email_template's videos).
+    video_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AssetIdArgs {
     asset_id: String,
 }
@@ -166,12 +175,31 @@ pub fn tools() -> Vec<McpTool> {
     vec![
         McpTool::read(
             "get_email_template",
-            "One CRM email template with its MJML, declared variables (with defaults), image library and attachments, and the lead variables it may use.",
+            "One CRM email template with its MJML, declared variables (with defaults), image library, attachments (images, sent as files) and videos (sent as links), and the lead variables it may use.",
             |call: ToolCall, a: IdArgs| async move {
                 let r = service::template(&call.state, &call.org, &a.template_id).await?;
-                Ok(service::template_view(&call.state, &call.org, &r))
+                let mut v = service::template_view(&call.state, &call.org, &r);
+                v["videos"] = json!(videos::list(&call.state, &call.org, &a.template_id).await?);
+                Ok(v)
             },
         ),
+        McpTool::read(
+            "list_email_template_videos",
+            "The videos attached to a CRM email template (name, type, size and the public link every email of it carries).",
+            |call: ToolCall, a: IdArgs| async move {
+                service::template(&call.state, &call.org, &a.template_id).await?;
+                Ok(json!(videos::list(&call.state, &call.org, &a.template_id).await?))
+            },
+        ),
+        McpTool::write(
+            "remove_email_template_video",
+            "Takes a video off a CRM email template and deletes it; links in emails already sent stop working. Ask the user first.",
+            |call: ToolCall, a: VideoArgs| async move {
+                videos::remove(&call.state, &call.org, &a.template_id, &a.video_id).await?;
+                Ok(json!({ "removed": a.video_id }))
+            },
+        )
+        .confirmed(),
         McpTool::read(
             "render_email_template",
             "Renders a CRM email template (or given MJML) as it is sent: header, footer and theme applied, placeholders filled. Answers the HTML, MJML problems and the placeholders found.",

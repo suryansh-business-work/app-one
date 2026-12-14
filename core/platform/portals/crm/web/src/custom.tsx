@@ -9,6 +9,7 @@ import { AudiencePage } from './leads/audience/AudiencePage.tsx';
 import { BulkSendsPage } from './leads/audience/BulkSends.tsx';
 import { ImportPage } from './leads/import/ImportPage.tsx';
 import { LeadsPage } from './leads/LeadsPage.tsx';
+import { LocationsPage } from './leads/LocationsPage.tsx';
 import { HomeDashboard } from './leads/reports/HomeDashboard.tsx';
 import { LeadsDashboardPage } from './leads/reports/LeadsDashboardPage.tsx';
 import { LeadsFunnelPage } from './leads/reports/LeadsFunnelPage.tsx';
@@ -21,9 +22,10 @@ import { Reminders } from './Reminders.tsx';
 import { Research } from './Research.tsx';
 import { EmailTemplateSettings } from './templates/settings/EmailTemplateSettings.tsx';
 import { TemplatesPage } from './templates/TemplatesPage.tsx';
+import { ProfilePage, withCrmShell } from './shared/CrmShell.tsx';
 
-/** Pages for the `custom` sections in portal.json. */
-export const custom: CustomSections = {
+/** Pages for the `custom` sections in portal.json, before the CRM shell goes round them. */
+const pages: CustomSections = {
   home: HomeDashboard,
   leads: LeadsPage,
   audience: AudiencePage,
@@ -46,4 +48,9 @@ export const custom: CustomSections = {
   'call-scripts': CallPrompts,
   'services-offered': ServicesOffered,
   'option-lists': OptionLists,
+  'lead-locations': LocationsPage,
+  profile: ProfilePage,
 };
+
+/** Every page inside the CRM shell: the picked colour theme, the call window for the whole portal and "Page not found". */
+export const custom: CustomSections = Object.fromEntries(Object.entries(pages).map(([id, Page]) => [id, withCrmShell(id, Page)]));

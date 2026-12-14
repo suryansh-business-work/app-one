@@ -1,11 +1,13 @@
 /**
  * The lead form (Duncit's lead editor, one form for every lead type): eight sections (Profile, Contacts, Reach and
  * details, Website, Social, Services offered, Photo / tags / dynamic fields, Tracking), checked as you type, with a
- * live duplicate check, Cancel / Save & Continue / Save and an error summary after a failed save.
+ * live duplicate check, Cancel / Save & Continue / Save and an error summary after a failed save. The Category is
+ * required and picked from the organization's "lead-categories" option list; the services are picked from the
+ * Services Offered catalogue titles of the lead's type and category; the photo is cropped to a circle.
  */
 import {
-  ApiError, FieldInput, joinPhone, notifySuccess, PhoneInput, RepeatingRows, SectionedForm, splitPhone, StaffPicker, useApi, useDebounced, usePortal,
-  type FormSection, type SubmitIntent,
+  ApiError, joinPhone, notifySuccess, PhoneInput, RepeatingRows, SectionedForm, splitPhone, StaffPicker, useApi, useDebounced, usePortal,
+  type FileValue, type FormSection, type SubmitIntent,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -20,12 +22,76 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loading, Problem } from '../common.tsx';
-import { checkDuplicates, createLead, formPath, metaPath, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
+import { CirclePhotoField } from '../shared/CirclePhoto.tsx';
+import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
 import { DynamicFieldsRenderer } from './DynamicFields.tsx';
 import { blankContact, blankLead, errorLabel, leadErrors, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
 
-/** Services offered a lead can pick (any text is accepted too). */
-export const SERVICES = ['Workshops', 'Events', 'Space rental', 'Catering', 'Photography', 'Content creation', 'Consulting', 'Training', OTHER_SERVICE];
+/** The Services Offered catalogue titles for a lead type and category (Duncit `ServicesOfferedPicker`). */
+export function useServiceTitles(leadType: string, category: string): { titles: string[]; loading: boolean } {
+  const { org } = usePortal();
+  const [state, setState] = useState<{ key: string; titles: string[] }>({ key: '', titles: [] });
+  const key = `${leadType}|${category.trim()}`;
+  useEffect(() => {
+    if (!category.trim()) return;
+    const ctl = new AbortController();
+    serviceTitles(org.slug, leadType, category.trim(), ctl.signal).then((a) => setState({ key, titles: a.titles }), () => setState({ key, titles: [] }));
+    return () => ctl.abort();
+  }, [org.slug, leadType, category, key]);
+  if (!category.trim()) return { titles: [], loading: false };
+  return { titles: state.key === key ? state.titles : [], loading: state.key !== key };
+}
+
+/** A service's name as a chip shows it: an "Other" row by its custom name. */
+export const serviceLabel = (s: Service) => (s.service === OTHER_SERVICE && s.customName.trim() ? s.customName.trim() : s.service);
+
+/** Duncit `crmPickServices`: the picked titles as rows, keeping the description of rows already there. */
+export function pickServices(current: readonly Service[], picked: readonly string[]): Service[] {
+  return picked.map((title) => current.find((s) => serviceLabel(s) === title) ?? { service: title, customName: '', description: '' });
+}
+
+/** The services picker: catalogue titles of the lead's type and category (anything else can be typed too). */
+export function ServicesPicker({ leadType, category, value, onChange }: Readonly<{ leadType: string; category: string; value: Service[]; onChange: (v: Service[]) => void }>) {
+  const { titles, loading } = useServiceTitles(leadType, category);
+  const selected = value.map(serviceLabel).filter(Boolean);
+  if (!category.trim()) {
+    return <TextField size="small" fullWidth disabled label="Services offered" helperText="Pick a category first; the services list loads from it." />;
+  }
+  return (
+    <Autocomplete
+      multiple
+      freeSolo
+      size="small"
+      loading={loading}
+      options={titles}
+      value={selected}
+      onChange={(_, picked) => onChange(pickServices(value, picked.map(String)))}
+      renderValue={(vals, getItemProps) => vals.map((v, i) => <Chip size="small" label={v} {...getItemProps({ index: i })} key={v} />)}
+      renderInput={(p) => (
+        <TextField
+          {...p}
+          label="Services offered"
+          name="profile.services"
+          placeholder={selected.length ? '' : 'Loaded from your category selection'}
+          helperText={titles.length === 0 && !loading ? 'No catalogue services for this category — add them under Data → Services Offered, or type your own.' : 'Auto-loaded from the Services Offered catalogue'}
+        />
+      )}
+    />
+  );
+}
+
+const isFile = (v: unknown): v is FileValue => typeof v === 'object' && v !== null && typeof (v as FileValue).id === 'string';
+
+/** One service row's title: the catalogue titles, "Other" and the current one. */
+function ServiceTitleSelect({ leadType, category, value, name, error, onChange }: Readonly<{ leadType: string; category: string; value: string; name: string; error?: string; onChange: (v: string) => void }>) {
+  const { titles } = useServiceTitles(leadType, category);
+  const options = [...new Set([...titles, OTHER_SERVICE, ...(value ? [value] : [])])];
+  return (
+    <TextField select size="small" label="Service" name={name} value={value} onChange={(e) => onChange(e.target.value)} error={Boolean(error)} helperText={error}>
+      {options.map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
+    </TextField>
+  );
+}
 
 const grid = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 } as const;
 const numberOrNull = (s: string): number | null => (s.trim() === '' ? null : Number(s));
@@ -149,14 +215,14 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       required={extra.required}
       multiline={extra.multiline}
       minRows={extra.multiline ? 3 : undefined}
-      value={String(v[key] ?? '')}
+      value={String(v[key])}
       onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)}
       error={Boolean(errors[key])}
       helperText={errors[key] ?? extra.helper}
     />
   );
   const select = (key: keyof LeadValues, label: string, options: Array<{ value: string; label: string; disabled?: boolean }>, extra: { required?: boolean; none?: boolean } = {}) => (
-    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key] ?? '')} onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)} error={Boolean(errors[key])} helperText={errors[key]}>
+    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key])} onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)} error={Boolean(errors[key])} helperText={errors[key]}>
       {extra.none && <MenuItem value="">None</MenuItem>}
       {options.map((x) => <MenuItem key={x.value} value={x.value} disabled={x.disabled}>{x.label}</MenuItem>)}
     </TextField>
@@ -167,7 +233,8 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
   const pNumber = (key: 'followers' | 'members' | 'engagementRate', label: string) => (
     <TextField size="small" fullWidth type="number" name={`profile.${key}`} id={`profile.${key}`} label={label} value={v.profile[key] ?? ''} onChange={(e) => setProfile({ [key]: numberOrNull(e.target.value) })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
   );
-  const photoField = { key: 'photo', label: 'Profile photo', type: 'file' as const, accept: ['image/png', 'image/jpeg'], maxSizeMb: 8 };
+  const categories = [...new Set([...(meta.categories ?? []), ...(v.category ? [v.category] : [])])];
+  const areas = meta.areas?.[meta.cities.find((c) => c.toLowerCase() === v.city.trim().toLowerCase()) ?? ''] ?? [];
 
   const sections: FormSection[] = [
     {
@@ -177,7 +244,20 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
           {text('name', 'Lead name', { required: true })}
           {text('company', 'Company')}
           {select('leadType', 'Lead type', o.leadTypes)}
-          {text('category', 'Category', { helper: 'Cafe, studio, fitness creator…' })}
+          <Autocomplete
+            options={categories}
+            value={v.category || null}
+            freeSolo={(meta.categories ?? []).length === 0}
+            onChange={(_, category) => set({ category: category ?? '' })}
+            onInputChange={(_, typed, reason) => { if ((meta.categories ?? []).length === 0 && reason === 'input') set({ category: typed }); }}
+            renderInput={(p) => (
+              <TextField
+                {...p} size="small" required label="Category" name="category" id="category"
+                error={Boolean(errors.category)}
+                helperText={errors.category ?? (categories.length <= 1 ? 'Add categories under Data › Option lists (list "lead-categories").' : undefined)}
+              />
+            )}
+          />
           {select('platform', 'Primary platform', o.platforms, { none: true })}
           {pText('handle', 'Handle')}
           <TextField select size="small" fullWidth label="Community type" name="profile.communityType" value={v.profile.communityType} onChange={(e) => setProfile({ communityType: e.target.value })}>
@@ -186,7 +266,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
           </TextField>
           {pText('communityLink', 'Community link')}
           <Autocomplete freeSolo options={meta.cities} value={v.city} onInputChange={(_, city) => set({ city })} renderInput={(p) => <TextField {...p} size="small" label="City" name="city" />} />
-          {text('area', 'Area')}
+          <Autocomplete freeSolo options={areas} value={v.area} onInputChange={(_, area) => set({ area })} renderInput={(p) => <TextField {...p} size="small" label="Area" name="area" helperText={areas.length ? 'An area from the location list puts the lead on the map more exactly.' : undefined} />} />
           {text('mapLink', 'Map link', { helper: 'A Google Maps link puts the lead on the map for Nearby.' })}
         </Box>
       ),
@@ -268,6 +348,8 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
     {
       id: 'services', title: 'Services offered', fields: ['profile.services'],
       content: (
+        <Stack spacing={2}>
+        <ServicesPicker leadType={v.leadType} category={v.category} value={v.profile.services} onChange={(services) => setProfile({ services })} />
         <RepeatingRows<Service>
           label="Services"
           prefix="profile.services"
@@ -279,21 +361,20 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
           rowTitle={(s, i) => s.service || `Service ${i + 1}`}
           renderRow={(s, h) => (
             <Box sx={grid}>
-              <TextField select size="small" label="Service" name={h.nameOf('service')} value={s.service} onChange={(e) => h.set('service', e.target.value)} error={Boolean(h.errors.service)} helperText={h.errors.service}>
-                {[...new Set([...SERVICES, ...(s.service ? [s.service] : [])])].map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
-              </TextField>
+              <ServiceTitleSelect leadType={v.leadType} category={v.category} value={s.service} name={h.nameOf('service')} error={h.errors.service} onChange={(x) => h.set('service', x)} />
               {s.service === OTHER_SERVICE && <TextField size="small" label="Custom service name" name={h.nameOf('customName')} value={s.customName} onChange={(e) => h.set('customName', e.target.value)} error={Boolean(h.errors.customName)} helperText={h.errors.customName} />}
               <TextField size="small" label="Description" multiline minRows={2} name={h.nameOf('description')} value={s.description} onChange={(e) => h.set('description', e.target.value)} error={Boolean(h.errors.description)} helperText={h.errors.description} sx={{ gridColumn: '1 / -1' }} />
             </Box>
           )}
         />
+        </Stack>
       ),
     },
     {
       id: 'extras', title: 'Photo, tags and dynamic fields', fields: ['photo', 'tags', 'custom'],
       content: (
         <Stack spacing={2}>
-          <FieldInput field={photoField} value={(v.photo ?? '') as Parameters<typeof FieldInput>[0]['value']} onChange={(photo) => set({ photo })} org={org.slug} module="leads" />
+          <CirclePhotoField org={org.slug} label="Profile photo" value={isFile(v.photo) ? v.photo : null} onChange={(photo) => set({ photo })} error={errors.photo} />
           <TagsInput label="Tags" name="tags" value={v.tags} onChange={(tags) => set({ tags })} />
           <DynamicFieldsRenderer fields={meta.fields} leadType={v.leadType} values={v.customValues} onChange={(customValues) => set({ customValues })} errors={errors} />
         </Stack>

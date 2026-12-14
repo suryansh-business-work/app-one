@@ -76,9 +76,8 @@ describe('Email settings page', () => {
     expect(await screen.findByRole('heading', { name: 'Email settings' })).toBeInTheDocument();
     expect(screen.getByText('Only owners and admins can change the email settings.')).toBeInTheDocument();
     for (const name of [/Logos & Images/, /Theme Configuration/, /Prompt Injection/, /Sender/]) expect(screen.getByRole('tab', { name })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upload logos' })).not.toBeInTheDocument();
     expect(screen.queryByText('Add an image by link')).not.toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'The organization name (no logo uploaded)' })).toBeDisabled();
   });
 
   it('opens from the templates path and keeps the tab in the URL', async () => {
@@ -100,16 +99,77 @@ describe('Email settings page', () => {
 
 describe('Logos & Images', () => {
   const page = () => renderPage(<EmailTemplateSettings title="Email" />, { session: owner, definition, path: '/o/acme/email-settings' });
+  const noObjectUrls = () => {
+    // jsdom loads no images, so the pixel size is skipped.
+    const objectUrl = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', { value: undefined, configurable: true, writable: true });
+    onTestFinished(() => { if (objectUrl) Object.defineProperty(URL, 'createObjectURL', objectUrl); });
+  };
+  const menu = async (name: string, item: string) => {
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+  };
 
-  it('picks the email logo and goes back to the organization logo', async () => {
+  it('shows three shelves, each tile with its meta line, and the Email logo badge', async () => {
+    mockApi({ [`GET ${S}`]: view({ emailLogo: 'a1', assets: [asset({ isEmailLogo: true }), asset({ id: 'a2', kind: 'banner', name: 'Diwali banner', mime: null, size: null, width: null, height: null })] }) });
+    page();
+    const logos = await screen.findByRole('region', { name: 'Logos' });
+    expect(within(logos).getByText('A wide logo on a transparent background, about 300 px wide.')).toBeInTheDocument();
+    expect(within(logos).getByText('PNG · 300×80 · 1.2 KB')).toBeInTheDocument();
+    expect(within(logos).getByText('Email logo')).toBeInTheDocument();
+    const banners = screen.getByRole('region', { name: 'Banners' });
+    expect(within(banners).queryByText('Email logo')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Images' })).getByText('No images yet.')).toBeInTheDocument();
+    for (const b of ['Upload logos', 'Upload banners', 'Upload images']) expect(screen.getByRole('button', { name: b })).toBeEnabled();
+    expect(screen.getByText(/Pick an email logo to replace the organization logo/)).toBeInTheDocument();
+  });
+
+  it('is read-only for members: no uploads, only Preview', async () => {
+    mockApi({ [`GET ${S}`]: view({ canManage: false }) });
+    renderPage(<EmailTemplateSettings title="Email" />, { session: member, definition, path: '/o/acme/email-settings' });
+    await screen.findByRole('region', { name: 'Logos' });
+    expect(screen.queryByRole('button', { name: 'Upload logos' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Main logo' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Preview']);
+  });
+
+  it('uses a logo as the email logo and goes back to the organization logo', async () => {
     const api = mockApi({ [`GET ${S}`]: view({ orgLogoUrl: 'https://acme.example/logo.png' }), [`PUT ${S}/logo`]: null });
     page();
-    await userEvent.click(await screen.findByRole('radio', { name: 'Main logo' }));
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Main logo' })).toBeChecked());
+    await screen.findByRole('region', { name: 'Logos' });
+    api.set(`GET ${S}`, view({ emailLogo: 'a1', orgLogoUrl: 'https://acme.example/logo.png' }));
+    await menu('Main logo', 'Use as email logo');
+    expect(await screen.findByText('Email logo')).toBeInTheDocument();
     expect(api.to(`PUT ${S}/logo`)[0]?.body).toEqual({ id: 'a1' });
-    await userEvent.click(screen.getByRole('radio', { name: 'Use the organization logo instead' }));
+    await menu('Main logo', 'Use the organization logo instead');
     await waitFor(() => expect(api.to(`PUT ${S}/logo`)).toHaveLength(2));
     expect(api.to(`PUT ${S}/logo`)[1]?.body).toEqual({ id: null });
+  });
+
+  it('lists upload problems in a warning and uploads the rest to the shelf', async () => {
+    const api = mockApi({ [`GET ${S}`]: view(), [`POST ${S}/assets`]: { added: [] } });
+    noObjectUrls();
+    page();
+    await screen.findByRole('button', { name: 'Upload banners' });
+    const files = [
+      new File(['svg'], 'logo.svg', { type: 'image/svg+xml' }),
+      new File([new Uint8Array(11 * 1024 * 1024)], 'huge.png', { type: 'image/png' }),
+      new File(['png'], 'hero.png', { type: 'image/png' }),
+    ];
+    fireEvent.change(screen.getByTestId('brand-upload-banner'), { target: { files } });
+    await waitFor(() => expect(api.to(`POST ${S}/assets`)).toHaveLength(1));
+    expect(api.to(`POST ${S}/assets`)[0]?.body).toEqual({ items: [{ kind: 'banner', fileId: 'f9', name: 'hero' }] });
+    const warning = await screen.findByText('logo.svg: this file type is not supported here.');
+    expect(warning.closest('[role="alert"]')).toHaveTextContent('huge.png is over 10 MB. Compress it and try again.');
+  });
+
+  it('shows a failed action in an error alert', async () => {
+    mockApi({ [`GET ${S}`]: view(), [`PUT ${S}/assets/a2`]: { status: 409, body: { error: 'Someone else changed this image. Reload and try again.' } } });
+    page();
+    await screen.findByRole('region', { name: 'Banners' });
+    await menu('Diwali banner', 'Move to Images');
+    const alert = await screen.findByText('Someone else changed this image. Reload and try again.');
+    expect(alert.closest('[role="alert"]')).toBeInTheDocument();
   });
 
   it('adds an image by link and shows the server error', async () => {
@@ -124,6 +184,7 @@ describe('Logos & Images', () => {
     await userEvent.click(add);
     expect(await screen.findByText('Use an https link.')).toBeInTheDocument();
     api.set(`POST ${S}/assets`, { added: [asset({ id: 'a3', kind: 'image', name: 'Team photo', url: 'https://x.example/a.png' })] });
+    api.set(`GET ${S}`, view({ assets: [asset(), asset({ id: 'a3', kind: 'image', name: 'Team photo', url: 'https://x.example/a.png' })] }));
     await pick('Shelf', 'Images');
     await userEvent.clear(screen.getByLabelText('Image link (https)'));
     await userEvent.type(screen.getByLabelText('Image link (https)'), 'https://x.example/a.png');
@@ -134,53 +195,38 @@ describe('Logos & Images', () => {
     expect(screen.getByLabelText('Image link (https)')).toHaveValue('');
   });
 
-  it('uploads to the chosen shelf, renames, moves and deletes', async () => {
+  it('renames, moves, replaces and deletes', async () => {
     const api = mockApi({
       [`GET ${S}`]: view(),
-      [`POST ${S}/assets`]: { added: [] },
       [`PUT ${S}/assets/a2`]: asset({ id: 'a2', kind: 'banner', name: 'Festive banner', url: 'https://cdn.example/b.png' }),
+      [`PUT ${S}/assets/a1`]: asset({ fileId: 'f9' }),
       [`DELETE ${S}/assets/a1`]: null,
     });
-    // jsdom loads no images, so the pixel size is skipped.
-    const objectUrl = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
-    Object.defineProperty(URL, 'createObjectURL', { value: undefined, configurable: true, writable: true });
-    onTestFinished(() => { if (objectUrl) Object.defineProperty(URL, 'createObjectURL', objectUrl); });
+    noObjectUrls();
     page();
-    await screen.findByRole('button', { name: 'Upload' });
-    await pick('Folder', 'Banners');
-    const file = new File(['png'], 'hero.png', { type: 'image/png' });
-    fireEvent.change(screen.getByTestId('image-upload'), { target: { files: [file] } });
-    await waitFor(() => expect(api.to(`POST ${S}/assets`)).toHaveLength(1));
-    expect(api.to(`POST ${S}/assets`)[0]?.body).toEqual({ items: [{ kind: 'banner', fileId: 'f9', name: 'hero' }] });
-    await waitFor(() => expect(api.to(`GET ${S}`).length).toBeGreaterThanOrEqual(2));
+    await screen.findByRole('region', { name: 'Banners' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Diwali banner actions' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    await menu('Diwali banner', 'Rename');
     const rename = await screen.findByRole('dialog', { name: 'Rename image' });
+    api.set(`GET ${S}`, view({ assets: [asset(), asset({ id: 'a2', kind: 'banner', name: 'Festive banner', url: 'https://cdn.example/b.png' })] }));
     await userEvent.clear(within(rename).getByLabelText('Name'));
     await userEvent.type(within(rename).getByLabelText('Name'), 'Festive banner');
     await userEvent.click(within(rename).getByRole('button', { name: 'Rename' }));
     expect(await screen.findByRole('button', { name: 'Preview Festive banner' })).toBeInTheDocument();
     expect(api.to(`PUT ${S}/assets/a2`)[0]?.body).toEqual({ name: 'Festive banner' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Festive banner actions' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to folder' }));
-    const move = await screen.findByRole('dialog', { name: 'Move Festive banner' });
-    await pick('Folder', 'Images', move);
-    await userEvent.click(within(move).getByRole('button', { name: 'Move' }));
+    await menu('Festive banner', 'Move to Images');
     await waitFor(() => expect(api.to(`PUT ${S}/assets/a2`)).toHaveLength(2));
     expect(api.to(`PUT ${S}/assets/a2`)[1]?.body).toEqual({ kind: 'image' });
 
-    await pick('Folder', 'All images');
-    api.set(`PUT ${S}/assets/a1`, asset({ fileId: 'f9', url: 'https://crm.example/api/crm-email/acme/files/f9' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Main logo actions' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Replace' }));
-    fireEvent.change(screen.getByTestId('image-replace'), { target: { files: [new File(['png'], 'new-logo.png', { type: 'image/png' })] } });
+    await menu('Main logo', 'Replace file');
+    fireEvent.change(screen.getByTestId('brand-replace-input'), { target: { files: [new File(['png'], 'new-logo.png', { type: 'image/png' })] } });
     await waitFor(() => expect(api.to(`PUT ${S}/assets/a1`)).toHaveLength(1));
     expect(api.to(`PUT ${S}/assets/a1`)[0]?.body).toEqual({ fileId: 'f9' });
-    await userEvent.click(screen.getByRole('button', { name: 'Main logo actions' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+
+    await menu('Main logo', 'Delete');
     const confirm = await screen.findByRole('dialog', { name: /Delete Main logo/ });
+    expect(confirm).toHaveTextContent('Delete "Main logo" from the library? Templates that use it lose it.');
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.to(`DELETE ${S}/assets/a1`)).toHaveLength(1));
   });

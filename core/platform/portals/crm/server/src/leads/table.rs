@@ -52,6 +52,9 @@ pub struct Row {
     pub quality: Option<Value>,
     pub distance_km: Option<f64>,
     pub geo_precision: Option<String>,
+    /// The profile's followers and members, read on the server so the browser never parses the profile.
+    pub followers: Option<f64>,
+    pub members: Option<f64>,
 }
 
 /// The quality summary of a stored score result (`quality::Score` as JSON): score, band, qualification,
@@ -316,6 +319,8 @@ mod tests {
             quality: None,
             distance_km: None,
             geo_precision: None,
+            followers: None,
+            members: None,
         }
     }
 

@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -106,7 +106,7 @@ const pick = async (combo: HTMLElement, option: string | RegExp) => {
 const lastTree = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.at(-1)![0] as FilterTree;
 
 describe('FilterBuilder', () => {
-  it('starts with one rule on the first field and edits field, condition and values', async () => {
+  it('starts with one rule on the first field and edits a list and a text rule', async () => {
     const onChange = vi.fn();
     render(<Builder onChange={onChange} />);
     const rule = () => screen.getAllByRole('group', { name: /^Rule on/ })[0]!;
@@ -126,27 +126,37 @@ describe('FilterBuilder', () => {
     expect(lastTree(onChange).rules[0]).toMatchObject({ op: 'not_in', values: ['Pune'] });
     await pick(within(rule()).getByRole('combobox', { name: 'Condition' }), 'contains');
     expect(lastTree(onChange).rules[0]).toMatchObject({ op: 'contains', values: null, value: null });
-    await userEvent.type(within(rule()).getByRole('textbox', { name: 'Value' }), 'Pu');
+    fireEvent.change(within(rule()).getByRole('textbox', { name: 'Value' }), { target: { value: 'Pu' } });
     expect(lastTree(onChange).rules[0]!.value).toBe('Pu');
     await pick(within(rule()).getByRole('combobox', { name: 'Condition' }), 'is empty');
     expect(within(rule()).queryByRole('textbox')).not.toBeInTheDocument();
+  });
 
+  it('edits a number rule between two values, then a yes/no rule', async () => {
+    const onChange = vi.fn();
+    render(<Builder onChange={onChange} />);
+    const rule = () => screen.getAllByRole('group', { name: /^Rule on/ })[0]!;
     await pick(within(rule()).getByRole('combobox', { name: 'Field' }), 'Score');
     await pick(within(rule()).getByRole('combobox', { name: 'Condition' }), 'between');
-    await userEvent.type(within(rule()).getByRole('spinbutton', { name: 'From' }), '10');
-    await userEvent.type(within(rule()).getByRole('spinbutton', { name: 'To' }), '20');
+    fireEvent.change(within(rule()).getByRole('spinbutton', { name: 'From' }), { target: { value: '10' } });
+    fireEvent.change(within(rule()).getByRole('spinbutton', { name: 'To' }), { target: { value: '20' } });
     expect(lastTree(onChange).rules[0]!.values).toEqual(['10', '20']);
 
+    await pick(within(rule()).getByRole('combobox', { name: 'Field' }), 'VIP');
+    expect(within(rule()).queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('edits a date rule in days, on or after a day and between two days', async () => {
+    const onChange = vi.fn();
+    render(<Builder onChange={onChange} />);
+    const rule = () => screen.getAllByRole('group', { name: /^Rule on/ })[0]!;
     await pick(within(rule()).getByRole('combobox', { name: 'Field' }), 'Created');
-    await userEvent.type(within(rule()).getByRole('spinbutton', { name: 'Days' }), '30');
+    fireEvent.change(within(rule()).getByRole('spinbutton', { name: 'Days' }), { target: { value: '30' } });
     expect(lastTree(onChange).rules[0]).toMatchObject({ op: 'last_days', value: '30' });
     await pick(within(rule()).getByRole('combobox', { name: 'Condition' }), 'on or after');
     expect(rule().querySelector('input[type="date"]')).not.toBeNull();
     await pick(within(rule()).getByRole('combobox', { name: 'Condition' }), 'between');
     expect(rule().querySelectorAll('input[type="date"]')).toHaveLength(2);
-
-    await pick(within(rule()).getByRole('combobox', { name: 'Field' }), 'VIP');
-    expect(within(rule()).queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('switches ALL and ANY, adds and removes rules and groups, and clears', async () => {

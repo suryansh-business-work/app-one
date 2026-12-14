@@ -4,11 +4,15 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CRM, definition, member, pick, stages } from '../../fixtures.ts';
 import { LeadsPage } from '../LeadsPage.tsx';
+import { CallProvider } from './CallWindow.tsx';
 import { byDay, clock, commsQuery, inRange, seedValue, textToHtml, waDigits, type CommLog, type LeadView } from './api.ts';
 import { costText } from './CommsTab.tsx';
 import { firstWith, leadTabs } from './LeadView.tsx';
 import { dayLabel } from './ManualLogs.tsx';
 import { contactTitle, mapQuery, networkOf } from './ProfileTabs.tsx';
+
+// The call window keeps the call being set up in sessionStorage; start each test without one.
+afterEach(() => sessionStorage.clear());
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -68,7 +72,7 @@ function base(extra: Record<string, unknown> = {}) {
   });
 }
 
-const open = (tab = '') => renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/l1${tab ? `?selectedtab=${tab}` : ''}` });
+const open = (tab = '') => renderPage(<CallProvider><LeadsPage title="Leads" /></CallProvider>, { session: member, definition, path: `${BASE}/l1${tab ? `?selectedtab=${tab}` : ''}` });
 
 afterEach(() => vi.useRealTimers());
 

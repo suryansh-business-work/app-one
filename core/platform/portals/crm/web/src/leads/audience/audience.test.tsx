@@ -49,7 +49,10 @@ describe('Audience › Leads', () => {
     const api = mockApi({ ...base, [`POST ${CRM}/audience/bulk`]: { changed: 1, failed: 0 } });
     renderPage(<AudiencePage title="Audience" />, { session: member, definition });
     const table = await screen.findByRole('table', { name: 'Audience' });
-    expect(within(table).getAllByText('vip, coffee (AI)')).toHaveLength(2);
+    expect(within(table).getAllByText('vip')).toHaveLength(2);
+    expect(within(table).getAllByText('coffee')).toHaveLength(2);
+    expect(within(table).getByRole('columnheader', { name: 'AI tags' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Country' })).toBeInTheDocument();
     expect(screen.getByText('Reachable')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean data' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Replied' }));

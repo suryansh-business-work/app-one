@@ -103,7 +103,7 @@ export function Reminders({ title }: Readonly<{ title: string }>) {
         </TextField>
       </Stack>
       {data.error && !data.data && <Problem error={data.error} retry={data.reload} />}
-      <EventCalendar events={events} onRangeChange={onRange} loading={data.loading} onEventClick={(e) => setOpen(items.find((i) => i.id === e.id) ?? null)} />
+      <EventCalendar events={events} onRangeChange={onRange} loading={data.loading} onEventClick={(e) => setOpen(items.find((i) => i.id === e.id)!)} />
       <EventDrawer
         event={event}
         onClose={() => setOpen(null)}

@@ -68,7 +68,7 @@
           "defaultValue": "business",
           "list": true,
           "filter": true,
-          "help": "What kind of lead this is. Each type has its own quality score model."
+          "help": "What kind of lead this is. Every type sits in the one Leads list and is scored by the one quality score model."
         },
         {
           "key": "email",
@@ -2376,8 +2376,13 @@
     {
       "id": "home",
       "label": "CRM home",
+      "kind": "custom"
+    },
+    {
+      "id": "reminders",
+      "label": "Reminders",
       "kind": "custom",
-      "group": "Leads"
+      "module": "reminders"
     },
     {
       "id": "leads",
@@ -2389,6 +2394,19 @@
     {
       "id": "pipeline",
       "label": "Pipeline",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "research",
+      "label": "Lead research",
+      "kind": "custom",
+      "module": "lead-research",
+      "group": "Leads"
+    },
+    {
+      "id": "quality",
+      "label": "Lead quality",
       "kind": "custom",
       "group": "Leads"
     },
@@ -2405,24 +2423,74 @@
       "group": "Leads"
     },
     {
-      "id": "quality",
-      "label": "Lead quality",
+      "id": "quality-settings",
+      "label": "Lead quality score",
       "kind": "custom",
-      "group": "Leads"
+      "group": "Leads › Settings"
     },
     {
-      "id": "research",
-      "label": "Lead research",
+      "id": "lead-stages",
+      "label": "Lead stages",
       "kind": "custom",
-      "module": "lead-research",
-      "group": "Leads"
+      "group": "Leads › Settings"
     },
     {
-      "id": "reminders",
-      "label": "Reminders",
+      "id": "lead-locations",
+      "label": "Lead locations",
       "kind": "custom",
-      "module": "reminders",
-      "group": "Leads"
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "custom-fields",
+      "label": "Dynamic fields",
+      "kind": "custom",
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "lead-surveys",
+      "label": "Lead surveys",
+      "kind": "custom",
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "audience",
+      "label": "Audience",
+      "kind": "custom",
+      "module": "leads",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "broadcasts",
+      "label": "Broadcasts",
+      "kind": "custom",
+      "module": "broadcasts",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "broadcast-messages",
+      "label": "Broadcast messages",
+      "kind": "module",
+      "module": "broadcast-messages",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "email-verifier",
+      "label": "Email verifier",
+      "kind": "custom",
+      "module": "email-checks",
+      "group": "Tools"
+    },
+    {
+      "id": "move-leads",
+      "label": "Move leads",
+      "kind": "custom",
+      "group": "Tools"
+    },
+    {
+      "id": "import",
+      "label": "Import leads",
+      "kind": "custom",
+      "group": "Tools"
     },
     {
       "id": "deals",
@@ -2446,91 +2514,6 @@
       "group": "Sales"
     },
     {
-      "id": "call-scripts",
-      "label": "Call prompts",
-      "kind": "custom",
-      "module": "call-scripts",
-      "group": "Sales"
-    },
-    {
-      "id": "email-templates",
-      "label": "Email templates",
-      "kind": "custom",
-      "module": "email-templates",
-      "group": "Outreach"
-    },
-    {
-      "id": "audience",
-      "label": "Audience",
-      "kind": "custom",
-      "module": "leads",
-      "group": "Outreach"
-    },
-    {
-      "id": "broadcasts",
-      "label": "Broadcasts",
-      "kind": "custom",
-      "module": "broadcasts",
-      "group": "Outreach"
-    },
-    {
-      "id": "broadcast-messages",
-      "label": "Broadcast messages",
-      "kind": "module",
-      "module": "broadcast-messages",
-      "group": "Outreach"
-    },
-    {
-      "id": "email-verifier",
-      "label": "Email verifier",
-      "kind": "custom",
-      "module": "email-checks",
-      "group": "Tools"
-    },
-    {
-      "id": "move-leads",
-      "label": "Move leads",
-      "kind": "custom",
-      "group": "Tools"
-    },
-    {
-      "id": "import",
-      "label": "Import leads",
-      "kind": "custom",
-      "group": "Tools"
-    },
-    {
-      "id": "lead-stages",
-      "label": "Lead stages",
-      "kind": "custom",
-      "group": "Leads settings"
-    },
-    {
-      "id": "custom-fields",
-      "label": "Dynamic fields",
-      "kind": "custom",
-      "group": "Settings"
-    },
-    {
-      "id": "quality-settings",
-      "label": "Lead quality score",
-      "kind": "custom",
-      "group": "Settings"
-    },
-    {
-      "id": "lead-surveys",
-      "label": "Lead surveys",
-      "kind": "custom",
-      "group": "Settings"
-    },
-    {
-      "id": "email-settings",
-      "label": "Email",
-      "kind": "custom",
-      "module": "email-assets",
-      "group": "Settings"
-    },
-    {
       "id": "services-offered",
       "label": "Services offered",
       "kind": "custom",
@@ -2550,6 +2533,33 @@
       "kind": "module",
       "module": "option-list-values",
       "group": "Data"
+    },
+    {
+      "id": "email-templates",
+      "label": "Email templates",
+      "kind": "custom",
+      "module": "email-templates",
+      "group": "Email templates"
+    },
+    {
+      "id": "email-settings",
+      "label": "Email",
+      "kind": "custom",
+      "module": "email-assets",
+      "group": "Email templates"
+    },
+    {
+      "id": "call-scripts",
+      "label": "Call prompts",
+      "kind": "custom",
+      "module": "call-scripts",
+      "group": "AI call prompts"
+    },
+    {
+      "id": "profile",
+      "label": "My profile",
+      "kind": "custom",
+      "group": "Settings"
     }
   ],
   "reactions": [

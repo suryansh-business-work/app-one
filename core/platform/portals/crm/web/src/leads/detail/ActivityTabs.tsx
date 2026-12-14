@@ -1,12 +1,14 @@
 /**
- * The lead page's Campaigns tab (the broadcasts the lead was in: a summary, then each campaign with its message
- * events) and Reminders tab (the lead's reminders, due first).
+ * The lead page's Campaigns tab (the broadcasts the lead was in: a summary with opens, unsubscribes, conversions,
+ * revenue and the last one, a channel filter, then each campaign with its outcome and message events, ten a page) and Reminders tab (the lead's reminders, due first).
  */
-import { Card, Empty, formatDateTime, Loading, notifyError, notifySuccess, Problem, Stat, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
+import { Card, Empty, formatDateTime, formatMoney, Loading, notifyError, notifySuccess, Problem, Stat, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
+import TablePagination from '@mui/material/TablePagination';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import { useState } from 'react';
@@ -25,25 +27,58 @@ const EVENT: Record<CampaignEvent['event'], { label: string; tone: Tone }> = {
   failed: { label: 'Failed', tone: 'bad' },
 };
 
+/** "12% of sent" (none when nothing was sent, or the count is not tracked). */
+export function ofSent(count: number | null | undefined, sent: number): string | undefined {
+  if (count == null || sent <= 0) return undefined;
+  return `${Math.round((count / sent) * 100)}% of sent`;
+}
+
+const CHANNEL: Record<string, string> = { email: 'Email', whatsapp: 'WhatsApp', sms: 'SMS' };
+export const channelLabel = (c: string) => CHANNEL[c.toLowerCase()] ?? c.charAt(0).toUpperCase() + c.slice(1);
+
+const PAGE_SIZE = 10;
+
 export function CampaignsTab({ leadId }: Readonly<{ leadId: string }>) {
   const { org } = usePortal();
-  const data = useApi<Campaigns>(campaignsPath(org.slug, leadId));
+  const [channel, setChannel] = useState('');
+  const [page, setPage] = useState(0);
+  const data = useApi<Campaigns>(campaignsPath(org.slug, leadId, { channel, page: page + 1, pageSize: PAGE_SIZE }));
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
   const c = data.data!;
-  if (c.items.length === 0) return <Empty>This lead has not been part of a broadcast yet.</Empty>;
+  const s = c.summary;
+  if (s.campaigns === 0 || (!channel && page === 0 && c.items.length === 0)) return <Empty>No campaigns yet</Empty>;
+  const pick = (next: string) => { setChannel(next); setPage(0); };
   return (
     <Stack spacing={2}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, 1fr)' }, gap: 1.5 }}>
-        <Stat label="Campaigns" value={c.summary.campaigns} />
-        <Stat label="Sent" value={c.summary.sent} />
-        <Stat label="Delivered" value={c.summary.delivered} />
-        <Stat label="Opened" value={c.summary.opened} />
-        <Stat label="Failed" value={c.summary.failed} />
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)', lg: 'repeat(7, 1fr)' }, gap: 1.5 }}>
+        <Stat label="Campaigns" value={s.campaigns} hint={`${s.sent} sent`} />
+        <Stat label="Opened" value={s.opened} hint={ofSent(s.opened, s.sent)} />
+        <Stat label="Clicked" value={s.clicked ?? '—'} hint={s.clicked == null ? 'Not tracked' : ofSent(s.clicked, s.sent)} />
+        <Stat label="Unsubscribed" value={s.unsubscribed ?? 0} />
+        <Stat label="Conversions" value={s.conversions ?? 0} />
+        <Stat label="Revenue" value={formatMoney(s.revenue ?? 0)} />
+        <Stat label="Last campaign" value={s.lastAt ? formatDateTime(s.lastAt) : '—'} />
       </Box>
+      {(s.byChannel ?? []).length > 0 && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }} role="group" aria-label="Channel">
+          <Chip label={`All (${s.campaigns})`} color={channel === '' ? 'primary' : 'default'} variant={channel === '' ? 'filled' : 'outlined'} onClick={() => pick('')} />
+          {s.byChannel!.map((b) => (
+            <Chip key={b.channel} label={`${channelLabel(b.channel)} (${b.count})`} color={channel === b.channel ? 'primary' : 'default'} variant={channel === b.channel ? 'filled' : 'outlined'} onClick={() => pick(b.channel)} />
+          ))}
+        </Stack>
+      )}
+      {c.items.length === 0 && <Empty>No campaigns on this channel</Empty>}
       {c.items.map((camp) => (
         <Card key={camp.id} title={camp.name} action={camp.status ? <StatusChip label={camp.status} /> : undefined}>
           <Stack spacing={0.75}>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+              {camp.channel && <StatusChip label={channelLabel(camp.channel)} />}
+              {camp.outcome === 'replied' && <StatusChip label="Replied" tone="good" />}
+              {camp.outcome === 'opted-out' && <StatusChip label="Unsubscribed" tone="bad" />}
+              {camp.converted && <StatusChip label="Converted" tone="good" />}
+              {camp.lastAt && <Typography variant="caption" color="text.secondary">Last message {formatDateTime(camp.lastAt)}</Typography>}
+            </Stack>
             {camp.deleted && <Typography variant="caption" color="text.secondary">This broadcast was deleted.</Typography>}
             {camp.events.map((e) => (
               <Stack key={e.id} direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -56,6 +91,9 @@ export function CampaignsTab({ leadId }: Readonly<{ leadId: string }>) {
           </Stack>
         </Card>
       ))}
+      {(c.total ?? 0) > PAGE_SIZE && (
+        <TablePagination component="div" count={c.total!} page={page} rowsPerPage={PAGE_SIZE} rowsPerPageOptions={[PAGE_SIZE]} onPageChange={(_, p) => setPage(p)} />
+      )}
     </Stack>
   );
 }

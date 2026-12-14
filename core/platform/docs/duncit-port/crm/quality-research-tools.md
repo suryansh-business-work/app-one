@@ -85,7 +85,10 @@ Duncit-only parts dropped inside screens that are kept (each group repeats what 
   "Show table" / "Show chart" toggle.
   - [x] Score distribution: a vertical bar over the buckets 0-19, 20-39, 40-59, 60-79 and 80-100. On "All types"
     the buckets are summed across types (`analyticsData.ts`).
-  - [x] Classifications: a horizontal bar of lead count per band label. dashapp: a bar chart (the shared ChartSpec has no horizontal option).
+  - [x] Classifications: a horizontal bar of lead count per band label, titled "Classifications" with the hint
+    "Scored leads in each classification.", a screen-reader summary "Scored leads by classification. {label}: {count}, ..."
+    and "No scored leads yet." when every count is 0. dashapp: drawn by the CRM-local `web/src/shared/HorizontalBarChart.tsx`
+    (localShared; bars in the theme accent, light and dark, with a Chart/Table toggle).
   - [x] Weekly trend: a line chart of average score per ISO week, labelled by the week's Monday. The y axis runs
     0-100. The tooltip shows that week's lead count. dashapp: the lead count is a second series, so it shows in the tooltip.
 - [x] **Tables** (`AnalyticsTable.tsx`, `analyticsColumns.tsx`). Client-side, 10 rows a page, searchable, every
@@ -141,7 +144,7 @@ grouped by `leadType`.
 - [x] Gap: tabs per type plus "All types", in the URL, instead of the select.
 - [x] Gap: per-type cards with the average-score ring, failed-gate leads and pending items. The server computes
   neither failed-gate leads nor pending items.
-- [x] Gap: classification chart (horizontal bar).
+- [x] Gap: classification chart (horizontal bar). Fixed round 1: `HorizontalBarChart` replaces the vertical `TrendChart`.
 - [x] Gap: the trend as a line with a 0-100 axis and the lead count in the tooltip. Check that the server windows it
   to the last 12 weeks.
 - [x] Gap: tables are not searchable or sortable, and have no paging. The cities table has no qualified rate, and
@@ -998,8 +1001,16 @@ These live in `leadQuality.rules.ts` and must be the same on the server and in t
     the fallback when composing.
   - [x] Variables, part 4: "Declared variables" (`DeclaredVariablesList.tsx`). Each row edits the key and the
     description, can copy `{{ key }}`, and can be removed.
-- [ ] **Attachments** (`AttachmentsSection.tsx`). Image or video files only, at most 25 MB each. They are uploaded,
+- [x] **Attachments** (`AttachmentsSection.tsx`). Image or video files only, at most 25 MB each. They are uploaded,
   shown as chips that link to the file and can be removed, and are sent with every email from this template.
+  dashapp: `web/src/templates/AttachmentsSection.tsx` ("Only image or video files are allowed.", "Max 25MB per
+  attachment.", 10 in all). Images go into the engine file store and travel as attached files. The engine store takes
+  no video, so videos live in the CRM's own GridFS bucket `crm_email_videos` (`server/src/templates/videos.rs`),
+  upload in base64 chunks under the 256 KB body limit (`POST …/videos`, `PUT …/videos/uploads/{upload}/{n}`,
+  `POST …/finish`, `DELETE …/videos/{id}`), are checked by their bytes (MP4, MOV, WebM, Matroska, Ogg, AVI), are
+  served without a session at `/api/crm-email/{org}/videos/{id}`, and go as a "Videos" link block in the email (the
+  outbox takes image files only). MCP: `get_email_template` lists `videos`, `list_email_template_videos`,
+  `remove_email_template_video` (confirmed).
 - [x] **Actions bar** (`EditorActionsBar.tsx`):
   - Save: disabled unless there are changes. Image uploads do not count as changes, since they are already saved;
   - "Send test";
@@ -1033,8 +1044,9 @@ These live in `leadQuality.rules.ts` and must be the same on the server and in t
   The answer is the html, the errors and the `detected_variables`.
 - [x] **Placeholders.** `{{ name }}` and `{{ custom.<key> }}` are filled in up to 4 passes (`applyVars`). Detection
   lists every placeholder used.
-- [ ] **Test send.** Render with the given values, fill in the subject, and send through the email provider with the
-  attachments. Answer `{ ok, message }`.
+- [x] **Test send.** Render with the given values, fill in the subject, and send through the email provider with the
+  attachments. Answer `{ ok, message }`. dashapp queues it in the outbox with the image attachments and the video
+  links (`service::send_test`); lead emails get the links through `templates::videos::add_links`.
 - [x] **AI writer** (`crmEmailAi.ts`). It writes MJML from:
   - the system prompt `crm.email_mjml` and the user prompt `crm.email_mjml.user`;
   - the audience description;
@@ -1109,7 +1121,7 @@ These live in `leadQuality.rules.ts` and must be the same on the server and in t
   - [x] an info intro;
   - [x] three shelves: Logos, Banners, Images. Each has a title, a hint, an upload button that takes several PNG,
     JPG or GIF files, and an image grid with an empty text;
-  - [ ] each tile shows the image, its name, a meta line (size and dimensions) and a badge "Email logo" on the chosen
+  - [x] each tile shows the image, its name, a meta line (size and dimensions) and a badge "Email logo" on the chosen
     logo;
   - [x] tile actions:
     - preview;
@@ -1118,7 +1130,11 @@ These live in `leadQuality.rules.ts` and must be the same on the server and in t
     - rename;
     - move to another shelf;
     - delete: destructive, "Delete <name>? Templates that use it lose it".
-  - [ ] upload errors are listed in a warning, and action errors in an error alert.
+  - [x] upload errors are listed in a warning, and action errors in an error alert. dashapp:
+    `web/src/templates/settings/BrandAssetGroup.tsx` (shelves, tiles, meta line "PNG · 300×80 · 1.2 KB", "Email logo"
+    badge, actions menu with "Use as email logo" / "Use the organization logo instead", Replace file, Rename,
+    Move to <shelf>, Delete) and `BrandAssets.tsx` (warning list of upload problems, error alert for actions, hidden
+    while renaming; each change reloads the settings).
 - [x] **Theme** (`ThemePanel.tsx`, `email-theme.form.tsx`). The form is on the left and a live preview on the right.
   - [x] Colours (`ThemeColorsSection.tsx`, `ColorField.tsx`). Grouped as brand (primary, accent), text (heading,
     text, muted) and surfaces (background, card, panel, border). Each colour is a native swatch beside a hex field:
@@ -1424,8 +1440,14 @@ In dashapp a group is any org-defined picklist that a lead select field reads it
 - The nearest thing is the select options of the custom-fields settings (`portals/crm/web/src/CustomFields.tsx`,
   owned by the dynamic-fields group). Those options are edited inside the field definition. There is no reusable
   picklist with order, active, inline edit and an "Other" fallback.
-- [ ] Gap: decide with the dynamic-fields group whether select options become managed lists, then build either the
-  list editor or a richer options editor.
+- [x] Gap: decide with the dynamic-fields group whether select options become managed lists, then build either the
+  list editor or a richer options editor. Decision (as Duncit): a dynamic field keeps its own inline options
+  (Duncit's `DynamicFieldForm` does too); managed lists are the picklists lead forms read by key, like Duncit's
+  `activeNames(AMENITY)`. The list editor is built (`OptionLists.tsx`, `ManagedOptionList.tsx`, `options.rs`), and
+  `web/src/data/OptionListSelect.tsx` (`OptionListSelect`, `useOptionListNames`) is the select any form drops in to
+  read a list (active names in order, "Other" last, an old value kept as "(no longer offered)").
+- [ ] Follow-up for the lead-core stream: let a select dynamic field pick "Options from a list" (an `optionList` key)
+  in `CustomFields.tsx`, and read lead category and Nearby locations from lists through `OptionListSelect`.
 
 ### Size
 
@@ -1484,8 +1506,9 @@ What exists already:
 - [ ] **Global notifications.** `notify` and `notifySuccess` as toasts. Today each section has its own local Snackbar.
 - [ ] **Detail drawer.** A right-side drawer with a header, sections, footer actions and an error boundary, for the
   candidate drawer and the job details.
-- [ ] **Chart and score pieces.** A horizontal bar option for `TrendChart`, and a score ring (a determinate circle
-  with the score in the middle).
+- [x] **Chart and score pieces.** A horizontal bar option for `TrendChart`, and a score ring (a determinate circle
+  with the score in the middle). dashapp: `ScoreRing` comes from platform-ui; the horizontal bar is built in the CRM as
+  localShared `web/src/shared/HorizontalBarChart.tsx` (ui is not edited by this port).
 - [ ] **Code editor.** For MJML and HTML: syntax highlighting, format, word wrap.
 - [ ] **HTML preview.** A sandboxed iframe with a desktop/phone width toggle and a fullscreen dialog.
 - [ ] **Image library kit.** An image grid, image tiles with preview, badge and an actions menu, an upload button

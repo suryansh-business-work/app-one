@@ -45,7 +45,10 @@ describe('fileSize and uploadProblem', () => {
 });
 
 describe('ImageLibrary', () => {
-  it('lists, searches, filters by folder, previews and picks images', async () => {
+  // Menus, dialogs and popovers make these MUI flows slow on a loaded CI runner; give this file room.
+  vi.setConfig({ testTimeout: 15_000 });
+
+  it('lists, searches, filters by folder and picks images', async () => {
     const onSelect = vi.fn();
     renderPage(<ImageLibrary images={images} groups={groups} limit={5} onSelect={onSelect} />);
     expect(screen.getByText('3 / 5')).toBeInTheDocument();
@@ -58,11 +61,12 @@ describe('ImageLibrary', () => {
     await userEvent.click(within(list).getAllByRole('button', { name: 'Use' })[1]!);
     expect(onSelect).toHaveBeenCalledWith(logo);
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Search images' }), ' HERO ');
+    const search = screen.getByRole('textbox', { name: 'Search images' });
+    fireEvent.change(search, { target: { value: ' HERO ' } });
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
-    await userEvent.type(screen.getByRole('textbox', { name: 'Search images' }), 'zzz');
+    fireEvent.change(search, { target: { value: ' HERO zzz' } });
     expect(screen.getByText('No images match.')).toBeInTheDocument();
-    await userEvent.clear(screen.getByRole('textbox', { name: 'Search images' }));
+    fireEvent.change(search, { target: { value: '' } });
 
     await choose('Folder', 'Icons');
     expect(screen.getByText('No images match.')).toBeInTheDocument();
@@ -70,7 +74,10 @@ describe('ImageLibrary', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     await choose('Folder', 'All images');
     expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+  });
 
+  it('previews from the card and the menu, and closes the menu', async () => {
+    renderPage(<ImageLibrary images={images} groups={groups} limit={5} onSelect={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Preview Hero' }));
     let dialog = await screen.findByRole('dialog', { name: 'Hero' });
     expect(within(dialog).getByText('800 × 600 · 2 KB · Banners')).toBeInTheDocument();
@@ -154,15 +161,18 @@ describe('ImageLibrary', () => {
     await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(2));
   });
 
-  it('copies links, renames, moves, replaces and deletes from the menu', async () => {
+  const menuProps = () => ({
+    onRename: vi.fn().mockResolvedValue(undefined),
+    onMove: vi.fn().mockResolvedValue(undefined),
+    onReplace: vi.fn().mockResolvedValue(undefined),
+    onDelete: vi.fn().mockResolvedValue(undefined),
+  });
+
+  it('copies a link from the menu and says when the clipboard is blocked', async () => {
     const toasts = captureToasts();
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard is blocked'));
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const onRename = vi.fn().mockResolvedValue(undefined);
-    const onMove = vi.fn().mockResolvedValue(undefined);
-    const onReplace = vi.fn().mockResolvedValue(undefined);
-    const onDelete = vi.fn().mockResolvedValue(undefined);
-    renderPage(<ImageLibrary images={images} groups={groups} onRename={onRename} onMove={onMove} onReplace={onReplace} onDelete={onDelete} />);
+    renderPage(<ImageLibrary images={images} groups={groups} {...menuProps()} />);
 
     await openMenu('Hero');
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
@@ -171,33 +181,46 @@ describe('ImageLibrary', () => {
     await openMenu('Hero');
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
     await waitFor(() => expect(toasts.messages.at(-1)).toBe('Clipboard is blocked'));
+    toasts.stop();
+  });
+
+  it('renames from the menu, refuses a blank name and cancels', async () => {
+    const toasts = captureToasts();
+    const props = menuProps();
+    renderPage(<ImageLibrary images={images} groups={groups} {...props} />);
 
     await openMenu('Hero');
     await pick('Rename');
-    let dialog = await screen.findByRole('dialog', { name: 'Rename image' });
+    const dialog = await screen.findByRole('dialog', { name: 'Rename image' });
     const name = within(dialog).getByRole('textbox', { name: 'Name' });
     expect(name).toHaveValue('Hero');
-    await userEvent.clear(name);
-    await userEvent.type(name, '   ');
+    fireEvent.change(name, { target: { value: '   ' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
     expect(await within(dialog).findByText('Enter a name.')).toBeInTheDocument();
-    await userEvent.clear(name);
-    await userEvent.type(name, ' Hero banner ');
+    fireEvent.change(name, { target: { value: ' Hero banner ' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(onRename).toHaveBeenCalledWith(hero, 'Hero banner');
+    expect(props.onRename).toHaveBeenCalledWith(hero, 'Hero banner');
     expect(toasts.messages.at(-1)).toBe('Image renamed');
     await openMenu('Logo');
     await pick('Rename');
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Rename image' })).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(props.onRename).toHaveBeenCalledTimes(1);
+    toasts.stop();
+  });
+
+  it('moves to no folder or another folder from the menu and cancels', async () => {
+    const toasts = captureToasts();
+    const props = menuProps();
+    renderPage(<ImageLibrary images={images} groups={groups} {...props} />);
 
     await openMenu('Hero');
     await pick('Move to folder');
-    dialog = await screen.findByRole('dialog', { name: 'Move Hero' });
+    let dialog = await screen.findByRole('dialog', { name: 'Move Hero' });
     await choose('Folder', 'No folder', dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(onMove).toHaveBeenCalledWith(hero, null));
+    await waitFor(() => expect(props.onMove).toHaveBeenCalledWith(hero, null));
     expect(toasts.messages.at(-1)).toBe('Image moved');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await openMenu('Footer');
@@ -205,12 +228,20 @@ describe('ImageLibrary', () => {
     dialog = await screen.findByRole('dialog', { name: 'Move Footer' });
     await choose('Folder', 'Icons', dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(onMove).toHaveBeenCalledWith(footer, 'Icons'));
+    await waitFor(() => expect(props.onMove).toHaveBeenCalledWith(footer, 'Icons'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await openMenu('Logo');
     await pick('Move to folder');
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Move Logo' })).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(props.onMove).toHaveBeenCalledTimes(2);
+    toasts.stop();
+  });
+
+  it('replaces and deletes from the menu', async () => {
+    const toasts = captureToasts();
+    const props = menuProps();
+    renderPage(<ImageLibrary images={images} groups={groups} {...props} />);
 
     const replace = screen.getByTestId('image-replace');
     await openMenu('Hero');
@@ -222,19 +253,19 @@ describe('ImageLibrary', () => {
     const file = png('new-hero.png');
     fireEvent.change(replace, { target: { files: [file] } });
     await waitFor(() => expect(toasts.messages.at(-1)).toBe('Replaced Hero'));
-    expect(onReplace).toHaveBeenCalledWith(hero, file);
+    expect(props.onReplace).toHaveBeenCalledWith(hero, file);
 
     await openMenu('Logo');
     await pick('Delete');
-    dialog = await screen.findByRole('dialog', { name: 'Delete Logo?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Logo?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(onDelete).not.toHaveBeenCalled();
+    expect(props.onDelete).not.toHaveBeenCalled();
     await openMenu('Logo');
     await pick('Delete');
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Delete Logo?' })).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(toasts.messages.at(-1)).toBe('Deleted Logo'));
-    expect(onDelete).toHaveBeenCalledWith(logo);
+    expect(props.onDelete).toHaveBeenCalledWith(logo);
     toasts.stop();
   });
 

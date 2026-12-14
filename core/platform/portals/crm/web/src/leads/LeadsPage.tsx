@@ -1,6 +1,6 @@
 /**
  * The Leads section: the table at `/o/:org/leads`, a new lead at `…/leads/new`, the form at `…/leads/:id/edit` and the
- * lead's page at `…/leads/:id` (with its tabs, and the call window that stays open across the section). Anything else
+ * lead's page at `…/leads/:id` (with its tabs; the call window comes from the CRM shell round every page). Anything else
  * under the section is "not found".
  */
 import { sectionPath, usePortal } from '@dashapp/platform-ui';
@@ -8,7 +8,6 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { CallProvider } from './detail/CallWindow.tsx';
 import { LeadView } from './detail/LeadView.tsx';
 import { LeadEditor } from './LeadEditor.tsx';
 import { LeadList } from './LeadList.tsx';
@@ -35,11 +34,7 @@ export function NotFound({ onBack }: Readonly<{ onBack: () => void }>) {
   );
 }
 
-export function LeadsPage(props: Readonly<{ title: string }>) {
-  return <CallProvider><LeadsRoutes {...props} /></CallProvider>;
-}
-
-function LeadsRoutes({ title }: Readonly<{ title: string }>) {
+export function LeadsPage({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const base = sectionPath(org.slug, 'leads');
   const { pathname } = useLocation();

@@ -20,7 +20,6 @@ import { fixed, type Funnel } from '../../api.ts';
 import { Empty, Problem, TONE_OF } from '../../common.tsx';
 import { funnelInsights, funnelPath, type FunnelInsight, type FunnelReport, type LeadFilters } from './api.ts';
 import { FilterBar } from './Filters.tsx';
-import { useTypeTabs } from './LeadsDashboardPage.tsx';
 
 const rate = (v: number | null | undefined): string => (v === null || v === undefined ? 'Not enough data' : `${Math.round(v * 100)}%`);
 const cell = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`);
@@ -86,9 +85,9 @@ function Insights({ filters }: Readonly<{ filters: LeadFilters }>) {
 
 export function LeadsFunnelPage({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
-  const [type, tabs] = useTypeTabs('Lead types');
   const [filters, setFilters] = useState<LeadFilters>({});
-  const all: LeadFilters = { ...filters, type };
+  const all: LeadFilters = filters;
+  const type = all.type ?? '';
   const res = useApi<FunnelReport>(funnelPath(org.slug, all));
   const r = res.data;
   const f = r?.funnel;
@@ -98,7 +97,6 @@ export function LeadsFunnelPage({ title }: Readonly<{ title: string }>) {
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="How far leads get, where they stop and how long they wait." />
-      {tabs}
       <FilterBar value={filters} onApply={setFilters} />
       {res.error && !r && <Problem error={res.error} retry={res.reload} />}
       {res.loading && !r && (

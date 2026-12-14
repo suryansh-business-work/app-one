@@ -201,7 +201,7 @@ export function CommsTab({ leadId, refreshKey = 0 }: Readonly<{ leadId: string; 
   const forLead = (data: unknown) => (data as { lead?: string } | null)?.lead === leadId;
   useOrgStream({ 'crm.comms': (d) => { if (forLead(d)) reload(); }, 'crm.call': (d) => { if (forLead(d)) reload(); } }, { onResync: reload });
 
-  const replace = (l: CommLog) => setPage((p) => (p ? { ...p, items: p.items.map((x) => (x.id === l.id ? l : x)) } : p));
+  const replace = (l: CommLog) => setPage((p) => ({ ...p!, items: p!.items.map((x) => (x.id === l.id ? l : x)) }));
 
   if (!page && error) return <Problem error={error} retry={reload} />;
   if (!page) return <Loading />;

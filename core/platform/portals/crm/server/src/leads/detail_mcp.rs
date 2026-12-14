@@ -120,6 +120,22 @@ fn operator(call: &ToolCall) -> Author {
     }
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CampaignArgs {
+    /// The lead's id.
+    pub id: String,
+    /// One channel (email, whatsapp, sms, …), or empty for every one.
+    #[serde(default)]
+    pub channel: String,
+    /// Page, from 1.
+    #[serde(default)]
+    pub page: Option<usize>,
+    /// 1 to 50 (default 10).
+    #[serde(default)]
+    pub page_size: Option<usize>,
+}
+
 pub fn tools() -> Vec<McpTool> {
     vec![
         McpTool::read(
@@ -129,8 +145,11 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "crm_lead_campaigns",
-            "The broadcasts a lead was part of, with each message's event (queued, sent, delivered, opened, failed) and a summary.",
-            |call: ToolCall, a: LeadId| async move { detail::campaigns(&call.state.records, &call.org, &a.id).await },
+            "The broadcasts a lead was part of (one page, newest first, optionally on one channel), with each message's event (queued, sent, delivered, opened, failed), the lead's reply or opt-out, and a summary (campaigns, sent, opened, replied, unsubscribed, conversions, revenue, last campaign, count per channel). clicked is null: clicks are not tracked for broadcasts.",
+            |call: ToolCall, a: CampaignArgs| async move {
+                let q = detail::CampaignQuery { channel: a.channel, page: a.page.unwrap_or(1), page_size: a.page_size.unwrap_or(10) };
+                detail::campaigns(&call.state.records, &call.org, &a.id, &q).await
+            },
         ),
         McpTool::read(
             "crm_list_lead_notes",

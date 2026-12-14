@@ -747,6 +747,8 @@ async fn mcp_tools_cover_templates_and_settings() {
         "generate_email_mjml",
         "add_email_template_image",
         "remove_email_template_image",
+        "list_email_template_videos",
+        "remove_email_template_video",
         "get_email_settings",
         "preview_email_theme",
         "list_email_ai_prompts",
@@ -895,5 +897,216 @@ async fn mcp_tools_cover_templates_and_settings() {
         .await
         .unwrap();
     assert!(starter["mjml"].as_str().unwrap().contains("<mjml>"));
+    w.h.drop().await;
+}
+
+/// Uploads `bytes` as a video of template `id` in chunks; answers the finish call.
+async fn upload_video(w: &World, id: &str, name: &str, bytes: &[u8]) -> (StatusCode, Value) {
+    use base64::Engine as _;
+    let (s, up) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/email-templates/{id}/videos"),
+            Some(json!({ "name": name, "size": bytes.len() })),
+        )
+        .await;
+    if s != StatusCode::OK {
+        return (s, up);
+    }
+    let upload = up["uploadId"].as_str().unwrap().to_owned();
+    let size = usize::try_from(up["chunkSize"].as_u64().unwrap()).unwrap();
+    for (n, part) in bytes.chunks(size).enumerate() {
+        let (s, r) = w
+            .call(
+                &w.member,
+                Method::PUT,
+                &format!("/email-templates/{id}/videos/uploads/{upload}/{n}"),
+                Some(json!({ "data": base64::engine::general_purpose::STANDARD.encode(part) })),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+    }
+    w.call(
+        &w.member,
+        Method::POST,
+        &format!("/email-templates/{id}/videos/uploads/{upload}/finish"),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn video_attachments_upload_in_chunks_and_go_as_links() {
+    let w = world(false).await;
+    let (_, t) = w
+        .call(
+            &w.member,
+            Method::POST,
+            "/email-templates",
+            Some(json!({ "name": "Tour", "subject": "See the space" })),
+        )
+        .await;
+    let id = t["id"].as_str().unwrap().to_owned();
+
+    // Too large or empty is refused before any byte is sent.
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/email-templates/{id}/videos"),
+            Some(json!({ "name": "big.mp4", "size": 25 * 1024 * 1024 + 1 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["fields"]["file"], "Max 25MB per attachment.");
+
+    // A file that is not a video is refused at the end, and nothing is kept.
+    let (s, e) = upload_video(&w, &id, "notes.mp4", &[7_u8; 1000]).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert_eq!(
+        e["fields"]["file"],
+        "Only image or video files are allowed."
+    );
+
+    // A 200 KB MP4 arrives in two chunks.
+    let mut mp4 = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+    mp4.resize(200 * 1024, 1);
+    let (s, v) = upload_video(&w, &id, "../tour.mp4", &mp4).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["name"], "tour.mp4");
+    assert_eq!(v["mime"], "video/mp4");
+    assert_eq!(v["size"], 200 * 1024);
+    let vid = v["id"].as_str().unwrap().to_owned();
+    let (s, l) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/email-templates/{id}/videos"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(l["videos"][0]["id"], json!(vid));
+    assert_eq!(l["maxMb"], 25);
+
+    // The link works without a session, only for this organization.
+    let (s, bytes, mime) = w.raw(&format!("/api/crm-email/{ORG}/videos/{vid}")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(mime, "video/mp4");
+    assert_eq!(bytes, mp4);
+    let (s, _, _) = w.raw(&format!("/api/crm-email/other/videos/{vid}")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // A test send carries the link.
+    let (s, r) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/email-templates/{id}/send-test"),
+            Some(json!({ "to": "me@acme.com" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let msg =
+        w.h.records
+            .get(ORG, "broadcast-messages", r["id"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+    let body = msg.values["body"].as_str().unwrap();
+    assert!(
+        body.contains(&format!("/api/crm-email/{ORG}/videos/{vid}")),
+        "{body}"
+    );
+    assert!(body.contains("tour.mp4</a> (0.2 MB)"));
+
+    // Videos and images share the limit of 10.
+    let mut ids = Vec::new();
+    for i in 0..9 {
+        ids.push(w.png(&format!("p{i}.png")).await);
+    }
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/email-templates/{id}"),
+            Some(json!({ "addAttachments": ids.clone() })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/email-templates/{id}"),
+            Some(json!({ "addAttachments": [w.png("extra.png").await] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        e["fields"]["attachments"],
+        "A template sends at most 10 attachments."
+    );
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/email-templates/{id}/videos"),
+            Some(json!({ "name": "more.mp4", "size": 10 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        e["fields"]["attachments"],
+        "A template sends at most 10 attachments."
+    );
+
+    // MCP reads them, and removing one needs the person's OK.
+    let mut mcp = w.h.mcp().await;
+    let got = mcp
+        .call(
+            "get_email_template",
+            json!({ "org": ORG, "template_id": id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got["videos"][0]["name"], "tour.mp4");
+    let listed = mcp
+        .call(
+            "list_email_template_videos",
+            json!({ "org": ORG, "template_id": id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed[0]["id"], json!(vid));
+    let refused = mcp
+        .call(
+            "remove_email_template_video",
+            json!({ "org": ORG, "reason": "Old", "template_id": id, "video_id": vid }),
+        )
+        .await;
+    assert!(refused.is_err(), "a confirmed tool refuses without confirm");
+
+    // Removing takes it off and the link stops working.
+    let removed = mcp
+        .call(
+            "remove_email_template_video",
+            json!({ "org": ORG, "reason": "Old", "template_id": id, "video_id": vid, "confirm": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed["removed"], json!(vid));
+    let (s, _, _) = w.raw(&format!("/api/crm-email/{ORG}/videos/{vid}")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::DELETE,
+            &format!("/email-templates/{id}/videos/{vid}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     w.h.drop().await;
 }

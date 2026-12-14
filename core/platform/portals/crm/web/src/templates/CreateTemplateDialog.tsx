@@ -39,10 +39,7 @@ export function CreateTemplateDialog({ onClose, onCreated }: Readonly<{ onClose:
   const ready = audience !== null && name.trim() !== '' && subject.trim() !== '';
 
   const create = async () => {
-    if (!audience) return;
     const next: Errors = {};
-    if (!name.trim()) next.name = 'Name is required.';
-    if (!subject.trim()) next.subject = 'Subject is required.';
     const key = slug.trim() || slugify(name);
     if (!key) next.slug = 'Slug is required.';
     else if (slugify(key) !== key) next.slug = 'Use lowercase letters, digits and dashes, e.g. welcome-email.';
@@ -50,8 +47,8 @@ export function CreateTemplateDialog({ onClose, onCreated }: Readonly<{ onClose:
     if (Object.keys(next).length) return;
     setBusy(true);
     try {
-      const mjml = prompt.trim() ? (await writeWithAi(org.slug, prompt.trim(), null, audience)).mjml : undefined;
-      const t = await createTemplate(org.slug, { name: name.trim(), slug: key, subject: subject.trim(), description: description.trim(), audience, mjml });
+      const mjml = prompt.trim() ? (await writeWithAi(org.slug, prompt.trim(), null, audience!)).mjml : undefined;
+      const t = await createTemplate(org.slug, { name: name.trim(), slug: key, subject: subject.trim(), description: description.trim(), audience: audience!, mjml });
       onCreated(t);
     } catch (e) {
       const fields = (e as { fields?: Errors }).fields;

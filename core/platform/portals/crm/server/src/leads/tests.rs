@@ -684,3 +684,172 @@ async fn the_lead_mcp_tools_work_leads_and_ask_before_hard_changes() {
     assert_eq!(found["total"], 0);
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn a_lead_that_changed_mid_save_rolls_the_whole_stage_save_back() {
+    let w = world().await;
+    let lead = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let id = lead["id"].as_str().unwrap().to_owned();
+    let records = &w.h.records;
+    let stale = records
+        .get(ORG, crate::leads::service::MODULE, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    // Someone edits the lead after it was read for the move.
+    let mut values = stale.values.clone();
+    values.insert("website".into(), json!("https://blue.cafe"));
+    let done = records
+        .update(
+            ORG,
+            crate::leads::service::MODULE,
+            &id,
+            &values,
+            stale.version,
+            &portal_engine::records::Actor::person("sam@acme.com"),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(done, portal_engine::records::Outcome::Done(_)));
+    let (old, revision) = crate::store::stages_of(&records.db, ORG).await.unwrap();
+    let next: Vec<_> = old.iter().filter(|s| s.key != "new").cloned().collect();
+    let moves = vec![(stale, "new".to_owned(), "contacted".to_owned())];
+    let err = crate::leads::settings::save_and_move(
+        records,
+        ORG,
+        &next,
+        revision,
+        &moves,
+        "owner@acme.com",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.status, StatusCode::CONFLICT);
+    // Nothing was saved: the pipeline still has "new" and the lead is still in it.
+    let (after, rev_after) = crate::store::stages_of(&records.db, ORG).await.unwrap();
+    assert_eq!(rev_after, revision);
+    assert!(after.iter().any(|s| s.key == "new"));
+    let lead = records
+        .get(ORG, crate::leads::service::MODULE, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lead.values["pipelineStage"], "new");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn leads_sit_on_their_area_and_nearby_starts_from_the_location_list() {
+    let w = world().await;
+    let (_, list) = w
+        .call(&w.member, Method::GET, "/settings/locations", None)
+        .await;
+    assert_eq!(list["revision"], 0);
+    let mut cities = list["cities"].as_array().unwrap().clone();
+    let lucknow = cities.iter_mut().find(|c| c["name"] == "Lucknow").unwrap();
+    lucknow["areas"] = json!([{ "name": "Gomti Nagar", "lat": 26.8500, "lng": 81.0000 }]);
+    // Members cannot change the list; a bad list is refused field by field.
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            "/settings/locations",
+            Some(json!({ "cities": cities, "revision": 0 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, err) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            "/settings/locations",
+            Some(json!({ "cities": [{ "name": "", "lat": 1, "lng": 1 }], "revision": 0 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["fields"]["cities.0.name"], "City name is required");
+    let (s, saved) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            "/settings/locations",
+            Some(json!({ "cities": cities, "revision": 0 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["job"]["kind"], "lead-locate");
+    w.h.run_jobs().await;
+
+    let mut v = cafe("Gomti Cafe", "+91 98765 43210");
+    v["area"] = json!("Gomti Nagar");
+    w.created(v).await;
+    w.created(cafe("City Cafe", "+91 98765 43211")).await;
+    let (_, places) = w.call(&w.member, Method::GET, "/places", None).await;
+    assert!(
+        places["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["areas"][0]["name"] == "Gomti Nagar")
+    );
+
+    // Around the area: the area lead is AREA-precise and nearest.
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/leads?city=Lucknow&area=Gomti%20Nagar&radiusKm=10",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 2, "{body}");
+    assert_eq!(body["items"][0]["values"]["name"], "Gomti Cafe");
+    assert_eq!(body["items"][0]["geoPrecision"], "area");
+    assert_eq!(body["items"][1]["geoPrecision"], "city");
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/leads?city=Atlantis&radiusKm=10",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::PRECONDITION_FAILED);
+    let (s, _) = w
+        .call(&w.member, Method::GET, "/leads?lat=26.8&radiusKm=10", None)
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // "Locate leads" places every lead again in the background.
+    let (s, job) = w.call(&w.member, Method::POST, "/leads/locate", None).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(job["kind"], "lead-locate");
+    w.h.run_jobs().await;
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_lead_form_needs_a_category_and_offers_its_catalogue_services() {
+    let w = world().await;
+    let mut v = cafe("Blue Cafe", "+91 98765 43210");
+    v["category"] = json!("  ");
+    let (s, err) = w.create(v).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["fields"]["category"], "Category is required");
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert!(meta["categories"].is_array(), "{meta}");
+    assert!(meta["areas"].is_object());
+    // No category yet: no services.
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/leads/service-titles?leadType=business&category=",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["titles"], json!([]));
+    w.h.drop().await;
+}

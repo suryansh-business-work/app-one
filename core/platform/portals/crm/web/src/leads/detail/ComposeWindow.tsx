@@ -42,9 +42,9 @@ export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: Co
 
   const pickTemplate = (id: string) => {
     setTemplateId(id);
-    const t = opts?.templates.find((x) => x.id === id);
-    if (!t || !opts) return;
-    setValues(Object.fromEntries(t.placeholders.map((k) => [k, seedValue(k, opts.variables, t.samples)])));
+    const o = opts!;
+    const t = o.templates.find((x) => x.id === id)!;
+    setValues(Object.fromEntries(t.placeholders.map((k) => [k, seedValue(k, o.variables, t.samples)])));
     setRendered(null);
   };
 
@@ -133,7 +133,7 @@ export function ComposeWindow({ target, onClose, onSent }: Readonly<{ target: Co
                 <Stack spacing={1}>
                   <Typography variant="subtitle2">Variable values (auto-filled from this lead — edit if needed)</Typography>
                   {template.placeholders.map((k) => (
-                    <TextField key={k} size="small" label={k} value={values[k] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [k]: e.target.value }))} />
+                    <TextField key={k} size="small" label={k} value={values[k]!} onChange={(e) => setValues((v) => ({ ...v, [k]: e.target.value }))} />
                   ))}
                 </Stack>
               )}

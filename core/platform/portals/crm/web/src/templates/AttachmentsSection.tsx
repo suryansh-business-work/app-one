@@ -1,72 +1,132 @@
 /**
- * Files sent with every email of the template (images, up to 25 MB each, at most 10). Saved as soon as one is added
- * or removed. Duncit's `AttachmentsSection` (videos are not taken: the file store keeps images and documents only).
+ * Files sent with every email of the template: image or video files, up to 25 MB each and 10 in all. Each is saved as
+ * soon as it is added or removed and shows as a chip that links to the file. Images go with the email as attached
+ * files; videos (which the CRM keeps itself, see `server/src/templates/videos.rs`) go as a link in the email, since
+ * the mail outbox takes image files only. Duncit's `AttachmentsSection`.
  */
-import { Card, fileSize, fileUrl, notifyError, uploadFile, usePortal } from '@dashapp/platform-ui';
+import { fileSize, notifyError, uploadFile, usePortal } from '@dashapp/platform-ui';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
+import CancelIcon from '@mui/icons-material/Cancel';
+import ImageIcon from '@mui/icons-material/ImageOutlined';
+import VideoFileIcon from '@mui/icons-material/VideoFileOutlined';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
+import Chip from '@mui/material/Chip';
+import CircularProgress from '@mui/material/CircularProgress';
 import Link from '@mui/material/Link';
-import List from '@mui/material/List';
-import ListItem from '@mui/material/ListItem';
-import ListItemText from '@mui/material/ListItemText';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useRef, useState, type ChangeEvent } from 'react';
-import type { TemplateFile } from './api.ts';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactElement } from 'react';
+import { listVideos, removeVideo, uploadVideo, type TemplateFile, type TemplateVideo } from './api.ts';
 
-const MAX_MB = 25;
-const MAX = 10;
+export const MAX_MB = 25;
+export const MAX = 10;
+export const ONLY_IMAGE_OR_VIDEO = 'Only image or video files are allowed.';
+export const TOO_LARGE = 'Max 25MB per attachment.';
 
 type Change = { attachmentIds?: string[]; addAttachments?: string[] };
 
-export function AttachmentsSection({ attachments, busy, onChange }: Readonly<{ attachments: readonly TemplateFile[]; busy: boolean; onChange: (change: Change) => Promise<boolean> }>) {
+/** Why a file cannot be attached, or null. */
+export function attachmentProblem(file: File): string | null {
+  const mime = file.type || '';
+  if (!mime.startsWith('image/') && !mime.startsWith('video/')) return ONLY_IMAGE_OR_VIDEO;
+  if (file.size > MAX_MB * 1024 * 1024) return TOO_LARGE;
+  return null;
+}
+
+type Props = Readonly<{
+  templateId: string;
+  attachments: readonly TemplateFile[];
+  busy: boolean;
+  onChange: (change: Change) => Promise<boolean>;
+}>;
+
+export function AttachmentsSection({ templateId, attachments, busy, onChange }: Props) {
   const { org } = usePortal();
   const input = useRef<HTMLInputElement>(null);
+  const [videos, setVideos] = useState<TemplateVideo[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const total = attachments.length + videos.length;
+
+  useEffect(() => {
+    let live = true;
+    listVideos(org.slug, templateId).then((r) => { if (live) setVideos(r.videos); }).catch(() => { /* No videos to show. */ });
+    return () => { live = false; };
+  }, [org.slug, templateId]);
 
   const add = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) return notifyError('Only image files are sent with a template.');
-    if (file.size > MAX_MB * 1024 * 1024) return notifyError(`Max ${MAX_MB} MB per attachment. Compress and try again.`);
+    setError(null);
+    const problem = attachmentProblem(file);
+    if (problem) return setError(problem);
     setUploading(true);
     try {
-      const f = await uploadFile(org.slug, file, { module: 'email-templates', field: 'attachments' });
-      await onChange({ addAttachments: [f.id] });
+      if (file.type.startsWith('video/')) {
+        setProgress(0);
+        const v = await uploadVideo(org.slug, templateId, file, setProgress);
+        setVideos((list) => [...list, v]);
+      } else {
+        const f = await uploadFile(org.slug, file, { module: 'email-templates', field: 'attachments' });
+        await onChange({ addAttachments: [f.id] });
+      }
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Uploading failed');
+      setError(err instanceof Error ? err.message : 'Uploading failed');
     } finally {
       setUploading(false);
+      setProgress(null);
     }
   };
 
+  const dropVideo = async (v: TemplateVideo) => {
+    try {
+      await removeVideo(org.slug, templateId, v.id);
+      setVideos((list) => list.filter((x) => x.id !== v.id));
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Removing failed');
+    }
+  };
+
+  const chip = (key: string, name: string, url: string, detail: string, icon: ReactElement, onDelete: () => void) => (
+    <Chip
+      key={key}
+      variant="outlined"
+      icon={icon}
+      label={<Link href={url} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit" title={detail}>{name || url.split('/').pop()}</Link>}
+      onDelete={busy || uploading ? undefined : onDelete}
+      deleteIcon={<CancelIcon role="button" aria-hidden={false} aria-label={`Remove ${name}`} />}
+    />
+  );
+
   return (
-    <Card
-      title="Attachments"
-      action={(
-        <>
-          <input ref={input} type="file" accept="image/*" hidden aria-label="Attachment file" onChange={(e) => void add(e)} />
-          <Button size="small" startIcon={<AttachFileIcon />} disabled={busy || uploading || attachments.length >= MAX} onClick={() => input.current?.click()}>
-            {uploading ? 'Uploading…' : 'Add file'}
-          </Button>
-        </>
+    <Box component="section" aria-label="Attachments" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5, bgcolor: 'background.paper' }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: total ? 1 : 0 }}>
+        <AttachFileIcon fontSize="small" color="action" />
+        <Box sx={{ flex: 1 }}>
+          <Typography component="h2" variant="subtitle2">Attachments</Typography>
+          <Typography variant="caption" color="text.secondary">
+            Image or video, sent with every email that uses this template (max {MAX_MB}MB each, {MAX} at most). Videos go as a link in the email.
+          </Typography>
+        </Box>
+        <Button
+          size="small" variant="outlined" disabled={busy || uploading || total >= MAX} onClick={() => input.current?.click()}
+          startIcon={uploading ? <CircularProgress size={14} /> : <AttachFileIcon />}
+        >
+          {uploading ? `Uploading…${progress !== null ? ` ${Math.round(progress * 100)}%` : ''}` : 'Add file'}
+        </Button>
+        <input ref={input} type="file" accept="image/*,video/*" hidden aria-label="Attachment file" onChange={(e) => void add(e)} />
+      </Stack>
+      {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError(null)}>{error}</Alert>}
+      {total > 0 && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mt: 1 }} aria-label="Attached files">
+          {attachments.map((a) => chip(a.id, a.name, a.url, `${a.mime} · ${fileSize(a.size)}`, <ImageIcon />, () => void onChange({ attachmentIds: attachments.filter((x) => x.id !== a.id).map((x) => x.id) })))}
+          {videos.map((v) => chip(v.id, v.name, v.url, `${v.mime} · ${fileSize(v.size)} · sent as a link`, <VideoFileIcon />, () => void dropVideo(v)))}
+        </Stack>
       )}
-    >
-      <Typography variant="body2" color="text.secondary">Images sent with every email of this template. Only image files are attached; max {MAX_MB} MB per attachment, {MAX} at most.</Typography>
-      {attachments.length > 0 && (
-        <List dense aria-label="Attachments">
-          {attachments.map((a) => (
-            <ListItem
-              key={a.id}
-              secondaryAction={<IconButton edge="end" size="small" aria-label={`Remove ${a.name}`} disabled={busy} onClick={() => void onChange({ attachmentIds: attachments.filter((x) => x.id !== a.id).map((x) => x.id) })}><DeleteOutlineIcon fontSize="small" /></IconButton>}
-            >
-              <ListItemText primary={<Link href={fileUrl(org.slug, a.id)} target="_blank" rel="noopener">{a.name}</Link>} secondary={`${a.mime} · ${fileSize(a.size)}`} />
-            </ListItem>
-          ))}
-        </List>
-      )}
-    </Card>
+    </Box>
   );
 }

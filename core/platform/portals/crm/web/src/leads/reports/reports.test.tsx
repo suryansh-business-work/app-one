@@ -86,19 +86,18 @@ describe('Leads dashboard', () => {
     expect(within(types).getAllByRole('row')).toHaveLength(2);
   });
 
-  it('keeps the type tab in the URL and sends only the set filters', async () => {
+  it('reads every lead type together and sends only the set filters', async () => {
     const api = mockApi({ [`GET ${CRM}/leads-dashboard`]: dash });
     renderPage(<LeadsDashboardPage title="Leads dashboard" />, { session: member, definition });
     await screen.findByText('Grand total');
-    await userEvent.click(screen.getByRole('tab', { name: 'Partner' }));
-    await waitFor(() => expect(api.calls.at(-1)?.query.get('type')).toBe('partner'));
+    expect(screen.queryByRole('tab', { name: 'Partner' })).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('City'), 'Pune');
     await pick('Priority', 'High');
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(api.calls.at(-1)?.query.get('city')).toBe('Pune'));
     const last = api.calls.at(-1)!;
     expect(last.query.get('priority')).toBe('high');
-    expect(last.query.get('type')).toBe('partner');
+    expect(last.query.has('type')).toBe(false);
     expect(last.query.has('source')).toBe(false);
   });
 

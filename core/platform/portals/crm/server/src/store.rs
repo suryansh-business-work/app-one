@@ -15,6 +15,9 @@ pub const SETTINGS: &str = "crm_settings";
 pub const QUALITY: &str = "crm_quality";
 pub const EVIDENCE: &str = "crm_evidence";
 pub const HISTORY: &str = "crm_stage_history";
+/// Which leads were placed on the map, and from what (`places::place_key`): a lead is placed again only when its map
+/// link, city or area changed, or the location list did.
+pub const GEO_CHECKED: &str = "crm_geo_checked";
 
 pub fn coll(db: &Database, name: &str) -> Collection<Document> {
     db.collection::<Document>(name)
@@ -117,6 +120,19 @@ pub async fn save_setting(
         return Err(stale());
     }
     Ok(revision + 1)
+}
+
+/// The organization's location list (the main Indian cities until an admin saves theirs) and its revision.
+pub async fn locations_of(
+    db: &Database,
+    org: &str,
+) -> ApiResult<(Vec<crate::leads::places::Location>, i64)> {
+    let (data, revision) = setting(db, org, "locations").await?;
+    Ok((
+        data.and_then(|d| serde_json::from_value(d).ok())
+            .unwrap_or_else(crate::leads::places::defaults),
+        revision,
+    ))
 }
 
 /// The organization's pipeline (the default one until an admin saves theirs) and its revision.

@@ -7,9 +7,11 @@ use crate::rules::{self, CustomField, text};
 use crate::stages::{self, Stage};
 use crate::store;
 use axum::http::StatusCode;
+use mongodb::bson::{Bson, DateTime, doc};
 use portal_engine::ai::{AiAsk, PromptDef};
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::records::{Actor, Outcome, Records};
+use portal_engine::events::Envelope;
+use portal_engine::records::{RecordView, Records};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -112,31 +114,133 @@ pub async fn save_stages(
             json!([{ "code": "TOO_MANY_LEADS", "index": null, "message": message }]),
         ));
     }
-    let revision = store::save_setting(db, org, "stages", &json!(next), revision, by).await?;
-    let mut moved = 0;
+    // Every lead to move, read before the save: each one moves only if it is still at the version read here.
+    let mut to_move = Vec::new();
     for (from, to) in &moves {
-        let leads = records
+        for l in records
             .all(org, MODULE, &rules_obj(json!({ "pipelineStage": from })))
-            .await?;
-        for l in leads {
-            let mut values = l.values.clone();
-            values.insert("pipelineStage".into(), json!(to));
-            values.insert("stage".into(), json!(stages::status_for(&next, to)));
-            match records
-                .update(org, MODULE, &l.id, &values, l.version, &Actor::person(by))
-                .await?
-            {
-                Outcome::Done(_) => {
-                    store::add_history(db, org, &l.id, from, to, by).await?;
-                    moved += 1;
-                }
-                Outcome::NotFound | Outcome::Conflict(_) => {}
-            }
+            .await?
+        {
+            to_move.push((l, from.clone(), to.clone()));
         }
     }
+    let revision = save_and_move(records, org, &next, revision, &to_move, by).await?;
     Ok(
-        json!({ "stages": next, "revision": revision, "moved": moved, "counts": stage_counts(records, org).await? }),
+        json!({ "stages": next, "revision": revision, "moved": to_move.len(), "counts": stage_counts(records, org).await? }),
     )
+}
+
+/// The refusal when a lead changed between reading and moving it (Duncit's `CONFLICT`): nothing was saved.
+fn lead_conflict(name: &str) -> ApiError {
+    let message = format!(
+        "“{name}” changed while the stages were saving. Nothing was saved; reload and try again."
+    );
+    ApiError {
+        status: StatusCode::CONFLICT,
+        message: message.clone(),
+        extra: Some((
+            "issues",
+            json!([{ "code": "CONFLICT", "index": null, "message": message }]),
+        )),
+    }
+}
+
+/// A lead to move: the lead as read, its old stage and its new stage.
+pub(crate) type Move = (RecordView, String, String);
+
+/// Writes the new pipeline and moves the leads of removed stages in one MongoDB transaction (Duncit
+/// `leadStage.save`): if the pipeline revision is stale or any lead changed since it was read, the whole save is
+/// rolled back and refused (`CONFLICT`). Without a replica set (no transactions) every lead's version is checked
+/// first, then the writes run one by one.
+pub(crate) async fn save_and_move(
+    records: &Records,
+    org: &str,
+    next: &[Stage],
+    revision: i64,
+    to_move: &[Move],
+    by: &str,
+) -> ApiResult<i64> {
+    let db = &records.db;
+    let leads = records.coll(MODULE);
+    let settings = store::coll(db, store::SETTINGS);
+    let history = store::coll(db, store::HISTORY);
+    let outbox = store::coll(db, portal_engine::events::OUTBOX);
+    let stale = || {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "Someone else saved these settings a moment ago. Reload them and try again.",
+        )
+    };
+    let id = format!("{org}:stages");
+    let now = DateTime::now();
+    let data = store::to_bson(&json!(next))?;
+    let mut session = if records.transactions {
+        let mut s = records.client.start_session().await?;
+        s.start_transaction().await?;
+        Some(s)
+    } else {
+        // No transaction: refuse up front when any lead already changed.
+        for (l, _, _) in to_move {
+            let current = records.get(org, MODULE, &l.id).await?;
+            if current.is_none_or(|c| c.version != l.version || c.deleted_at.is_some()) {
+                return Err(lead_conflict(&text(&l.values, "name").unwrap_or_default()));
+            }
+        }
+        None
+    };
+    macro_rules! run {
+        ($action:expr) => {
+            match session.as_mut() {
+                Some(s) => $action.session(s).await,
+                None => $action.await,
+            }
+        };
+    }
+    if revision == 0 {
+        run!(settings.insert_one(doc! { "_id": &id, "org": org, "kind": "stages", "data": data, "revision": 1_i64, "updatedBy": by, "updatedAt": now }))
+            .map_err(|_| stale())?;
+    } else {
+        let res = run!(settings.update_one(
+            doc! { "_id": &id, "revision": revision },
+            doc! { "$set": { "org": org, "kind": "stages", "data": data, "revision": revision + 1, "updatedBy": by, "updatedAt": now } }
+        ))?;
+        if res.matched_count == 0 {
+            return Err(stale());
+        }
+    }
+    for (l, from, to) in to_move {
+        let status = stages::status_for(next, to);
+        let res = run!(leads.update_one(
+            doc! { "_id": &l.id, "orgId": org, "version": l.version, "deletedAt": Bson::Null },
+            doc! { "$set": { "values.pipelineStage": to, "values.stage": status, "updatedAt": now, "updatedBy": by, "version": l.version + 1 } }
+        ))?;
+        if res.matched_count == 0 {
+            // Dropping the session aborts the transaction: the pipeline and every lead stay as they were.
+            return Err(lead_conflict(&text(&l.values, "name").unwrap_or_default()));
+        }
+        run!(history.insert_one(doc! { "org": org, "lead": &l.id, "from": from, "to": to, "at": now.timestamp_millis(), "by": by }))?;
+        if records.events {
+            let mut values = l.values.clone();
+            values.insert("pipelineStage".into(), json!(to));
+            values.insert("stage".into(), json!(status));
+            let env = Envelope::new(
+                &format!("{}.{MODULE}.updated", records.def.id),
+                &records.def.id,
+                org,
+                by,
+                0,
+                json!({ "id": l.id, "title": text(&l.values, "name").unwrap_or_default(), "values": values, "changed": ["pipelineStage", "stage"], "source": l.source }),
+            );
+            run!(outbox.insert_one(env.outbox_doc()))?;
+        }
+    }
+    if let Some(mut s) = session {
+        s.commit_transaction().await?;
+    }
+    if records.events {
+        records.outbox_ready.notify_one();
+    }
+    Ok(revision + 1)
 }
 
 fn rules_obj(v: Value) -> Map<String, Value> {

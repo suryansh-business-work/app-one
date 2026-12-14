@@ -1,43 +1,26 @@
 /**
- * The leads dashboard (Duncit `pages/leads-dashboard`): tabs in the URL (All types, then one per lead type), the
- * filters, tiles, the trend in the bucket the server picks, by type, stages, priorities, quality bands, sources,
+ * The leads dashboard (Duncit `pages/leads-dashboard`) over the one Leads set (no per-type tabs: every type is read
+ * together, broken down by type in the chart and the types table): the filters, tiles, the trend in the bucket the server picks, by type, stages, priorities, quality bands, sources,
  * cities, follow-ups, ages, contact coverage, the WhatsApp audience, the types and owners tables; on a grid each
  * person can arrange and download.
  */
-import { DashboardGrid, PartsChart, SectionHeader, Stat, TrendChart, useApi, usePortal, useTabParam, type DashboardWidget } from '@dashapp/platform-ui';
+import { DashboardGrid, PartsChart, SectionHeader, Stat, TrendChart, useApi, usePortal, type DashboardWidget } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useState } from 'react';
 import { fixed, percent } from '../../api.ts';
-import { Bars, Empty, Loading, Problem, useLeadTypes } from '../../common.tsx';
+import { Bars, Empty, Loading, Problem } from '../../common.tsx';
 import { BUCKET_LABEL, dashboardPath, sliceName, type DashboardAnswer, type LeadFilters, type Slice } from './api.ts';
 import { FilterBar } from './Filters.tsx';
 
-const ALL = 'all';
 const bars = (slices: Slice[]) => slices.map((s) => ({ key: s.key, label: sliceName(s.key), count: s.count }));
-
-/** The lead-type tabs kept in `?selectedtab=`. */
-export function useTypeTabs(label: string): [string, ReactElement] {
-  const types = useLeadTypes();
-  const items = useMemo(() => [{ value: ALL }, ...types.map((t) => ({ value: t.value }))], [types]);
-  const tab = useTabParam(items, ALL);
-  const el = (
-    <Tabs value={tab.value} onChange={(_, v: string) => tab.onChange(v)} variant="scrollable" scrollButtons="auto" aria-label={label}>
-      <Tab value={ALL} label="All types" />
-      {types.map((t) => <Tab key={t.value} value={t.value} label={t.label} />)}
-    </Tabs>
-  );
-  return [tab.value === ALL ? '' : tab.value, el];
-}
 
 function TypesTable({ rows }: Readonly<{ rows: DashboardAnswer['byType'] }>) {
   const [q, setQ] = useState('');
@@ -176,14 +159,12 @@ export function widgetsOf(d: DashboardAnswer): DashboardWidget[] {
 
 export function LeadsDashboardPage({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
-  const [type, tabs] = useTypeTabs('Lead types');
   const [filters, setFilters] = useState<LeadFilters>({});
-  const dash = useApi<DashboardAnswer>(dashboardPath(org.slug, { ...filters, type }));
+  const dash = useApi<DashboardAnswer>(dashboardPath(org.slug, filters));
   const d = dash.data;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="How many leads there are and how they break down." />
-      {tabs}
       <FilterBar value={filters} onApply={setFilters} priority />
       {dash.error && !d && <Problem error={dash.error} retry={dash.reload} />}
       {dash.loading && !d && <Loading />}

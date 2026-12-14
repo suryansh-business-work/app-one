@@ -38,7 +38,6 @@ function PromptCard({ prompt, canManage, onChange }: Readonly<{ prompt: AiPrompt
   const dirty = text !== prompt.content;
 
   const save = async () => {
-    if (problem) return;
     setBusy(true);
     try {
       onChange(await savePrompt(org.slug, prompt.key, text, prompt.version));

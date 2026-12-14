@@ -75,6 +75,8 @@ export type LeadRow = {
   quality: QualitySummary | null;
   distanceKm: number | null;
   geoPrecision: 'pin' | 'area' | 'city' | null;
+  followers?: number | null;
+  members?: number | null;
 };
 export type LeadPage = { items: LeadRow[]; total: number; page: number; pageSize: number; unlocated: number | null; lowQuality: number };
 
@@ -94,13 +96,19 @@ export type FormMeta = {
     meetupFrequencies: Option[];
   };
   cities: string[];
+  /** Each city's areas, from the location list. */
+  areas?: Record<string, string[]>;
+  /** The managed "lead-categories" list the required Category is picked from ("Other" last). */
+  categories?: string[];
   canManage: boolean;
 };
 
 export type DuplicateMatch = { id: string; name: string; leadType: string; typeLabel: string; matched: string; value: string; field: string };
 export type StatusView = { id: string; version: number; pipelineStage: string; stages: Array<{ key: string; name: string; outcome: string; tone: string; allowed: boolean }> };
-export type Place = { name: string; lat: number; lng: number };
-export type Near = { lat: number; lng: number; radiusKm: number };
+export type Area = { name: string; lat: number; lng: number };
+export type Place = { name: string; lat: number; lng: number; areas?: Area[] };
+/** A nearby search: around a position, or around a city (and area) of the location list. */
+export type Near = { lat: number; lng: number; radiusKm: number; city?: string; area?: string };
 export type Suggestion = { stages: Stage[]; reason: string };
 
 const enc = encodeURIComponent;
@@ -121,8 +129,13 @@ export function tableQuery(q: { search: string; page: number; pageSize: number; 
   }
   if (q.filters.length) p.set('filters', JSON.stringify(q.filters));
   if (near) {
-    p.set('lat', String(near.lat));
-    p.set('lng', String(near.lng));
+    if (near.city) {
+      p.set('city', near.city);
+      if (near.area) p.set('area', near.area);
+    } else {
+      p.set('lat', String(near.lat));
+      p.set('lng', String(near.lng));
+    }
     p.set('radiusKm', String(near.radiusKm));
   }
   return `?${p.toString()}`;
@@ -149,3 +162,11 @@ export const saveField = (org: string, field: CustomField) =>
   request<{ field: CustomField; revision: number }>(`${crmPath(org)}/settings/fields/${field.key ? enc(field.key) : 'new'}`, { method: 'PUT', body: field });
 export const deleteField = (org: string, key: string) => request<null>(`${crmPath(org)}/settings/fields/${enc(key)}`, { method: 'DELETE' });
 export const reorderFields = (org: string, keys: string[]) => request<{ fields: CustomField[]; revision: number }>(`${crmPath(org)}/settings/fields/reorder`, { method: 'POST', body: { keys } });
+
+export const serviceTitles = (org: string, leadType: string, category: string, signal?: AbortSignal) =>
+  request<{ titles: string[] }>(`${leadsPath(org)}/service-titles?${new URLSearchParams({ leadType, category }).toString()}`, { signal });
+export const startLocate = (org: string) => request<Job>(`${leadsPath(org)}/locate`, { method: 'POST', body: {} });
+export const locationsPath = (org: string) => `${crmPath(org)}/settings/locations`;
+export type LocationList = { cities: Place[]; revision: number };
+export const saveLocations = (org: string, cities: Place[], revision: number) =>
+  request<LocationList & { job: Job }>(locationsPath(org), { method: 'PUT', body: { cities, revision } });

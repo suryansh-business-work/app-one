@@ -874,8 +874,9 @@ async fn apply_input(
     org: &str,
     values: &mut Map<String, Value>,
     input: &TemplateInput,
-    creating: bool,
+    id: Option<&str>,
 ) -> ApiResult<()> {
+    let creating = id.is_none();
     let mut errors = BTreeMap::new();
     let mut name = input.name.clone();
     let mut subject = input.subject.clone();
@@ -1016,7 +1017,12 @@ async fn apply_input(
                 }
             }
         }
-        if kept.len() > MAX_FILES {
+        // Videos (kept by the CRM, see `videos.rs`) count towards the same limit.
+        let videos = match id {
+            Some(id) => super::videos::count(state, org, id).await?,
+            None => 0,
+        };
+        if kept.len() + videos > MAX_FILES {
             errors.insert(
                 "attachments".into(),
                 format!("A template sends at most {MAX_FILES} attachments."),
@@ -1065,7 +1071,7 @@ pub async fn create_template(
     by: &str,
 ) -> ApiResult<RecordView> {
     let mut values = Map::new();
-    apply_input(state, org, &mut values, input, true).await?;
+    apply_input(state, org, &mut values, input, None).await?;
     let slug = values["slug"].as_str().unwrap_or_default().to_owned();
     if slug_taken(state, org, &slug, None).await? {
         return Err(taken());
@@ -1088,7 +1094,7 @@ pub async fn update_template(
 ) -> ApiResult<RecordView> {
     let current = template(state, org, id).await?;
     let mut values = current.values.clone();
-    apply_input(state, org, &mut values, input, false).await?;
+    apply_input(state, org, &mut values, input, Some(id)).await?;
     if input.slug.is_some() {
         let slug = values["slug"].as_str().unwrap_or_default().to_owned();
         if slug_taken(state, org, &slug, Some(id)).await? {
@@ -1227,10 +1233,12 @@ pub async fn send_test(
             out.errors.first().cloned().unwrap_or_default()
         )));
     }
-    let Some(html) = mjml::fit(&out.html, mjml::MJML_MAX) else {
+    // Videos go as links: the outbox takes image attachments only.
+    let full = super::videos::add_links(state, org, id, &out.html).await?;
+    let Some(html) = mjml::fit(&full, mjml::MJML_MAX) else {
         return Err(refuse(format!(
             "This email is {} characters once rendered; an email holds at most {}. Shorten the MJML or move text into images.",
-            out.html.chars().count(),
+            full.chars().count(),
             mjml::MJML_MAX
         )));
     };

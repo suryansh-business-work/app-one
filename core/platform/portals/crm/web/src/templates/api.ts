@@ -61,6 +61,31 @@ export const addImage = (org: string, id: string, fileId: string) =>
   request<Template>(`${templatePath(org, id)}/images`, { method: 'POST', body: { fileId } });
 export const removeImage = (org: string, id: string, fileId: string) =>
   request<Template>(`${templatePath(org, id)}/images/${enc(fileId)}`, { method: 'DELETE' });
+/** A video on a template: the CRM keeps it, and every email of the template carries a link to it. */
+export type TemplateVideo = { id: string; name: string; mime: string; size: number; url: string; kind: 'video' };
+export const listVideos = (org: string, id: string) => request<{ videos: TemplateVideo[]; maxMb: number }>(`${templatePath(org, id)}/videos`);
+export const removeVideo = (org: string, id: string, video: string) =>
+  request<{ removed: string }>(`${templatePath(org, id)}/videos/${enc(video)}`, { method: 'DELETE' });
+
+/** Base64 of a slice of a file. */
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Uploads a video in chunks (a request body holds at most 256 KB), reporting progress 0–1, and answers it. */
+export async function uploadVideo(org: string, id: string, file: File, onProgress?: (fraction: number) => void): Promise<TemplateVideo> {
+  const base = `${templatePath(org, id)}/videos`;
+  const up = await request<{ uploadId: string; chunkSize: number; chunks: number }>(base, { method: 'POST', body: { name: file.name, size: file.size } });
+  for (let n = 0; n < up.chunks; n += 1) {
+    const data = await base64Of(file.slice(n * up.chunkSize, (n + 1) * up.chunkSize));
+    await request(`${base}/uploads/${enc(up.uploadId)}/${n}`, { method: 'PUT', body: { data } });
+    onProgress?.((n + 1) / up.chunks);
+  }
+  return request<TemplateVideo>(`${base}/uploads/${enc(up.uploadId)}/finish`, { method: 'POST' });
+}
 export const sendTest = (org: string, id: string, to: string, vars: Record<string, string>) =>
   request<{ ok: boolean; message: string }>(`${templatePath(org, id)}/send-test`, { method: 'POST', body: { to, vars } });
 

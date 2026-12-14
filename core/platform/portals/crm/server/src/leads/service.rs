@@ -188,12 +188,77 @@ async fn refuse_duplicates(
 
 /// Puts the lead on the map from its map link, else its city; removes the point when neither is known.
 pub async fn place(records: &Records, org: &str, l: &RecordView) -> ApiResult<()> {
-    let point = places::point_for(
-        &text(&l.values, "mapLink").unwrap_or_default(),
-        &text(&l.values, "city").unwrap_or_default(),
-    );
-    records.geo().set(org, MODULE, &l.id, point).await?;
+    let (list, revision) = store::locations_of(&records.db, org).await?;
+    place_with(records, org, l, &list, revision).await?;
     Ok(())
+}
+
+/// What places a lead now: its map link, city and area, and the location list's revision.
+fn place_mark(l: &RecordView, revision: i64) -> String {
+    let t = |k: &str| text(&l.values, k).unwrap_or_default();
+    format!(
+        "{}#{revision}",
+        places::place_key(&t("mapLink"), &t("city"), &t("area"))
+    )
+}
+
+/// Places one lead from the location list (pin, else area, else city; removed when none is known), and marks it
+/// placed. Answers the precision, None when it cannot be placed.
+pub async fn place_with(
+    records: &Records,
+    org: &str,
+    l: &RecordView,
+    list: &[places::Location],
+    revision: i64,
+) -> ApiResult<Option<String>> {
+    let t = |k: &str| text(&l.values, k).unwrap_or_default();
+    let point = places::place_of(list, &t("mapLink"), &t("city"), &t("area"));
+    records.geo().set(org, MODULE, &l.id, point).await?;
+    let precision = point.and_then(|p| {
+        serde_json::to_value(p.precision)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+    });
+    store::coll(&records.db, store::GEO_CHECKED)
+        .update_one(
+            doc! { "_id": format!("{org}:{}", l.id) },
+            doc! { "$set": { "org": org, "lead": &l.id, "key": place_mark(l, revision), "precision": precision.clone().map_or(Bson::Null, Bson::String), "at": store::now_ms() } },
+        )
+        .upsert(true)
+        .await?;
+    Ok(precision)
+}
+
+/// Duncit `placeUnplacedLeads`: places up to `limit` leads never placed, or whose map link, city or area (or the
+/// location list) changed since. A lead that cannot be placed is still marked, so it is not retried on every
+/// search. Answers how many leads were looked at.
+pub async fn place_unplaced(records: &Records, org: &str, limit: usize) -> ApiResult<usize> {
+    let (list, revision) = store::locations_of(&records.db, org).await?;
+    let marks: HashMap<String, String> = store::coll(&records.db, store::GEO_CHECKED)
+        .find(doc! { "org": org })
+        .await?
+        .try_collect::<Vec<Document>>()
+        .await?
+        .iter()
+        .filter_map(|d| {
+            Some((
+                d.get_str("lead").ok()?.to_owned(),
+                d.get_str("key").ok()?.to_owned(),
+            ))
+        })
+        .collect();
+    let mut looked = 0;
+    for l in every_lead(records, org, 50_000).await? {
+        if looked >= limit {
+            break;
+        }
+        if marks.get(&l.id) == Some(&place_mark(&l, revision)) {
+            continue;
+        }
+        place_with(records, org, &l, &list, revision).await?;
+        looked += 1;
+    }
+    Ok(looked)
 }
 
 async fn rescore(
@@ -462,6 +527,10 @@ pub async fn table(
             return Err(ApiError::bad_request("Pick a radius between 0.5 and 50 km"));
         }
     }
+    if near.is_some() {
+        // Duncit's nearby search places the leads never placed yet first (1000 at a time).
+        place_unplaced(records, org, places::PLACE_BATCH).await?;
+    }
     let all = records.all(org, MODULE, &Map::new()).await?;
     let mut key_count: HashMap<(String, String), usize> = HashMap::new();
     let keys: Vec<Vec<(String, String)>> = all
@@ -503,6 +572,8 @@ pub async fn table(
             version: l.version,
             created_at: l.created_at,
             updated_at: l.updated_at,
+            followers: model::profile_of(&l.values).followers,
+            members: model::profile_of(&l.values).members,
             values: l.values,
             distance_km: None,
             geo_precision: None,
@@ -637,6 +708,9 @@ pub async fn email_statuses(
 }
 
 /// The form's options: stages (with `allowed` for a lead), dynamic fields of every type, select options, cities.
+/// The managed option list (Data › Option lists) the lead form's required Category is picked from.
+pub const CATEGORY_LIST: &str = "lead-categories";
+
 pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiResult<Value> {
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
     let (fields, _) = store::fields_of(&records.db, org).await?;
@@ -649,6 +723,8 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
         None => (None, String::new()),
     };
     let allowed = stages::allowed(&stage_list, &from);
+    let (locations, _) = store::locations_of(&records.db, org).await?;
+    let categories = crate::data::options::names(records, org, CATEGORY_LIST).await?;
     let opts = |f: &str| {
         labelled(records, f)
             .into_iter()
@@ -679,7 +755,9 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
             "communityTypes": profile_opts(&COMMUNITY_TYPES),
             "meetupFrequencies": profile_opts(&FREQUENCIES),
         },
-        "cities": places::CITIES.iter().map(|(n, _, _)| n).collect::<Vec<_>>(),
+        "cities": locations.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+        "areas": locations.iter().map(|c| (c.name.clone(), c.areas.iter().map(|a| a.name.clone()).collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
+        "categories": categories,
     }))
 }
 

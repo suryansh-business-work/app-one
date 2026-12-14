@@ -143,13 +143,13 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
   const startCreate = () => { setDraft({ name: '', sortOrder: String(nextOrder(rows)), active: true }); setFormError(null); };
 
   const save = async () => {
-    if (!draft) return;
-    const name = draft.name.trim();
+    const row = draft!;
+    const name = row.name.trim();
     if (!name) { setFormError('Name is required.'); return; }
-    const sortOrder = parseOrder(draft.sortOrder);
+    const sortOrder = parseOrder(row.sortOrder);
     if (sortOrder === null) { setFormError('Use a whole number from 0 up.'); return; }
-    const value = { name, sortOrder, active: draft.active };
-    const ok = await run(() => (draft.id ? updateOption(org.slug, list.key, draft.id, value) : createOption(org.slug, list.key, value)));
+    const value = { name, sortOrder, active: row.active };
+    const ok = await run(() => (row.id ? updateOption(org.slug, list.key, row.id, value) : createOption(org.slug, list.key, value)));
     if (ok) setDraft(null);
   };
 

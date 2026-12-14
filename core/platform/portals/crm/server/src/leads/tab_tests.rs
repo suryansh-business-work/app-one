@@ -591,6 +591,95 @@ fn inbox(id: &str, values: Value) -> Envelope {
 }
 
 #[tokio::test]
+async fn the_ai_scores_and_labels_a_leads_social_chats() {
+    let w = world(true).await;
+    let id = w.lead(json!({})).await;
+    w.h.send(inbox("i1", json!({ "kind": "dm", "network": "instagram", "account": "a1", "author": "Asha", "authorHandle": "@BlueCafe", "message": "Can we book 40 seats Sunday?", "sentiment": "positive", "receivedAt": "2026-12-10T10:00:00Z" }))).await;
+    let t = w
+        .ok(&w.member, Method::GET, &format!("/leads/{id}/social"), None)
+        .await;
+    let tid = t["threads"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(t["threads"][0]["aiStatus"], "PENDING");
+    let path = format!("/leads/{id}/social/score");
+    let score = w.call(&w.member, Method::POST, &path, Some(json!({})));
+    let answer = json!({ "results": [
+        { "id": tid, "score": 91.6, "label": "HOT_LEAD", "reason": "Wants to book 40 seats.", "sentiment": "POSITIVE", "flagged": false, "severity": "HIGH" },
+        { "id": "unknown", "score": 10, "label": "SPAM" },
+    ] })
+    .to_string();
+    let reply = w.h.ai_reply(ORG, Ok(&answer), 40);
+    let ((s, out), _) = tokio::join!(score, reply);
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert_eq!(out["scored"], 1);
+    let th = &out["threads"][0];
+    assert_eq!(
+        (th["score"].as_i64(), th["label"].as_str()),
+        (Some(92), Some("HOT_LEAD"))
+    );
+    assert_eq!(th["aiStatus"], "DONE");
+    assert!(
+        th["aiSeverity"].is_null(),
+        "severity only goes with flagged"
+    );
+    // Nothing new: the next pass asks nothing.
+    let again = w
+        .ok(
+            &w.member,
+            Method::POST,
+            &path,
+            Some(json!({ "force": false })),
+        )
+        .await;
+    assert_eq!(again["scored"], 0);
+    // A newer message makes the chat wait again, keeping its last label.
+    w.h.send(inbox("i2", json!({ "kind": "dm", "network": "instagram", "account": "a1", "author": "Asha", "authorHandle": "@BlueCafe", "message": "Hello?", "receivedAt": "2026-12-12T10:00:00Z" }))).await;
+    let t = w
+        .ok(&w.member, Method::GET, &format!("/leads/{id}/social"), None)
+        .await;
+    assert_eq!(t["threads"][0]["aiStatus"], "PENDING");
+    assert_eq!(t["threads"][0]["label"], "HOT_LEAD");
+    w.h.drop().await;
+}
+
+#[test]
+fn a_verdict_needs_a_score_and_a_known_label() {
+    use crate::leads::social::{RawScore, verdict_of};
+    assert!(
+        verdict_of(&RawScore {
+            score: None,
+            label: "HOT_LEAD".into(),
+            ..RawScore::default()
+        })
+        .is_none()
+    );
+    assert!(
+        verdict_of(&RawScore {
+            score: Some(5.0),
+            label: "MAYBE".into(),
+            ..RawScore::default()
+        })
+        .is_none()
+    );
+    let v = verdict_of(&RawScore {
+        score: Some(140.0),
+        label: "COMPLAINT".into(),
+        flagged: true,
+        severity: Some("HIGH".into()),
+        sentiment: "ODD".into(),
+        ..RawScore::default()
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            v["score"].as_i64(),
+            v["severity"].as_str(),
+            v["sentiment"].as_str()
+        ),
+        (Some(100), Some("HIGH"), Some("NEUTRAL"))
+    );
+}
+
+#[tokio::test]
 async fn social_chats_and_form_responses_mirror_other_portals_and_match_the_lead() {
     let w = world(false).await;
     let id = w.lead(json!({})).await;

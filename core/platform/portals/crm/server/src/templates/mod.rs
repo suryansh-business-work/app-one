@@ -10,6 +10,7 @@ pub mod service;
 #[cfg(test)]
 mod tests;
 pub mod theme;
+pub mod videos;
 
 use axum::Router;
 use portal_engine::ai::PromptDef;

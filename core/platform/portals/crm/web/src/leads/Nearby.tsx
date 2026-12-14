@@ -1,5 +1,6 @@
 /**
- * "Nearby leads": find leads around you (the browser's location) or around a city, within 0.5 to 50 km. The search
+ * "Nearby leads": find leads around you (the browser's location) or around a city and, optionally, one of its areas
+ * from the organization's location list (Settings › Lead locations), within 0.5 to 50 km. The search
  * shows a radar for at least 1.2 s, then how many leads it found; an active search is a chip that clears it.
  */
 import { usePortal, useApi } from '@dashapp/platform-ui';
@@ -55,6 +56,8 @@ export function NearbyDialog({ open, onClose, onSearch, initial }: Readonly<{ op
   const places = useApi<{ items: Place[] }>(open ? placesPath(org.slug) : null);
   const [source, setSource] = useState<'me' | 'place'>('me');
   const [city, setCity] = useState('');
+  const [area, setArea] = useState('');
+  const areas = places.data?.items.find((p) => p.name === city)?.areas ?? [];
   const [radius, setRadius] = useState<number>(initial?.radiusKm ?? RADIUS.initial);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
@@ -72,7 +75,11 @@ export function NearbyDialog({ open, onClose, onSearch, initial }: Readonly<{ op
           ? locate().then((p) => ({ ...p, label: 'you' }))
           : Promise.resolve(places.data?.items.find((p) => p.name === city)).then((p) => {
             if (!p) throw new Error('Pick a city');
-            return { lat: p.lat, lng: p.lng, label: p.name };
+            const a = p.areas?.find((x) => x.name === area);
+            // The server finds the centre from the location list (city, or its area).
+            return a
+              ? { lat: a.lat, lng: a.lng, city: p.name, area: a.name, label: `${a.name}, ${p.name}` }
+              : { lat: p.lat, lng: p.lng, city: p.name, label: p.name };
           }),
         wait(RADAR_MS),
       ]);
@@ -95,8 +102,14 @@ export function NearbyDialog({ open, onClose, onSearch, initial }: Readonly<{ op
             <ToggleButton value="place">Near a place</ToggleButton>
           </ToggleButtonGroup>
           {source === 'place' && (
-            <TextField select size="small" label="City" required value={city} onChange={(e) => setCity(e.target.value)} error={error === 'Pick a city'} helperText={error === 'Pick a city' ? error : undefined}>
+            <TextField select size="small" label="City" required value={city} onChange={(e) => { setCity(e.target.value); setArea(''); }} error={error === 'Pick a city'} helperText={error === 'Pick a city' ? error : undefined}>
               {(places.data?.items ?? []).map((p) => <MenuItem key={p.name} value={p.name}>{p.name}</MenuItem>)}
+            </TextField>
+          )}
+          {source === 'place' && (
+            <TextField select size="small" label="Area" value={area} onChange={(e) => setArea(e.target.value)} disabled={!city || areas.length === 0} helperText={city && areas.length === 0 ? 'This city has no areas on the location list; the search starts at its centre.' : undefined}>
+              <MenuItem value="">Whole city</MenuItem>
+              {areas.map((a) => <MenuItem key={a.name} value={a.name}>{a.name}</MenuItem>)}
             </TextField>
           )}
           <Box>

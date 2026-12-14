@@ -5,7 +5,7 @@
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
+  cleanFilter, COUNTRY_DIALS, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
   useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -27,7 +27,8 @@ import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import TableSortLabel from '@mui/material/TableSortLabel';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Empty, Loading, Problem } from '../../common.tsx';
 import {
   aiFilter, aiLists, askInsight, bulkDelete, bulkEdit, cleanData, countAudience, deleteList, facetsPath, insightPath, listsPath, saveList, startTagging,
@@ -126,6 +127,20 @@ function BulkEditDialog({ lists, onClose, onSubmit }: Readonly<{ lists: Audience
   );
 }
 
+/** The country a number dials ("+44 …" → United Kingdom); null without a + prefix. Shared codes join their names. */
+export function countryOf(phone: string | null | undefined): string | null {
+  const t = (phone ?? '').replace(/[\s()-]/g, '');
+  if (!t.startsWith('+')) return null;
+  const dials = [...new Set(COUNTRY_DIALS.map((c) => c.dial))].sort((a, b) => b.length - a.length);
+  const dial = dials.find((d) => t.startsWith(d));
+  if (!dial) return null;
+  return COUNTRY_DIALS.filter((c) => c.dial === dial).map((c) => c.name).join(' / ');
+}
+
+/** Columns the server sorts by. */
+export const SORTABLE = [{ key: 'name', label: 'Name' }, { key: 'stage', label: 'Stage' }, { key: 'city', label: 'City' }] as const;
+export const CONTACT_PARAM = 'contact';
+
 function ContactDrawer({ row, onClose }: Readonly<{ row: AudienceRow; onClose: () => void }>) {
   const { org } = usePortal();
   const leads = sectionPath(org.slug, 'leads');
@@ -206,7 +221,15 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   const [ticked, setTicked] = useState<string[]>([]);
   const [all, setAll] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [open, setOpen] = useState<AudienceRow | null>(null);
+  const [params, setParams] = useSearchParams();
+  const openId = params.get(CONTACT_PARAM);
+  const [fetched, setFetched] = useState<AudienceRow | null>(null);
+  const setOpen = (r: AudienceRow | null) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    if (r) n.set(CONTACT_PARAM, r.id); else n.delete(CONTACT_PARAM);
+    return n;
+  });
+  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null);
   const [tick, setTick] = useState(0);
   const [last, setLast] = useState<number | null>(null);
   const [sending, setSending] = useState<AudienceList | null>(null);
@@ -216,14 +239,30 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
 
   useEffect(() => {
     const c = new AbortController();
-    tablePage(org.slug, { ...JSON.parse(key) as Selector, page: page + 1, pageSize: size }, c.signal)
+    tablePage(org.slug, { ...JSON.parse(key) as Selector, page: page + 1, pageSize: size, ...(sort ? { sort: sort.key, dir: sort.dir } : {}) }, c.signal)
       .then((d) => { setData(d); setError(null); })
       .catch((e: unknown) => { if (!c.signal.aborted) setError(e as Error); });
     return () => c.abort();
-  }, [org.slug, key, page, size, tick]);
+  }, [org.slug, key, page, size, tick, sort]);
+
+  // A contact opened from a link may not be on this page: read it by id.
+  const onPage = openId ? (data?.items ?? []).find((r) => r.id === openId) ?? null : null;
+  useEffect(() => {
+    if (!openId || onPage || fetched?.id === openId) return undefined;
+    const c = new AbortController();
+    tablePage(org.slug, { ids: [openId], page: 1, pageSize: 10 }, c.signal)
+      .then((d) => setFetched(d.items[0] ?? null))
+      .catch(() => undefined);
+    return () => c.abort();
+  }, [org.slug, openId, onPage, fetched]);
+  const open = onPage ?? (fetched?.id === openId ? fetched : null);
+  const sortBy = (k: string) => { setSort((x) => (x?.key === k ? { key: k, dir: x.dir === 'asc' ? 'desc' : 'asc' } : { key: k, dir: 'asc' })); setPage(0); };
+  const head = (k: string, label: string) => (
+    <TableSortLabel active={sort?.key === k} direction={sort?.key === k ? sort.dir : 'asc'} onClick={() => sortBy(k)}>{label}</TableSortLabel>
+  );
 
   const reload = () => { setTick((t) => t + 1); setTicked([]); setAll(false); stats.reload(); reloadLists(); };
-  const picked = all ? data?.total ?? 0 : ticked.length;
+  const picked = all ? data!.total : ticked.length;
   const act = async (fn: () => Promise<string>) => {
     try { notifySuccess(await fn()); reload(); } catch (e) { notifyError((e as Error).message); }
   };
@@ -306,8 +345,8 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
                     onChange={(e) => { setAll(false); setTicked(e.target.checked ? rows.map((r) => r.id) : []); }}
                   />
                 </TableCell>
-                <TableCell>Name</TableCell><TableCell>Phone</TableCell><TableCell>Stage</TableCell><TableCell>City</TableCell>
-                <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>Left out</TableCell>
+                <TableCell>{head('name', 'Name')}</TableCell><TableCell>Phone</TableCell><TableCell>Country</TableCell><TableCell>{head('stage', 'Stage')}</TableCell><TableCell>{head('city', 'City')}</TableCell>
+                <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>AI tags</TableCell><TableCell>Left out</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -329,11 +368,13 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
                   </TableCell>
                   <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
                   <TableCell>{r.whatsapp ?? r.phone ?? '—'}</TableCell>
+                  <TableCell>{countryOf(r.whatsapp ?? r.phone) ?? '—'}</TableCell>
                   <TableCell>{r.stageName}</TableCell>
                   <TableCell>{r.city ?? '—'}</TableCell>
                   <TableCell>{r.area ?? '—'}</TableCell>
                   <TableCell>{r.leadType ?? '—'}</TableCell>
-                  <TableCell>{[...r.tags, ...r.aiTags.map((t) => `${t} (AI)`)].join(', ')}</TableCell>
+                  <TableCell>{r.tags.join(', ')}</TableCell>
+                  <TableCell>{r.aiTags.length ? <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>{r.aiTags.map((t) => <Chip key={t} size="small" variant="outlined" label={t} />)}</Stack> : ''}</TableCell>
                   <TableCell>{r.leftOut ? 'Yes' : ''}{r.replied ? ' Replied' : ''}</TableCell>
                 </TableRow>
               ))}

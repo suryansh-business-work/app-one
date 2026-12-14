@@ -25,8 +25,21 @@ export type LeadView = {
 };
 
 export type CampaignEvent = { id: string; event: 'queued' | 'sent' | 'delivered' | 'opened' | 'failed'; status: string; channel: string | null; recipient: string | null; subject: string | null; error: string | null; at: string };
-export type Campaign = { id: string; name: string; channel: string | null; status: string | null; deleted: boolean; counts: Record<string, number>; events: CampaignEvent[] };
-export type Campaigns = { items: Campaign[]; summary: { campaigns: number; messages: number; sent: number; delivered: number; opened: number; failed: number; queued: number } };
+export type Campaign = {
+  id: string; name: string; channel: string | null; status: string | null; deleted: boolean; counts: Record<string, number>; events: CampaignEvent[];
+  /** replied or opted-out, when the lead answered this campaign. */
+  outcome?: string | null;
+  /** The lead reached a won stage after this campaign. */
+  converted?: boolean;
+  lastAt?: string | null;
+};
+export type CampaignSummary = {
+  campaigns: number; messages: number; sent: number; delivered: number; opened: number; failed: number; queued: number;
+  /** Clicks are not tracked yet: null. */
+  clicked?: number | null; replied?: number; unsubscribed?: number; conversions?: number; revenue?: number; lastAt?: string | null;
+  byChannel?: { channel: string; count: number }[];
+};
+export type Campaigns = { items: Campaign[]; total?: number; page?: number; pageSize?: number; summary: CampaignSummary };
 
 export type Note = {
   id: string;
@@ -113,7 +126,14 @@ export type StartCall = { lead: string; to: string; contactName?: string; agentP
 const lead = (org: string, id: string) => `${crmPath(org)}/leads/${enc(id)}`;
 
 export const viewPath = (org: string, id: string) => `${lead(org, id)}/view`;
-export const campaignsPath = (org: string, id: string) => `${lead(org, id)}/campaigns`;
+export const campaignsPath = (org: string, id: string, q: { channel?: string; page?: number; pageSize?: number } = {}) => {
+  const p = new URLSearchParams();
+  if (q.channel) p.set('channel', q.channel);
+  if (q.page && q.page > 1) p.set('page', String(q.page));
+  if (q.pageSize) p.set('pageSize', String(q.pageSize));
+  const s = p.toString();
+  return `${lead(org, id)}/campaigns${s ? `?${s}` : ''}`;
+};
 export const notesPath = (org: string, id: string) => `${lead(org, id)}/notes`;
 export const composePath = (org: string, id: string) => `${lead(org, id)}/compose`;
 

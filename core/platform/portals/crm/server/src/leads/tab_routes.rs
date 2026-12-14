@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
             post(ai_action),
         )
         .route("/o/{org}/crm/leads/{id}/social", get(social_threads))
+        .route("/o/{org}/crm/leads/{id}/social/score", post(social_score))
         .route(
             "/o/{org}/crm/leads/{id}/social/{thread}",
             get(social_thread),
@@ -292,6 +293,27 @@ async fn social_threads(
 ) -> Res {
     member(&state, &headers, &org).await?;
     Ok(Json(social::threads(&state.records, &org, &id).await?))
+}
+
+#[derive(Deserialize, Default)]
+struct ScoreBody {
+    /// Read every chat again, not only the new ones.
+    #[serde(default)]
+    force: bool,
+}
+
+/// "Score chats": the AI reads the lead's chats with a newer message than their score.
+async fn social_score(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    body: Option<Json<ScoreBody>>,
+) -> Res {
+    let by = member(&state, &headers, &org).await?;
+    let force = body.is_some_and(|b| b.force);
+    Ok(Json(
+        social::score_threads(&state.records, &org, &id, force, &by).await?,
+    ))
 }
 
 async fn social_thread(

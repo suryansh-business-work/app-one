@@ -61,7 +61,7 @@ export function ReminderFormDialog({ title, initial, leadField, onClose, onSave 
     >
       <TextField size="small" label="Title" required value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} error={Boolean(errors.title)} helperText={errors.title} slotProps={{ htmlInput: { maxLength: 200 } }} />
       <TextField size="small" label="Due" type="datetime-local" required value={draft.dueAt} onChange={(e) => setDraft({ ...draft, dueAt: e.target.value })} error={Boolean(errors.dueAt)} helperText={errors.dueAt} slotProps={{ inputLabel: { shrink: true } }} />
-      {leadField && <FieldInput field={leadField} value={lead} onChange={(v) => setLead((v as string) ?? '')} module="reminders" />}
+      {leadField && <FieldInput field={leadField} value={lead} onChange={(v) => setLead(v as string)} module="reminders" />}
       <TextField size="small" label="Notes (optional)" multiline minRows={2} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} error={Boolean(errors.notes)} helperText={errors.notes} />
     </FormDialog>
   );

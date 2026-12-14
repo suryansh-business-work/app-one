@@ -27,6 +27,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { str } from '../../api.ts';
 import { Empty, Loading, Problem, useLeadTypes } from '../../common.tsx';
 import {
@@ -233,11 +234,20 @@ function SendDetail({ id, onClose, onChanged }: Readonly<{ id: string; onClose: 
   );
 }
 
+export const SEND_PARAM = 'send';
+
 export function BulkSends({ lists, title }: Readonly<{ lists: AudienceList[]; title?: string }>) {
   const { org } = usePortal();
   const list = useApi<List>(withQuery(moduleApi(org.slug, 'broadcasts'), listQuery({ sort: { field: 'updatedAt', dir: 'desc' }, pageSize: 50 })));
   const [creating, setCreating] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
+  // The open send is in the address (?send=<id>), so a link or a reload opens it again.
+  const [params, setParams] = useSearchParams();
+  const open = params.get(SEND_PARAM);
+  const setOpen = (id: string | null) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    if (id) n.set(SEND_PARAM, id); else n.delete(SEND_PARAM);
+    return n;
+  });
   const items = list.data?.items ?? [];
   return (
     <Stack spacing={2}>

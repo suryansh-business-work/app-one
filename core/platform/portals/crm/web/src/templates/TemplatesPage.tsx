@@ -28,7 +28,7 @@ const SECTION = 'email-templates';
 export function templateIdOf(pathname: string, org: string): string | null {
   const base = `${sectionPath(org, SECTION)}/`;
   if (!pathname.startsWith(base)) return null;
-  const rest = decodeURIComponent(pathname.slice(base.length).split('/')[0] ?? '');
+  const rest = decodeURIComponent(pathname.slice(base.length).split('/')[0]!);
   return rest || null;
 }
 

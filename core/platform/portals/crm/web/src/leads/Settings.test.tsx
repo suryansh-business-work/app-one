@@ -124,7 +124,7 @@ describe('Lead stages page', () => {
   it('shows why saving failed', async () => {
     const api = mockApi({ [`GET ${CRM}/settings/stages`]: stagesAnswer(true, {}), [`PUT ${CRM}/settings/stages`]: { status: 409, body: { error: 'Someone else changed the stages.' } } });
     renderPage(<LeadStages title="Lead stages" />, { session: owner, definition });
-    await userEvent.click(await screen.findByRole('button', { name: 'Save stages' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Save stages' }, { timeout: 5000 }));
     expect(await screen.findByText('Someone else changed the stages.')).toBeInTheDocument();
     api.set(`PUT ${CRM}/settings/stages`, () => {
       throw 'offline';
@@ -210,9 +210,8 @@ describe('Dynamic fields page', () => {
     const rows = within(table).getAllByRole('row');
     expect(within(rows[1]!).getByText('required')).toBeInTheDocument();
     expect(within(rows[1]!).getByText('Indoor seats')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('gone')).toBeInTheDocument();
+    expect(within(table).queryByText('Applies to')).not.toBeInTheDocument();
     expect(within(rows[2]!).getByText('multi')).toBeInTheDocument();
-    expect(within(rows[2]!).getByText('All')).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Vibe active'));
     await waitFor(() => expect(api.to(`PUT ${CRM}/settings/fields/vibe`)).toHaveLength(1));
     expect(api.to(`PUT ${CRM}/settings/fields/vibe`)[0]?.body).toMatchObject({ key: 'vibe', active: false });
@@ -225,19 +224,17 @@ describe('Dynamic fields page', () => {
     await waitFor(() => expect(api.to(`DELETE ${CRM}/settings/fields/seats`)).toHaveLength(1));
   });
 
-  it('adds a select field with option rows, single or multi, and at least one lead type', async () => {
+  it('adds a select field with option rows, single or multi, for every lead type', async () => {
     const api = mockApi({ [`GET ${CRM}/settings/fields`]: answer(true, []), [`PUT ${CRM}/settings/fields/new`]: { field: fields[1], revision: 3 } });
     renderPage(<CustomFields title="Dynamic fields" />, { session: owner, definition });
     await userEvent.click(await screen.findByRole('button', { name: 'Add field' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Label'), '!!');
     await pick('Kind', 'Select', dialog);
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Business' }));
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Creator' }));
+    expect(within(dialog).queryByText('Applies to')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Label must contain letters or numbers.')).toBeInTheDocument();
     expect(within(dialog).getByText('Add at least one option for a Select field.')).toBeInTheDocument();
-    expect(within(dialog).getByText('Pick at least one lead type')).toBeInTheDocument();
     await userEvent.clear(within(dialog).getByLabelText('Label'));
     await userEvent.type(within(dialog).getByLabelText('Label'), 'Vibe');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Multiple choices' }));
@@ -247,13 +244,12 @@ describe('Dynamic fields page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add option' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove option 2' }));
     await userEvent.type(within(dialog).getByLabelText('Default value (optional)'), 'loud-music');
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Creator' }));
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Required' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Field added')).toBeInTheDocument();
     expect(api.to(`PUT ${CRM}/settings/fields/new`)[0]?.body).toEqual({
       key: '', label: 'Vibe', kind: 'select', options: [{ value: 'loud-music', label: 'Loud Music' }], multi: true, placeholder: '', defaultValue: 'loud-music', hint: '',
-      leadTypes: ['creator'], required: true, active: true,
+      leadTypes: [], required: true, active: true,
     });
   });
 

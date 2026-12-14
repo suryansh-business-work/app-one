@@ -194,17 +194,18 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
   ) : null;
 
   const renderTab = (tab: string) => {
-    if (!view || !values) return null;
+    const v = view!;
+    const vals = values!;
     switch (tab) {
       case 'quality': return <LeadQualityTab org={org.slug} leadId={id} />;
       case 'contacts': return <ContactsTab contacts={contacts} onCall={callContact} onEmail={emailContact} />;
-      case 'social': return <SocialTab view={view} values={values} />;
-      case 'services': return <ServicesTab view={view} />;
+      case 'social': return <SocialTab view={v} values={vals} />;
+      case 'services': return <ServicesTab view={v} />;
       case 'custom-fields':
         return (
           <Stack spacing={1}>
             <Typography variant="body2" color="text.secondary">Admin-defined fields from Settings → Dynamic Fields.</Typography>
-            <DynamicValuesView fields={view.fields} values={view.customValues} />
+            <DynamicValuesView fields={v.fields} values={v.customValues} />
           </Stack>
         );
       case 'media': return <MediaTab leadId={id} />;
@@ -212,11 +213,11 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
       case 'chats': return <SocialChatsTab leadId={id} />;
       case 'survey': return <SurveysTab leadId={id} />;
       case 'external-surveys': return <FormResponsesTab leadId={id} />;
-      case 'website': return <WebsiteTab leadId={id} mapQuery={mapQuery(values)} />;
+      case 'website': return <WebsiteTab leadId={id} mapQuery={mapQuery(vals)} />;
       case 'manual-logs': return <ManualLogsTab leadId={id} onOpenUser={setUser} onChanged={data.reload} />;
       case 'campaigns': return <CampaignsTab leadId={id} />;
       case 'communications': return <CommsTab leadId={id} refreshKey={sent} />;
-      default: return <OverviewTab view={view} values={values} onOpenUser={setUser} />;
+      default: return <OverviewTab view={v} values={vals} onOpenUser={setUser} />;
     }
   };
 

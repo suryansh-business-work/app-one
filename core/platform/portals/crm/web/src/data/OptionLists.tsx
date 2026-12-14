@@ -78,8 +78,7 @@ export function OptionLists({ title }: Readonly<{ title: string }>) {
           items={lists.map((l) => ({ value: l.key, label: l.name, count: l.count }))}
         >
           {(key) => {
-            const list = lists.find((l) => l.key === key);
-            if (!list) return null;
+            const list = lists.find((l) => l.key === key)!;
             return (
               <Stack spacing={1.5} sx={{ pt: 2 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>

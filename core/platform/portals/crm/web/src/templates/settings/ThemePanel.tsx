@@ -85,7 +85,6 @@ export function ThemePanel({ view, onSaved }: Readonly<{ view: EmailSettingsView
   const set = <K extends keyof ThemeValues>(key: K, value: ThemeValues[K]) => setDraft({ ...draft, [key]: value });
 
   const save = async () => {
-    if (Object.keys(errors).length) return;
     setBusy(true);
     try {
       await saveTheme(org.slug, draft);
@@ -147,7 +146,7 @@ export function ThemePanel({ view, onSaved }: Readonly<{ view: EmailSettingsView
               {fontSelect('headingFont', 'Heading font')}
               {fontSelect('bodyFont', 'Body font')}
               {view.ranges.filter((r) => r.key === 'baseFontSize').map((r) => (
-                <SliderField key={r.key} label={SHAPE_LABEL[r.key] ?? r.label} value={draft[r.key] as number} min={r.min} max={r.max} disabled={!manage} onChange={(v) => set(r.key, v as never)} />
+                <SliderField key={r.key} label={SHAPE_LABEL[r.key]!} value={draft[r.key] as number} min={r.min} max={r.max} disabled={!manage} onChange={(v) => set(r.key, v as never)} />
               ))}
             </Stack>
           </Card>

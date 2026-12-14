@@ -106,10 +106,14 @@ export type ChatLabel = 'HOT_LEAD' | 'INTERESTED' | 'SUPPORT' | 'COMPLAINT' | 'G
 export type SocialThread = {
   id: string; network: string; account: string; participant: string; participantHandle: string; lastMessage: string;
   lastAt: string | null; messages: number; label: ChatLabel; score: number | null; matchedOn: string[];
+  /** DONE when the AI read the latest message; PENDING until then (the label is the last AI one, or the inbox's). */
+  aiStatus?: 'DONE' | 'PENDING'; aiReason?: string; aiSentiment?: string; aiFlagged?: boolean; aiSeverity?: string | null;
 };
 export type SocialMessage = { id: string; fromUs: boolean; text: string; at: string | null; by?: string; label?: ChatLabel; status: string };
 export type SocialThreadDetail = { id: string; network: string; account: string; participant: string; participantHandle: string; label: ChatLabel; score: number | null; messages: SocialMessage[] };
 export const socialPath = (org: string, id: string) => `${lead(org, id)}/social`;
+export const scoreSocialChats = (org: string, id: string, force = false) =>
+  request<{ threads: SocialThread[]; scored: number }>(`${lead(org, id)}/social/score`, { method: 'POST', body: { force } });
 export const socialThreadPath = (org: string, id: string, thread: string) => `${lead(org, id)}/social/${enc(thread)}`;
 export type FormResponse = { id: string; name: string; email: string; phone: string; company: string; subject: string; formType: string; message: string; pageUrl: string; status: string; receivedAt: string | null };
 export const formResponsesPath = (org: string, id: string) => `${lead(org, id)}/form-responses`;

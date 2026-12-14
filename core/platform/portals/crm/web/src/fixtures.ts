@@ -32,7 +32,7 @@ export const stages: Stage[] = [
 ];
 
 export const lead: PortalRecord = record({
-  name: 'Blue Cafe', company: 'Blue Cafe Pvt', leadType: 'business', email: 'hello@bluecafe.in', phone: '+91 98765 43210', city: 'Pune',
+  name: 'Blue Cafe', company: 'Blue Cafe Pvt', leadType: 'business', category: 'Cafe', email: 'hello@bluecafe.in', phone: '+91 98765 43210', city: 'Pune',
   pipelineStage: 'new', stage: 'new', priority: 'medium', score: 40, classification: 'Warm', qualification: 'pending-verification',
   customFields: JSON.stringify({ seats: 40 }),
 }, { id: 'l1', version: 3 });

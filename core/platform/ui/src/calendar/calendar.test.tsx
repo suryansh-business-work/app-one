@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -139,6 +139,21 @@ describe('EventCalendar', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('7 Dec – 13 Dec 2026');
     await userEvent.click(screen.getByRole('button', { name: 'Month' }));
     expect(onViewChange).toHaveBeenCalledWith('month');
+  });
+});
+
+describe('EventCalendar week', () => {
+  it('marks today in bold in the week view and opens that day', () => {
+    const onViewChange = vi.fn();
+    const onDateChange = vi.fn();
+    themed(<EventCalendar events={events} now={now} view="week" date={now} onViewChange={onViewChange} onDateChange={onDateChange} />);
+    const today = screen.getByRole('button', { name: 'Sun 13' });
+    const other = screen.getByRole('button', { name: 'Sat 12' });
+    expect(getComputedStyle(today).fontWeight).toBe('700');
+    expect(getComputedStyle(other).fontWeight).toBe('500');
+    fireEvent.click(today);
+    expect(onDateChange).toHaveBeenCalledWith(new Date(2026, 11, 13));
+    expect(onViewChange).toHaveBeenCalledWith('day');
   });
 });
 

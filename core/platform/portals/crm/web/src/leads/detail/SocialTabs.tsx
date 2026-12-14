@@ -1,9 +1,9 @@
 /**
  * Read-only tabs fed by other portals' records: Social chats (direct-message threads from Marketing's social inbox
- * matched to the lead by handle, phone, email or a marketing lead link; network, participant, last message, label;
- * open shows the messages) and Form responses (website form submissions matched by the lead's contact emails).
+ * matched to the lead by handle, phone, email or a marketing lead link; network, participant, last message, the AI's
+ * score, label and reason, "Score chats" asks the AI to read the new messages; open shows the messages) and Form responses (website form submissions matched by the lead's contact emails).
  */
-import { Card, Empty, formatDateTime, Loading, Problem, StatusChip, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
+import { Card, Empty, errorMessage, formatDateTime, Loading, notifyError, notifySuccess, Problem, StatusChip, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -15,7 +15,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import {
-  formResponsesPath, socialPath, socialThreadPath,
+  formResponsesPath, scoreSocialChats, socialPath, socialThreadPath,
   type ChatLabel, type FormResponse, type SocialThread, type SocialThreadDetail,
 } from './tabsApi.ts';
 
@@ -28,6 +28,12 @@ export const CHAT_LABEL: Record<ChatLabel, { label: string; tone: Tone }> = {
   GENERAL: { label: 'General', tone: 'neutral' },
   SPAM: { label: 'Spam', tone: 'neutral' },
 };
+/** The chip for a thread: "Score 82 · Hot lead", or the label alone before the AI read it. */
+export function chatChip(t: Pick<SocialThread, 'score' | 'label'>): { label: string; tone: Tone } {
+  const l = CHAT_LABEL[t.label] ?? CHAT_LABEL.GENERAL;
+  return { label: t.score === null ? l.label : `Score ${t.score} · ${l.label}`, tone: l.tone };
+}
+
 const MATCH_LABEL: Record<string, string> = { HANDLE: 'handle', PHONE: 'phone', EMAIL: 'email', MARKETING_LEAD: 'marketing lead' };
 
 function ThreadDialog({ leadId, thread, onClose }: Readonly<{ leadId: string; thread: SocialThread; onClose: () => void }>) {
@@ -59,12 +65,28 @@ export function SocialChatsTab({ leadId }: Readonly<{ leadId: string }>) {
   const { org } = usePortal();
   const data = useApi<{ threads: SocialThread[] }>(socialPath(org.slug, leadId));
   const [open, setOpen] = useState<SocialThread | null>(null);
+  const [scoring, setScoring] = useState(false);
+  const score = async () => {
+    setScoring(true);
+    try {
+      const r = await scoreSocialChats(org.slug, leadId);
+      notifySuccess(r.scored === 0 ? 'Every chat is already scored.' : `Scored ${r.scored} chat${r.scored === 1 ? '' : 's'}.`);
+      data.reload();
+    } catch (e) {
+      notifyError(errorMessage(e));
+    } finally {
+      setScoring(false);
+    }
+  };
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
   const threads = data.data!.threads;
   return (
     <Stack spacing={1.5}>
-      <Typography variant="body2" color="text.secondary">Direct messages from the social inbox that match this person’s handle, phone or email. Read only.</Typography>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>Direct messages from the social inbox that match this person’s handle, phone or email. Read only.</Typography>
+        {threads.length > 0 && <Button variant="outlined" disabled={scoring} onClick={() => void score()}>{scoring ? 'Scoring…' : 'Score chats'}</Button>}
+      </Stack>
       {threads.length === 0 && <Empty>No social chats match this person’s handle, phone or email.</Empty>}
       {threads.map((t) => (
         <Card key={t.id}>
@@ -74,9 +96,12 @@ export function SocialChatsTab({ leadId }: Readonly<{ leadId: string }>) {
                 <StatusChip label={NETWORK_LABEL[t.network] ?? t.network} />
                 <Typography variant="subtitle2">{t.participant || t.participantHandle}</Typography>
                 {t.participantHandle && <Typography variant="caption" color="text.secondary">@{t.participantHandle.replace(/^@/, '')}</Typography>}
-                <StatusChip label={t.score === null ? CHAT_LABEL[t.label].label : `Score ${t.score} · ${CHAT_LABEL[t.label].label}`} tone={CHAT_LABEL[t.label].tone} />
+                <StatusChip {...chatChip(t)} />
+                {t.aiStatus === 'PENDING' && <StatusChip label="AI not read yet" />}
+                {t.aiFlagged && <StatusChip label={t.aiSeverity ? `Flagged · ${t.aiSeverity}` : 'Flagged'} tone="bad" />}
               </Stack>
               <Typography variant="body2" color="text.secondary" noWrap>{t.lastMessage}</Typography>
+              {t.aiReason && <Typography variant="body2">AI: {t.aiReason}</Typography>}
               <Typography variant="caption" color="text.secondary">
                 {t.messages} message{t.messages === 1 ? '' : 's'}{t.lastAt ? ` · ${formatDateTime(t.lastAt)}` : ''} · Matched on {t.matchedOn.map((m) => MATCH_LABEL[m] ?? m).join(', ')}
               </Typography>

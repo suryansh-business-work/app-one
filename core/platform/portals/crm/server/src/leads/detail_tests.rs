@@ -169,6 +169,35 @@ async fn the_lead_page_answers_everything_in_one_read_and_lists_campaigns() {
     assert_eq!(c["summary"]["opened"], 1);
     assert_eq!(c["items"][0]["name"], "Diwali offer");
     assert_eq!(c["items"][0]["events"][0]["event"], "opened");
+    assert_eq!(c["summary"]["byChannel"][0]["count"], 1);
+    assert_eq!(c["summary"]["unsubscribed"], 0);
+    assert_eq!(c["summary"]["conversions"], 0);
+    assert!(c["summary"]["clicked"].is_null());
+    assert!(c["summary"]["lastAt"].is_string());
+    assert_eq!(c["total"], 1);
+    let channel = c["items"][0]["channel"].as_str().unwrap().to_owned();
+    let none = w
+        .ok(
+            &w.member,
+            Method::GET,
+            &format!("/leads/{id}/campaigns?channel=nochannel"),
+            None,
+        )
+        .await;
+    assert_eq!(none["total"], 0);
+    assert_eq!(none["summary"]["campaigns"], 1);
+    let one = w
+        .ok(
+            &w.member,
+            Method::GET,
+            &format!("/leads/{id}/campaigns?channel={channel}&pageSize=1"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (one["total"].as_u64(), one["pageSize"].as_u64()),
+        (Some(1), Some(1))
+    );
     w.h.drop().await;
 }
 

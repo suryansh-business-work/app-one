@@ -296,24 +296,70 @@ describe('Template editor', () => {
     await waitFor(() => expect(api.to(`DELETE ${T}/t1/images/f9`)).toHaveLength(1));
   });
 
-  it('adds and removes attachments', async () => {
+  it('adds and removes image attachments and refuses other files', async () => {
     const att = { id: 'f9', name: 'menu.png', mime: 'image/png', size: 2048, url: 'u' };
     const api = mockApi({
       [`GET ${T}/t1`]: template(),
+      [`GET ${T}/t1/videos`]: { videos: [], maxMb: 25 },
       [`POST ${T}/preview`]: rendered,
       [`PUT ${T}/t1`]: (call: ApiCall) => ((call.body as { addAttachments?: string[] }).addAttachments ? template({ version: 3, attachments: [att] }) : template({ version: 4 })),
     });
     page();
     await screen.findByDisplayValue('Diwali Offer');
     const input = screen.getByLabelText('Attachment file');
+    expect(input).toHaveAttribute('accept', 'image/*,video/*');
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'doc.pdf', { type: 'application/pdf' })] } }); });
-    expect(await screen.findByText('Only image files are sent with a template.')).toBeInTheDocument();
+    expect(await screen.findByText('Only image or video files are allowed.')).toBeInTheDocument();
+    const big = new File(['x'], 'big.png', { type: 'image/png' });
+    Object.defineProperty(big, 'size', { value: 25 * 1024 * 1024 + 1 });
+    await act(async () => { fireEvent.change(input, { target: { files: [big] } }); });
+    expect(await screen.findByText('Max 25MB per attachment.')).toBeInTheDocument();
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'menu.png', { type: 'image/png' })] } }); });
     expect(await screen.findByText('menu.png')).toBeInTheDocument();
+    expect(screen.queryByText('Max 25MB per attachment.')).not.toBeInTheDocument();
     expect(api.to(`PUT ${T}/t1`)[0]?.body).toEqual({ addAttachments: ['f9'], version: 2 });
     await userEvent.click(screen.getByRole('button', { name: 'Remove menu.png' }));
     await waitFor(() => expect(screen.queryByText('menu.png')).not.toBeInTheDocument());
     expect(api.to(`PUT ${T}/t1`)[1]?.body).toEqual({ attachmentIds: [], version: 3 });
+  });
+
+  it('uploads a video in chunks, shows it and removes it', async () => {
+    const video = { id: 'v1', name: 'tour.mp4', mime: 'video/mp4', size: 3, url: 'https://crm.example/api/crm-email/acme/videos/v1', kind: 'video' };
+    const api = mockApi({
+      [`GET ${T}/t1`]: template(),
+      [`GET ${T}/t1/videos`]: { videos: [], maxMb: 25 },
+      [`POST ${T}/preview`]: rendered,
+      [`POST ${T}/t1/videos`]: { uploadId: 'up1', chunkSize: 2, chunks: 2 },
+      [`PUT ${T}/t1/videos/uploads/up1/0`]: { received: 0 },
+      [`PUT ${T}/t1/videos/uploads/up1/1`]: { received: 1 },
+      [`POST ${T}/t1/videos/uploads/up1/finish`]: video,
+      [`DELETE ${T}/t1/videos/v1`]: { removed: 'v1' },
+    });
+    page();
+    await screen.findByDisplayValue('Diwali Offer');
+    await act(async () => { fireEvent.change(screen.getByLabelText('Attachment file'), { target: { files: [new File(['abc'], 'tour.mp4', { type: 'video/mp4' })] } }); });
+    expect(await screen.findByRole('link', { name: 'tour.mp4' })).toHaveAttribute('href', video.url);
+    expect(api.to(`POST ${T}/t1/videos`)[0]?.body).toEqual({ name: 'tour.mp4', size: 3 });
+    expect(api.to(`PUT ${T}/t1/videos/uploads/up1/0`)[0]?.body).toEqual({ data: btoa('ab') });
+    expect(api.to(`PUT ${T}/t1/videos/uploads/up1/1`)[0]?.body).toEqual({ data: btoa('c') });
+    expect(api.to(`PUT ${T}/t1`)).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove tour.mp4' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'tour.mp4' })).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${T}/t1/videos/v1`)).toHaveLength(1);
+  });
+
+  it('shows the videos already on a template and the server refusal', async () => {
+    const video = { id: 'v1', name: 'old.webm', mime: 'video/webm', size: 10, url: 'https://x/v1', kind: 'video' };
+    mockApi({
+      [`GET ${T}/t1`]: template(),
+      [`GET ${T}/t1/videos`]: { videos: [video], maxMb: 25 },
+      [`POST ${T}/preview`]: rendered,
+      [`POST ${T}/t1/videos`]: { status: 422, body: { error: 'A template sends at most 10 attachments.', fields: { attachments: 'A template sends at most 10 attachments.' } } },
+    });
+    page();
+    expect(await screen.findByRole('link', { name: 'old.webm' })).toBeInTheDocument();
+    await act(async () => { fireEvent.change(screen.getByLabelText('Attachment file'), { target: { files: [new File(['abc'], 'b.mp4', { type: 'video/mp4' })] } }); });
+    expect(await screen.findByText('A template sends at most 10 attachments.')).toBeInTheDocument();
   });
 
   it('sends a test with the values, warning about unsaved changes', async () => {

@@ -12,6 +12,7 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { Link as RouterLink } from 'react-router-dom';
 import { Empty, Loading, Problem, QualificationChip, useLeadTypes } from '../common.tsx';
+import { HorizontalBarChart } from '../shared/HorizontalBarChart.tsx';
 import { analyticsPath, type Analytics, type Overview } from './api.ts';
 import { ORIGINS, RESEARCH_STATUS } from './labels.ts';
 
@@ -95,7 +96,15 @@ function Body({ a, onType }: Readonly<{ a: Analytics; onType: (t: string) => voi
       )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' }, gap: 1.5 }}>
         <TrendChart title="Score distribution" type="bar" axis="category" labels={a.distribution.map((d) => d.key)} series={[{ key: 'leads', label: 'Leads', data: a.distribution.map((d) => d.count) }]} />
-        <TrendChart title="Bands" type="bar" axis="category" labels={a.classifications.map((c) => c.label)} series={[{ key: 'leads', label: 'Leads', data: a.classifications.map((c) => c.count) }]} />
+        <HorizontalBarChart
+          title="Classifications"
+          description="Scored leads in each classification."
+          rows={a.classifications}
+          seriesLabel="Leads"
+          categoryLabel="Classification"
+          summary={`Scored leads by classification. ${a.classifications.map((c) => `${c.label}: ${c.count}`).join(', ')}`}
+          emptyText="No scored leads yet."
+        />
       </Box>
       <TrendChart
         title="Weekly trend"

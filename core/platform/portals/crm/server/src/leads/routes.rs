@@ -4,9 +4,10 @@
 //! settings need an owner or admin.
 
 use crate::leads::model::Contact;
+use crate::leads::places::{self, Location};
 use crate::leads::service::{self, Near};
 use crate::leads::table::{Filter, Query};
-use crate::leads::{RESCORE_JOB, settings};
+use crate::leads::{LOCATE_JOB, RESCORE_JOB, settings};
 use crate::rules::CustomField;
 use axum::Json;
 use axum::Router;
@@ -37,6 +38,12 @@ pub fn router() -> Router<AppState> {
         )
         .route("/o/{org}/crm/email-statuses", post(email_statuses))
         .route("/o/{org}/crm/places", get(places))
+        .route("/o/{org}/crm/leads/locate", post(locate))
+        .route("/o/{org}/crm/leads/service-titles", get(service_titles))
+        .route(
+            "/o/{org}/crm/settings/locations",
+            get(locations).put(save_locations),
+        )
         .route("/o/{org}/crm/settings/stages/suggest", post(suggest))
         .route("/o/{org}/crm/settings/fields/reorder", post(reorder_fields))
         .route(
@@ -90,6 +97,54 @@ struct ListParams {
     lng: Option<f64>,
     #[serde(default)]
     radius_km: Option<f64>,
+    /// Nearby around a city (and area) of the location list instead of a position.
+    #[serde(default)]
+    city: Option<String>,
+    #[serde(default)]
+    area: Option<String>,
+}
+
+/// The centre of a nearby search (Duncit `nearCentre`): a position, or a city (and area) from the location list.
+pub async fn near_centre(
+    records: &portal_engine::records::Records,
+    org: &str,
+    lat: Option<f64>,
+    lng: Option<f64>,
+    city: Option<&str>,
+    area: Option<&str>,
+    radius_km: Option<f64>,
+) -> ApiResult<Option<Near>> {
+    let radius_km = radius_km.unwrap_or(5.0);
+    match (lat, lng) {
+        (Some(lat), Some(lng)) => {
+            return Ok(Some(Near {
+                lat,
+                lng,
+                radius_km,
+            }));
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(ApiError::bad_request(
+                "Give a valid latitude and longitude together",
+            ));
+        }
+        (None, None) => {}
+    }
+    let Some(city) = city.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    let (list, _) = crate::store::locations_of(&records.db, org).await?;
+    match places::city_area_point(&list, city, area) {
+        Some((lat, lng)) => Ok(Some(Near {
+            lat,
+            lng,
+            radius_km,
+        })),
+        None => Err(ApiError::new(
+            StatusCode::PRECONDITION_FAILED,
+            "This place cannot be put on the map yet",
+        )),
+    }
 }
 
 async fn list(
@@ -112,14 +167,16 @@ async fn list(
         dir: p.dir,
         filters,
     };
-    let near = match (p.lat, p.lng) {
-        (Some(lat), Some(lng)) => Some(Near {
-            lat,
-            lng,
-            radius_km: p.radius_km.unwrap_or(5.0),
-        }),
-        _ => None,
-    };
+    let near = near_centre(
+        &state.records,
+        &org,
+        p.lat,
+        p.lng,
+        p.city.as_deref(),
+        p.area.as_deref(),
+        p.radius_km,
+    )
+    .await?;
     Ok(Json(service::table(&state.records, &org, &q, near).await?))
 }
 
@@ -155,6 +212,7 @@ async fn create(
     Json(b): Json<LeadBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let w = who(&state, &headers, &org).await?;
+    require_category(&b.values)?;
     let saved = service::create(&state.records, &org, &b.values, &w.email).await?;
     Ok((StatusCode::CREATED, Json(json!({ "lead": saved.json() }))))
 }
@@ -166,8 +224,22 @@ async fn update(
     Json(b): Json<LeadBody>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
+    require_category(&b.values)?;
     let saved = service::update(&state.records, &org, &id, &b.values, b.version, &w.email).await?;
     Ok(Json(json!({ "lead": saved.json() })))
+}
+
+/// The lead form always sends its Category, which Duncit requires (picked from a select): a form that sends it
+/// blank is refused. Agents and imports that leave it out are not.
+fn require_category(values: &Map<String, Value>) -> ApiResult<()> {
+    match values.get("category") {
+        Some(Value::String(c)) if c.trim().is_empty() => {}
+        Some(Value::Null) => {}
+        _ => return Ok(()),
+    }
+    let mut f = std::collections::BTreeMap::new();
+    f.insert("category".to_owned(), "Category is required".to_owned());
+    Err(service::invalid(f))
 }
 
 #[derive(Deserialize)]
@@ -289,13 +361,85 @@ async fn email_statuses(
     Ok(Json(json!({ "statuses": statuses })))
 }
 
+/// The cities (with their areas) a nearby search can start from: the organization's location list.
 async fn places(State(state): State<AppState>, headers: HeaderMap, Path(org): Path<String>) -> Res {
     who(&state, &headers, &org).await?;
-    let items: Vec<Value> = crate::leads::places::CITIES
-        .iter()
-        .map(|(name, lat, lng)| json!({ "name": name, "lat": lat, "lng": lng }))
-        .collect();
+    let (items, _) = crate::store::locations_of(&state.records.db, &org).await?;
     Ok(Json(json!({ "items": items })))
+}
+
+async fn locations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    let (cities, revision) = crate::store::locations_of(&state.records.db, &org).await?;
+    Ok(Json(json!({ "cities": cities, "revision": revision })))
+}
+
+#[derive(Deserialize)]
+struct LocationsBody {
+    cities: Vec<Location>,
+    #[serde(default)]
+    revision: i64,
+}
+
+/// Saves the location list (owners and admins), then places every lead again in the background.
+async fn save_locations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<LocationsBody>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    let (cities, revision, job) =
+        super::save_locations(&state.records, &org, &b.cities, b.revision, &w.email).await?;
+    Ok(Json(
+        json!({ "cities": cities, "revision": revision, "job": job }),
+    ))
+}
+
+/// "Locate leads": places every lead again from its map link, area or city, 1000 a step.
+async fn locate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let w = who(&state, &headers, &org).await?;
+    let job = state
+        .records
+        .jobs()
+        .start(
+            &org,
+            NewJob::new(LOCATE_JOB, "Locate leads on the map", &w.email).url("/leads"),
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(json!(job))))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TitlesParams {
+    #[serde(default)]
+    lead_type: String,
+    #[serde(default)]
+    category: String,
+}
+
+/// The Services Offered catalogue titles the lead form offers for this lead type and category (Duncit
+/// `ServicesOfferedPicker`): the active titles filed under the group named like the category; none until a category
+/// is picked.
+async fn service_titles(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Params(p): Params<TitlesParams>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    Ok(Json(json!({
+        "titles": super::service_titles(&state.records, &org, &p.lead_type, &p.category).await?
+    })))
 }
 
 #[derive(Deserialize)]

@@ -153,7 +153,8 @@ export function leadErrors(v: LeadValues, fields: readonly CustomField[] = []): 
   if (!name) out.name = 'Lead name is required';
   else if (name.length < LIMITS.nameMin) out.name = 'Lead name is too short';
   else if (name.length > LIMITS.nameMax) out.name = 'Lead name is too long';
-  if (v.category.trim().length > LIMITS.category) out.category = 'Category is too long';
+  if (!v.category.trim()) out.category = 'Category is required';
+  else if (v.category.trim().length > LIMITS.category) out.category = 'Category is too long';
   Object.assign(out, contactErrors(v.contacts));
   if (v.website.trim() && !isWebUrl(v.website)) out.website = 'Enter a valid website';
   else if (v.website.length > LIMITS.link) out.website = 'This link is too long';

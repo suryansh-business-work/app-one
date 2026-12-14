@@ -128,6 +128,16 @@ pub struct Scrape {
     pub limit: Option<i64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreChatsArgs {
+    /// The lead's id.
+    pub lead: String,
+    /// Read every chat again, not only those with new messages.
+    #[serde(default)]
+    pub force: bool,
+}
+
 pub fn tools() -> Vec<McpTool> {
     vec![
         McpTool::read(
@@ -233,8 +243,15 @@ pub fn tools() -> Vec<McpTool> {
         .confirmed(),
         McpTool::read(
             "crm_lead_social_threads",
-            "Social direct-message threads matched to a lead by handle, phone, email or a marketing lead link, with network, participant, last message and label.",
+            "Social direct-message threads matched to a lead by handle, phone, email or a marketing lead link, with network, participant, last message, the AI score (0-100) and label (HOT_LEAD, INTERESTED, SUPPORT, COMPLAINT, GENERAL, SPAM) with its reason; aiStatus PENDING means a newer message waits for crm_score_lead_social_chats.",
             |call: ToolCall, a: LeadId| async move { social::threads(&call.state.records, &call.org, &a.lead).await },
+        ),
+        McpTool::write(
+            "crm_score_lead_social_chats",
+            "Has the AI score a lead's social chats that have a newer message than their score (force: every chat), and answers the threads with their scores and labels. The scores are the AI's reading: give them as advice.",
+            |call: ToolCall, a: ScoreChatsArgs| async move {
+                social::score_threads(&call.state.records, &call.org, &a.lead, a.force, &call.actor.email).await
+            },
         ),
         McpTool::read(
             "crm_lead_social_thread",

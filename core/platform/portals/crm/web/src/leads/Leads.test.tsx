@@ -130,7 +130,7 @@ describe('Leads table', () => {
       [`GET ${CRM}/settings/stages`]: stagesAnswer,
       [`GET ${CRM}/places`]: { items: [{ name: 'Lucknow', lat: 26.85, lng: 80.95 }] },
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
-      [`GET ${CRM}/leads`]: (c: { query: URLSearchParams }) => (c.query.get('lat') ? page([row({ distanceKm: 2.34, geoPrecision: 'city' })], { unlocated: 2 }) : page([])),
+      [`GET ${CRM}/leads`]: (c: { query: URLSearchParams }) => (c.query.get('city') || c.query.get('lat') ? page([row({ distanceKm: 2.34, geoPrecision: 'city' })], { unlocated: 2 }) : page([])),
     });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: BASE });
     await userEvent.click(await screen.findByRole('button', { name: 'Nearby' }));
@@ -146,6 +146,7 @@ describe('Leads table', () => {
     expect(screen.getByText(/2\.3 km/)).toBeInTheDocument();
     const near = api.to(`GET ${CRM}/leads`).at(-1)!;
     expect(near.query.get('radiusKm')).toBe('5');
+    expect(near.query.get('city')).toBe('Lucknow');
     expect(near.query.get('sort')).toBe('distanceKm');
     fireEvent.click(within(screen.getByText('Within 5 km of Lucknow').closest('.MuiChip-root') as HTMLElement).getByTestId('CancelIcon'));
     await waitFor(() => expect(screen.queryByText('Within 5 km of Lucknow')).not.toBeInTheDocument());
@@ -174,7 +175,9 @@ describe('Lead form', () => {
     expect(await screen.findByRole('heading', { name: 'New lead' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findAllByText('Lead name is required')).not.toHaveLength(0);
+    expect(screen.getAllByText('Category is required')).not.toHaveLength(0);
     await userEvent.type(screen.getByLabelText(/Lead name/), 'Blue Cafe');
+    await userEvent.type(screen.getByRole('combobox', { name: /Category/ }), 'Cafe');
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(screen.getByText('Primary Contact')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('textbox', { name: 'Mobile' }), '98765 43210');
@@ -185,6 +188,7 @@ describe('Lead form', () => {
     await waitFor(() => expect(api.to(`POST ${CRM}/leads`)).toHaveLength(1));
     const sent = (api.to(`POST ${CRM}/leads`)[0]!.body as { values: { name: string; contacts: Array<{ phone: string }>; pipelineStage: string; priority: string } }).values;
     expect(sent.name).toBe('Blue Cafe');
+    expect((sent as { category?: string }).category).toBe('Cafe');
     expect(sent.contacts[0]!.phone).toBe('+91 98765 43210');
     expect(sent.pipelineStage).toBe('new');
     expect(sent.priority).toBe('medium');
@@ -200,6 +204,7 @@ describe('Lead form', () => {
     });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/new` });
     await userEvent.type(await screen.findByLabelText(/Lead name/), 'Blue Cafe');
+    await userEvent.type(screen.getByRole('combobox', { name: /Category/ }), 'Cafe');
     await userEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     await userEvent.click(screen.getByRole('button', { name: 'Add Another Contact' }));
     expect(screen.getByText('Contact 2')).toBeInTheDocument();
@@ -217,7 +222,7 @@ describe('Lead form', () => {
   });
 
   it('edits a lead with earlier stages disabled and saves with its version', async () => {
-    const lead = record({ name: 'Blue Cafe', leadType: 'business', pipelineStage: 'qualified', priority: 'high', contacts: JSON.stringify([{ name: 'Asha', role: '', phone: '+91 98765 43210', whatsapp: '', email: '' }]), owner: 'Old Owner' }, { id: 'l1', version: 4 });
+    const lead = record({ name: 'Blue Cafe', leadType: 'business', category: 'Cafe', pipelineStage: 'qualified', priority: 'high', contacts: JSON.stringify([{ name: 'Asha', role: '', phone: '+91 98765 43210', whatsapp: '', email: '' }]), owner: 'Old Owner' }, { id: 'l1', version: 4 });
     const api = mockApi({
       [`GET ${CRM}/leads/l1/form`]: meta({ lead, stages: stages.map((s, i) => ({ ...s, allowed: i >= 2 })) }),
       [`POST ${CRM}/leads/duplicates`]: { items: [] },
