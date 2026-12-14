@@ -4,6 +4,19 @@
 //! Arithmetic is done in hundredths (integers), so 33.33 + 33.33 + 33.34 is exactly 100 and a score never drifts
 //! past 100 through rounding.
 
+pub mod analytics;
+pub mod engine;
+pub mod events;
+#[cfg(test)]
+mod it;
+pub mod mcp;
+pub mod model;
+pub mod preview;
+pub mod providers;
+pub mod recalc;
+pub mod routes;
+pub mod search;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -20,17 +33,27 @@ pub const LIMIT_NAME: usize = 80;
 pub const LIMIT_GUIDANCE: usize = 300;
 pub const LIMIT_KEY: usize = 40;
 
-/// Checks the server runs itself. `none`: a person records the evidence.
-pub const AUTO_CHECKS: [&str; 6] = [
+/// Checks the server runs itself. `none`: a person records the evidence. The database checks (uniqueness, email,
+/// phone, social profile) always run; the rest call out to a provider and run only when asked (reverify).
+pub const AUTO_CHECKS: [&str; 10] = [
     "none",
     "crm-uniqueness",
     "email-deliverable",
     "website-reachable",
     "has-phone",
     "has-social-profile",
+    "maps-listing",
+    "maps-reviews-min",
+    "social-followers-min",
+    "days-since-last-post",
 ];
-/// None of the generic checks compares against a number, but the model keeps the threshold for future ones.
-pub const THRESHOLD_CHECKS: [&str; 0] = [];
+/// The checks that compare what the provider observed against the item's threshold: at least N reviews on the maps
+/// listing, at least N followers on the social profile, at most N days since the last post.
+pub const THRESHOLD_CHECKS: [&str; 3] = [
+    "maps-reviews-min",
+    "social-followers-min",
+    "days-since-last-post",
+];
 pub const BAND_TONES: [&str; 3] = ["success", "warning", "error"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -627,6 +650,7 @@ pub struct ItemResult {
     pub status: Evidence,
     pub mandatory: bool,
     pub auto_check: String,
+    pub threshold: Option<f64>,
     pub guidance: String,
 }
 
@@ -790,6 +814,7 @@ pub fn score_lead(body: &Config, statuses: &Statuses) -> Result<Score, String> {
                 status,
                 mandatory: item.mandatory,
                 auto_check: item.auto_check,
+                threshold: item.threshold,
                 guidance: item.guidance,
             });
         }

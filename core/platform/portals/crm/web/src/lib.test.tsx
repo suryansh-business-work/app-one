@@ -80,10 +80,9 @@ describe('Shared pieces', () => {
   });
 
   it('has a page for every custom section', () => {
-    expect(Object.keys(custom).sort()).toEqual([
-      'broadcasts', 'custom-fields', 'email-settings', 'email-verifier', 'funnel', 'import', 'lead-stages', 'leads-dashboard',
-      'move-leads', 'pipeline', 'quality', 'quality-settings', 'reminders', 'research',
-    ]);
+    const sections = (definition.sections ?? []).filter((x) => x.kind === 'custom').map((x) => x.id);
+    for (const id of sections) expect(custom[id], id).toBeTypeOf('function');
+    expect(custom.leads).toBeTypeOf('function');
     expect(Object.values(custom).every((page) => typeof page === 'function')).toBe(true);
   });
 });

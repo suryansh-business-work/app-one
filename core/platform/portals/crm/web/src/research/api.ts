@@ -1,0 +1,113 @@
+/** Lead research's calls and shapes (server `research/`). */
+import { request, type ColumnFilter, type Job, type Tone } from '@dashapp/platform-ui';
+import { crmPath, type Duplicate, type Score } from '../api.ts';
+
+export type CandidateStatus = 'new' | 'added' | 'rejected' | 'duplicate';
+export type Origin = 'discovery' | 'mcp' | 'manual';
+export type Qualification = 'qualified' | 'not-qualified' | 'pending-verification';
+
+export type CandidateRow = {
+  id: string; name: string; leadType: string; socialProfile: string; website: string; category: string; city: string; area: string;
+  phones: string[]; emails: string[]; score: number | null; classification: string; tone: string; qualification: Qualification;
+  duplicates: number; missingEvidence: number; origin: Origin; status: CandidateStatus; job: string; lead: string | null;
+  createdAt: string; createdBy: string;
+};
+
+export type Source = { kind: string; url: string; title: string; text: string };
+export type EvidenceEntry = {
+  status: string; evidence?: string; note?: string; source?: string; sources?: string[]; notes?: string; by?: string; at?: string; via?: string; auto?: boolean;
+};
+export type Skipped = { check: string; item: string; reason: string; code: string };
+export type CandidateDetail = {
+  candidate: CandidateRow;
+  facts: { city: string; area: string; address: string; category: string; phones: string[]; emails: string[]; website: string; socialProfile: string; description: string; company: string };
+  sources: Source[];
+  duplicates: Duplicate[];
+  result: Score | null;
+  evidence: Record<string, EvidenceEntry> | null;
+  missing: Array<{ key: string; name: string }>;
+  skipped: Skipped[];
+  outcome: string;
+  decision: { by: string | null; at: string | null; note: string | null; lead: string | null };
+  version: number;
+};
+
+export type ApprovalOutcome = { id: string; name: string; outcome: 'added' | 'duplicate' | 'not-qualified' | 'skipped' | 'failed' | 'rejected'; message: string; lead: string | null };
+export type Approval = { added: number; total: number; outcomes: ApprovalOutcome[] };
+export type Rejection = { rejected: number; total: number; outcomes: ApprovalOutcome[] };
+
+export type CandidateInput = {
+  name: string; leadType: string; company?: string; city?: string; area?: string; address?: string; category?: string; description?: string;
+  phones: string[]; emails: string[]; website?: string; socialProfile?: string; sources?: Source[];
+};
+export type SaveReport = {
+  saved: Array<{ id: string; name: string; status: CandidateStatus; duplicates: string[] }>;
+  duplicates: Array<{ id: string; name: string; duplicates: string[] }>;
+  alreadyQueued: Array<{ name: string; candidate: string; queuedAs: string }>;
+  refused: Array<{ name: string; problems: string[] }>;
+  counts: { saved: number; duplicates: number; alreadyQueued: number; refused: number };
+};
+
+export type DiscoveryRequest = {
+  leadType: string; city: string; area: string; category: string; keywords: string; targetCount: number; minScore: number | null;
+  sources: string[]; aiEvidence: boolean;
+};
+export type DiscoveryParams = { request: DiscoveryRequest; target: number; sources: string[]; queries: string[]; searches: Array<{ query: string; source: string }>; planNote: string; aiEvidence: boolean };
+export type DiscoveryList = { jobs: Job[]; total: number; configured: boolean; cities: string[]; defaults: Record<string, string[]> };
+
+export const STATUS: Record<CandidateStatus, { label: string; tone: Tone }> = {
+  new: { label: 'New', tone: 'info' },
+  added: { label: 'Added', tone: 'good' },
+  rejected: { label: 'Rejected', tone: 'neutral' },
+  duplicate: { label: 'Duplicate', tone: 'warn' },
+};
+export const ORIGIN: Record<Origin, string> = { discovery: 'Discovery', mcp: 'MCP', manual: 'Manual' };
+export const OUTCOME: Record<ApprovalOutcome['outcome'], { label: string; tone: Tone }> = {
+  added: { label: 'Added', tone: 'good' },
+  duplicate: { label: 'Duplicate', tone: 'warn' },
+  'not-qualified': { label: 'Not qualified', tone: 'bad' },
+  skipped: { label: 'Skipped', tone: 'neutral' },
+  failed: { label: 'Failed', tone: 'bad' },
+  rejected: { label: 'Rejected', tone: 'neutral' },
+};
+export const SOURCE_LABEL: Record<string, string> = { maps: 'Maps', social: 'Social', web: 'Web', manual: 'Manual' };
+export const MAX_NOTE = 300;
+export const MAX_PICK = 50;
+
+const base = (org: string) => `${crmPath(org)}/research`;
+
+export function queryString(q: { search: string; page: number; pageSize: number; sort: { field: string; dir: 'asc' | 'desc' } | null; filters: readonly ColumnFilter[] }, extra: Record<string, string> = {}): string {
+  const p = new URLSearchParams(extra);
+  if (q.search.trim()) p.set('q', q.search.trim());
+  p.set('page', String(q.page));
+  p.set('pageSize', String(q.pageSize));
+  if (q.sort) {
+    p.set('sort', q.sort.field);
+    p.set('dir', q.sort.dir);
+  }
+  if (q.filters.length) p.set('filters', JSON.stringify(q.filters));
+  return `?${p.toString()}`;
+}
+
+export const listCandidates = (org: string, qs: string, signal?: AbortSignal) => request<{ rows: CandidateRow[]; total: number }>(`${base(org)}/candidates${qs}`, { signal });
+export const getCandidate = (org: string, id: string) => request<CandidateDetail>(`${base(org)}/candidates/${encodeURIComponent(id)}`);
+export const saveCandidates = (org: string, candidates: CandidateInput[]) => request<SaveReport>(`${base(org)}/candidates`, { method: 'POST', body: { candidates } });
+export const approveCandidates = (org: string, ids: string[], allowUnqualified: boolean, note: string) =>
+  request<Approval>(`${base(org)}/approve`, { method: 'POST', body: { ids, allowUnqualified, note } });
+export const rejectCandidates = (org: string, ids: string[], note: string) => request<Rejection>(`${base(org)}/reject`, { method: 'POST', body: { ids, note } });
+export const checkDuplicates = (org: string, input: { phones: string[]; emails: string[]; website: string; socialProfile: string }) =>
+  request<{ duplicates: Duplicate[]; queued: Array<{ id: string; name: string }>; isDuplicate: boolean }>(`${base(org)}/check-duplicates`, { method: 'POST', body: input });
+export const listDiscoveries = (org: string) => request<DiscoveryList>(`${base(org)}/discoveries`);
+export const startDiscovery = (org: string, r: DiscoveryRequest) => request<{ job: Job; plan: DiscoveryParams }>(`${base(org)}/discoveries`, { method: 'POST', body: r });
+export const cancelDiscovery = (org: string, id: string) => request<Job>(`${base(org)}/discoveries/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+export const retryDiscovery = (org: string, id: string) => request<Job>(`${base(org)}/discoveries/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+
+/** Maps a discovery action's error to what a person can do about it (Duncit `discoveryErrors.ts`). */
+export function discoveryError(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e);
+  if (/needs the web-search provider key/i.test(message)) return 'Lead discovery is not set up: an admin needs to add the web-search provider key.';
+  if (/already have \d+ discoveries running/i.test(message)) return message;
+  if (/only the person who started/i.test(message)) return 'Only the person who started this discovery can cancel it.';
+  if (/still running/i.test(message)) return 'That discovery is still running. Cancel it first or wait for it to finish.';
+  return message || 'Something went wrong. Try again.';
+}

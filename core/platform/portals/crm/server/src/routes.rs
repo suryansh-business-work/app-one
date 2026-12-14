@@ -3,7 +3,7 @@
 
 use crate::Crm;
 use crate::checks::{self, CheckInput};
-use crate::quality::{self, Config, Evidence, Mode, Statuses};
+use crate::quality::{self, Config, Statuses};
 use crate::rules::{self, CustomField, LeadFacts, text};
 use crate::stages::{self, Stage};
 use crate::{analytics, store};
@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
-use mongodb::bson::{self, doc};
+use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
@@ -34,19 +34,15 @@ pub fn router(ext: Arc<Crm>) -> Router<AppState> {
             get(get_fields).put(put_fields),
         )
         .route("/o/{org}/crm/settings/email", get(get_email).put(put_email))
-        .route("/o/{org}/crm/quality/validate", post(validate_model))
-        .route("/o/{org}/crm/quality/analytics", get(quality_analytics))
-        .route("/o/{org}/crm/quality/{kind}", get(get_models))
+        // The scoring model, evidence and checks routes are in `quality::routes`; this keeps the analytics
+        // with the dashboard filters (dates, owner, source, …).
         .route(
-            "/o/{org}/crm/quality/{kind}/draft",
-            put(save_draft).delete(discard_draft),
+            "/o/{org}/crm/quality/analytics/filtered",
+            get(quality_analytics),
         )
-        .route("/o/{org}/crm/quality/{kind}/publish", post(publish))
         .route("/o/{org}/crm/leads/{id}", get(lead_detail))
         .route("/o/{org}/crm/leads/{id}/stage", post(move_stage))
         .route("/o/{org}/crm/leads/{id}/custom", put(save_custom))
-        .route("/o/{org}/crm/leads/{id}/evidence", put(record_evidence))
-        .route("/o/{org}/crm/leads/{id}/checks", post(run_checks))
         .route("/o/{org}/crm/pipeline", get(pipeline))
         .route("/o/{org}/crm/dashboard", get(dashboard))
         .route("/o/{org}/crm/funnel", get(funnel))
@@ -112,14 +108,6 @@ fn invalid(fields: BTreeMap<String, String>) -> ApiError {
     }
 }
 
-fn with_issues(message: String, issues: Value) -> ApiError {
-    ApiError {
-        status: StatusCode::UNPROCESSABLE_ENTITY,
-        message,
-        extra: Some(("issues", issues)),
-    }
-}
-
 fn changed_under_you(current: &RecordView) -> ApiError {
     ApiError::conflict(current.json())
 }
@@ -148,14 +136,6 @@ fn type_label(records: &Records, value: &str) -> String {
         .into_iter()
         .find(|(v, _)| v == value)
         .map_or_else(|| value.to_owned(), |(_, l)| l)
-}
-
-fn check_type(records: &Records, kind: &str) -> ApiResult<()> {
-    if lead_types(records).iter().any(|(v, _)| v == kind) {
-        Ok(())
-    } else {
-        Err(ApiError::bad_request("Unknown lead type."))
-    }
 }
 
 async fn leads_of(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
@@ -260,60 +240,18 @@ async fn put_stages(
     Json(body): Json<StagesBody>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    let db = &state.records.db;
     let sent = stages::from_value(&body.stages)
         .ok_or_else(|| ApiError::bad_request("Send the stages as a list."))?;
-    let issues = stages::validate(&sent);
-    if let Some(first) = issues.first() {
-        return Err(with_issues(first.message.clone(), json!(issues)));
-    }
-    let next = stages::clean(&sent);
-    let (old, _) = store::stages_of(db, &org).await?;
-    let counts = stage_counts(&state.records, &org).await?;
-    let kept: HashSet<&str> = next.iter().map(|s| s.key.as_str()).collect();
-    let mut moves = Vec::new();
-    for gone in old.iter().filter(|s| !kept.contains(s.key.as_str())) {
-        let n = counts.get(&gone.key).copied().unwrap_or(0);
-        if n == 0 {
-            continue;
-        }
-        match body.reassign.get(&gone.key) {
-            Some(to) if kept.contains(to.as_str()) => moves.push((gone.key.clone(), to.clone())),
-            _ => {
-                return Err(refuse(format!(
-                    "Pick where the {n} leads in “{}” go.",
-                    gone.name
-                )));
-            }
-        }
-    }
-    let revision =
-        store::save_setting(db, &org, "stages", &json!(next), body.revision, &w.email).await?;
-    let mut moved = 0;
-    for (from, to) in &moves {
-        let leads = state
-            .records
-            .all(&org, "leads", &obj(json!({ "pipelineStage": from })))
-            .await?;
-        for l in leads {
-            let changes =
-                obj(json!({ "pipelineStage": to, "stage": stages::status_for(&next, to) }));
-            patch(
-                &state.records,
-                &org,
-                "leads",
-                &l.id,
-                &changes,
-                None,
-                &w.email,
-            )
-            .await?;
-            store::add_history(db, &org, &l.id, from, to, &w.email).await?;
-            moved += 1;
-        }
-    }
     Ok(Json(
-        json!({ "stages": next, "revision": revision, "moved": moved, "counts": stage_counts(&state.records, &org).await? }),
+        crate::leads::settings::save_stages(
+            &state.records,
+            &org,
+            &sent,
+            body.revision,
+            &body.reassign,
+            &w.email,
+        )
+        .await?,
     ))
 }
 
@@ -450,208 +388,22 @@ async fn put_email(
     Ok(Json(json!({ "settings": data, "revision": revision })))
 }
 
-// ---- Quality models ----
-
-async fn get_models(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, kind)): Path<(String, String)>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    check_type(&state.records, &kind)?;
-    let db = &state.records.db;
-    let published = store::published(db, &org, &kind).await?;
-    let draft = store::draft(db, &org, &kind).await?;
-    let versions: Vec<Value> = store::versions(db, &org, &kind)
-        .await?
-        .iter()
-        .map(store::model_view)
-        .collect();
-    Ok(Json(json!({
-        "published": store::model_view(&published),
-        "draft": draft.as_ref().map(store::model_view),
-        "versions": versions,
-        "autoChecks": quality::AUTO_CHECKS,
-        "canManage": w.manager,
-    })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ValidateBody {
-    config: Value,
-    #[serde(default)]
-    mode: String,
-}
-
-async fn validate_model(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(b): Json<ValidateBody>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let cfg = quality::from_input(&b.config);
-    let mode = if b.mode == "publish" {
-        Mode::Publish
-    } else {
-        Mode::Draft
-    };
-    Ok(Json(
-        json!({ "issues": quality::validate(&cfg, mode), "total": quality::weightage_total(&cfg.criteria), "config": cfg }),
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DraftBody {
-    config: Value,
-    #[serde(default)]
-    revision: Option<i64>,
-    #[serde(default)]
-    change_note: String,
-}
-
-fn refuse_issues(cfg: &Config, mode: Mode) -> ApiResult<()> {
-    let issues = quality::validate(cfg, mode);
-    match issues.first() {
-        Some(first) => Err(with_issues(first.message.clone(), json!(issues))),
-        None => Ok(()),
-    }
-}
-
-/// Creates or replaces the draft. A draft may be short of 100% but never over it; a stale revision is refused.
-async fn save_draft(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, kind)): Path<(String, String)>,
-    Json(b): Json<DraftBody>,
-) -> Res {
-    let w = manager(&state, &headers, &org).await?;
-    check_type(&state.records, &kind)?;
-    let cfg = quality::from_input(&b.config);
-    refuse_issues(&cfg, Mode::Draft)?;
-    let note: String = b.change_note.trim().chars().take(300).collect();
-    let db = &state.records.db;
-    let config = store::to_bson(&serde_json::to_value(&cfg).map_err(|e| ApiError::internal(&e))?)?;
-    let now = bson::DateTime::now();
-    let coll = store::coll(db, store::QUALITY);
-    let saved = match store::draft(db, &org, &kind).await? {
-        Some(d) => {
-            let rev = d.get_i64("revision").unwrap_or(0);
-            if b.revision.is_some_and(|r| r != rev) {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "Someone else saved this draft a moment ago. Reload it and try again.",
-                ));
-            }
-            let id = d.get_str("_id").unwrap_or_default().to_owned();
-            coll.update_one(doc! { "_id": &id, "revision": rev }, doc! { "$set": { "config": config, "changeNote": &note, "revision": rev + 1, "updatedBy": &w.email, "updatedAt": now } }).await?;
-            coll.find_one(doc! { "_id": &id }).await?
-        }
-        None => {
-            let id = uuid::Uuid::new_v4().simple().to_string();
-            let version = store::next_version(db, &org, &kind).await?;
-            coll.insert_one(doc! {
-                "_id": &id, "org": &org, "leadType": &kind, "version": version, "status": "draft", "config": config, "changeNote": &note,
-                "revision": 1_i64, "createdBy": &w.email, "updatedBy": &w.email, "createdAt": now, "updatedAt": now,
-            })
-            .await?;
-            coll.find_one(doc! { "_id": &id }).await?
-        }
-    };
-    Ok(Json(
-        json!({ "draft": saved.as_ref().map(store::model_view) }),
-    ))
-}
-
-async fn discard_draft(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, kind)): Path<(String, String)>,
-) -> ApiResult<StatusCode> {
-    manager(&state, &headers, &org).await?;
-    store::coll(&state.records.db, store::QUALITY)
-        .delete_many(doc! { "org": &org, "leadType": &kind, "status": "draft" })
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-struct PublishBody {
-    #[serde(default)]
-    revision: Option<i64>,
-}
-
-/// Publishes the draft (exactly 100%), archives the version before it and scores every lead of the type again.
-async fn publish(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, kind)): Path<(String, String)>,
-    Json(b): Json<PublishBody>,
-) -> Res {
-    let w = manager(&state, &headers, &org).await?;
-    let db = &state.records.db;
-    let draft = store::draft(db, &org, &kind)
-        .await?
-        .ok_or_else(|| refuse("There is no draft to publish."))?;
-    if b.revision
-        .is_some_and(|r| Some(r) != draft.get_i64("revision").ok())
-    {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "Someone else changed this draft a moment ago. Reload it and try again.",
-        ));
-    }
-    let cfg = store::config_of(&draft);
-    refuse_issues(&cfg, Mode::Publish)?;
-    let coll = store::coll(db, store::QUALITY);
-    let now = bson::DateTime::now();
-    coll.update_many(
-        doc! { "org": &org, "leadType": &kind, "status": "published" },
-        doc! { "$set": { "status": "archived", "archivedAt": now } },
-    )
-    .await?;
-    let id = draft.get_str("_id").unwrap_or_default().to_owned();
-    coll.update_one(doc! { "_id": &id }, doc! { "$set": { "status": "published", "publishedBy": &w.email, "publishedAt": now, "updatedAt": now } }).await?;
-    let leads = state
-        .records
-        .all(&org, "leads", &obj(json!({ "leadType": &kind })))
-        .await?;
-    let mut rescored = 0;
-    for l in &leads {
-        score_and_save(&state.records, &org, l, &cfg, None, &w.email).await?;
-        rescored += 1;
-    }
-    let published = coll.find_one(doc! { "_id": &id }).await?;
-    Ok(Json(
-        json!({ "published": published.as_ref().map(store::model_view), "rescored": rescored }),
-    ))
-}
-
 // ---- Scoring a lead ----
 
 fn statuses_of(items: &Map<String, Value>) -> Statuses {
-    items
-        .iter()
-        .filter_map(|(k, v)| Some((k.clone(), Evidence::parse(v.get("status")?.as_str()?)?)))
-        .collect()
+    quality::engine::statuses_of(items)
 }
 
-/// Scores the lead with `cfg` and its evidence (plus `items` when given), saves the evidence and result, and puts
-/// the score, band and qualification on the lead when they changed.
+/// Scores the lead with `cfg` and its stored evidence, saves the result, and puts the score, band and
+/// qualification on the lead when they changed (a lead moved to another type keeps its evidence and model).
 async fn score_and_save(
     records: &Records,
     org: &str,
     lead: &RecordView,
     cfg: &Config,
-    items: Option<Map<String, Value>>,
     actor: &str,
 ) -> ApiResult<(quality::Score, RecordView)> {
-    let items = match items {
-        Some(i) => i,
-        None => store::evidence(&records.db, org, &lead.id).await?,
-    };
+    let items = store::evidence(&records.db, org, &lead.id).await?;
     let score = quality::score_lead(cfg, &statuses_of(&items)).map_err(refuse)?;
     let result = serde_json::to_value(&score).map_err(|e| ApiError::internal(&e))?;
     store::save_evidence(&records.db, org, &lead.id, &items, &result).await?;
@@ -670,10 +422,9 @@ async fn score_and_save(
     Ok((score, saved))
 }
 
-async fn config_for(records: &Records, org: &str, lead: &RecordView) -> ApiResult<(Config, i64)> {
-    let kind = text(&lead.values, "leadType").unwrap_or_else(|| "business".into());
-    let d = store::published(&records.db, org, &kind).await?;
-    Ok((store::config_of(&d), d.get_i64("version").unwrap_or(1)))
+/// The published scoring model (one for every lead) and its version.
+async fn config_for(records: &Records, org: &str, _lead: &RecordView) -> ApiResult<(Config, i64)> {
+    quality::model::current(&records.db, org).await
 }
 
 async fn duplicates_for(
@@ -704,106 +455,22 @@ async fn latest_email_status(
     Ok(found.last().and_then(|r| text(&r.values, "status")))
 }
 
-/// Runs the automatic checks and records what they found as evidence (`auto: true`), then scores the lead.
-async fn auto_check(
+/// Runs the automatic checks and records what they found as evidence (`auto: true`, never over a person's
+/// decision), then scores the lead. With `crm` the checks that call out run too.
+pub(crate) async fn auto_check(
     crm: Option<&Crm>,
     records: &Records,
     org: &str,
     lead: &RecordView,
     actor: &str,
 ) -> ApiResult<(quality::Score, RecordView)> {
-    let (cfg, _) = config_for(records, org, lead).await?;
-    let dups = duplicates_for(records, org, &lead.values, Some(&lead.id)).await?;
-    let email_status =
-        latest_email_status(records, org, text(&lead.values, "email").as_deref()).await?;
-    let input = CheckInput {
-        values: &lead.values,
-        duplicates: &dups,
-        latest_email: email_status.as_deref(),
-    };
-    let found = checks::run(crm, &cfg, &input).await;
-    let mut items = store::evidence(&records.db, org, &lead.id).await?;
-    for (key, status, note) in found {
-        let st = serde_json::to_value(status).unwrap_or(Value::Null);
-        items.insert(key, json!({ "status": st, "note": note, "source": "", "by": "automatic check", "at": store::now_iso(), "auto": true }));
-    }
-    score_and_save(records, org, lead, &cfg, Some(items), actor).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EvidenceBody {
-    key: String,
-    status: String,
-    #[serde(default)]
-    note: String,
-    #[serde(default)]
-    source: String,
-}
-
-async fn record_evidence(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<EvidenceBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let l = lead(&state.records, &org, &id).await?;
-    let (cfg, _) = config_for(&state.records, &org, &l).await?;
-    if !quality::enabled_items(&cfg).iter().any(|i| i.key == b.key) {
-        return Err(refuse(
-            "This item is not part of the published scoring model.",
-        ));
-    }
-    let status = Evidence::parse(&b.status)
-        .ok_or_else(|| ApiError::bad_request("Status must be verified, pending or failed."))?;
-    let mut errors = BTreeMap::new();
-    if b.note.chars().count() > 500 {
-        errors.insert("note".into(), "Keep the note under 500 characters".into());
-    }
-    let source = b.source.trim();
-    if !source.is_empty() && !(source.starts_with("https://") || source.starts_with("http://")) {
-        errors.insert(
-            "source".into(),
-            "Enter a full link starting with https://".into(),
-        );
-    }
-    if !errors.is_empty() {
-        return Err(invalid(errors));
-    }
-    let mut items = store::evidence(&state.records.db, &org, &id).await?;
-    if status == Evidence::Pending && b.note.trim().is_empty() && source.is_empty() {
-        items.remove(&b.key);
+    let trigger = if crm.is_some() {
+        quality::events::Trigger::Recalculate
     } else {
-        items.insert(b.key.clone(), json!({ "status": b.status, "note": b.note.trim(), "source": source, "by": &w.email, "at": store::now_iso(), "auto": false }));
-    }
-    let (score, saved) = score_and_save(
-        &state.records,
-        &org,
-        &l,
-        &cfg,
-        Some(items.clone()),
-        &w.email,
-    )
-    .await?;
-    Ok(Json(
-        json!({ "score": score, "evidence": items, "lead": view(&saved) }),
-    ))
-}
-
-async fn run_checks(
-    State(state): State<AppState>,
-    Extension(crm): Ext,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let l = lead(&state.records, &org, &id).await?;
-    let (score, saved) = auto_check(Some(&crm), &state.records, &org, &l, &w.email).await?;
-    let items = store::evidence(&state.records.db, &org, &id).await?;
-    Ok(Json(
-        json!({ "score": score, "evidence": items, "lead": view(&saved) }),
-    ))
+        quality::events::Trigger::Update
+    };
+    let s = quality::engine::auto(crm, records, org, lead, actor, trigger).await?;
+    Ok((s.score, s.lead))
 }
 
 // ---- One lead ----
@@ -901,6 +568,7 @@ async fn move_stage(
     if from == target.key {
         return Ok(Json(json!({ "lead": view(&l) })));
     }
+    stages::check_forward(&list, &from, &target.key).map_err(|i| refuse(i.message))?;
     let mut changes = obj(
         json!({ "pipelineStage": target.key, "stage": stages::status_for(&list, &target.key) }),
     );
@@ -1236,8 +904,7 @@ async fn promote(
     values.insert("notes".into(), json!(notes));
     values.insert("leadSource".into(), json!("outbound"));
     // Score what it would be before anything is saved: a candidate that does not qualify stays in the queue.
-    let kind = text(&values, "leadType").unwrap_or_else(|| "business".into());
-    let cfg = store::config_of(&store::published(&records.db, &org, &kind).await?);
+    let (cfg, _) = quality::model::current(&records.db, &org).await?;
     let input = CheckInput {
         values: &values,
         duplicates: &[],
@@ -1281,7 +948,18 @@ async fn promote(
     let created = records
         .create(&org, "leads", &values, None, &Actor::person(&w.email))
         .await?;
-    let (score, saved) = auto_check(Some(&crm), records, &org, &created, &w.email).await?;
+    // Scored as a lead that came through lead research (its origin in the quality analytics).
+    let outside = quality::providers::Outside::of(&crm);
+    let mut run = quality::engine::Run::new(
+        quality::events::Trigger::Research,
+        quality::events::Via::Manual,
+        &w.email,
+    );
+    run.outside = Some(&outside);
+    run.origin = Some("research");
+    run.candidate = Some(&id);
+    let scored = quality::engine::score(records, &org, &created, run).await?;
+    let (score, saved) = (scored.score, scored.lead);
     let cand = patch(
         records,
         &org,
@@ -1415,7 +1093,7 @@ async fn move_leads(
         match patch(records, &org, "leads", id, &changes, None, &w.email).await {
             Ok(saved) => {
                 let (cfg, _) = config_for(records, &org, &saved).await?;
-                score_and_save(records, &org, &saved, &cfg, None, &w.email).await?;
+                score_and_save(records, &org, &saved, &cfg, &w.email).await?;
                 moved += 1;
                 rows.push(json!({ "id": id, "name": name, "outcome": "moved", "reason": "", "carried": labels }));
             }

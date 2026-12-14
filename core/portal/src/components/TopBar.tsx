@@ -29,7 +29,7 @@ const NEXT_MODE: Record<SidebarMode, { next: SidebarMode; label: string; icon: R
 const CREATE_ITEMS = [
   { to: '/create', label: 'New app', hint: 'Run the create-app skill', icon: <AddCircleOutline fontSize="small" /> },
   { to: '/standards?new=1', label: 'New standard', hint: 'Add a file to standards/', icon: <Description fontSize="small" /> },
-  { to: '/config?file=tools%2Fcreate-app%2FSKILL.md', label: 'Edit create-app skill', hint: 'Change what new apps contain', icon: <Settings fontSize="small" /> },
+  { to: '/config?file=skills%2Fcreate-app%2FSKILL.md', label: 'Edit create-app skill', hint: 'Change what new apps contain', icon: <Settings fontSize="small" /> },
 ];
 
 const iconButtonSx = { border: 1, borderColor: 'divider', borderRadius: 1 };

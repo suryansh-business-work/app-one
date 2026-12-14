@@ -15,6 +15,8 @@ export type CredentialsInput = {
   signInUrl: string;
   /** The portals the role opens, for the list in the email (a few are enough). */
   portals: Array<{ name: string; url: string }>;
+  /** What they now are, in place of "the <role> of <orgName>" (e.g. "a super-admin of DashApp"). */
+  access?: string;
 };
 
 export type RenderedMail = { subject: string; html: string; text: string };
@@ -32,6 +34,7 @@ export function escapeHtml(value: string): string {
 }
 
 const roleLabel = (role: CredentialsInput['role']) => (role === 'owner' ? 'owner' : 'admin');
+const accessText = (input: CredentialsInput) => input.access ?? `the ${roleLabel(input.role)} of ${input.orgName}`;
 
 export function credentialsSubject(input: Pick<CredentialsInput, 'orgName'>): string {
   return `Your DashApp access for ${input.orgName.replace(/[\r\n]+/g, ' ')}`;
@@ -41,7 +44,7 @@ export function credentialsText(input: CredentialsInput): string {
   const lines = [
     `Hi ${input.name},`,
     '',
-    `You are now the ${roleLabel(input.role)} of ${input.orgName} on DashApp.`,
+    `You are now ${accessText(input)} on DashApp.`,
     '',
     `Sign in: ${input.signInUrl}`,
     `Email: ${input.email}`,
@@ -83,7 +86,7 @@ export function credentialsMjml(input: CredentialsInput): string {
       <mj-section padding="16px 8px 0">
         <mj-column>
           <mj-text font-size="20px" font-weight="700">Welcome, ${e(input.name)}</mj-text>
-          <mj-text>You are now the <strong>${roleLabel(input.role)}</strong> of <strong>${e(input.orgName)}</strong> on DashApp. Here is how to sign in.</mj-text>
+          <mj-text>You are now ${input.access ? `<strong>${e(input.access)}</strong>` : `the <strong>${roleLabel(input.role)}</strong> of <strong>${e(input.orgName)}</strong>`} on DashApp. Here is how to sign in.</mj-text>
           <mj-table padding="4px 25px 8px" font-size="15px">
             <tr><td style="padding:6px 0;color:${MUTED};width:42%">Email</td><td style="padding:6px 0;color:${INK}">${e(input.email)}</td></tr>
             ${passwordRow}

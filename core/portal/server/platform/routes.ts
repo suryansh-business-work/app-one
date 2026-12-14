@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { HttpError, parseInput } from '../validate.ts';
 import { accessSchema, grantAccess } from './access.ts';
 import { answerRequest, createRequest, listRequests, requestSummary } from './requests.ts';
+import { addSuperAdmin, listSuperAdmins, removeSuperAdmin, resendSuperAdmin } from './superAdmins.ts';
 
 type Route = { method: string; pattern: RegExp; handler: (c: Context) => Promise<unknown>; member?: boolean };
 const SLUG = '([a-z0-9][a-z0-9-]{0,38}[a-z0-9])';
@@ -74,5 +75,17 @@ export const platformRoutes: Route[] = [
   {
     method: 'PUT', pattern: /^\/api\/platform\/integration-requests\/([^/]{1,250})$/,
     handler: async (c) => answerRequest(decodeURIComponent(c.params[0] ?? ''), c.body, await admin(c)),
+  },
+
+  // Super-admins (superAdmins.ts): one role, one set of data. Any super-admin manages the list.
+  { method: 'GET', pattern: /^\/api\/platform\/super-admins$/, handler: async (c) => { await admin(c); return listSuperAdmins(); } },
+  { method: 'POST', pattern: /^\/api\/platform\/super-admins$/, handler: async (c) => addSuperAdmin(c.body, await admin(c)) },
+  {
+    method: 'POST', pattern: /^\/api\/platform\/super-admins\/([^/]{3,254})\/resend$/,
+    handler: async (c) => { await admin(c); return resendSuperAdmin(decodeURIComponent(c.params[0] ?? ''), c.body); },
+  },
+  {
+    method: 'DELETE', pattern: /^\/api\/platform\/super-admins\/([^/]{3,254})$/,
+    handler: async (c) => removeSuperAdmin(decodeURIComponent(c.params[0] ?? ''), await admin(c)),
   },
 ];

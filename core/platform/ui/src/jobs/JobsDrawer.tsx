@@ -1,0 +1,139 @@
+import Close from '@mui/icons-material/Close';
+import WorkHistory from '@mui/icons-material/WorkHistoryOutlined';
+import Alert from '@mui/material/Alert';
+import Badge from '@mui/material/Badge';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Drawer from '@mui/material/Drawer';
+import IconButton from '@mui/material/IconButton';
+import LinearProgress from '@mui/material/LinearProgress';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
+import { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { canManage, usePortal } from '../context.ts';
+import { isJobActive, jobProcessed, useJobs, type Job, type JobStatus } from '../engine/jobs.ts';
+import { notifyError, notifySuccess } from '../feedback/notify.tsx';
+import { StatusChip, type Tone } from '../kit/display.tsx';
+
+const STATUS: Readonly<Record<JobStatus, { label: string; tone: Tone }>> = {
+  running: { label: 'Running', tone: 'info' },
+  completed: { label: 'Done', tone: 'good' },
+  failed: { label: 'Failed', tone: 'bad' },
+  cancelled: { label: 'Cancelled', tone: 'warn' },
+};
+
+/** "120 of 240 · 3 failed" */
+export function jobCounts(job: Job): string {
+  const done = jobProcessed(job);
+  const parts = [job.total > 0 ? `${done.toLocaleString()} of ${job.total.toLocaleString()}` : `${done.toLocaleString()} done`];
+  if (job.failed > 0) parts.push(`${job.failed.toLocaleString()} failed`);
+  return parts.join(' · ');
+}
+
+/** The kind's own counters: "found 12 · saved 10". */
+export const jobStats = (job: Pick<Job, 'stats'>): string => Object.entries(job.stats).map(([name, n]) => `${name} ${n.toLocaleString()}`).join(' · ');
+
+type CardProps = Readonly<{
+  job: Job;
+  /** Shown when the job may be cancelled (`job.canCancel`). */
+  onCancel?: (id: string) => Promise<unknown>;
+  /** Starts a failed, cancelled or partly failed job again (a new job). */
+  onRetry?: (id: string) => Promise<unknown>;
+  /** Hides a finished job. */
+  onDismiss?: (id: string) => Promise<unknown>;
+}>;
+
+/** One background job: label, status, progress bar, counts, the kind's counters, failures, and Cancel / Retry / Dismiss. */
+export function JobProgressCard({ job, onCancel, onRetry, onDismiss }: CardProps) {
+  const [busy, setBusy] = useState(false);
+  const active = isJobActive(job);
+  const status = STATUS[job.status];
+  const stats = jobStats(job);
+  const run = async (fn: (id: string) => Promise<unknown>, what: string) => {
+    setBusy(true);
+    try {
+      await fn(job.id);
+    } catch (err) {
+      notifyError(`Could not ${what} the job: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const retryable = job.status === 'failed' || job.status === 'cancelled' || (job.status === 'completed' && job.failed > 0);
+  return (
+    <Paper variant="outlined" component="article" aria-label={job.label} sx={{ p: 1.5 }}>
+      <Stack direction="row" sx={{ alignItems: 'flex-start', gap: 1 }}>
+        <Typography variant="body2" sx={{ fontWeight: 600, flexGrow: 1 }}>{job.label}</Typography>
+        <StatusChip label={status.label} tone={status.tone} />
+      </Stack>
+      {active && <LinearProgress variant={job.percent === null ? 'indeterminate' : 'determinate'} value={(job.percent ?? 0) * 100} aria-label={`${job.label} progress`} sx={{ my: 1 }} />}
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: active ? 0 : 0.5 }}>{jobCounts(job)}</Typography>
+      {stats && <Typography variant="caption" color="text.secondary" component="p">{stats}</Typography>}
+      {job.errorMessage && <Alert severity={job.status === 'cancelled' ? 'warning' : 'error'} sx={{ mt: 1, py: 0 }}>{job.errorMessage}</Alert>}
+      {job.failures.length > 0 && (
+        <Box component="details" sx={{ mt: 1, fontSize: 13 }}>
+          <Box component="summary" sx={{ cursor: 'pointer' }}>Failures ({job.failures.length})</Box>
+          <Box component="ul" sx={{ pl: 2.5, my: 0.5 }}>
+            {job.failures.map((f, i) => <li key={`${f.id}-${i}`}>{f.id ? <strong>{f.id}: </strong> : null}{f.message}</li>)}
+          </Box>
+        </Box>
+      )}
+      <Stack direction="row" sx={{ gap: 1, mt: 1, justifyContent: 'flex-end' }}>
+        {job.url && <Button size="small" color="inherit" component={RouterLink} to={job.url}>Open</Button>}
+        {job.canCancel && onCancel && <Button size="small" color="inherit" disabled={busy} onClick={() => void run(onCancel, 'cancel')}>Cancel</Button>}
+        {!active && onDismiss && <Button size="small" color="inherit" disabled={busy} onClick={() => void run(onDismiss, 'dismiss')}>Dismiss</Button>}
+        {retryable && onRetry && (
+          <Button size="small" disabled={busy} onClick={() => void run(onRetry, 'retry')}>{job.status === 'completed' ? 'Run again' : 'Retry'}</Button>
+        )}
+      </Stack>
+    </Paper>
+  );
+}
+
+/**
+ * A header button showing how many of your background jobs run now, opening a drawer that lists them live with
+ * progress, failures, Cancel, Retry and Dismiss. Needs an open organization.
+ */
+export function JobsDrawer({ kind, title = 'Background jobs' }: Readonly<{ kind?: string; title?: string }>) {
+  const { session, org } = usePortal();
+  const admin = canManage(session, org);
+  const [open, setOpen] = useState(false);
+  const jobs = useJobs({ kind });
+  const finishedMine = jobs.items.some((job) => job.mine && !isJobActive(job));
+  const clearFinished = async () => {
+    try {
+      const n = await jobs.dismissFinished();
+      notifySuccess(`Cleared ${n} finished job${n === 1 ? '' : 's'}`);
+    } catch (err) {
+      notifyError(`Could not clear the finished jobs: ${(err as Error).message}`);
+    }
+  };
+  return (
+    <>
+      <Tooltip title={title}>
+        <IconButton aria-label={`${title} (${jobs.active.length} running)`} onClick={() => setOpen(true)}>
+          <Badge badgeContent={jobs.active.length} color="primary"><WorkHistory fontSize="small" /></Badge>
+        </IconButton>
+      </Tooltip>
+      <Drawer anchor="right" open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 420 } }, role: 'dialog', 'aria-label': title } }}>
+        <Stack direction="row" sx={{ alignItems: 'center', p: 2, pb: 1, gap: 0.5 }}>
+          <Typography variant="h6" component="h2" sx={{ flexGrow: 1 }}>{title}</Typography>
+          {finishedMine && <Button size="small" color="inherit" onClick={() => void clearFinished()}>Clear finished</Button>}
+          <Button size="small" color="inherit" onClick={jobs.reload}>Refresh</Button>
+          <IconButton aria-label="Close" onClick={() => setOpen(false)}><Close /></IconButton>
+        </Stack>
+        {jobs.loading && <LinearProgress aria-label="Loading jobs" />}
+        <Stack spacing={1.25} sx={{ p: 2, pt: 1 }}>
+          {jobs.error && <Alert severity="error">{jobs.error.message}</Alert>}
+          {!jobs.loading && !jobs.error && jobs.items.length === 0 && <Typography variant="body2" color="text.secondary">No background jobs yet.</Typography>}
+          {jobs.items.map((job) => (
+            <JobProgressCard key={job.id} job={job} onCancel={jobs.cancel} onRetry={jobs.retry} onDismiss={job.mine || admin ? jobs.dismiss : undefined} />
+          ))}
+        </Stack>
+      </Drawer>
+    </>
+  );
+}

@@ -6,6 +6,7 @@ use crate::def::{Dir, FieldType, Module, PortalDef};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Envelope, OUTBOX};
 use crate::files;
+use crate::live::{Audience, LiveEvent};
 use crate::values::{FieldErrors, is_id, normalize};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
@@ -119,6 +120,12 @@ pub struct Records {
     pub outbox_ready: Arc<Notify>,
     /// The portal's extension, if it has one.
     pub ext: Option<Arc<dyn crate::extension::Extension>>,
+    /// The shared building blocks the extension turned on (jobs, schedules, AI prompts, …), checked at startup.
+    pub hooks: Arc<crate::extension::Hooks>,
+    /// Live push to the browsers of this portal (`live.rs`).
+    pub live: crate::live::Live,
+    /// Wakes the job workers when a job starts.
+    pub(crate) jobs_wake: Arc<Notify>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.
@@ -186,7 +193,42 @@ impl Records {
         Ok(())
     }
 
-    async fn begin(&self) -> ApiResult<Option<ClientSession>> {
+    /// Live push to the browsers (`Live::publish` for the extension's own events).
+    pub fn live(&self) -> &crate::live::Live {
+        &self.live
+    }
+
+    /// Tells the browsers that may see the record that it changed (`record` event).
+    async fn push_change(
+        &self,
+        org: &str,
+        module: &Module,
+        view: &RecordView,
+        before: Option<&RecordView>,
+        action: &str,
+        actor: &Actor,
+    ) {
+        let audience = match &module.owner {
+            None => Audience::everyone(),
+            Some(field) => Audience::people(
+                [Some(view), before]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.values.get(field).and_then(Value::as_str))
+                    .map(str::to_owned),
+            ),
+        };
+        self.live
+            .send(LiveEvent {
+                org: org.to_owned(),
+                name: "record".into(),
+                data: json!({ "module": module.id, "id": view.id, "action": action, "version": view.version, "by": actor.email }),
+                audience,
+            })
+            .await;
+    }
+
+    pub(crate) async fn begin(&self) -> ApiResult<Option<ClientSession>> {
         if !self.transactions {
             return Ok(None);
         }
@@ -195,7 +237,7 @@ impl Records {
         Ok(Some(s))
     }
 
-    async fn commit(&self, tx: Option<ClientSession>) -> ApiResult<()> {
+    pub(crate) async fn commit(&self, tx: Option<ClientSession>) -> ApiResult<()> {
         if let Some(mut s) = tx {
             s.commit_transaction().await?;
         }
@@ -298,7 +340,8 @@ impl Records {
         })
     }
 
-    fn sort_doc(module: &Module, q: &ListQuery) -> ApiResult<Document> {
+    /// The sort of a list query (the module's default when it names none).
+    pub(crate) fn sort_doc(module: &Module, q: &ListQuery) -> ApiResult<Document> {
         let field = q
             .sort
             .clone()
@@ -709,6 +752,8 @@ impl Records {
             in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
         }
         self.commit(tx).await?;
+        self.push_change(org, module, &view, None, "created", actor)
+            .await;
         Ok(view)
     }
 
@@ -772,6 +817,8 @@ impl Records {
             in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
         }
         self.commit(tx).await?;
+        self.push_change(org, module, &view, Some(&current), "updated", actor)
+            .await;
         Ok(Outcome::Done(view))
     }
 
@@ -835,6 +882,9 @@ impl Records {
             in_tx!(tx, self.db.collection::<Document>(OUTBOX).insert_one(e))?;
         }
         self.commit(tx).await?;
+        let action = if deleted { "deleted" } else { "restored" };
+        self.push_change(org, module, &view, None, action, actor)
+            .await;
         Ok(Outcome::Done(view))
     }
 }

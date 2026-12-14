@@ -45,7 +45,12 @@ Agent runs (Create app, Prompts) need the Claude Code or Codex CLI and its crede
 On app.dashapp.cloud the portal is also the super-admin of the multi-tenant [organization portals](../platform/README.md)
 (`admin`, `crm`, `hr`, … on `<id>.dashapp.cloud`).
 
-- **Organizations** (platform admins only, the `PORTAL_ALLOWED_EMAILS` accounts): add a client organization, upload its
+- **Super-admins** (sidebar → Super-admins): any super-admin adds another by name and email (an account with a
+  temporary password, emailed or shown once), emails the login details again, resets a password, or removes one.
+  The `PORTAL_ALLOWED_EMAILS` accounts are listed too but are changed only in the server configuration; nobody removes
+  themselves. One role, one set of data: every super-admin sees the same organizations, apps, integrations and
+  requests, never split by who made them. Added ones are kept in `platformSuperAdmins` (reloaded every minute).
+- **Organizations** (platform admins only: the `PORTAL_ALLOWED_EMAILS` accounts and the added super-admins): add a client organization, upload its
   logo (PNG, JPEG or WebP, up to 256 KB; it shows in the top bar of every portal), and invite people by email with a role:
   owners and admins open every portal, members only the portals ticked for them.
 - **Admin access with emailed login details**: when adding an organization, fill in its owner or admin (on by

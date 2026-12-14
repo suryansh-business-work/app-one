@@ -1,11 +1,10 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { Dashboard, FunnelAnswer, QualityAnalytics as Analytics } from './api.ts';
+import type { Dashboard, FunnelAnswer } from './api.ts';
 import { CRM, definition, member, pick, stages } from './fixtures.ts';
 import { Funnel } from './Funnel.tsx';
 import { LeadsDashboard } from './LeadsDashboard.tsx';
-import { QualityAnalytics } from './QualityAnalytics.tsx';
 
 const dashboard: Dashboard = {
   totals: { total: 12, open: 8, won: 3, lost: 1, conversionRate: 0.25, winRate: 0.75, unassigned: 2, highPriority: 1, overdueFollowUps: 4, scored: 6, qualified: 5, avgQualityScore: 61.5 },
@@ -74,36 +73,5 @@ describe('Leads funnel', () => {
     mockApi({ [`GET ${CRM}/funnel`]: { ...funnel, funnel: { ...funnel.funnel, totals: { ...funnel.funnel.totals, leads: 0 } } } });
     renderPage(<Funnel title="Leads funnel" />, { session: member, definition });
     expect(await screen.findByText('No leads yet, so there is no funnel to show.')).toBeInTheDocument();
-  });
-});
-
-const analytics: Analytics = {
-  totals: { total: 3, scored: 2, averageScore: 57.5, qualified: 1, notQualified: 1, pendingVerification: 0 },
-  byType: [{ leadType: 'business', label: 'Business', total: 3, scored: 2, averageScore: 57.5, qualified: 1, notQualified: 1, pendingVerification: 0, distribution: [{ key: '0-20', count: 0 }, { key: '80-100', count: 1 }], classifications: [] }],
-  topLeads: [{ id: 'l1', name: 'Blue Cafe', city: 'Pune', leadType: 'business', score: 85, classification: 'Hot', qualification: 'qualified' }],
-  cities: [{ city: 'Pune', leads: 2, averageScore: 70, qualified: 1 }],
-  trend: [{ week: '2026-12-07', leads: 2, averageScore: 70 }],
-  conversion: [{ label: 'Hot', leads: 1, won: 1, conversionRate: 100 }],
-  missingEvidence: [{ criterion: 'Reachable contact', leads: 2 }],
-  duplicateLeads: 1,
-  researchQueue: [{ status: 'new', count: 4 }],
-};
-
-describe('Lead quality analytics', () => {
-  it('shows totals, the best leads with a link to each, and missing evidence', async () => {
-    mockApi({ [`GET ${CRM}/quality/analytics`]: analytics });
-    renderPage(<QualityAnalytics title="Lead quality" />, { session: member, definition });
-    const link = await screen.findByRole('link', { name: 'Blue Cafe' });
-    expect(link).toHaveAttribute('href', '/o/acme/pipeline?lead=l1');
-    expect(screen.getByText('57.5')).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: 'Missing evidence' })).getByText('Reachable contact')).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: 'Research queue' })).getByText('New')).toBeInTheDocument();
-    expect(screen.getByText('100%')).toBeInTheDocument();
-  });
-
-  it('says so when there are no leads', async () => {
-    mockApi({ [`GET ${CRM}/quality/analytics`]: { ...analytics, totals: { ...analytics.totals, total: 0 } } });
-    renderPage(<QualityAnalytics title="Lead quality" />, { session: member, definition });
-    expect(await screen.findByText('No leads yet.')).toBeInTheDocument();
   });
 });

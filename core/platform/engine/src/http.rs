@@ -157,7 +157,18 @@ pub fn router(state: AppState) -> Router {
             get(read).put(update).delete(remove),
         )
         .route("/o/{org}/m/{module}/{id}/restore", post(restore))
-        .route("/o/{org}/files/{id}", get(files::download));
+        .route("/o/{org}/files/{id}", get(files::download))
+        // Shared building blocks (README "Shared building blocks").
+        .route("/o/{org}/live", get(crate::live::stream))
+        .route("/o/{org}/staff", get(crate::staff::list))
+        .merge(crate::jobs::routes())
+        .merge(crate::ai::routes())
+        .merge(crate::views::routes())
+        .merge(crate::geo::routes())
+        .merge(crate::sheets::routes())
+        .merge(crate::sender::routes())
+        .merge(crate::links::routes())
+        .merge(crate::media::routes());
     let csp = state
         .records
         .ext
@@ -175,6 +186,8 @@ pub fn router(state: AppState) -> Router {
     // JSON bodies stay small; only uploads may be large.
     let uploads = Router::new()
         .route("/o/{org}/files", post(files::upload))
+        .merge(crate::sheets::upload_routes())
+        .merge(crate::media::upload_routes())
         .layer(DefaultBodyLimit::max(UPLOAD_LIMIT))
         .layer(RequestBodyLimitLayer::new(UPLOAD_LIMIT));
     let api = api
@@ -282,6 +295,7 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
 
 async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = s.user(&headers)?;
+    crate::staff::remember(&s.records, &user).await;
     let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
     let apps: Vec<Value> = catalog()
         .apps

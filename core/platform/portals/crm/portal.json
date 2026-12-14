@@ -68,7 +68,7 @@
           "defaultValue": "business",
           "list": true,
           "filter": true,
-          "help": "What kind of lead this is. Each type has its own quality score model."
+          "help": "What kind of lead this is. Every type sits in the one Leads list and is scored by the one quality score model."
         },
         {
           "key": "email",
@@ -120,8 +120,8 @@
           "defaultValue": "new",
           "list": true,
           "pattern": "^[a-z0-9][a-z0-9-]{0,40}$",
-          "patternMessage": "Use a stage key from Settings › Lead stages, e.g. new.",
-          "help": "The stage key (Settings › Lead stages). Move leads on the Pipeline page."
+          "patternMessage": "Use a stage key from Settings âº Lead stages, e.g. new.",
+          "help": "The stage key (Settings âº Lead stages). Move leads on the Pipeline page."
         },
         {
           "key": "stage",
@@ -211,6 +211,26 @@
             {
               "value": "partner",
               "label": "Partner"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            },
+            {
+              "value": "instagram",
+              "label": "Instagram"
+            },
+            {
+              "value": "walk-in",
+              "label": "Walk-in"
+            },
+            {
+              "value": "cold-outreach",
+              "label": "Cold outreach"
+            },
+            {
+              "value": "research",
+              "label": "Lead research"
             },
             {
               "value": "other",
@@ -322,13 +342,127 @@
           "key": "customFields",
           "label": "Custom fields",
           "type": "longtext",
-          "help": "Values of the custom fields (Settings › Custom fields), edited on the lead page."
+          "help": "Values of the custom fields (Settings âº Custom fields), edited on the lead page."
         },
         {
           "key": "notes",
           "label": "Notes",
           "type": "longtext",
           "search": true
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "text",
+          "search": true,
+          "help": "What the lead does or sells, e.g. Fitness, Cafe, Apparel."
+        },
+        {
+          "key": "contacts",
+          "label": "Contacts",
+          "type": "longtext",
+          "help": "Contact rows (JSON, edited on the lead form). Row 1 is the primary contact and is copied to Email, Phone and WhatsApp."
+        },
+        {
+          "key": "assignee",
+          "label": "Assigned to",
+          "type": "email",
+          "help": "The CRM team member who owns this lead (their email). Owner keeps their name."
+        },
+        {
+          "key": "mapLink",
+          "label": "Map link",
+          "type": "url",
+          "help": "A Google Maps link; it places the lead on the map for nearby searches."
+        },
+        {
+          "key": "photo",
+          "label": "Profile photo",
+          "type": "file",
+          "accept": [
+            "image/png",
+            "image/jpeg"
+          ],
+          "maxSizeMb": 8
+        },
+        {
+          "key": "platform",
+          "label": "Platform",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "instagram",
+              "label": "Instagram"
+            },
+            {
+              "value": "youtube",
+              "label": "YouTube"
+            },
+            {
+              "value": "x-twitter",
+              "label": "X (Twitter)"
+            },
+            {
+              "value": "linkedin",
+              "label": "LinkedIn"
+            },
+            {
+              "value": "facebook",
+              "label": "Facebook"
+            },
+            {
+              "value": "facebook-group",
+              "label": "Facebook Group"
+            },
+            {
+              "value": "snapchat",
+              "label": "Snapchat"
+            },
+            {
+              "value": "moj-josh",
+              "label": "Moj / Josh"
+            },
+            {
+              "value": "blog-website",
+              "label": "Blog / Website"
+            },
+            {
+              "value": "podcast",
+              "label": "Podcast"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            },
+            {
+              "value": "telegram",
+              "label": "Telegram"
+            },
+            {
+              "value": "discord",
+              "label": "Discord"
+            },
+            {
+              "value": "meetup",
+              "label": "Meetup"
+            },
+            {
+              "value": "offline-only",
+              "label": "Offline Only"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "help": "Where the creator or community mostly is."
+        },
+        {
+          "key": "profile",
+          "label": "Profile details",
+          "type": "longtext",
+          "help": "Social links, services offered and reach (handle, followers, engagement, community type, members, meetups, interests) as JSON, edited on the lead form."
         }
       ]
     },
@@ -410,7 +544,7 @@
           "key": "probability",
           "label": "Probability %",
           "type": "number",
-          "help": "Chance of winning, 0–100."
+          "help": "Chance of winning, 0â100."
         },
         {
           "key": "expectedClose",
@@ -735,7 +869,7 @@
       "id": "email-templates",
       "name": "Email templates",
       "singular": "Email template",
-      "description": "Outreach emails with lead variables such as {{ name }} and {{ company }}. Preview them under Settings › Email.",
+      "description": "CRM outreach templates in MJML, with lead variables such as {{ name }} and {{ company }}. Open one on the Email templates page to edit and preview it.",
       "titleField": "name",
       "unique": [
         [
@@ -805,6 +939,10 @@
             {
               "value": "other",
               "label": "Other"
+            },
+            {
+              "value": "static",
+              "label": "Static, no variables"
             }
           ]
         },
@@ -835,6 +973,42 @@
           "defaultValue": true,
           "list": true,
           "filter": true
+        },
+        {
+          "key": "mjml",
+          "label": "MJML",
+          "type": "longtext",
+          "help": "The email's source in MJML. Edit it on the Email templates page, which also previews it."
+        },
+        {
+          "key": "variables",
+          "label": "Variables",
+          "type": "longtext",
+          "help": "The template's declared variables as JSON: [{ key, description, sample }]."
+        },
+        {
+          "key": "images",
+          "label": "Image library",
+          "type": "file",
+          "multiple": true,
+          "accept": [
+            "image/png",
+            "image/jpeg",
+            "image/gif"
+          ],
+          "maxSizeMb": 10,
+          "help": "Images this template uses; each has a public link for <mj-image>."
+        },
+        {
+          "key": "attachments",
+          "label": "Attachments",
+          "type": "file",
+          "multiple": true,
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 25,
+          "help": "Images sent with every email of this template."
         }
       ]
     },
@@ -856,14 +1030,18 @@
           "required": true,
           "list": true,
           "search": true,
-          "help": "A short label, e.g. \"First call pitch\"."
+          "help": "A short label, e.g. \"First call pitch\" (2 to 80 characters).",
+          "pattern": "^.{2,80}$",
+          "patternMessage": "Name must be 2 to 80 characters"
         },
         {
           "key": "description",
           "label": "Description",
           "type": "text",
           "search": true,
-          "help": "What this script is for."
+          "help": "Optional: what this prompt is for (up to 200 characters).",
+          "pattern": "^.{0,200}$",
+          "patternMessage": "Keep the description under 200 characters"
         },
         {
           "key": "language",
@@ -879,12 +1057,12 @@
               "label": "Auto-detect"
             },
             {
-              "value": "en-in",
-              "label": "English (India)"
-            },
-            {
               "value": "hi-in",
               "label": "Hindi"
+            },
+            {
+              "value": "en-in",
+              "label": "English (India)"
             },
             {
               "value": "bn-in",
@@ -948,11 +1126,13 @@
         },
         {
           "key": "script",
-          "label": "Script",
+          "label": "Static content",
           "type": "longtext",
           "required": true,
           "search": true,
-          "help": "What to say on the call (10 to 5000 characters)."
+          "help": "The context or script the AI agent and the caller use on the call (10 to 5000 characters).",
+          "pattern": "^[\\s\\S]{10,5000}$",
+          "patternMessage": "Static content must be 10 to 5000 characters"
         },
         {
           "key": "active",
@@ -961,6 +1141,78 @@
           "defaultValue": true,
           "list": true,
           "filter": true
+        }
+      ]
+    },
+    {
+      "id": "email-assets",
+      "name": "Email brand library",
+      "singular": "Email brand image",
+      "description": "Logos, banners and images every CRM email can use (Email templates âº Settings âº Logos & Images).",
+      "titleField": "name",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "kind",
+          "label": "Shelf",
+          "type": "select",
+          "required": true,
+          "defaultValue": "image",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "logo",
+              "label": "Logo"
+            },
+            {
+              "value": "banner",
+              "label": "Banner"
+            },
+            {
+              "value": "image",
+              "label": "Image"
+            }
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "file",
+          "label": "File",
+          "type": "file",
+          "accept": [
+            "image/png",
+            "image/jpeg",
+            "image/gif"
+          ],
+          "maxSizeMb": 10
+        },
+        {
+          "key": "url",
+          "label": "Link",
+          "type": "url",
+          "help": "An https image elsewhere, when there is no uploaded file."
+        },
+        {
+          "key": "width",
+          "label": "Width",
+          "type": "number"
+        },
+        {
+          "key": "height",
+          "label": "Height",
+          "type": "number"
         }
       ]
     },
@@ -1095,6 +1347,18 @@
             {
               "value": "cancelled",
               "label": "Cancelled"
+            },
+            {
+              "value": "running",
+              "label": "Running"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            },
+            {
+              "value": "done",
+              "label": "Done"
             }
           ]
         },
@@ -1114,6 +1378,53 @@
           "label": "Queued at",
           "type": "datetime",
           "list": true
+        },
+        {
+          "key": "audienceList",
+          "label": "Saved list",
+          "type": "text",
+          "help": "A saved audience list (Audience › Lists); blank: the filter, lead type and stage below."
+        },
+        {
+          "key": "audienceFilter",
+          "label": "Audience filter",
+          "type": "longtext",
+          "help": "Filter rules saved from the audience filter (JSON)."
+        },
+        {
+          "key": "sent",
+          "label": "Sent",
+          "type": "number"
+        },
+        {
+          "key": "failed",
+          "label": "Failed",
+          "type": "number"
+        },
+        {
+          "key": "replied",
+          "label": "Replied",
+          "type": "number"
+        },
+        {
+          "key": "optedOut",
+          "label": "Opted out",
+          "type": "number"
+        },
+        {
+          "key": "startedAt",
+          "label": "Started at",
+          "type": "datetime"
+        },
+        {
+          "key": "finishedAt",
+          "label": "Finished at",
+          "type": "datetime"
+        },
+        {
+          "key": "pausedReason",
+          "label": "Paused because",
+          "type": "text"
         }
       ]
     },
@@ -1122,7 +1433,8 @@
       "name": "Broadcast messages",
       "singular": "Broadcast message",
       "description": "One per lead a broadcast went to, with whether it was sent.",
-      "titleField": "recipient", "writes": "extension",
+      "titleField": "recipient",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "createdAt",
@@ -1234,6 +1546,16 @@
           "key": "error",
           "label": "Error",
           "type": "text"
+        },
+        {
+          "key": "attachments",
+          "label": "Attachments",
+          "type": "file",
+          "multiple": true,
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 25
         }
       ]
     },
@@ -1381,6 +1703,107 @@
           "key": "decisionNote",
           "label": "Decision note",
           "type": "text"
+        },
+        {
+          "key": "area",
+          "label": "Area",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "address",
+          "label": "Address",
+          "type": "text"
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        },
+        {
+          "key": "origin",
+          "label": "Origin",
+          "type": "select",
+          "defaultValue": "manual",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "discovery",
+              "label": "Discovery"
+            },
+            {
+              "value": "mcp",
+              "label": "MCP"
+            },
+            {
+              "value": "manual",
+              "label": "Manual"
+            }
+          ]
+        },
+        {
+          "key": "job",
+          "label": "Discovery job",
+          "type": "text",
+          "help": "The discovery that found it."
+        },
+        {
+          "key": "score",
+          "label": "Quality score",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "qualification",
+          "label": "Qualification",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "qualified",
+              "label": "Qualified"
+            },
+            {
+              "value": "not-qualified",
+              "label": "Not qualified"
+            },
+            {
+              "value": "pending-verification",
+              "label": "Pending verification"
+            }
+          ]
+        },
+        {
+          "key": "classification",
+          "label": "Classification",
+          "type": "text"
+        },
+        {
+          "key": "duplicates",
+          "label": "CRM duplicates",
+          "type": "number"
+        },
+        {
+          "key": "missingEvidence",
+          "label": "Missing evidence",
+          "type": "number"
+        },
+        {
+          "key": "decidedBy",
+          "label": "Decided by",
+          "type": "text"
+        },
+        {
+          "key": "decidedAt",
+          "label": "Decided at",
+          "type": "datetime"
         }
       ]
     },
@@ -1389,7 +1812,8 @@
       "name": "Email checks",
       "singular": "Email check",
       "description": "Every email address checked with the email verifier; the newest result per address counts.",
-      "titleField": "email", "writes": "extension",
+      "titleField": "email",
+      "writes": "extension",
       "defaultSort": {
         "field": "createdAt",
         "dir": "desc"
@@ -1479,6 +1903,249 @@
           "label": "Lead",
           "type": "ref",
           "module": "leads"
+        },
+        {
+          "key": "canConnectSmtp",
+          "label": "Mail server answered",
+          "type": "boolean"
+        },
+        {
+          "key": "deliverable",
+          "label": "Mailbox exists",
+          "type": "boolean"
+        },
+        {
+          "key": "catchAll",
+          "label": "Catch-all domain",
+          "type": "boolean"
+        },
+        {
+          "key": "fullInbox",
+          "label": "Inbox full",
+          "type": "boolean"
+        },
+        {
+          "key": "disabled",
+          "label": "Mailbox disabled",
+          "type": "boolean"
+        },
+        {
+          "key": "job",
+          "label": "Bulk job",
+          "type": "text"
+        },
+        {
+          "key": "revalidatedFrom",
+          "label": "Earlier check",
+          "type": "text"
+        },
+        {
+          "key": "method",
+          "label": "Checked with",
+          "type": "select",
+          "options": [
+            {
+              "value": "reacher",
+              "label": "SMTP verifier"
+            },
+            {
+              "value": "dns",
+              "label": "DNS"
+            },
+            {
+              "value": "syntax",
+              "label": "Syntax"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "services-offered",
+      "name": "Services offered",
+      "singular": "Service offered",
+      "description": "Service titles filed under a group and sub-group. Each lead form offers the titles switched on for its lead type.",
+      "titleField": "title",
+      "defaultSort": {
+        "field": "title",
+        "dir": "asc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "slug",
+          "label": "Slug",
+          "type": "text",
+          "search": true,
+          "help": "Made from the title; duplicates are checked by it within the group."
+        },
+        {
+          "key": "group",
+          "label": "Group",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "subGroup",
+          "label": "Sub-group",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "appliesTo",
+          "label": "Applies to",
+          "type": "multiselect",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "business",
+              "label": "Business"
+            },
+            {
+              "value": "individual",
+              "label": "Individual"
+            },
+            {
+              "value": "partner",
+              "label": "Partner"
+            },
+            {
+              "value": "reseller",
+              "label": "Reseller"
+            },
+            {
+              "value": "creator",
+              "label": "Creator"
+            },
+            {
+              "value": "community",
+              "label": "Community"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "help": "The lead types whose lead form offers this service."
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "sortOrder",
+          "label": "Sort",
+          "type": "number",
+          "defaultValue": 0
+        }
+      ]
+    },
+    {
+      "id": "option-lists",
+      "name": "Option lists",
+      "singular": "Option list",
+      "description": "Picklists the organization manages (amenities, event types, â¦) that lead select fields read their options from.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "writes": "extension",
+      "unique": [
+        [
+          "key"
+        ]
+      ],
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "key",
+          "label": "Key",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+          "patternMessage": "Use lowercase letters, digits and dashes for the key."
+        },
+        {
+          "key": "itemName",
+          "label": "One entry is called",
+          "type": "text",
+          "help": "For \"Add <entry>\", e.g. \"amenity\"."
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "option-list-values",
+      "name": "Option list entries",
+      "singular": "Option list entry",
+      "description": "The entries of the managed option lists, each with its place and an active switch.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "sortOrder",
+        "dir": "asc"
+      },
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "list",
+          "label": "List",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "sortOrder",
+          "label": "Order",
+          "type": "number",
+          "defaultValue": 0,
+          "list": true
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
         }
       ]
     }
@@ -1585,7 +2252,7 @@
         }
       ],
       "format": "percent",
-      "hint": "Won ÷ (won + lost)",
+      "hint": "Won Ã· (won + lost)",
       "featured": true
     },
     {
@@ -1707,15 +2374,39 @@
       "kind": "overview"
     },
     {
+      "id": "home",
+      "label": "CRM home",
+      "kind": "custom"
+    },
+    {
+      "id": "reminders",
+      "label": "Reminders",
+      "kind": "custom",
+      "module": "reminders"
+    },
+    {
       "id": "leads",
       "label": "Leads",
-      "kind": "module",
+      "kind": "custom",
       "module": "leads",
       "group": "Leads"
     },
     {
       "id": "pipeline",
       "label": "Pipeline",
+      "kind": "custom",
+      "group": "Leads"
+    },
+    {
+      "id": "research",
+      "label": "Lead research",
+      "kind": "custom",
+      "module": "lead-research",
+      "group": "Leads"
+    },
+    {
+      "id": "quality",
+      "label": "Lead quality",
       "kind": "custom",
       "group": "Leads"
     },
@@ -1732,24 +2423,74 @@
       "group": "Leads"
     },
     {
-      "id": "quality",
-      "label": "Lead quality",
+      "id": "quality-settings",
+      "label": "Lead quality score",
       "kind": "custom",
-      "group": "Leads"
+      "group": "Leads › Settings"
     },
     {
-      "id": "research",
-      "label": "Lead research",
+      "id": "lead-stages",
+      "label": "Lead stages",
       "kind": "custom",
-      "module": "lead-research",
-      "group": "Leads"
+      "group": "Leads › Settings"
     },
     {
-      "id": "reminders",
-      "label": "Reminders",
+      "id": "lead-locations",
+      "label": "Lead locations",
       "kind": "custom",
-      "module": "reminders",
-      "group": "Leads"
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "custom-fields",
+      "label": "Dynamic fields",
+      "kind": "custom",
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "lead-surveys",
+      "label": "Lead surveys",
+      "kind": "custom",
+      "group": "Leads › Settings"
+    },
+    {
+      "id": "audience",
+      "label": "Audience",
+      "kind": "custom",
+      "module": "leads",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "broadcasts",
+      "label": "Broadcasts",
+      "kind": "custom",
+      "module": "broadcasts",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "broadcast-messages",
+      "label": "Broadcast messages",
+      "kind": "module",
+      "module": "broadcast-messages",
+      "group": "Leads › User leads"
+    },
+    {
+      "id": "email-verifier",
+      "label": "Email verifier",
+      "kind": "custom",
+      "module": "email-checks",
+      "group": "Tools"
+    },
+    {
+      "id": "move-leads",
+      "label": "Move leads",
+      "kind": "custom",
+      "group": "Tools"
+    },
+    {
+      "id": "import",
+      "label": "Import leads",
+      "kind": "custom",
+      "group": "Tools"
     },
     {
       "id": "deals",
@@ -1773,73 +2514,50 @@
       "group": "Sales"
     },
     {
-      "id": "call-scripts",
-      "label": "Call scripts",
+      "id": "services-offered",
+      "label": "Services offered",
+      "kind": "custom",
+      "module": "services-offered",
+      "group": "Data"
+    },
+    {
+      "id": "option-lists",
+      "label": "Option lists",
+      "kind": "custom",
+      "module": "option-lists",
+      "group": "Data"
+    },
+    {
+      "id": "option-list-values",
+      "label": "Option list entries",
       "kind": "module",
-      "module": "call-scripts",
-      "group": "Sales"
+      "module": "option-list-values",
+      "group": "Data"
     },
     {
       "id": "email-templates",
       "label": "Email templates",
-      "kind": "module",
+      "kind": "custom",
       "module": "email-templates",
-      "group": "Outreach"
-    },
-    {
-      "id": "broadcasts",
-      "label": "Broadcasts",
-      "kind": "custom",
-      "module": "broadcasts",
-      "group": "Outreach"
-    },
-    {
-      "id": "broadcast-messages",
-      "label": "Broadcast messages",
-      "kind": "module",
-      "module": "broadcast-messages",
-      "group": "Outreach"
-    },
-    {
-      "id": "email-verifier",
-      "label": "Email verifier",
-      "kind": "custom",
-      "module": "email-checks",
-      "group": "Tools"
-    },
-    {
-      "id": "move-leads",
-      "label": "Move leads",
-      "kind": "custom",
-      "group": "Tools"
-    },
-    {
-      "id": "import",
-      "label": "Import leads",
-      "kind": "custom",
-      "group": "Tools"
-    },
-    {
-      "id": "lead-stages",
-      "label": "Lead stages",
-      "kind": "custom",
-      "group": "Settings"
-    },
-    {
-      "id": "custom-fields",
-      "label": "Custom fields",
-      "kind": "custom",
-      "group": "Settings"
-    },
-    {
-      "id": "quality-settings",
-      "label": "Lead quality score",
-      "kind": "custom",
-      "group": "Settings"
+      "group": "Email templates"
     },
     {
       "id": "email-settings",
       "label": "Email",
+      "kind": "custom",
+      "module": "email-assets",
+      "group": "Email templates"
+    },
+    {
+      "id": "call-scripts",
+      "label": "Call prompts",
+      "kind": "custom",
+      "module": "call-scripts",
+      "group": "AI call prompts"
+    },
+    {
+      "id": "profile",
+      "label": "My profile",
       "kind": "custom",
       "group": "Settings"
     }

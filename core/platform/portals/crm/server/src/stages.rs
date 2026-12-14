@@ -412,6 +412,144 @@ pub fn from_value(v: &Value) -> Option<Vec<Stage>> {
     serde_json::from_value(v.clone()).ok()
 }
 
+// ---- Forward-only status ----
+
+/// At most this many leads may change stage in one save of the pipeline (Duncit `MAX_LEADS_MOVED`).
+pub const MAX_LEADS_MOVED: usize = 20_000;
+/// The longest goal a person may give "Suggest stages".
+pub const MAX_GOAL: usize = 600;
+
+fn index_of(stages: &[Stage], key: &str) -> Option<usize> {
+    if key.is_empty() {
+        return None;
+    }
+    stages.iter().position(|s| s.key == key)
+}
+
+/// Which stages a lead now in `from` may be moved to, in list order. A lead only moves forward: once saved in a
+/// stage, the stages before it can no longer be picked. A lead in the first stage, or in a stage the pipeline no
+/// longer has, may go anywhere.
+pub fn allowed(stages: &[Stage], from: &str) -> Vec<bool> {
+    let at = index_of(stages, from).unwrap_or(0);
+    (0..stages.len()).map(|i| i >= at).collect()
+}
+
+/// Refuses a move to a stage before the lead's current one (`EARLIER_STAGE`).
+pub fn check_forward(stages: &[Stage], from: &str, to: &str) -> Result<(), StageIssue> {
+    let (Some(at), Some(next)) = (index_of(stages, from), index_of(stages, to)) else {
+        return Ok(());
+    };
+    if at > 0 && next < at {
+        return Err(StageIssue {
+            code: "EARLIER_STAGE",
+            index: Some(next),
+            message: format!(
+                "A lead only moves forward: it is in \"{}\", so \"{}\" can no longer be picked.",
+                stages[at].name, stages[next].name
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// What the AI answers for "Suggest stages" (`crm.lead_stages.suggest`).
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    pub stages: Vec<SuggestedStage>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedStage {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub exit_criteria: String,
+    /// marketing or sales
+    pub phase: String,
+    /// open, won or lost
+    pub outcome: String,
+    #[serde(default)]
+    pub probability: Option<f64>,
+    #[serde(default)]
+    pub target_days: Option<f64>,
+    /// primary, info, accent, secondary, warning, success, error or neutral
+    pub tone: String,
+}
+
+/// The lines the suggest prompt reads for the current pipeline: "1. New (open, 40 leads)".
+pub fn describe_current(
+    stages: &[Stage],
+    counts: &std::collections::BTreeMap<String, usize>,
+) -> String {
+    stages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            format!(
+                "{}. {} ({}, {} leads)",
+                i + 1,
+                s.name,
+                s.outcome,
+                counts.get(&s.key).copied().unwrap_or(0)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The rules the suggest prompt passes on.
+pub fn limits_text() -> String {
+    format!(
+        "{MIN_STAGES} to {MAX_STAGES} stages; names up to {MAX_NAME} characters and each used once; at least one open stage; exactly one won stage; won and lost stages after every open stage"
+    )
+}
+
+/// Turns an AI suggestion into a stage list: a stage keeps the key of the current stage with the same name, so its
+/// leads stay where they are; the values are lower-cased; the list must pass the same rules as a saved one.
+pub fn suggestion_to_stages(
+    s: &Suggestion,
+    current: &[Stage],
+) -> Result<Vec<Stage>, Vec<StageIssue>> {
+    let list: Vec<Stage> = s
+        .stages
+        .iter()
+        .map(|x| {
+            let key = current
+                .iter()
+                .find(|c| name_key(&c.name) == name_key(&x.name))
+                .map(|c| c.key.clone())
+                .unwrap_or_default();
+            let outcome = x.outcome.trim().to_lowercase();
+            Stage {
+                key,
+                name: x.name.clone(),
+                description: x.description.chars().take(MAX_DESCRIPTION).collect(),
+                exit_criteria: x.exit_criteria.chars().take(MAX_EXIT).collect(),
+                tone: x.tone.trim().to_lowercase(),
+                phase: x.phase.trim().to_lowercase(),
+                probability: x.probability.map(f64::round),
+                target_days: if outcome == "open" {
+                    x.target_days.map(f64::round)
+                } else {
+                    None
+                },
+                outcome,
+            }
+        })
+        .collect();
+    let issues = validate(&list);
+    if issues.is_empty() {
+        Ok(clean(&list))
+    } else {
+        Err(issues)
+    }
+}
+
 // ---- Funnel ----
 
 pub const DAY_MS: i64 = 86_400_000;
@@ -1226,5 +1364,59 @@ mod tests {
         );
         assert_eq!(code_of("Follow up call"), "follow-up-call");
         assert_eq!(name_key(" Follow-UP "), "follow-up");
+    }
+
+    #[test]
+    fn a_lead_only_moves_forward() {
+        let list = defaults();
+        assert_eq!(allowed(&list, "new"), vec![true; 7]);
+        assert_eq!(allowed(&list, "gone"), vec![true; 7]);
+        let at_qualified = allowed(&list, "qualified");
+        assert_eq!(at_qualified[..3], [false, false, true]);
+        assert!(check_forward(&list, "qualified", "negotiation").is_ok());
+        assert!(check_forward(&list, "qualified", "qualified").is_ok());
+        assert!(check_forward(&list, "new", "lost").is_ok());
+        let e = check_forward(&list, "negotiation", "contacted").unwrap_err();
+        assert_eq!(e.code, "EARLIER_STAGE");
+        assert_eq!(
+            e.message,
+            "A lead only moves forward: it is in \"Negotiation\", so \"Contacted\" can no longer be picked."
+        );
+    }
+
+    #[test]
+    fn suggestions_keep_keys_and_pass_the_rules() {
+        let current = defaults();
+        let s: Suggestion = serde_json::from_value(serde_json::json!({
+            "stages": [
+                { "name": "new", "phase": "MARKETING", "outcome": "OPEN", "probability": 5.4, "targetDays": 2, "tone": "INFO" },
+                { "name": "Site visit", "phase": "SALES", "outcome": "OPEN", "probability": 50, "targetDays": 7, "tone": "WARNING" },
+                { "name": "Won", "phase": "SALES", "outcome": "WON", "probability": 100, "targetDays": 3, "tone": "SUCCESS" },
+                { "name": "Lost", "phase": "SALES", "outcome": "LOST", "tone": "ERROR" }
+            ],
+            "reason": "Adds a visit."
+        }))
+        .unwrap();
+        let out = suggestion_to_stages(&s, &current).unwrap();
+        assert_eq!(
+            out.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+            ["new", "site-visit", "converted", "lost"]
+        );
+        assert_eq!(out[0].probability, Some(5.0));
+        assert_eq!(out[2].target_days, None);
+        let bad: Suggestion = serde_json::from_value(serde_json::json!({
+            "stages": [{ "name": "Only", "phase": "sales", "outcome": "open", "tone": "info" }]
+        }))
+        .unwrap();
+        let issues = suggestion_to_stages(&bad, &current).unwrap_err();
+        assert!(issues.iter().any(|i| i.code == "TOO_FEW"));
+        assert!(issues.iter().any(|i| i.code == "WON_COUNT"));
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("new".to_owned(), 4);
+        assert!(
+            describe_current(&current, &counts)
+                .starts_with("1. New (open, 4 leads)\n2. Contacted (open, 0 leads)")
+        );
+        assert!(limits_text().starts_with("2 to 20 stages"));
     }
 }

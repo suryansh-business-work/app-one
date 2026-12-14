@@ -311,7 +311,11 @@ pub async fn sweep(
     let mut removed = 0;
     for (org, ids) in by_org {
         for batch in ids.chunks(500) {
-            let mut used: HashSet<String> = HashSet::new();
+            // Images of records (`media.rs`) count as used too.
+            let mut used: HashSet<String> = crate::media::used(db, &org, batch)
+                .await?
+                .into_iter()
+                .collect();
             for (module, path) in &fields {
                 let found = records
                     .coll(module)
@@ -413,7 +417,11 @@ pub async fn member_may_read(
     id: &str,
     email: &str,
 ) -> Result<bool, mongodb::error::Error> {
-    let mut held_by_others = false;
+    let mut held_by_others = match crate::media::reader(records, org, id, email).await? {
+        Some(true) => return Ok(true),
+        Some(false) => true,
+        None => false,
+    };
     for m in &records.def.modules {
         for f in m
             .fields

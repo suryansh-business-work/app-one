@@ -6,13 +6,18 @@
 
 mod analytics;
 mod checks;
+mod data;
+mod leads;
 mod quality;
+mod research;
 mod routes;
 mod rules;
 mod stages;
 mod store;
+mod templates;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::records::Records;
@@ -26,6 +31,8 @@ pub struct Crm {
     pub http: reqwest::Client,
     /// DNS-over-HTTPS endpoint (`CRM_DNS_URL`); tests point it at a local mock.
     pub dns: String,
+    /// The outside providers (search, social, SMTP verifier); None reads them from the environment.
+    pub providers: Option<quality::providers::Providers>,
 }
 
 impl Crm {
@@ -38,7 +45,22 @@ impl Crm {
                 .build()
                 .unwrap_or_default(),
             dns: dns.into(),
+            providers: None,
         }
+    }
+
+    /// The same client with these providers (tests point them at local mocks).
+    #[must_use]
+    pub fn with_providers(mut self, providers: quality::providers::Providers) -> Self {
+        self.providers = Some(providers);
+        self
+    }
+
+    /// The providers in use: the ones set, else the environment's.
+    pub fn providers(&self) -> quality::providers::Providers {
+        self.providers
+            .clone()
+            .unwrap_or_else(quality::providers::Providers::from_env)
     }
 }
 
@@ -47,12 +69,97 @@ impl Extension for Crm {
         Box::pin(async move {
             store::ensure_indexes(&records.db)
                 .await
+                .map_err(|e| e.to_string())?;
+            quality::events::ensure_indexes(&records.db)
+                .await
                 .map_err(|e| e.to_string())
         })
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        routes::router(self.clone())
+            .merge(quality::routes::router(self.clone()))
+            .merge(leads::router())
+            .merge(templates::router())
+            .merge(data::router())
+            .merge(research::router(self.clone()))
+            .merge(tools::router(self.clone()))
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<portal_engine::mcp::McpTool> {
+        let mut tools = Vec::new();
+        tools.extend(leads::mcp::tools());
+        tools.extend(quality::mcp::tools(self.clone()));
+        tools.extend(templates::mcp_tools());
+        tools.extend(data::mcp_tools());
+        tools.extend(research::mcp_tools(self.clone()));
+        tools.extend(crate::tools::mcp_tools(self.clone()));
+        tools
+    }
+
+    fn jobs(self: Arc<Self>) -> Vec<portal_engine::jobs::JobKind> {
+        let mut kinds = Vec::new();
+        kinds.extend(leads::jobs());
+        kinds.push(quality::recalc::kind(self.clone()));
+        kinds.push(research::discovery::kind(self.clone()));
+        kinds.push(tools::email::kind(self.clone()));
+        kinds
+    }
+
+    fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {
+        let mut prompts = Vec::new();
+        prompts.extend(leads::ai_prompts());
+        prompts.extend(templates::prompts());
+        prompts.extend(research::prompts());
+        prompts
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        templates::public_router()
+    }
+
+    fn geo_modules(&self) -> Vec<String> {
+        leads::geo_modules()
+    }
+
+    fn mail_outbox(&self) -> Option<portal_engine::mail::MailOutbox> {
+        Some(leads::mail_outbox())
+    }
+
+    /// Marketing's social inbox and Website's form submissions, mirrored for a lead's Social chats and Form responses.
+    fn bindings(&self) -> Vec<String> {
+        vec![
+            leads::social::INBOX_EVENTS.to_owned(),
+            leads::social::FORM_EVENTS.to_owned(),
+        ]
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a portal_engine::events::Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(leads::social::on_event(records, ev))
+    }
+
+    fn csp(&self) -> Option<&'static str> {
+        Some(leads::website::CSP)
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<portal_engine::links::PublicPage> {
+        vec![leads::surveys::public_page()]
+    }
+
+    fn media(&self) -> Vec<portal_engine::media::MediaSpec> {
+        vec![leads::media::spec()]
+    }
+
+    fn senders(self: Arc<Self>) -> Vec<portal_engine::sender::SenderKind> {
+        leads::senders()
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<portal_engine::schedule::Schedule> {
+        leads::schedules()
     }
 }
 

@@ -149,6 +149,14 @@ describe('RecordTable', () => {
     expect(nextSort({ field: 'name', dir: 'asc' }, 'value')).toEqual({ field: 'value', dir: 'asc' });
   });
 
+  it('hides the Actions header in a 1px box, so it cannot widen or scroll the table', () => {
+    render(<RecordTable {...props()} />);
+    // In sx a bare 1 means 100%: a full-size absolute span made the table scroll sideways and down.
+    const label = screen.getByText('Actions');
+    expect(getComputedStyle(label).width).toBe('1px');
+    expect(getComputedStyle(label).height).toBe('1px');
+  });
+
   it('sorts, opens, deletes and pages', async () => {
     const p = props();
     render(<RecordTable {...p} />);

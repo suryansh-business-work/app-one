@@ -99,6 +99,7 @@ pub fn bindings(records: &Records) -> Vec<String> {
     if let Some(ext) = &records.ext {
         keys.extend(ext.bindings());
     }
+    keys.extend(crate::ai::bindings(records));
     keys.sort();
     keys.dedup();
     keys
@@ -424,6 +425,7 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     if ev.source != records.def.id {
         reactions::react(records, ev).await?;
     }
+    crate::ai::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
     }

@@ -7,6 +7,7 @@ import { connectDb } from './db.ts';
 import { importExistingApps, loadJobs } from './jobs.ts';
 import { startEvents } from './platform/events.ts';
 import { safeReturn } from './platform/sso.ts';
+import { startSuperAdminSync } from './platform/superAdmins.ts';
 import { requirePlatformAdmin } from './platform/tenants.ts';
 import { PUBLIC_MODE, trustedHostsAndOrigins } from './publicMode.ts';
 import { HANDLED, routes } from './routes.ts';
@@ -144,6 +145,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 loadJobs();
 const imported = importExistingApps();
 if (imported.length > 0) console.log(`Imported ${imported.length} app(s) from apps/: ${imported.map((job) => job.slug).join(', ')}`);
+startSuperAdminSync();
 connectDb();
 startEvents();
 http.createServer((req, res) => void handle(req, res)).listen(PORT, HOST, () => {

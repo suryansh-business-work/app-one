@@ -2,6 +2,7 @@
 //! definition: `fn main() -> ExitCode { portal_engine::run(include_str!("../../portal.json")) }`.
 
 pub mod aggregate;
+pub mod ai;
 pub mod auth;
 pub mod calendar;
 pub mod catalog;
@@ -11,20 +12,31 @@ pub mod error;
 pub mod events;
 pub mod extension;
 pub mod files;
+pub mod geo;
 pub mod http;
 #[cfg(test)]
 mod it;
+pub mod jobs;
+pub mod links;
+pub mod live;
+pub mod mail;
 pub mod mcp;
+pub mod media;
 pub mod ratelimit;
 pub mod reactions;
 pub mod records;
+pub mod schedule;
 pub mod seal;
+pub mod sender;
+pub mod sheets;
+pub mod staff;
 pub mod tenancy;
 #[cfg(test)]
 pub(crate) mod testdata;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod values;
+pub mod views;
 
 use auth::Auth;
 use axum::extract::{Request, State};
@@ -40,10 +52,16 @@ use mongodb::bson::doc;
 use records::Records;
 use sha2::{Digest, Sha256};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::sync::Notify;
+
+/// This process's id: who holds a job's or a schedule's lease, and which replica wrote a relayed live event.
+pub fn instance() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
 
 /// Parses the definition, reads the environment and serves until SIGTERM or Ctrl+C.
 pub fn run(definition: &str) -> ExitCode {
@@ -132,6 +150,9 @@ pub async fn serve(
         tokio::spawn(events::run(records.clone(), url, status.clone()));
     }
     tokio::spawn(sweep_files(records.clone()));
+    tokio::spawn(jobs::run(records.clone()));
+    tokio::spawn(schedule::run(records.clone()));
+    tokio::spawn(live::relay(records.live.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
         .await
@@ -169,6 +190,8 @@ pub async fn connect(
     config::remember_app_urls(&cfg.app_url_pattern);
     // The extension's MCP tools (names, schemas) are checked before anything else, so a bad one stops the portal.
     mcp::extension_tools(ext.as_ref())?;
+    // So are the building blocks it turns on (job kinds, schedules, prompts, …).
+    let hooks = Arc::new(extension::Hooks::build(&def, ext.as_ref())?);
     let auth = Arc::new(match (&cfg.dev_user, &cfg.sso_public_key) {
         (Some(email), _) => {
             tracing::warn!(
@@ -184,6 +207,7 @@ pub async fn connect(
         .await
         .map_err(|e| e.to_string())?;
     let db = client.database(&cfg.mongodb_db);
+    let live = live::Live::new(&db, &def.id);
     let mut records = Records {
         db: db.clone(),
         client,
@@ -192,6 +216,9 @@ pub async fn connect(
         events: cfg.amqp_url.is_some(),
         outbox_ready: Arc::new(Notify::new()),
         ext,
+        hooks,
+        live,
+        jobs_wake: Arc::new(Notify::new()),
     };
     let mut attempt = 0_u32;
     loop {
@@ -200,6 +227,14 @@ pub async fn connect(
             records.ensure_indexes().await?;
             events::ensure_indexes(&db).await?;
             files::ensure_indexes(&db).await?;
+            jobs::ensure_indexes(&db).await?;
+            ai::ensure_indexes(&db).await?;
+            views::ensure_indexes(&db).await?;
+            sender::ensure_indexes(&db).await?;
+            links::ensure_indexes(&db).await?;
+            media::ensure_indexes(&db).await?;
+            geo::ensure_indexes(&records).await?;
+            schedule::ensure(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {

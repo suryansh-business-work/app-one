@@ -1,11 +1,25 @@
 //! A portal that needs more than its definition (the integrations portal) adds an [`Extension`]: extra API routes,
 //! extra event bindings, its own handling of events and MCP tools of its own features. Everything else (sign-in,
 //! tenancy, records, outbox, the generic MCP tools) stays the engine's.
+//!
+//! An extension also turns on the engine's shared building blocks (README "Shared building blocks"): background
+//! [`jobs`](crate::jobs), [`schedules`](crate::schedule), [`AI prompts`](crate::ai), a [`mail outbox`](crate::mail),
+//! [`located modules`](crate::geo), [`throttled senders`](crate::sender), [`public token pages`](crate::links) and
+//! [`image groups`](crate::media). The engine reads them once at startup ([`Hooks::build`]); a bad one stops the
+//! portal with an error naming it, like a bad MCP tool does.
 
+use crate::ai::PromptDef;
+use crate::def::PortalDef;
 use crate::events::Envelope;
 use crate::http::AppState;
+use crate::jobs::JobKind;
+use crate::links::PublicPage;
+use crate::mail::MailOutbox;
 use crate::mcp::McpTool;
+use crate::media::MediaSpec;
 use crate::records::Records;
+use crate::schedule::Schedule;
+use crate::sender::SenderKind;
 use axum::Router;
 use std::future::Future;
 use std::pin::Pin;
@@ -56,5 +70,186 @@ pub trait Extension: Send + Sync + 'static {
     /// that is not snake_case or repeats an engine tool or another of these stops the portal with an error.
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
         Vec::new()
+    }
+
+    /// Kinds of background job this portal runs ([`JobKind::new`] with a step function, or [`JobKind::manual`] for
+    /// work the extension reports itself). Start one with `records.jobs().start(…)`.
+    fn jobs(self: Arc<Self>) -> Vec<JobKind> {
+        Vec::new()
+    }
+
+    /// Work that repeats on a clock ([`Schedule::every`]). Each tick runs on one replica only.
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        Vec::new()
+    }
+
+    /// The portal's AI prompts, by key ([`PromptDef::system`]); `records.ai()` calls a model with them.
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        Vec::new()
+    }
+
+    /// The module whose records Communications sends as emails (the portal's outbox), for `records.mail()`.
+    fn mail_outbox(&self) -> Option<MailOutbox> {
+        None
+    }
+
+    /// Modules whose records may carry a map point (`records.geo()`, `GET /m/:module/near`).
+    fn geo_modules(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Throttled senders ([`SenderKind::new`]): queues sent under daily and hourly caps, quiet hours and gaps.
+    fn senders(self: Arc<Self>) -> Vec<SenderKind> {
+        Vec::new()
+    }
+
+    /// Pages people open from a link without signing in ([`PublicPage::new`]), such as a survey.
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        Vec::new()
+    }
+
+    /// Image groups per record ([`MediaSpec::new`]), such as a lead's logos and images.
+    fn media(&self) -> Vec<MediaSpec> {
+        Vec::new()
+    }
+}
+
+/// What the extension turned on, read once at startup and checked. `Records::hooks` holds it.
+#[derive(Default)]
+pub struct Hooks {
+    pub(crate) jobs: Vec<JobKind>,
+    pub(crate) schedules: Vec<Schedule>,
+    pub(crate) prompts: Vec<PromptDef>,
+    pub(crate) mail: Option<MailOutbox>,
+    pub(crate) geo: Vec<String>,
+    pub(crate) senders: Vec<SenderKind>,
+    pub(crate) pages: Vec<PublicPage>,
+    pub(crate) media: Vec<MediaSpec>,
+}
+
+impl std::fmt::Debug for Hooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hooks")
+            .field(
+                "jobs",
+                &self
+                    .jobs
+                    .iter()
+                    .map(|j| j.kind.as_str())
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "schedules",
+                &self
+                    .schedules
+                    .iter()
+                    .map(|s| s.name.as_str())
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "prompts",
+                &self
+                    .prompts
+                    .iter()
+                    .map(|p| p.key.as_str())
+                    .collect::<Vec<_>>(),
+            )
+            .field("geo", &self.geo)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Hooks {
+    /// Reads and checks every building block the extension turns on; the error names the one that is wrong.
+    pub fn build(def: &PortalDef, ext: Option<&Arc<dyn Extension>>) -> Result<Self, String> {
+        let Some(ext) = ext else {
+            return Ok(Self::default());
+        };
+        let mut hooks = Self {
+            jobs: ext.clone().jobs(),
+            schedules: ext.clone().schedules(),
+            prompts: ext.ai_prompts(),
+            mail: ext.mail_outbox(),
+            geo: ext.geo_modules(),
+            senders: ext.clone().senders(),
+            pages: ext.clone().public_pages(),
+            media: ext.media(),
+        };
+        crate::jobs::check(&hooks.jobs)?;
+        crate::schedule::check(&hooks.schedules)?;
+        crate::ai::check(&hooks.prompts)?;
+        if let Some(m) = &hooks.mail {
+            m.check(def)?;
+        }
+        crate::geo::check(def, &hooks.geo)?;
+        crate::sender::check(&hooks.senders)?;
+        crate::links::check(&hooks.pages)?;
+        crate::media::check(def, &hooks.media)?;
+        if !hooks.senders.is_empty() {
+            hooks.schedules.push(crate::sender::schedule());
+        }
+        Ok(hooks)
+    }
+
+    /// The job kind named `kind`, if this portal runs it.
+    pub fn job(&self, kind: &str) -> Option<&JobKind> {
+        self.jobs.iter().find(|j| j.kind == kind)
+    }
+
+    /// The AI prompt of `key`, if this portal has it.
+    pub fn prompt(&self, key: &str) -> Option<&PromptDef> {
+        self.prompts.iter().find(|p| p.key == key)
+    }
+
+    /// The sender of `kind`, if this portal has it.
+    pub fn sender(&self, kind: &str) -> Option<&SenderKind> {
+        self.senders.iter().find(|s| s.kind == kind)
+    }
+
+    /// The public page of `kind`, if this portal has it.
+    pub fn page(&self, kind: &str) -> Option<&PublicPage> {
+        self.pages.iter().find(|p| p.kind == kind)
+    }
+
+    /// The image groups of `module`, if it has any.
+    pub fn media_of(&self, module: &str) -> Option<&MediaSpec> {
+        self.media.iter().find(|m| m.module == module)
+    }
+
+    /// Does `module` carry map points?
+    pub fn located(&self, module: &str) -> bool {
+        self.geo.iter().any(|m| m == module)
+    }
+}
+
+/// A name for a job kind, schedule, sender or page kind: lowercase words joined by `-` or `.`, 2 to 64 characters,
+/// starting with a letter (`lead-quality-recalc`, `crm.sweep`).
+pub(crate) fn valid_name(name: &str) -> bool {
+    (2..=64).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.ends_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn checks_names() {
+        assert!(super::valid_name("lead-quality-recalc"));
+        assert!(super::valid_name("crm.sweep"));
+        for bad in [
+            "",
+            "a",
+            "Lead",
+            "1st",
+            "a b",
+            "a_b",
+            "end-",
+            "x".repeat(65).as_str(),
+        ] {
+            assert!(!super::valid_name(bad), "{bad}");
+        }
     }
 }

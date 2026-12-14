@@ -57,21 +57,42 @@ pub fn website_key(raw: &str) -> Option<String> {
     Some(format!("{host}{path}"))
 }
 
-/// Identity keys of a lead: `phone:…`, `email:…`, `web:…` (WhatsApp counts as a phone).
+/// The lead's contact rows (`contacts`, JSON text): objects, or none when absent or broken.
+pub fn contact_rows(values: &Map<String, Value>) -> Vec<Map<String, Value>> {
+    text(values, "contacts")
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| r.as_object().cloned())
+        .collect()
+}
+
+/// Identity keys of a lead: `phone:…`, `email:…`, `web:…` (WhatsApp counts as a phone), from the primary fields and
+/// every contact row.
 pub fn identity_keys(values: &Map<String, Value>) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for field in ["phone", "whatsapp"] {
-        if let Some(k) = text(values, field).as_deref().and_then(phone_key) {
-            out.push(("phone".to_owned(), k));
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push = |kind: &str, key: Option<String>| {
+        if let Some(k) = key
+            && !out.iter().any(|(a, b)| a == kind && *b == k)
+        {
+            out.push((kind.to_owned(), k));
         }
+    };
+    let rows = contact_rows(values);
+    for source in std::iter::once(values).chain(rows.iter()) {
+        for field in ["phone", "whatsapp"] {
+            push("phone", text(source, field).as_deref().and_then(phone_key));
+        }
+        push(
+            "email",
+            text(source, "email").as_deref().and_then(email_key),
+        );
     }
-    if let Some(k) = text(values, "email").as_deref().and_then(email_key) {
-        out.push(("email".to_owned(), k));
-    }
-    if let Some(k) = text(values, "website").as_deref().and_then(website_key) {
-        out.push(("website".to_owned(), k));
-    }
-    out.dedup();
+    push(
+        "website",
+        text(values, "website").as_deref().and_then(website_key),
+    );
     out
 }
 
@@ -689,6 +710,54 @@ pub struct LeadFacts {
     pub has_email: bool,
     pub has_social: bool,
     pub has_website: bool,
+    /// The assignee's email ("" = unassigned).
+    pub assignee: String,
+    /// Milliseconds of `createdAt`.
+    pub created_ms: i64,
+    /// What the lead does or sells.
+    pub category: String,
+    /// The services offered (the catalogue title, or the own name of an "Other" row).
+    pub services: Vec<String>,
+    pub has_whatsapp: bool,
+}
+
+/// The names of the services in a lead's `profile` (Duncit `crmServiceLabel`: the free-text name of "Other").
+pub fn services_of(values: &Map<String, Value>) -> Vec<String> {
+    let profile: Value = match values.get("profile") {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+        Some(v @ Value::Object(_)) => v.clone(),
+        _ => Value::Null,
+    };
+    profile
+        .get("services")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let service = r
+                        .get("service")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let name = if service == "Other" {
+                        let own = r
+                            .get("customName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        if own.is_empty() { "Other" } else { own }
+                    } else {
+                        service
+                    };
+                    (!name.is_empty()).then(|| name.to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn ms_of(iso: &str) -> i64 {
+    mongodb::bson::DateTime::parse_rfc3339_str(iso).map_or(0, |d| d.timestamp_millis())
 }
 
 impl LeadFacts {
@@ -711,6 +780,11 @@ impl LeadFacts {
             has_email: text(values, "email").is_some(),
             has_social: text(values, "socialProfile").is_some(),
             has_website: text(values, "website").is_some(),
+            assignee: t("assignee"),
+            created_ms: ms_of(created_at),
+            category: t("category"),
+            services: services_of(values),
+            has_whatsapp: text(values, "whatsapp").is_some(),
         }
     }
 }
