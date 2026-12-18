@@ -1,8 +1,11 @@
 import type { PortalDefinition } from '@dashapp/platform-ui';
 import { renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
+import { vi } from 'vitest';
 import portal from '../../portal.json';
-import type { Board, Origin, Tile, Window } from './api.ts';
+import type { Board, EventItem, EventListAnswer, Facts, ListedEvent, Origin, ProfileAnswer, Tile, Window } from './api.ts';
 
 export const definition = portal as PortalDefinition;
 export const admin = sessionAs('analytics', 'admin');
@@ -21,5 +24,44 @@ export const board = (tiles: Tile[], extra: Partial<Board> = {}): Board => ({ ti
 
 /** A visit that told nothing about where it came from. */
 export const unknownOrigin: Origin = { channel: '', source: '', medium: '', campaign: '', term: '', content: '', referrer: '', landing: '', browser: '', os: '', country: '', language: '' };
+
+export const event = (over: Partial<EventItem> = {}): EventItem => ({
+  name: 'purchase', at: '2026-12-02T10:00:00Z', actor: 'u-1', userId: 'u-1', deviceId: 'd1', sessionId: 's-42', platform: 'web', appVersion: '',
+  screenName: 'Checkout', previousScreen: '', elementId: '', elementName: '', elementType: '', durationMs: null, ...over,
+});
+/** An event as the explorer lists it. */
+export const listed = (over: Partial<ListedEvent> = {}): ListedEvent => ({ ...event(), id: 'e1', path: '/pay', title: 'Pay', elementText: '', targetHref: '', osVersion: '', deviceType: 'mobile', sourceId: 'src', ...over });
+export const eventList = (events: ListedEvent[], over: Partial<EventListAnswer> = {}): EventListAnswer => ({ window: window2, total: events.length, more: false, events, ...over });
+
+export const facts: Facts = {
+  firstSeen: '2026-11-02T10:00:00Z', lastSeen: '2026-12-02T10:00:00Z', sessions: 3, events: 40, clicks: 12, errors: 1, frustrations: 2, devices: 2,
+  platforms: [{ key: 'web', count: 2 }, { key: 'ios', count: 1 }], systems: [{ key: 'iOS', count: 1 }], versions: [], countries: [{ key: 'IN', count: 3 }],
+  languages: [{ key: 'hi', count: 3 }], firstChannel: 'email', firstSource: 'newsletter',
+};
+export const profile: ProfileAnswer = {
+  actor: 'u-1',
+  signedIn: true,
+  facts,
+  appTime: {
+    todayMs: 0, thisMonthMs: 600_000, lifetimeMs: 1_200_000, lifetimeSessions: 1, lifetimeActiveDays: 1, avgPerActiveDayMs: 600_000, avgSessionMs: 600_000,
+    firstDay: '2026-12-02', daily: [{ date: '2026-12-02', timeMs: 600_000, sessions: 1 }],
+    monthly: [{ month: '2026-11-01', timeMs: 600_000, sessions: 1, activeDays: 1 }, { month: '2026-12-01', timeMs: 900_000, sessions: 1, activeDays: 1 }], platforms: [],
+  },
+  sessions: [],
+  events: [],
+};
+
+/** Catches the files a page saves. */
+export function savedFiles(): Blob[] {
+  const files: Blob[] = [];
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (file: Blob) => { files.push(file); return 'blob:x'; }, revokeObjectURL: () => {} }));
+  return files;
+}
+
+/** Waits for a toast and closes it: the next one shows only after it. */
+export async function toast(text: string | RegExp) {
+  const said = (await screen.findByText(text)).closest<HTMLElement>('.MuiAlert-root')!;
+  await userEvent.click(said.querySelector('button')!);
+}
 
 export const emptyPage = { items: [], total: 0, page: 1, pageSize: 100 };

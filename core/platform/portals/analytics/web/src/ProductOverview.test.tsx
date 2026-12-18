@@ -9,8 +9,9 @@ import { ProductOverview } from './ProductOverview.tsx';
 const zero: Figures = { events: 0, sessions: 0, activeUsers: 0, signedInUsers: 0, screenViews: 0, clicks: 0, avgSessionMs: null, bounceRate: null, eventsPerSession: null, errors: 0 };
 const answer = (now: Figures, extra: Partial<ProductAnswer> = {}): ProductAnswer => ({
   window: window2,
-  overview: { now, before: zero, series: { buckets: window2.buckets, counts: [3, 2], people: [1, 1] }, sessionsSeries: [1, 0], topEvents: [{ key: 'screen_view', count: 4 }], topScreens: [{ key: 'Home', count: 3 }], platforms: [{ key: 'ios', count: 1 }], versions: [] },
+  overview: { now, before: zero, series: { buckets: window2.buckets, counts: [3, 2], people: [1, 1] }, sessionsSeries: [1, 0], topEvents: [{ key: 'screen_view', count: 4 }], topScreens: [{ key: 'Home', count: 3 }], platforms: [{ key: 'ios', count: 1 }], versions: [], devices: [{ key: 'mobile', count: 1 }], systems: [{ key: '', count: 1 }], firstScreens: [{ key: 'Landing', count: 1 }] },
   tiles: [tile('product-active-users', 'Active users', 1, 0), tile('product-bounce-rate', 'Bounce rate', 20, 10, 'percent', false)],
+  habits: [tile('product-weekly', 'People a week', 3, 2), tile('product-day30', 'Back after 30 days', null, null, 'percent')],
   newUsers: 1,
   returningUsers: 0,
   truncated: false,
@@ -32,6 +33,12 @@ describe('ProductOverview', () => {
     expect(screen.getByLabelText('Bounce rate')).toHaveTextContent('+100% vs the period before');
     expect(screen.getByText('Home')).toBeInTheDocument();
     expect(screen.getByText('iOS')).toBeInTheDocument();
+    expect(screen.getByLabelText('People a week')).toHaveTextContent('+50% vs the period before');
+    expect(screen.getByLabelText('Back after 30 days')).toHaveTextContent('—No data yet');
+    expect(screen.getByText('Mobile')).toBeInTheDocument();
+    expect(screen.getByText('Not known')).toBeInTheDocument();
+    expect(screen.getByText('Landing')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
     expect(screen.getByText(/more events than one read takes/)).toBeInTheDocument();
     expect(api.calls[0]?.query.get('days')).toBe('30');
   });

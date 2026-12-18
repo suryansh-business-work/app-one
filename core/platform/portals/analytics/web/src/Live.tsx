@@ -9,8 +9,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type LiveAnswer } from './api.ts';
-import { originLabel, personLabel, when } from './format.ts';
-import { describeEvent } from './Sessions.tsx';
+import { describeEvent, originLabel, personLabel, when } from './format.ts';
 import { CountList, grid, halves, Loaded, Truncated } from './Shared.tsx';
 
 const REFRESH_MS = 10_000;

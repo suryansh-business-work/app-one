@@ -2,13 +2,16 @@
 //! the time zone its days are cut in and how long events are kept. One document per organization; without one,
 //! everything is taken, kept, and read in the viewer's own time zone.
 
+use crate::audit;
 use crate::boards::{PURCHASE, SIGN_UP};
+use crate::health::Left;
 use crate::ingest::{StoredEvent, is_event_name};
 use crate::period::DAY_MS;
 use crate::store::{self, EVENTS, SESSIONS};
 use mongodb::Database;
 use mongodb::bson::{DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::records::Records;
 use portal_engine::values::FieldErrors;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -118,16 +121,19 @@ impl Settings {
         if e.is_empty() { Ok(self) } else { Err(e) }
     }
 
-    /// Whether an event is stored: its name and page are not left out, and its visitor is in the sample.
-    pub fn takes(&self, org: &str, ev: &StoredEvent) -> bool {
+    /// Why an event is not stored: its name or page is left out, or its visitor is not in the sample. None stores it.
+    pub fn leaves(&self, org: &str, ev: &StoredEvent) -> Option<Left> {
         let under = |p: &String| {
             ev.path
                 .strip_prefix(p.trim_end_matches('/'))
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
-        !self.excluded_events.contains(&ev.event_name)
-            && (ev.path.is_empty() || !self.excluded_paths.iter().any(under))
-            && in_sample(org, &ev.device_id, self.sample_percent)
+        if self.excluded_events.contains(&ev.event_name)
+            || (!ev.path.is_empty() && self.excluded_paths.iter().any(under))
+        {
+            return Some(Left::Excluded);
+        }
+        (!in_sample(org, &ev.device_id, self.sample_percent)).then_some(Left::Sampled)
     }
 }
 
@@ -159,7 +165,8 @@ fn of_doc(d: &Document) -> Settings {
         .unwrap_or_default()
 }
 
-pub async fn save(db: &Database, org: &str, by: &str, s: Settings) -> ApiResult<Settings> {
+pub async fn save(records: &Records, org: &str, by: &str, s: Settings) -> ApiResult<Settings> {
+    let db = &records.db;
     let s = s.checked().map_err(ApiError::invalid)?;
     let values = mongodb::bson::to_document(&s).map_err(|e| ApiError::internal(&e))?;
     store::coll(db, SETTINGS)
@@ -169,6 +176,9 @@ pub async fn save(db: &Database, org: &str, by: &str, s: Settings) -> ApiResult<
         )
         .upsert(true)
         .await?;
+    let told = serde_json::to_value(&s).unwrap_or_default();
+    let about = ("tracking", "Tracking settings");
+    audit::publish(records, org, by, "tracking-settings.updated", about, told).await;
     Ok(s)
 }
 

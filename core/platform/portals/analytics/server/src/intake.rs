@@ -1,6 +1,7 @@
 //! `POST /api/analytics/ingest`: the one address anyone may call. The key names the source, nothing else does: no
 //! cookie is read, a website's key works only from its own domain, and a visitor who asked not to be tracked is not.
 
+use crate::health::{self, Left, Tally};
 use crate::ingest;
 use crate::routes::{KEY_PREFIX, hash_key};
 use crate::settings;
@@ -15,6 +16,7 @@ use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::ratelimit::{Limit, client_ip};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// The header an ingestion key travels in.
 pub const KEY_HEADER: &str = "x-analytics-key";
@@ -88,7 +90,9 @@ pub async fn ingest_batch(
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
+    let now = store::now();
     if told("status") == "paused" {
+        health::refused(db, org, source, now, "paused").await;
         return Err(ApiError::forbidden(
             "This source is paused: its events are not taken.",
         ));
@@ -102,22 +106,46 @@ pub async fn ingest_batch(
     };
     let site = visit::host_of(origin);
     if !origin.is_empty() && !domain.is_empty() && !visit::within(&site, &domain) {
+        health::refused(db, org, source, now, "domain").await;
         return Err(ApiError::forbidden(format!(
             "This key is for {domain}: events from another website are not taken."
         )));
     }
 
-    let batch = ingest::parse_batch(&body).map_err(ApiError::invalid)?;
+    let batch = match ingest::parse_batch(&body) {
+        Ok(b) => b,
+        Err(e) => {
+            health::refused(db, org, source, now, "invalid").await;
+            return Err(ApiError::invalid(e));
+        }
+    };
     let sent = batch.events.len();
     let rules = settings::load(db, org).await?;
-    if !rules.collecting || asks_not_to_be_tracked(&headers) {
+    let mut tally = Tally::default();
+    let untracked = if !rules.collecting {
+        Some(Left::Off)
+    } else {
+        asks_not_to_be_tracked(&headers).then_some(Left::Asked)
+    };
+    if let Some(why) = untracked {
+        tally.left.insert(why, sent);
+        health::record(db, org, source, now, &tally).await;
         return Ok(answer(0, 0, sent));
     }
     let agent = header(&headers, "user-agent");
     let robot = visit::is_robot(agent);
-    let mut docs = ingest::documents(&batch, store::now());
+    let mut docs = ingest::documents(&batch, now);
+    tally.left.insert(Left::Unusable, sent - docs.len());
     docs.retain(|e| {
-        !(robot && matches!(e.platform.as_str(), "web" | "mweb")) && rules.takes(org, e)
+        let why = if robot && matches!(e.platform.as_str(), "web" | "mweb") {
+            Some(Left::Robot)
+        } else {
+            rules.leaves(org, e)
+        };
+        if let Some(why) = why {
+            *tally.left.entry(why).or_default() += 1;
+        }
+        why.is_none()
     });
     let fresh = store::store_events(db, org, source, &docs).await?;
     let from = visit::read(batch.context.as_ref(), agent, &site);
@@ -128,6 +156,11 @@ pub async fn ingest_batch(
             doc! { "$set": { "lastUsedAt": DateTime::now() } },
         )
         .await?;
+    tally.accepted = fresh.len();
+    tally.duplicates = docs.len() - fresh.len();
+    health::record(db, org, source, now, &tally).await;
+    let names: HashSet<&str> = fresh.iter().map(|e| e.event_name.as_str()).collect();
+    health::note_names(db, org, &names, now).await;
     Ok(answer(
         fresh.len(),
         docs.len() - fresh.len(),

@@ -8,6 +8,9 @@ export type Compare = 'previous' | 'year';
 
 export type Window = { from: string; to: string; days: number; granularity: 'day' | 'week' | 'month'; buckets: string[]; offset: number; compare: Compare };
 
+/** What a figure should reach: the goal as it was set, the line for this period, and whether it was met (null: not measured). */
+export type Target = { goal: number; line: number; met: boolean | null };
+
 export type Tile = {
   key: string;
   label: string;
@@ -16,6 +19,9 @@ export type Tile = {
   format: FigureFormat;
   higherIsBetter: boolean;
   hint: string;
+  /** A total: its target is set for a month and scaled to the period. */
+  monthly?: boolean;
+  target?: Target;
 };
 
 export type Line = { key: string; label: string; values: number[] };
@@ -53,14 +59,18 @@ export type ProductAnswer = {
     topScreens: Count[];
     platforms: Count[];
     versions: Count[];
+    devices: Count[];
+    systems: Count[];
+    firstScreens: Count[];
   };
   tiles: Tile[];
+  habits: Tile[];
   newUsers: number;
   returningUsers: number;
   truncated: boolean;
 };
 
-export type EventRow = { name: string; count: number; people: number; lastAt: string };
+export type EventRow = { name: string; count: number; people: number; lastAt: string; adoption: number | null };
 export type EventItem = {
   name: string;
   at: string;
@@ -77,7 +87,12 @@ export type EventItem = {
   elementType: string;
   durationMs: number | null;
 };
-export type EventsAnswer = { window: Window; events: EventRow[]; series: CountSeries | null; recent: EventItem[]; truncated: boolean };
+export type EventsAnswer = { window: Window; people: number; events: EventRow[]; series: CountSeries | null; truncated: boolean };
+
+/** One event of the explorer, with where in the page it happened. */
+export type ListedEvent = EventItem & Record<'id' | 'path' | 'title' | 'elementText' | 'targetHref' | 'osVersion' | 'deviceType' | 'sourceId', string>;
+export type EventListAnswer = { window: Window; total: number; more: boolean; events: ListedEvent[] };
+export type EventDetailAnswer = ListedEvent & { receivedAt: string; sourceName: string | null; properties: Record<string, unknown> };
 
 /** Where a visit came from and what it was made with; "" is not known. */
 export type Origin = Record<'channel' | 'source' | 'medium' | 'campaign' | 'term' | 'content' | 'referrer' | 'landing' | 'browser' | 'os' | 'country' | 'language', string>;
@@ -115,6 +130,8 @@ export type ScreenRow = {
   exits: number;
   exitRate: number;
   bounceRate: number;
+  /** 0 to 100 from bounces, exits, errors and frustration; null under 20 views. */
+  score: number | null;
 };
 export type ScreenDetail = {
   screenName: string;
@@ -140,7 +157,18 @@ export type ElementRow = {
   screenViews: number;
   ctr: number | null;
 };
-export type ElementsAnswer = { window: Window; elements: ElementRow[]; series: CountSeries; truncated: boolean };
+export type ElementDetail = {
+  key: string;
+  screenName: string;
+  clicks: number;
+  uniqueUsers: number;
+  series: CountSeries;
+  people: Count[];
+  screens: Count[];
+  platforms: Count[];
+  versions: Count[];
+};
+export type ElementsAnswer = { window: Window; elements: ElementRow[]; series: CountSeries; detail: ElementDetail | null; truncated: boolean };
 
 export type FunnelStep = { kind: string; value: string };
 export type FunnelResult = {
@@ -150,7 +178,13 @@ export type FunnelResult = {
   dropped: number;
   medianMsFromPrevious: number | null;
 };
-export type FunnelAnswer = { window: Window; steps: FunnelStep[]; result: FunnelResult[]; truncated: boolean };
+/** `afterStopping`: per step, the screens its leavers opened next; "" is nowhere. */
+export type FunnelAnswer = { window: Window; steps: FunnelStep[]; result: FunnelResult[]; afterStopping: Count[][]; truncated: boolean };
+export type StepChoice = { step: string; label: string; count: number };
+export type FunnelSteps = { events: StepChoice[]; screens: StepChoice[]; elements: StepChoice[]; ready: Array<{ name: string; steps: string[] }> };
+
+export type Journey = { screens: string[]; ended: boolean; sessions: number; people: number; share: number | null };
+export type JourneysAnswer = { window: Window; length: number; start: string | null; sessions: number; journeys: Journey[]; screens: Count[]; truncated: boolean };
 
 export type CohortRow = { cohort: string; size: number; retained: Array<number | null> };
 export type RetentionAnswer = { window: Window; retention: { offsets: number[]; rows: CohortRow[]; average: Array<number | null> }; truncated: boolean };
@@ -162,6 +196,7 @@ export type TimeSpentUser = {
   activeDays: number;
   sessions: number;
   avgDailyMs: number | null;
+  avgMonthlyMs: number | null;
   avgSessionMs: number | null;
   lastSeenAt: number;
 };
@@ -206,9 +241,30 @@ export type AppTime = {
   avgSessionMs: number | null;
   firstDay: string | null;
   daily: Array<{ date: string; timeMs: number; sessions: number }>;
+  monthly: Array<{ month: string; timeMs: number; sessions: number; activeDays: number }>;
   platforms: TimeShare[];
 };
-export type ProfileAnswer = { actor: string; signedIn: boolean; appTime: AppTime; sessions: SessionItem[]; events: EventItem[] };
+/** What a person's visits said about them; null for someone seen only in single events. */
+export type Facts = {
+  firstSeen: string;
+  lastSeen: string;
+  sessions: number;
+  events: number;
+  clicks: number;
+  errors: number;
+  frustrations: number;
+  devices: number;
+  platforms: Count[];
+  systems: Count[];
+  versions: Count[];
+  countries: Count[];
+  languages: Count[];
+  firstChannel: string;
+  firstSource: string;
+};
+/** How much is kept about a person, before deleting it. */
+export type PersonData = { person: string; events: number; sessions: number; devices: number };
+export type ProfileAnswer = { actor: string; signedIn: boolean; facts: Facts | null; appTime: AppTime; sessions: SessionItem[]; events: EventItem[] };
 
 export type IngestKey = {
   id: string;
@@ -275,6 +331,35 @@ export type AlertState = {
   error: string | null;
 };
 export type CheckAnswer = { status: AlertState['status']; value: number | null; change: number | null; error: string | null; notified: boolean };
+
+/** The last and next mail of a subscriber or a report. */
+export type MailRun = { status: 'queued' | 'sent' | 'skipped' | 'failed' | null; error: string | null; lastSentAt: string | null; nextAt: string | null };
+
+export type ReportPage = { area: string; label: string; board: Board };
+export type ReportAnswer = { id: string; name: string; description: string; madeAt: string; window: Window; pages: ReportPage[] };
+
+type Tally = { accepted: number; duplicates: number; left: Record<string, number>; refused: Record<string, number> };
+export type SourceHealth = Tally & {
+  id: string;
+  name: string;
+  kind: string;
+  state: 'ok' | 'quiet' | 'waiting' | 'paused';
+  lastAt: string | null;
+  versions: Array<{ version: string; sessions: number; events: number; errors: number; lastAt: string }>;
+};
+export type HealthAnswer = {
+  window: Window;
+  collecting: boolean;
+  total: Tally;
+  /** False before the first batch was counted: the figures are unknown then, not zero. */
+  measured: boolean;
+  days: string[];
+  accepted: number[];
+  left: number[];
+  refused: number[];
+  sources: SourceHealth[];
+};
+export type EventName = { name: string; description: string; firstAt: string; lastAt: string; count: number; goal: boolean; excluded: boolean };
 
 export type Schedule = { enabled: boolean; time: string; weekday: number; offset: number };
 

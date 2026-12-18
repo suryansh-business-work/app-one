@@ -1,15 +1,12 @@
-import { Card, ScrollBox, SectionHeader, Stat, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, DataTable, SectionHeader, Stat, TrendChart, usePortal, useApi, type DataColumn } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import { analyticsApi, type TimeSpentAnswer } from './api.ts';
+import { useState } from 'react';
+import { analyticsApi, type TimeSpentAnswer, type TimeSpentUser } from './api.ts';
 import { formatDuration, personLabel } from './format.ts';
 import { PeriodBar, usePeriod } from './Period.tsx';
+import { Profile } from './Person.tsx';
 import { grid, halves, Loaded } from './Shared.tsx';
 
 const BANDS: Record<string, string> = {
@@ -22,10 +19,22 @@ const BANDS: Record<string, string> = {
 };
 const minutes = (ms: number[]) => ms.map((v) => Math.round(v / 6000) / 10);
 
+const COLUMNS: Array<DataColumn<TimeSpentUser>> = [
+  { field: 'actor', header: 'Who', hideable: false, value: (u) => personLabel(u.actor) },
+  { field: 'totalTimeMs', header: 'Total', type: 'number', filterable: false, render: (u) => formatDuration(u.totalTimeMs) },
+  { field: 'activeDays', header: 'Active days', type: 'number' },
+  { field: 'avgDailyMs', header: 'Per active day', type: 'number', filterable: false, render: (u) => formatDuration(u.avgDailyMs) },
+  { field: 'avgMonthlyMs', header: 'Per month', type: 'number', filterable: false, render: (u) => formatDuration(u.avgMonthlyMs) },
+  { field: 'sessions', header: 'Sessions', type: 'number' },
+  { field: 'avgSessionMs', header: 'Average session', type: 'number', filterable: false, render: (u) => formatDuration(u.avgSessionMs) },
+  { field: 'lastSeenAt', header: 'Last seen', type: 'datetime', value: (u) => new Date(u.lastSeenAt).toISOString() },
+];
+
 /** Time spent: how long people keep the apps in front, per day, per person and per platform. */
 export function TimeSpent({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
+  const [open, setOpen] = useState<string | null>(null);
   const state = useApi<TimeSpentAnswer>(`${analyticsApi(org.slug, 'time-spent')}?${query}`);
   return (
     <Stack spacing={2}>
@@ -39,6 +48,7 @@ export function TimeSpent({ title }: Readonly<{ title: string }>) {
               <Stat label="Total time" value={formatDuration(t.totalTimeMs)} hint={`${t.sessions.toLocaleString()} sessions`} />
               <Stat label="Per person" value={formatDuration(t.avgPerUserMs)} hint={`${t.activeUsers.toLocaleString()} people`} />
               <Stat label="Per person per active day" value={formatDuration(t.avgDailyPerUserMs)} />
+              <Stat label="Per person per month" value={formatDuration(t.avgMonthlyPerUserMs)} />
               <Stat label="Average session" value={formatDuration(t.avgSessionMs)} hint={t.avgDaysActive === null ? undefined : `Active ${t.avgDaysActive} days on average`} />
             </Box>
             <Box sx={halves}>
@@ -48,28 +58,24 @@ export function TimeSpent({ title }: Readonly<{ title: string }>) {
               <TrendChart title="Time by platform (minutes)" type="doughnut" axis="category" labels={t.platforms.map((p) => p.key || 'Not given')} series={[{ key: 'p', label: 'Minutes', data: minutes(t.platforms.map((p) => p.timeMs)) }]} />
             </Box>
             <Card title="People who spent the most time">
-              <ScrollBox label="People who spent the most time">
-                <Table size="small" aria-label="People who spent the most time">
-                  <TableHead>
-                    <TableRow><TableCell>Who</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Active days</TableCell><TableCell align="right">Per active day</TableCell><TableCell align="right">Sessions</TableCell></TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {t.users.map((u) => (
-                      <TableRow key={u.actor}>
-                        <TableCell>{personLabel(u.actor)}</TableCell>
-                        <TableCell align="right">{formatDuration(u.totalTimeMs)}</TableCell>
-                        <TableCell align="right">{u.activeDays}</TableCell>
-                        <TableCell align="right">{formatDuration(u.avgDailyMs)}</TableCell>
-                        <TableCell align="right">{u.sessions}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </ScrollBox>
+              <DataTable<TimeSpentUser>
+                tableId="analytics-time-spent"
+                ariaLabel="People who spent the most time"
+                columns={COLUMNS}
+                rows={t.users}
+                getRowId={(u) => u.actor}
+                rowLabel={(u) => personLabel(u.actor)}
+                onRowClick={(u) => setOpen(u.actor)}
+                defaultPageSize={10}
+                searchPlaceholder="Find a person"
+                savedViews={false}
+                exportFormats={[]}
+              />
             </Card>
           </Stack>
         )}
       </Loaded>
+      {open && <Profile actor={open} onClose={() => setOpen(null)} onDeleted={state.reload} />}
     </Stack>
   );
 }

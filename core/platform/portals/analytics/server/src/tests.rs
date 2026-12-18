@@ -18,6 +18,8 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod data;
+mod saved;
 mod visitors;
 
 const DEFINITION: &str = include_str!("../../portal.json");
@@ -112,10 +114,15 @@ impl World {
 }
 
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// With `events`, what the portal tells the others waits in its outbox.
+async fn world_with(events: bool) -> World {
     let h = Harness::with_ext(
         DEFINITION,
         true,
-        false,
+        events,
         Some(Arc::new(Analytics::new(
             "https://analytics.example.test".into(),
             false,

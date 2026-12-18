@@ -70,17 +70,24 @@ browsing before sign-in is not a second person; a device nobody signed in on is 
 
 | Section | API (`/api/o/<org>/analytics/…`) |
 | --- | --- |
-| Product overview | `GET product` |
+| Product overview | `GET product` (with `habits`: how often people come back) |
 | Visitors | `GET traffic?credit=last\|first` and any grouping as a filter (`channel=email&country=IN`) |
 | Live | `GET live` |
-| Events | `GET events?name=` |
+| Events | `GET events?name=` (`adoption`: the share of the period's people), `GET event-list?name=&kind=screens\|clicks\|errors\|frustration&screen=&element=&person=&session=&source=&page=&pageSize=`, `GET event-list/<id>` |
 | Sessions | `GET sessions?problem=any\|errors\|frustration&person=&page=&pageSize=`, `GET sessions/<id>` |
-| Screens, Clickstream | `GET screens?name=`, `GET elements` |
-| Funnels | `POST funnel` `{ steps, windowDays }` |
+| Screens, Clickstream | `GET screens?name=`, `GET elements?element=&screen=` |
+| Journeys | `GET journeys?start=&length=2..6` |
+| Funnels | `POST funnel` `{ steps, windowDays }`, `GET funnel-steps` (what was really sent, and ready-made funnels) |
 | Retention | `GET retention?basis=first-seen\|signed-up&weekly=` |
 | Time spent | `GET time-spent` |
 | Users | `GET users?q=`, `GET users/<id>` |
+| Tracking health | `GET tracking-health`, `GET event-names`, `PUT event-names/<name>` `{ description }` |
+| Reports | `GET reports/<id>`, `POST reports/<id>/send` |
 | Growth, Revenue, Costs, Testing | `GET board/<growth\|revenue\|costs\|testing>` (`suite=` for testing) |
+
+A figure nobody measured is `null` and shown as "No data yet", never as 0. A screen's experience score (0 to 100) falls
+with bounces, exits, errors and frustration, and needs 20 views. One read takes at most 200,000 events; `truncated`
+says when a period has more.
 
 Testing shows dashapp's own CI runs, so only platform admins see it (403 for everyone else).
 
@@ -101,6 +108,25 @@ visitors tracked (chosen by device, so a visitor's path is whole or absent), eve
 one UTC offset for everybody's reports (without daylight saving), and how long events and visits are kept (30 to 1095
 days, or forever, which is the default). Every 6 hours a sweep deletes what is older.
 
+## Tracking health
+
+Every batch is counted per source and UTC day (`_ingest_days`): events kept, sent twice, left out (and why: tracking
+off, the browser asks not to be tracked, a robot, your list, the sample, too old or about nobody) and batches turned
+away (paused source, another website, mistakes). A source is quiet after a day without an event. `_event_names` is the
+register of every event name (at most 500 an organization) with the meaning owners and admins give it.
+
+## Files, targets and deleting
+
+- `GET export/<events|sessions|screens|clicks|product|growth|revenue|costs>?format=csv|xlsx|json` takes the filters of
+  its page. Owners and admins only, at most 50,000 rows; `x-export-truncated: 1` says the file was cut.
+- `PUT targets/<tile key>` `{ value }` (null takes it away) sets what a figure should reach; owners and admins. Totals
+  have a target for 30 days, scaled to the period. Every tile then answers `target: { goal, line, met }`.
+- `GET person-data?person=` counts and `POST person-data/delete` `{ person, reason }` deletes the events and visits of
+  one person or device for good (owners and admins), for a privacy request.
+- Changes that leave no record version are told to the audit log as `analytics.<what>`: `ingestion-keys.created` and
+  `.revoked`, `tracking-settings.updated`, `mail-settings.updated`, `event-names.updated`, `targets.updated`,
+  `tracking-data.exported`, `tracking-data.deleted`.
+
 ## Alerts and mails
 
 - An alert watches one dashboard tile (`ABOVE`, `BELOW`, `RISES BY %`, `FALLS BY %` against the period before). Active
@@ -108,7 +134,11 @@ days, or forever, which is the default). Every 6 hours a sweep deletes what is o
   admins can check one by hand (`POST alerts/<id>/check`).
 - Analytics mails: a schedule per organization (time, weekday for weekly mails, UTC offset; `GET/PUT mail-settings`)
   and subscribers who pick dashboards, daily or weekly. A server down through the send time sends when it is back.
-- Both write `deliveries` records (status `queued`), one per recipient. Communications turns each into an email
+- Reports: dashboards saved under a name with a period. They open any time, go out by hand, or daily, weekly (on the
+  weekday of the mails) or monthly (on the first) to their recipients.
+- `GET mail-state`: for each subscriber and report when a mail last went out, how it ended and why it failed, and when
+  the next one goes.
+- Alerts, mails and reports write `deliveries` records (status `queued`), one per recipient. Communications turns each into an email
   (its reaction on `analytics.deliveries.created`), and the reaction here on `communications.messages.updated`
   copies sent or failed, `sentAt` and `error` back. Run state lives in `_alert_state` and
   `_mail_state`, so checks do not make new record versions.
@@ -117,8 +147,11 @@ days, or forever, which is the default). Every 6 hours a sweep deletes what is o
 
 Reading: `get_visitors_report`, `get_live_visitors`, `get_product_overview`, `get_tracked_events`,
 `get_screen_report`, `get_click_report`, `list_visits`, `compute_funnel`, `get_retention`, `get_time_spent`,
-`list_active_people`, `get_business_dashboard`, `get_tracking_settings`. Changing: `update_tracking_settings` (asks
-for confirmation) and `check_alert_now`, both for owners and admins.
+`list_active_people`, `get_business_dashboard`, `get_tracking_settings`, `list_events`, `get_event`, `get_person`,
+`get_journeys`, `list_funnel_steps`, `get_tracking_health`, `list_event_names`, `get_saved_report`,
+`get_report_mail_status`, `count_person_data`. Changing, for owners and admins: `check_alert_now`,
+`describe_event_name`, `set_figure_target`, and after a confirmation `update_tracking_settings`, `send_saved_report`
+and `delete_person_data`.
 
 ## Cross-portal
 

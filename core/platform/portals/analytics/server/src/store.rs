@@ -28,7 +28,7 @@ pub fn coll(db: &Database, name: &str) -> mongodb::Collection<Document> {
     db.collection::<Document>(name)
 }
 
-fn index(keys: Document, unique: bool) -> IndexModel {
+pub fn index(keys: Document, unique: bool) -> IndexModel {
     IndexModel::builder()
         .keys(keys)
         .options(IndexOptions::builder().unique(unique).build())
@@ -44,6 +44,10 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
             index(doc! { "orgId": 1, "sessionId": 1, "occurredAt": 1 }, false),
             index(doc! { "orgId": 1, "userId": 1, "occurredAt": -1 }, false),
             index(doc! { "orgId": 1, "deviceId": 1, "occurredAt": -1 }, false),
+            index(
+                doc! { "orgId": 1, "screenName": 1, "occurredAt": -1 },
+                false,
+            ),
         ])
         .await?;
     coll(db, SESSIONS)
@@ -68,7 +72,7 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     coll(db, MAIL_SETTINGS)
         .create_index(index(doc! { "orgId": 1 }, true))
         .await?;
-    Ok(())
+    crate::health::ensure_indexes(db).await
 }
 
 /// An organization the super-admin deleted: its keys stop working and its mails stop. Its data stays until purged,
@@ -297,15 +301,15 @@ pub async fn roll_up(
 
 // ---- Reads ----
 
-fn s(d: &Document, k: &str) -> String {
+pub fn s(d: &Document, k: &str) -> String {
     d.get_str(k).unwrap_or_default().to_owned()
 }
 
-fn ms(d: &Document, k: &str) -> i64 {
+pub fn ms(d: &Document, k: &str) -> i64 {
     d.get_datetime(k).map_or(0, |t| t.timestamp_millis())
 }
 
-fn int(d: &Document, k: &str) -> i64 {
+pub fn int(d: &Document, k: &str) -> i64 {
     match d.get(k) {
         Some(Bson::Int64(n)) => *n,
         Some(Bson::Int32(n)) => i64::from(*n),

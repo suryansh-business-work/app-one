@@ -1,5 +1,5 @@
 import { formatValue } from '@dashapp/platform-ui';
-import type { Compare, Dimension, FigureFormat, Tile } from './api.ts';
+import type { Compare, Dimension, EventItem, FigureFormat, Tile } from './api.ts';
 
 const oneDecimal = (value: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value);
 
@@ -41,6 +41,7 @@ export function changeOf(tile: Pick<Tile, 'value' | 'previous'>): number | null 
 export function changeLine(tile: Tile, compare: Compare = 'previous'): { text: string; tone: 'good' | 'bad' | 'neutral' } {
   const before = compare === 'year' ? 'the same time last year' : 'the period before';
   const change = changeOf(tile);
+  if (tile.value === null) return { text: 'No data yet', tone: 'neutral' };
   if (change === null) return { text: 'No earlier figure to compare', tone: 'neutral' };
   if (change === 0) return { text: `Same as ${before}`, tone: 'neutral' };
   const better = change > 0 === tile.higherIsBetter;
@@ -66,6 +67,22 @@ export function originLabel(dimension: Dimension, key: string): string {
   if (dimension === 'language') return named('language', key);
   if (dimension === 'device') return key[0]!.toUpperCase() + key.slice(1);
   return key;
+}
+
+/** The kinds of events a list can be narrowed to, as the server knows them. */
+export const KINDS = [
+  ['', 'Everything'],
+  ['screens', 'Screens'],
+  ['clicks', 'Clicks'],
+  ['errors', 'Errors'],
+  ['frustration', 'Frustration'],
+] as const;
+
+/** What one event says, in words. */
+export function describeEvent(e: EventItem): string {
+  if (e.name === 'screen_view') return `Opened ${e.screenName || 'a screen'}${e.previousScreen ? ` from ${e.previousScreen}` : ''}`;
+  if (e.name === 'element_click') return `Clicked ${e.elementName || e.elementId || 'an element'}${e.screenName ? ` on ${e.screenName}` : ''}`;
+  return e.name.replaceAll('_', ' ');
 }
 
 /** A person as the pages name them: their id, or "Visitor" and the device for someone never signed in. */

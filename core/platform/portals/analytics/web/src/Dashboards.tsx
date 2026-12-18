@@ -5,10 +5,11 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type BoardAnswer } from './api.ts';
+import { ExportButton, type ExportWhat } from './Exports.tsx';
 import { PeriodBar, usePeriod } from './Period.tsx';
 import { BoardView, Loaded, Records } from './Shared.tsx';
 
-type Props = Readonly<{ title: string; area: string; description: string; extra?: string; empty: string }>;
+type Props = Readonly<{ title: string; area: ExportWhat | 'testing'; description: string; extra?: string; empty: string }>;
 
 /** A business dashboard over a period, compared with the one before or last year's. */
 function Dashboard({ title, area, description, extra = '', empty }: Props) {
@@ -17,12 +18,21 @@ function Dashboard({ title, area, description, extra = '', empty }: Props) {
   const state = useApi<BoardAnswer>(`${analyticsApi(org.slug, `board/${area}`)}?${query}${extra}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description={description} actions={<PeriodBar value={period} onChange={setPeriod} compares />} />
+      <SectionHeader
+        title={title}
+        description={description}
+        actions={(
+          <>
+            <PeriodBar value={period} onChange={setPeriod} compares />
+            {area !== 'testing' && <ExportButton what={area} query={query} />}
+          </>
+        )}
+      />
       <Loaded state={state}>
         {(d) => (
           <Stack spacing={2}>
             {d.board.tiles.every((t) => !t.value && !t.previous) && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
-            <BoardView board={d.board} compare={d.window.compare} />
+            <BoardView board={d.board} compare={d.window.compare} onTarget={state.reload} />
           </Stack>
         )}
       </Loaded>

@@ -46,12 +46,14 @@ describe('Mails', () => {
     const api = mockApi({
       [`GET ${API}/mail-settings`]: settings,
       [`GET ${M}/mail-subscribers`]: { ...emptyPage, items: [olga], total: 1 },
-      [`GET ${API}/mail-state`]: { s1: { lastSentAt: null } },
+      [`GET ${API}/mail-state`]: { s1: { status: 'sent', error: null, lastSentAt: null, nextAt: '2026-12-20T09:00:00Z' } },
       [`POST ${API}/mail-subscribers/s1/send`]: { delivery: 'd1' },
     });
     show(<Mails title="Analytics mails" />);
     expect(await screen.findByText('revenue, costs')).toBeInTheDocument();
     expect(screen.getByText('Daily, last 7 days')).toBeInTheDocument();
+    expect(await screen.findByText('Sent')).toBeInTheDocument();
+    expect(screen.getByText(/20/, { selector: 'td' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
     expect(await screen.findByText('A report to olga@acme.com is queued in Deliveries.')).toBeInTheDocument();
     expect(api.to(`POST ${API}/mail-subscribers/s1/send`)).toHaveLength(1);

@@ -11,19 +11,13 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
-import { useCallback, useState } from 'react';
-import { analyticsApi, type EventItem, type SessionAnswer, type SessionItem, type SessionsAnswer } from './api.ts';
-import { formatDuration, originLabel, personLabel, when } from './format.ts';
+import { useCallback, useRef, useState } from 'react';
+import { analyticsApi, type SessionAnswer, type SessionItem, type SessionsAnswer } from './api.ts';
+import { ExportButton } from './Exports.tsx';
+import { describeEvent, formatDuration, originLabel, personLabel, when } from './format.ts';
 import { PeriodBar, usePeriod } from './Period.tsx';
+import { Profile } from './Person.tsx';
 import { Loaded } from './Shared.tsx';
-import { Profile } from './Users.tsx';
-
-/** What one event in a session's timeline says. */
-export function describeEvent(e: EventItem): string {
-  if (e.name === 'screen_view') return `Opened ${e.screenName || 'a screen'}${e.previousScreen ? ` from ${e.previousScreen}` : ''}`;
-  if (e.name === 'element_click') return `Clicked ${e.elementName || e.elementId || 'an element'}${e.screenName ? ` on ${e.screenName}` : ''}`;
-  return e.name.replaceAll('_', ' ');
-}
 
 const joined = (parts: string[]) => parts.filter(Boolean).join(' · ');
 
@@ -101,6 +95,7 @@ export function Sessions({ title }: Readonly<{ title: string }>) {
   const [problem, setProblem] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
+  const reload = useRef<(() => void) | null>(null);
   const fetchRows = useCallback(async (q: TableQuery, signal: AbortSignal) => {
     const page = new URLSearchParams({ page: String(q.page), pageSize: String(q.pageSize), problem });
     const d = await request<SessionsAnswer>(`${analyticsApi(org.slug, 'sessions')}?${query}&${page.toString()}`, { signal });
@@ -109,7 +104,7 @@ export function Sessions({ title }: Readonly<{ title: string }>) {
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Each visit, newest first. Open one to follow it screen by screen." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
-      <Card title="Visits">
+      <Card title="Visits" action={<ExportButton what="sessions" query={`${query}&problem=${problem}`} />}>
         <DataTable<SessionItem>
           tableId="analytics-sessions"
           ariaLabel="Sessions"
@@ -120,6 +115,8 @@ export function Sessions({ title }: Readonly<{ title: string }>) {
           onRowClick={(s) => setOpen(s.sessionId)}
           searchable={false}
           savedViews={false}
+          exportFormats={[]}
+          refetchRef={reload}
           emptyText={problem ? 'No visit had this problem.' : 'No sessions in this period.'}
           toolbarActions={(
             <TextField select size="small" label="Show" value={problem} onChange={(e) => setProblem(e.target.value)} sx={{ minWidth: 150 }} slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}>
@@ -129,7 +126,7 @@ export function Sessions({ title }: Readonly<{ title: string }>) {
         />
       </Card>
       {open && <SessionDialog id={open} onClose={() => setOpen(null)} onPerson={(actor) => { setOpen(null); setPerson(actor); }} />}
-      {person && <Profile actor={person} onClose={() => setPerson(null)} />}
+      {person && <Profile actor={person} onClose={() => setPerson(null)} onDeleted={() => reload.current?.()} />}
     </Stack>
   );
 }

@@ -3,8 +3,10 @@
 //! the figure on the page it links to.
 
 use crate::business::{self, Board, Cost, Member, Payment, Run, Tile, tile};
+use crate::habits;
 use crate::period::{DAY_MS, Window, day_key, parse_instant};
 use crate::product::{self, Ev};
+use crate::settings;
 use crate::store::{self, EVENTS, Narrow};
 use futures::TryStreamExt;
 use mongodb::Database;
@@ -303,6 +305,17 @@ pub fn product_tiles(now: &product::Figures, before: &product::Figures) -> Vec<T
         "Crashes, render and network failures",
     );
     errors.higher_is_better = false;
+    let mut frustration = tile(
+        "product-frustration",
+        "Frustrated sessions",
+        0.0,
+        0.0,
+        "percent",
+        "Sessions with a rage click, a dead click or repeated going back",
+    );
+    frustration.value = now.frustration_rate;
+    frustration.previous = before.frustration_rate;
+    frustration.higher_is_better = false;
     vec![
         tile(
             "product-active-users",
@@ -339,6 +352,7 @@ pub fn product_tiles(now: &product::Figures, before: &product::Figures) -> Vec<T
         avg,
         bounce,
         errors,
+        frustration,
     ]
 }
 
@@ -380,8 +394,12 @@ pub async fn product_board(
     let narrow = Narrow::default();
     let (now, ..) = product_figures(db, org, w.from, w.to, &narrow).await?;
     let (before, ..) = product_figures(db, org, w.prev_from, w.prev_to, &narrow).await?;
+    let goals = settings::load(db, org).await?.goal_events;
+    let (habits, _) = habits::load(db, org, w, &narrow, &goals).await?;
+    let mut tiles = product_tiles(&now, &before);
+    tiles.extend(habits);
     Ok(Board {
-        tiles: product_tiles(&now, &before),
+        tiles,
         trends: Vec::new(),
         breakdowns: Vec::new(),
         table: None,

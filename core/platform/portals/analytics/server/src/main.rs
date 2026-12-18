@@ -4,18 +4,27 @@
 //! business dashboards, and the hourly alert checks and scheduled mails.
 
 mod alerts;
+mod audit;
 mod boards;
 mod business;
+mod erase;
+mod explorer;
+mod habits;
+mod health;
 mod ingest;
 mod intake;
 mod live;
 mod mails;
 mod mcp;
+mod mcp_data;
+mod paths;
 mod period;
 mod product;
+mod reports;
 mod routes;
 mod settings;
 mod store;
+mod targets;
 #[cfg(test)]
 mod tests;
 mod traffic;
@@ -61,6 +70,9 @@ async fn sweep(records: &Records) -> Result<(), String> {
                 tracing::info!(org, events, sessions, "old tracking data deleted");
             }
             Err(e) => tracing::error!(error = %e, org, "deleting old tracking data failed"),
+        }
+        if let Err(e) = health::sweep(&records.db, &org, store::now()).await {
+            tracing::error!(error = %e, org, "deleting old tracking counts failed");
         }
     }
     Ok(())

@@ -2,7 +2,7 @@
 //! the pages, so a figure an assistant reads is the figure on the page.
 
 use crate::period::PeriodQuery;
-use crate::routes::{self, FunnelBody, RetentionQuery, SearchQuery, SessionQuery};
+use crate::routes::{self, ElementQuery, FunnelBody, RetentionQuery, SearchQuery, SessionQuery};
 use crate::settings::{self, Settings};
 use crate::{alerts, live, store, traffic};
 use portal_engine::error::{ApiError, ApiResult};
@@ -32,7 +32,7 @@ pub struct Span {
 }
 
 impl Span {
-    fn query(self) -> PeriodQuery {
+    pub fn query(self) -> PeriodQuery {
         PeriodQuery {
             days: self.days,
             preset: self.preset,
@@ -69,6 +69,15 @@ struct NameArgs {
     period: Span,
     /// One event or screen to detail; only the list when left out.
     name: Option<String>,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+struct ClickArgs {
+    period: Span,
+    /// One element's id or label to detail, with its screen; only the list when left out.
+    element: Option<String>,
+    screen: Option<String>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -185,6 +194,12 @@ async fn check_alert(call: &ToolCall, id: &str) -> ApiResult<Value> {
 }
 
 pub fn tools() -> Vec<McpTool> {
+    let mut all = crate::mcp_data::tools();
+    all.extend(reports());
+    all
+}
+
+fn reports() -> Vec<McpTool> {
     vec![
         McpTool::read(
             "get_visitors_report",
@@ -228,9 +243,14 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_click_report",
-            "What people clicked in a period: clicks, people, repeated clicks and click rate per element.",
-            |call: ToolCall, a: SpanArgs| async move {
-                routes::elements_of(&call.state.records.db, &call.org, &a.period.query()).await
+            "What people clicked in a period: clicks, people, repeated clicks and click rate per element; with an element and its screen, also its trend and who pressed it.",
+            |call: ToolCall, a: ClickArgs| async move {
+                let one = ElementQuery {
+                    element: a.element,
+                    screen: a.screen,
+                };
+                let db = &call.state.records.db;
+                routes::elements_of(db, &call.org, &a.period.query(), Some(one)).await
             },
         ),
         McpTool::read(
@@ -310,9 +330,9 @@ pub fn tools() -> Vec<McpTool> {
             "update_tracking_settings",
             "Changes how visits are tracked. Stopping loses the visits meanwhile, and a shorter keeping time deletes older events for good. Ask the user first.",
             |call: ToolCall, a: SettingsArgs| async move {
-                let db = &call.state.records.db;
-                let next = a.over(settings::load(db, &call.org).await?);
-                settings::save(db, &call.org, &call.actor.email, next).await
+                let r = &call.state.records;
+                let next = a.over(settings::load(&r.db, &call.org).await?);
+                settings::save(r, &call.org, &call.actor.email, next).await
             },
         )
         .confirmed(),

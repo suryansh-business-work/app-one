@@ -2,7 +2,7 @@
 //! clickstream elements, funnels, cohort retention and time spent. The routes read events and sessions for a period
 //! (`store.rs`) and hand them here.
 
-use crate::ingest::{APP_BACKGROUND, ELEMENT_CLICK, SCREEN_VIEW};
+use crate::ingest::{APP_BACKGROUND, ELEMENT_CLICK, ERROR_EVENTS, FRUSTRATION_EVENTS, SCREEN_VIEW};
 use crate::period::{Window, bucket_of_day, day_key, monday_of, rate};
 use crate::visit::Visit;
 use portal_engine::calendar::add_days;
@@ -191,6 +191,22 @@ pub struct ScreenRow {
     pub exit_rate: f64,
     /// The share of sessions that began on the screen and saw nothing else.
     pub bounce_rate: f64,
+    /// 0 to 100, how well the screen goes; None with too few views to tell.
+    pub score: Option<f64>,
+}
+
+/// The fewest views an experience score is given for.
+pub const SCORE_VIEWS: i64 = 20;
+
+/// How well a screen goes: 100, less up to 30 for visits that end on it, 40 for signs of frustration (rage and dead
+/// clicks; one in five views costs it all) and 30 for errors (one in ten views costs it all).
+pub fn experience(views: i64, exits: i64, frustrations: i64, errors: i64) -> Option<f64> {
+    if views < SCORE_VIEWS {
+        return None;
+    }
+    let per = |n: i64, most: f64| (n as f64 / views as f64 * most).min(1.0);
+    let lost = 30.0 * per(exits, 1.0) + 40.0 * per(frustrations, 5.0) + 30.0 * per(errors, 10.0);
+    Some((100.0 - lost).round())
 }
 
 /// Foreground time per screen: what a screen view closed for the screen before it, and a background for the one on
@@ -243,17 +259,28 @@ pub fn screen_rows(
             *exits.entry(&s.exit).or_default() += 1;
         }
     }
+    let mut trouble: HashMap<&str, (i64, i64)> = HashMap::new();
+    for e in evs {
+        let name = e.name.as_str();
+        if FRUSTRATION_EVENTS.contains(&name) {
+            trouble.entry(&e.screen).or_default().0 += 1;
+        } else if ERROR_EVENTS.contains(&name) {
+            trouble.entry(&e.screen).or_default().1 += 1;
+        }
+    }
     let mut rows: Vec<ScreenRow> = screen_views(evs, owners)
         .into_iter()
         .map(|(screen, (views, people))| {
             let total = time.get(&screen).copied().unwrap_or(0);
             let entered = entries.get(screen.as_str()).copied().unwrap_or(0);
             let exited = exits.get(screen.as_str()).copied().unwrap_or(0);
+            let (frustrated, failed) = trouble.get(screen.as_str()).copied().unwrap_or_default();
             ScreenRow {
                 avg_time_ms: (total > 0).then(|| (total as f64 / views as f64).round() as i64),
                 total_time_ms: total,
                 entries: entered,
                 exits: exited,
+                score: experience(views, exited, frustrated, failed),
                 exit_rate: rate(exited as f64, views as f64).unwrap_or(0.0),
                 bounce_rate: rate(
                     bounces.get(screen.as_str()).copied().unwrap_or(0) as f64,
@@ -412,6 +439,119 @@ pub fn element_rows(evs: &[Ev], owners: &HashMap<String, String>) -> Vec<Element
         .collect();
     rows.sort_by(|a, b| b.clicks.cmp(&a.clicks).then(a.key.cmp(&b.key)));
     rows
+}
+
+/// One element opened: its clicks over time, who pressed it, and from which screens and platforms.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementDetail {
+    pub key: String,
+    pub screen_name: String,
+    pub clicks: i64,
+    pub unique_users: usize,
+    pub series: CountSeries,
+    pub people: Vec<Count>,
+    /// Every screen an element by this id or label was pressed on.
+    pub screens: Vec<Count>,
+    pub platforms: Vec<Count>,
+    pub versions: Vec<Count>,
+}
+
+pub fn element_detail(
+    (key, screen): (&str, &str),
+    evs: &[Ev],
+    owners: &HashMap<String, String>,
+    w: &Window,
+) -> ElementDetail {
+    let everywhere: Vec<&Ev> = evs
+        .iter()
+        .filter(|e| e.name == ELEMENT_CLICK && e.element_key() == key)
+        .collect();
+    let here: Vec<&Ev> = everywhere
+        .iter()
+        .copied()
+        .filter(|e| e.screen == screen)
+        .collect();
+    let people: Vec<String> = here.iter().map(|e| actor(e, owners)).collect();
+    ElementDetail {
+        key: key.to_owned(),
+        screen_name: screen.to_owned(),
+        clicks: here.len() as i64,
+        unique_users: people.iter().collect::<HashSet<_>>().len(),
+        series: count_series(here.iter().copied(), owners, w),
+        people: count_by(people.iter().map(String::as_str), 20),
+        screens: count_by(everywhere.iter().map(|e| e.screen.as_str()), 10),
+        platforms: count_by(here.iter().map(|e| e.platform.as_str()), 10),
+        versions: count_by(
+            here.iter()
+                .map(|e| e.app_version.as_str())
+                .filter(|v| !v.is_empty()),
+            10,
+        ),
+    }
+}
+
+// ---- People ----
+
+/// What is known of one person from their visits, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facts {
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub sessions: i64,
+    pub events: i64,
+    pub clicks: i64,
+    pub errors: i64,
+    pub frustrations: i64,
+    pub devices: usize,
+    pub platforms: Vec<Count>,
+    pub systems: Vec<Count>,
+    pub versions: Vec<Count>,
+    pub countries: Vec<Count>,
+    pub languages: Vec<Count>,
+    /// How the first visit arrived.
+    pub first_channel: String,
+    pub first_source: String,
+}
+
+/// The operating system of a visit: the browser's, else what the app said.
+pub fn system_of(s: &Sess) -> &str {
+    if s.visit.os.is_empty() {
+        &s.os_version
+    } else {
+        &s.visit.os
+    }
+}
+
+fn told<'a>(values: impl Iterator<Item = &'a str>) -> Vec<Count> {
+    count_by(values.filter(|v| !v.is_empty()), 5)
+}
+
+pub fn facts(sessions: &[Sess]) -> Option<Facts> {
+    let first = sessions.iter().min_by_key(|s| s.started)?;
+    let sum = |f: fn(&Sess) -> i64| sessions.iter().map(f).sum::<i64>();
+    Some(Facts {
+        first_seen: first.started,
+        last_seen: sessions.iter().map(|s| s.ended).max().unwrap_or(0),
+        sessions: sessions.len() as i64,
+        events: sum(|s| s.events),
+        clicks: sum(|s| s.clicks),
+        errors: sum(|s| s.errors),
+        frustrations: sum(|s| s.frustrations),
+        devices: sessions
+            .iter()
+            .map(|s| s.device.as_str())
+            .collect::<HashSet<_>>()
+            .len(),
+        platforms: told(sessions.iter().map(|s| s.platform.as_str())),
+        systems: told(sessions.iter().map(system_of)),
+        versions: told(sessions.iter().map(|s| s.app_version.as_str())),
+        countries: told(sessions.iter().map(|s| s.visit.country.as_str())),
+        languages: told(sessions.iter().map(|s| s.visit.language.as_str())),
+        first_channel: first.visit.channel.clone(),
+        first_source: first.visit.source.clone(),
+    })
 }
 
 // ---- Funnels ----
@@ -936,6 +1076,8 @@ pub struct TimeSpentUser {
     pub active_days: i64,
     pub sessions: i64,
     pub avg_daily_ms: Option<i64>,
+    /// Over the months the person was there in.
+    pub avg_monthly_ms: Option<i64>,
     pub avg_session_ms: Option<i64>,
     pub last_seen_at: i64,
 }
@@ -977,10 +1119,15 @@ pub fn time_spent(sessions: &[Sess], owners: &HashMap<String, String>, w: &Windo
     }
     let user_days = per.len() as i64;
     let active = users.len() as i64;
+    let mut own_months: HashMap<&str, i64> = HashMap::new();
+    for (a, _) in &months {
+        *own_months.entry(a).or_default() += 1;
+    }
     let mut users: Vec<TimeSpentUser> = users
         .into_iter()
         .map(|(actor, (ms, days, n))| TimeSpentUser {
             last_seen_at: last_seen.get(&actor).copied().unwrap_or(0),
+            avg_monthly_ms: average_of(ms, own_months.get(actor.as_str()).copied().unwrap_or(0)),
             actor,
             total_time_ms: ms,
             active_days: days,
@@ -1062,6 +1209,8 @@ pub struct Figures {
     pub bounce_rate: Option<f64>,
     pub events_per_session: Option<f64>,
     pub errors: i64,
+    /// % of the sessions with a rage click, a dead click or repeated going back.
+    pub frustration_rate: Option<f64>,
 }
 
 pub fn figures(evs: &[Ev], sessions: &[Sess], owners: &HashMap<String, String>) -> Figures {
@@ -1084,6 +1233,10 @@ pub fn figures(evs: &[Ev], sessions: &[Sess], owners: &HashMap<String, String>) 
             )
         }),
         errors: sessions.iter().map(|s| s.errors).sum(),
+        frustration_rate: rate(
+            sessions.iter().filter(|s| s.frustrations > 0).count() as f64,
+            sessions.len() as f64,
+        ),
     }
 }
 
@@ -1098,6 +1251,9 @@ pub struct Overview {
     pub top_screens: Vec<Count>,
     pub platforms: Vec<Count>,
     pub versions: Vec<Count>,
+    pub devices: Vec<Count>,
+    pub systems: Vec<Count>,
+    pub first_screens: Vec<Count>,
 }
 
 pub fn overview(
@@ -1135,6 +1291,15 @@ pub fn overview(
                 .iter()
                 .filter(|s| !s.app_version.is_empty())
                 .map(|s| s.app_version.as_str()),
+            10,
+        ),
+        devices: count_by(sessions.iter().map(|s| s.device_type.as_str()), 10),
+        systems: count_by(sessions.iter().map(system_of), 10),
+        first_screens: count_by(
+            sessions
+                .iter()
+                .map(|s| s.entry.as_str())
+                .filter(|s| !s.is_empty()),
             10,
         ),
     }

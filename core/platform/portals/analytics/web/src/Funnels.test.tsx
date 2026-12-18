@@ -1,8 +1,8 @@
 import { mockApi, record } from '@dashapp/platform-ui/testing';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { FunnelAnswer } from './api.ts';
+import type { FunnelAnswer, FunnelSteps } from './api.ts';
 import { API, M, emptyPage, show, window2 } from './fixtures.ts';
 import { Funnels, stepsOf } from './Funnels.tsx';
 
@@ -14,7 +14,14 @@ const result: FunnelAnswer = {
     { entered: 10, conversionFromPrevious: null, conversionFromStart: 100, dropped: 6, medianMsFromPrevious: null },
     { entered: 4, conversionFromPrevious: 40, conversionFromStart: 40, dropped: 0, medianMsFromPrevious: 90_000 },
   ],
+  afterStopping: [[{ key: 'Help', count: 4 }, { key: '', count: 2 }], []],
   truncated: false,
+};
+const known: FunnelSteps = {
+  events: [{ step: 'event:purchase', label: 'purchase', count: 40 }],
+  screens: [{ step: 'screen:Home', label: 'Home', count: 90 }],
+  elements: [{ step: 'element:Checkout|pay', label: 'Pay now (Checkout)', count: 20 }],
+  ready: [{ name: 'A visit to purchase', steps: ['event:screen_view', 'event:purchase'] }],
 };
 
 describe('stepsOf', () => {
@@ -48,9 +55,32 @@ describe('Funnels', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByText('1. Screen: Home')).toBeInTheDocument();
     expect(screen.getByText('1.5 min')).toBeInTheDocument();
+    const after = within(screen.getByRole('table', { name: 'Stopped at 1. Screen: Home: where they went' }));
+    expect(after.getByText('Help')).toBeInTheDocument();
+    expect(after.getByText('Nowhere: they left')).toBeInTheDocument();
+    expect(screen.queryByText(/Stopped at 2/)).not.toBeInTheDocument();
     const call = api.to(`POST ${API}/funnel`)[0]!;
     expect(call.body).toEqual({ steps: 'screen:Home\nevent:purchase', windowDays: 3 });
     expect(call.query.get('platform')).toBe('ios');
+  });
+
+  it('builds the steps from what the apps sent, or takes a ready-made funnel', async () => {
+    mockApi({ [`GET ${M}/funnels`]: emptyPage, [`GET ${API}/funnel-steps`]: known });
+    show(<Funnels title="Funnels" />);
+    const add = screen.getByRole('combobox', { name: 'Add a step' });
+    await userEvent.type(add, 'hom');
+    await userEvent.click(await screen.findByRole('option', { name: 'Home · 90' }));
+    expect(screen.getByLabelText('Steps')).toHaveValue('screen:Home');
+    expect(add).toHaveValue('');
+    await userEvent.type(add, 'pay');
+    await userEvent.click(await screen.findByRole('option', { name: 'Pay now (Checkout) · 20' }));
+    expect(screen.getByLabelText('Steps')).toHaveValue('screen:Home\nelement:Checkout|pay');
+    await userEvent.type(add, 'zzz');
+    expect(await screen.findByText('Nothing sent by that name in the last 30 days')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Saved funnel' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Ready-made: A visit to purchase' }));
+    expect(screen.getByLabelText('Steps')).toHaveValue('event:screen_view\nevent:purchase');
   });
 
   it('shows the server field error', async () => {

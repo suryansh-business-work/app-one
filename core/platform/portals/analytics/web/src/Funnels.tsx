@@ -1,5 +1,7 @@
 import { Card, check, errorMessage, moduleApi, request, SectionHeader, TrendChart, usePortal, useApi, z, ApiError, ScrollBox, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -10,11 +12,13 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { analyticsApi, type FunnelAnswer } from './api.ts';
+import { analyticsApi, type FunnelAnswer, type FunnelSteps, type StepChoice } from './api.ts';
 import { formatDuration, formatFigure } from './format.ts';
 import { PeriodBar, usePeriod } from './Period.tsx';
-import { Records, Truncated } from './Shared.tsx';
+import { CountList, halves, Records, Truncated } from './Shared.tsx';
 
+/** In the list, a funnel made of the organization's goals rather than a saved one. */
+const READY = 'ready:';
 const KINDS = ['event', 'screen', 'element'];
 
 /** One step per line, `event:`, `screen:` or `element:` and a value; a bare line is an event name. */
@@ -40,11 +44,42 @@ export const funnelSchema = z.object({
 
 const stepLabel = (s: { kind: string; value: string }) => (s.kind === 'event' ? s.value : `${s.kind === 'screen' ? 'Screen' : 'Click'}: ${s.value}`);
 
+const GROUPS = [
+  ['events', 'Events'],
+  ['screens', 'Screens'],
+  ['elements', 'Clicks'],
+] as const;
+
+/** Adds a step from what the apps really sent in the last 30 days, the most common first. */
+function StepPicker({ known, onAdd }: Readonly<{ known: FunnelSteps | null; onAdd: (step: string) => void }>) {
+  const options = GROUPS.flatMap(([key, group]) => (known?.[key] ?? []).map((o) => ({ ...o, group })));
+  const [text, setText] = useState('');
+  return (
+    <Autocomplete<StepChoice & { group: string }>
+      size="small"
+      options={options}
+      groupBy={(o) => o.group}
+      getOptionLabel={(o) => o.label}
+      getOptionKey={(o) => o.step}
+      value={null}
+      inputValue={text}
+      onInputChange={(_, next, why) => setText(why === 'input' ? next : '')}
+      // The box never holds a value, so the only change is a choice.
+      onChange={(_, o) => onAdd(o!.step)}
+      noOptionsText="Nothing sent by that name in the last 30 days"
+      renderOption={({ key, ...props }, o) => <li key={key} {...props}>{`${o.label} · ${o.count.toLocaleString()}`}</li>}
+      renderInput={(params) => <TextField {...params} label="Add a step" helperText="From what your apps sent in the last 30 days" />}
+      sx={{ maxWidth: 480 }}
+    />
+  );
+}
+
 /** Funnels: how many people get from a first step to a last one, within a window, and where the rest stop. */
 export function Funnels({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
   const saved = useApi<RecordPage>(`${moduleApi(org.slug, 'funnels')}?pageSize=100`);
+  const known = useApi<FunnelSteps>(analyticsApi(org.slug, 'funnel-steps'));
   const [form, setForm] = useState({ funnel: '', steps: '', windowDays: '7' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [answer, setAnswer] = useState<FunnelAnswer | null>(null);
@@ -52,6 +87,10 @@ export function Funnels({ title }: Readonly<{ title: string }>) {
   const [busy, setBusy] = useState(false);
 
   const pick = (id: string) => {
+    if (id.startsWith(READY)) {
+      setForm({ ...form, funnel: id, steps: known.data!.ready[Number(id.slice(READY.length))]!.steps.join('\n') });
+      return;
+    }
     const f = saved.data?.items.find((r) => r.id === id);
     setForm({ funnel: id, steps: String(f?.values.steps ?? ''), windowDays: String(f?.values.windowDays ?? 7) });
     const platform = String(f?.values.platform ?? 'all');
@@ -82,7 +121,9 @@ export function Funnels({ title }: Readonly<{ title: string }>) {
           <TextField select size="small" label="Saved funnel" value={form.funnel} onChange={(e) => pick(e.target.value)}>
             <MenuItem value="">Write the steps here</MenuItem>
             {(saved.data?.items ?? []).map((r) => <MenuItem key={r.id} value={r.id}>{String(r.values.name ?? r.id)}</MenuItem>)}
+            {(known.data?.ready ?? []).map((r, i) => <MenuItem key={r.name} value={`${READY}${i}`}>{`Ready-made: ${r.name}`}</MenuItem>)}
           </TextField>
+          <StepPicker known={known.data} onAdd={(step) => setForm({ ...form, funnel: '', steps: [form.steps.trimEnd(), step].filter(Boolean).join('\n') })} />
           <TextField
             label="Steps"
             multiline
@@ -131,6 +172,11 @@ export function Funnels({ title }: Readonly<{ title: string }>) {
               </Table>
             </ScrollBox>
           </Card>
+          <Box sx={halves}>
+            {answer.steps.map((s, i) => (answer.afterStopping[i]?.length ? (
+              <CountList key={`${i}-${s.value}`} title={`Stopped at ${i + 1}. ${stepLabel(s)}: where they went`} counts={answer.afterStopping[i]} label={(k) => k || 'Nowhere: they left'} />
+            ) : null))}
+          </Box>
         </Stack>
       )}
       <Records id="funnels" title="Saved funnels" />

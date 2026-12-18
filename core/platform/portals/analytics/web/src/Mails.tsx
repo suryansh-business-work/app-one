@@ -13,8 +13,9 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { analyticsApi, type Schedule } from './api.ts';
+import { analyticsApi, type MailRun, type Schedule } from './api.ts';
 import { when } from './format.ts';
+import { LastRun } from './MailRun.tsx';
 import { viewerOffset } from './Period.tsx';
 import { Loaded, Records } from './Shared.tsx';
 
@@ -83,7 +84,7 @@ export function Mails({ title }: Readonly<{ title: string }>) {
   const manager = canManage(session, org);
   const schedule = useApi<Schedule>(analyticsApi(org.slug, 'mail-settings'));
   const subs = useApi<RecordPage>(`${moduleApi(org.slug, 'mail-subscribers')}?pageSize=100`);
-  const sent = useApi<Record<string, { lastSentAt: string | null }>>(analyticsApi(org.slug, 'mail-state'));
+  const sent = useApi<Record<string, MailRun>>(analyticsApi(org.slug, 'mail-state'));
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -119,7 +120,7 @@ export function Mails({ title }: Readonly<{ title: string }>) {
               <ScrollBox label="Subscribers">
                 <Table size="small" aria-label="Subscribers">
                   <TableHead>
-                    <TableRow><TableCell>Who</TableCell><TableCell>Dashboards</TableCell><TableCell>How often</TableCell><TableCell>Last sent</TableCell><TableCell /></TableRow>
+                    <TableRow><TableCell>Who</TableCell><TableCell>Dashboards</TableCell><TableCell>How often</TableCell><TableCell>Last sent</TableCell><TableCell>Next</TableCell><TableCell /></TableRow>
                   </TableHead>
                   <TableBody>
                     {page.items.map((s) => (
@@ -127,7 +128,8 @@ export function Mails({ title }: Readonly<{ title: string }>) {
                         <TableCell>{String(s.values.name ?? '')}<Typography variant="caption" component="div" color="text.secondary">{String(s.values.email ?? '')}</Typography></TableCell>
                         <TableCell>{Array.isArray(s.values.pages) ? s.values.pages.join(', ') : ''}</TableCell>
                         <TableCell>{s.values.frequency === 'daily' ? 'Daily' : 'Weekly'}, last {String(s.values.days ?? 7)} days{s.values.active === false ? ' (paused)' : ''}</TableCell>
-                        <TableCell>{when(sent.data?.[s.id]?.lastSentAt)}</TableCell>
+                        <TableCell><LastRun run={sent.data?.[s.id]} /></TableCell>
+                        <TableCell>{when(sent.data?.[s.id]?.nextAt)}</TableCell>
                         <TableCell align="right">{manager && <Button size="small" color="inherit" disabled={busy === s.id} onClick={() => void sendNow(s)}>{busy === s.id ? 'Sending…' : 'Send now'}</Button>}</TableCell>
                       </TableRow>
                     ))}

@@ -22,6 +22,7 @@ describe('Revenue', () => {
     expect(screen.getByText('Top customers')).toBeInTheDocument();
     expect(screen.getByText('Asha')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Payments' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set target: Collected' })).toBeInTheDocument();
   });
 });
 

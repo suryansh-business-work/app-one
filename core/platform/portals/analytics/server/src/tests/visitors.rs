@@ -9,7 +9,7 @@ const SITE: &str = "https://www.shop.example.test";
 
 impl World {
     /// A batch as a browser sends it.
-    async fn browse(
+    pub(super) async fn browse(
         &self,
         key: &str,
         headers: &[(&str, &str)],
@@ -33,7 +33,7 @@ impl World {
         )
     }
 
-    async fn website(&self) -> String {
+    pub(super) async fn website(&self) -> String {
         let source = self
             .seed(
                 "sources",
@@ -43,7 +43,7 @@ impl World {
         self.key_for(&source).await
     }
 
-    async fn save_settings(&self, change: Value) {
+    pub(super) async fn save_settings(&self, change: Value) {
         let (_, mut now) = self.get("/analytics/settings").await;
         for (k, v) in change.as_object().unwrap() {
             now[k] = v.clone();
@@ -54,7 +54,7 @@ impl World {
         assert_eq!(s, StatusCode::OK, "{out}");
     }
 
-    async fn stored(&self) -> u64 {
+    pub(super) async fn stored(&self) -> u64 {
         store::coll(&self.h.records.db, store::EVENTS)
             .count_documents(doc! { "orgId": ORG })
             .await
