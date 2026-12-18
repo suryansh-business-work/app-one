@@ -67,6 +67,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   ready: { label: 'Ready', tone: 'good' },
   posted: { label: 'Posted', tone: 'info' },
   retired: { label: 'Retired', tone: 'neutral' },
+  planned: { label: 'Draft', tone: 'neutral' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {
@@ -87,4 +89,10 @@ export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/** An instant as the `datetime-local` input wants it, on the viewer's clock; '' when there is none. */
+export function localInput(iso: string): string {
+  const at = new Date(iso).getTime();
+  return Number.isNaN(at) ? '' : new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }

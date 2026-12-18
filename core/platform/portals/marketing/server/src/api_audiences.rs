@@ -58,7 +58,7 @@ pub async fn marks(records: &Records, org: &str, list: &str) -> ApiResult<HashMa
         .collect())
 }
 
-async fn set_mark(
+pub async fn set_mark(
     records: &Records,
     org: &str,
     list: &str,

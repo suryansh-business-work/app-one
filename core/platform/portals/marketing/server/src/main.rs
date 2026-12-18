@@ -1,10 +1,11 @@
 //! The Marketing portal (marketing.dashapp.cloud). Most of it is its definition, `../portal.json`; this crate adds
 //! what records alone cannot do: short-link redirects and click statistics, audience lists, outreach sequences,
-//! coupons, the publishing calendar and approvals, the social inbox, mail preferences, app pop-ups, analytics and the
+//! coupons, sending campaigns, the publishing calendar and approvals, the social inbox, mail preferences, app pop-ups, analytics and the
 //! scheduled jobs behind them.
 
 mod analytics;
 mod api_audiences;
+mod api_campaigns;
 mod api_coupons;
 mod api_insights;
 mod api_links;
@@ -13,14 +14,22 @@ mod api_preferences;
 mod api_public;
 mod api_social;
 mod audiences;
+mod campaign_engine;
+mod campaigns;
 mod common;
 mod coupons;
+mod engagement;
 mod jobs;
 mod links;
+mod mcp;
 mod rules;
 mod sequences;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_campaigns;
+#[cfg(test)]
+mod tests_engagement;
 mod util;
 
 use common::{
@@ -28,12 +37,16 @@ use common::{
 };
 use mongodb::IndexModel;
 use mongodb::bson::{Document, doc};
+use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use serde_json::Value;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Marketing {
     /// Where the portal is served, for links in emails. None in tests: the jobs do not start.
@@ -42,7 +55,7 @@ pub struct Marketing {
 
 pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
     let index = |keys: Document| IndexModel::builder().keys(keys).build();
-    let plan: [(&str, Vec<Document>); 9] = [
+    let plan: [(&str, Vec<Document>); 13] = [
         (
             CLICKS,
             vec![
@@ -67,6 +80,29 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
         (MEMBERS, vec![doc! { "orgId": 1 }]),
         (SNAPSHOTS, vec![doc! { "orgId": 1, "account": 1, "day": 1 }]),
         (POPUP_SEEN, vec![doc! { "orgId": 1, "visitor": 1 }]),
+        (
+            campaign_engine::EVENTS,
+            vec![
+                doc! { "orgId": 1, "campaign": 1, "at": 1 },
+                doc! { "orgId": 1, "recipient": 1, "at": 1 },
+                doc! { "orgId": 1, "at": 1 },
+            ],
+        ),
+        (
+            campaign_engine::RECIPIENTS,
+            vec![
+                doc! { "orgId": 1, "values.campaign": 1, "values.status": 1, "createdAt": 1 },
+                doc! { "orgId": 1, "values.queuedAt": 1 },
+            ],
+        ),
+        (
+            engagement::DEVICES,
+            vec![doc! { "orgId": 1, "values.key": 1 }],
+        ),
+        (
+            engagement::INBOX,
+            vec![doc! { "orgId": 1, "values.person": 1, "createdAt": -1 }],
+        ),
     ];
     for (coll, keys) in plan {
         db.collection::<Document>(coll)
@@ -139,7 +175,54 @@ impl Extension for Marketing {
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec!["marketing.contacts.#".into()]
+        vec![
+            "marketing.contacts.#".into(),
+            "communications.messages.created".into(),
+            "communications.messages.updated".into(),
+        ]
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        _records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move { campaign_engine::guard(draft) })
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools()
+    }
+
+    /// Campaigns move every half minute (their rate is per minute), push notifications every minute.
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let origin = self
+            .origin
+            .clone()
+            .unwrap_or_else(|| "https://marketing.example.com".into());
+        vec![
+            Schedule::every(
+                "marketing.campaigns",
+                Duration::from_secs(30),
+                move |records: Records| {
+                    let origin = origin.clone();
+                    async move {
+                        campaign_engine::tick(&records, &origin, util::now_ms())
+                            .await
+                            .map_err(|e| e.message)
+                    }
+                },
+            ),
+            Schedule::every(
+                "marketing.engagement",
+                Duration::from_secs(60),
+                |records: Records| async move {
+                    engagement::tick(&records, util::now_ms())
+                        .await
+                        .map_err(|e| e.message)
+                },
+            ),
+        ]
     }
 
     fn on_event<'a>(
@@ -148,6 +231,11 @@ impl Extension for Marketing {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.kind.starts_with("communications.messages.") {
+                campaign_engine::on_message(records, ev)
+                    .await
+                    .map_err(|e| e.message)?;
+            }
             if ev.kind.starts_with("marketing.contacts.")
                 && ev.data.get("values").is_some_and(Value::is_object)
             {
@@ -161,6 +249,8 @@ impl Extension for Marketing {
         axum::Router::new()
             .merge(api_links::router())
             .merge(api_audiences::router())
+            .merge(api_campaigns::router())
+            .merge(engagement::router())
             .merge(api_outreach::router())
             .merge(api_coupons::router())
             .merge(api_social::router())
@@ -170,7 +260,7 @@ impl Extension for Marketing {
     }
 
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        api_public::public_router()
+        api_public::public_router().merge(engagement::public_router())
     }
 }
 

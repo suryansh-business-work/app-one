@@ -15,16 +15,16 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    member: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub member: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -36,7 +36,7 @@ impl World {
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -46,7 +46,7 @@ impl World {
             .id
     }
 
-    async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
+    pub async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
         self.h
             .records
             .get(ORG, module, id)
@@ -57,7 +57,7 @@ impl World {
     }
 
     /// A request without a session, with extra headers; returns status, headers and body text.
-    async fn public(
+    pub async fn public(
         &self,
         path: &str,
         headers: &[(&str, &str)],
@@ -80,7 +80,7 @@ impl World {
     }
 }
 
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(
         DEFINITION,
         true,
@@ -112,7 +112,7 @@ async fn world() -> World {
     }
 }
 
-const BROWSER: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+pub const BROWSER: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
 #[tokio::test]
 async fn short_links_redirect_count_clicks_and_report_stats() {

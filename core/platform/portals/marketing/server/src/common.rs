@@ -160,6 +160,15 @@ pub async fn log_run(
     }
 }
 
+/// The address of whoever acts, for an email field; nothing for an AI client (`mcp@marketing`).
+pub fn address(by: &str) -> Value {
+    if portal_engine::values::is_email(by) {
+        Value::String(by.to_owned())
+    } else {
+        Value::Null
+    }
+}
+
 pub fn s(v: &Value) -> String {
     v.as_str().unwrap_or_default().trim().to_owned()
 }

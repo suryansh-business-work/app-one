@@ -1,5 +1,5 @@
 /** Approvals: what waits for a decision, deciding it (managers), and every approval so far. */
-import { canManage, Card, check, formatDate, FormDialog, KeyValues, listQuery, moduleApi, ModuleSection, SectionHeader, Stat, useApi, usePortal, withQuery, type PortalRecord } from '@dashapp/platform-ui';
+import { canManage, Card, check, formatDate, FormDialog, KeyValues, listQuery, moduleApi, ModuleSection, sectionPath, SectionHeader, Stat, useApi, usePortal, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -9,6 +9,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { approvalsSummaryPath, decide, str, type ApprovalSummary, type Page } from './api.ts';
 import { Empty, Loading, Problem, Status, useModule } from './common.tsx';
 import { decisionSchema } from './schemas.ts';
@@ -56,7 +57,10 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
                 ]}
               />
               {str(v.details) && <Typography variant="body2">{str(v.details)}</Typography>}
-              {manager && <div><Button variant="contained" size="small" onClick={() => setDeciding(a)}>Decide</Button></div>}
+              <Stack direction="row" spacing={1}>
+                {manager && <Button variant="contained" size="small" onClick={() => setDeciding(a)}>Decide</Button>}
+                {str(v.campaign) && <Button component={Link} to={`${sectionPath(org.slug, 'campaigns')}?campaign=${str(v.campaign)}`} size="small">Open the campaign</Button>}
+              </Stack>
             </Stack>
           </Card>
         );
@@ -88,7 +92,7 @@ export function DecisionDialog({ approval, onClose, onDone }: Readonly<{ approva
   return (
     <FormDialog
       title="Decide"
-      description="Approve to let it continue. Reject it or ask for changes to stop it, and say why in the note."
+      description={`${approval.values.kind === 'campaign' ? 'Approving launches the campaign.' : 'Approve to let it continue.'} Reject it or ask for changes to stop it, and say why in the note.`}
       submitLabel={labels[decision]!}
       busyLabel="Saving…"
       onClose={onClose}

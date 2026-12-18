@@ -9,7 +9,7 @@ use axum::{Json, Router, routing::get, routing::post};
 use mongodb::bson::{Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
-use portal_engine::records::{Actor, RecordView};
+use portal_engine::records::{Actor, RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -213,7 +213,6 @@ struct DecideInput {
     note: String,
 }
 
-/// Approves, rejects or asks for changes; a post it is about moves on (scheduled or queued) or back to draft.
 async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -221,21 +220,51 @@ async fn decide(
     Json(input): Json<DecideInput>,
 ) -> ApiResult<Json<Value>> {
     let who = manager(&state, &headers, &org).await?;
-    let records = &state.records;
-    let a = live(records, &org, "approvals", &id).await?;
+    let origin = &state.cfg.public_origin;
+    Ok(Json(
+        settle(
+            &state.records,
+            &org,
+            origin,
+            &id,
+            &input.decision,
+            &input.note,
+            &who.email,
+        )
+        .await?,
+    ))
+}
+
+/// Approves, rejects or asks for changes. A post it is about moves on (scheduled or queued) or back to draft; a
+/// campaign launches or can be edited again.
+pub async fn settle(
+    records: &Records,
+    org: &str,
+    origin: &str,
+    id: &str,
+    decision: &str,
+    note: &str,
+    by: &str,
+) -> ApiResult<Value> {
+    let a = live(records, org, "approvals", id).await?;
     let status = text(&a.values, "status").unwrap_or_default();
-    let next = rules::decide(&status, &input.decision, &input.note).map_err(refuse)?;
+    let next = rules::decide(&status, decision, note).map_err(refuse)?;
+    // The campaign first: if it cannot launch any more, the approval stays open and says why.
+    let campaign = match text(&a.values, "campaign") {
+        Some(c) => crate::api_campaigns::decided(records, org, origin, &c, next, by).await?,
+        None => Value::Null,
+    };
+    // Launching closes the approval already; take the record as it is now.
+    let a = live(records, org, "approvals", id).await?;
     let mut set = Map::new();
     set.insert("status".into(), json!(next));
-    set.insert("decidedBy".into(), json!(who.email));
+    set.insert("decidedBy".into(), crate::common::address(by));
     set.insert("decidedAt".into(), json!(instant(now_ms())));
-    if !input.note.trim().is_empty() {
-        set.insert("note".into(), json!(input.note.trim()));
-    }
-    let a = save(records, &org, "approvals", &a, set, &who.email).await?;
+    set.insert("note".into(), json!(note.trim()));
+    let a = save(records, org, "approvals", &a, set, by).await?;
     let mut post_json = Value::Null;
     if let Some(pid) = text(&a.values, "post")
-        && let Ok(post) = live(records, &org, "posts", &pid).await
+        && let Ok(post) = live(records, org, "posts", &pid).await
         && text(&post.values, "status").as_deref() == Some("pending-approval")
     {
         let has_time = text(&post.values, "scheduledAt")
@@ -247,11 +276,9 @@ async fn decide(
             "status".into(),
             json!(rules::post_after_decision(next, has_time)),
         );
-        post_json = save(records, &org, "posts", &post, set, &who.email)
-            .await?
-            .json();
+        post_json = save(records, org, "posts", &post, set, by).await?.json();
     }
-    Ok(Json(json!({ "approval": a.json(), "post": post_json })))
+    Ok(json!({ "approval": a.json(), "post": post_json, "campaign": campaign }))
 }
 
 async fn approvals_summary(
