@@ -1,26 +1,29 @@
 /**
- * The design screen of a page or component: blocks to build it with, its own CSS (and script, for owners and admins),
- * a live preview drawn with the site's design system, and save, publish and earlier versions.
+ * The design screen of a page or component: blocks to build it with (sections and columns hold others, live blocks fill
+ * themselves), its own CSS (and script, for owners and admins), a preview drawn with the site's design system at three
+ * widths, and save, publish and earlier versions.
  */
 import { ApiError, errorMessage, StatusChip, useApi, useConfirm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
-import List from '@mui/material/List';
-import ListItemButton from '@mui/material/ListItemButton';
-import ListItemText from '@mui/material/ListItemText';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
-import { documentPath, post, put, siteApi, txt, type DesignDocument, type DesignKind, type Draft, type PlacedComponent } from '../api.ts';
-import { Choice, Field, Loaded, useSite } from '../common.tsx';
-import { ImageField } from '../images/Images.tsx';
-import { BLOCK_TYPES, move, newBlock, parseBlocks, previewDocument, toHtml, type Block, type BlockType } from './blocks.ts';
+import { documentPath, post, put, siteApi, txt, type DesignDocument, type DesignKind, type Draft, type Rec } from '../api.ts';
+import { Choice, Loaded, useSite } from '../common.tsx';
+import { BlockFields } from './BlockFields.tsx';
+import { BLOCK_TYPES, canMove, copyOf, duplicate, insert, ITEM_BLOCKS, LIST_BLOCKS, moveBlock, newBlock, parseBlocks, previewDocument, rowsOf, toHtml, update, type Block, type BlockType } from './blocks.ts';
+import { BlockTree } from './BlockTree.tsx';
+import { CodeField } from './CodeField.tsx';
+import { colourTokens } from './Colour.tsx';
 import { PreviewLinksDialog, VersionsDialog } from './History.tsx';
+import { useLive } from './live.ts';
 
 type Props = Readonly<{ kind: DesignKind; id: string; onClose: () => void }>;
 
@@ -34,19 +37,16 @@ export function Designer({ kind, id, onClose }: Props) {
   );
 }
 
-const BLOCK_NAMES = Object.fromEntries(BLOCK_TYPES) as Record<BlockType, string>;
-
-function blockSummary(b: Block): string {
-  switch (b.type) {
-    case 'image': return b.alt || b.src || 'No image yet';
-    case 'button': return b.text ?? '';
-    case 'html': return (b.html ?? '').slice(0, 40);
-    case 'component': return b.key || 'Choose a component';
-    case 'spacer': return `${b.size ?? 32}px`;
-    case 'divider': return '';
-    default: return (b.text ?? '').split('\n')[0]!.slice(0, 40);
+/** What can be added: a collection's own pages also take the parts that show its items. */
+function blockTypes(page: Rec): typeof BLOCK_TYPES {
+  switch (txt(page, 'kind')) {
+    case 'collection-list': return [...LIST_BLOCKS, ...BLOCK_TYPES];
+    case 'collection-detail': return [...ITEM_BLOCKS, ...BLOCK_TYPES];
+    default: return BLOCK_TYPES;
   }
 }
+
+const DEVICES = [['desktop', 'Wide', '100%'], ['tablet', 'Tablet', 768], ['phone', 'Phone', 390]] as const;
 
 function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKind; id: string; doc: DesignDocument; onClose: () => void; onReload: () => void }>) {
   const { org } = useSite();
@@ -56,20 +56,27 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
   const [base, setBase] = useState(doc.updatedAt);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'blocks' | 'css' | 'js'>('blocks');
-  const [adding, setAdding] = useState<BlockType>('heading');
+  const types = blockTypes(doc.record);
+  const [adding, setAdding] = useState<BlockType>(types[0]![0]);
+  const [device, setDevice] = useState<(typeof DEVICES)[number][0]>('desktop');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [dialog, setDialog] = useState<'versions' | 'share' | null>(null);
   const confirm = useConfirm();
   const html = useMemo(() => toHtml(blocks), [blocks]);
-  const preview = useMemo(() => previewDocument({ html, css, siteCss: doc.site.css, fontsHref: doc.site.fontsHref, fontUrls: doc.site.fontUrls, components: doc.components }), [html, css, doc]);
-  const current = blocks.find((b) => b.id === selected) ?? null;
+  const live = useLive(html, doc.site.id ?? null, doc.record);
+  const preview = useMemo(
+    () => previewDocument({ html, css, siteCss: doc.site.css, fontsHref: doc.site.fontsHref, fontUrls: doc.site.fontUrls, components: doc.components, live: live.drawn }),
+    [html, css, doc, live.drawn],
+  );
+  const tokens = useMemo(() => colourTokens(doc.site.css), [doc]);
+  const current = rowsOf(blocks).find((r) => r.block.id === selected)?.block;
   const status = txt(doc.record, 'status');
   const name = txt(doc.record, kind === 'pages' ? 'title' : 'name');
 
   const change = (next: Block[]) => { setBlocks(next); setDirty(true); };
-  const patch = (b: Block, values: Partial<Block>) => change(blocks.map((x) => (x.id === b.id ? { ...x, ...values } : x)));
+  const add = (b: Block, next: Block[]) => { change(next); setSelected(b.id); };
 
   const draft = (): Partial<Draft> & { baseUpdatedAt: string | null } => ({
     blocks: JSON.stringify(blocks), html, css, ...(doc.canEditCode ? { js } : {}), baseUpdatedAt: base,
@@ -132,33 +139,31 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
           {tab === 'blocks' && (
             <Stack spacing={1}>
               <Stack direction="row" spacing={1}>
-                <Choice label="New block" value={adding} onChange={(v) => setAdding(v as BlockType)} options={BLOCK_TYPES} />
-                <Button variant="outlined" onClick={() => { const b = newBlock(adding); change([...blocks, b]); setSelected(b.id); }}>Add</Button>
+                <Choice label="New block" value={adding} onChange={(v) => setAdding(v as BlockType)} options={types} />
+                <Button variant="outlined" onClick={() => { const b = newBlock(adding); add(b, insert(blocks, b, selected)); }}>Add</Button>
               </Stack>
-              {blocks.length === 0 ? <Typography variant="body2" color="text.secondary">Nothing here yet. Add a block to start.</Typography> : (
-                <List dense disablePadding aria-label="Blocks">
-                  {blocks.map((b, i) => (
-                    <Stack key={b.id} component="li" direction="row" sx={{ alignItems: 'center' }}>
-                      <ListItemButton selected={b.id === selected} onClick={() => setSelected(b.id)} sx={{ borderRadius: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-                        <ListItemText primary={BLOCK_NAMES[b.type]} secondary={blockSummary(b)} />
-                      </ListItemButton>
-                      <IconButton size="small" aria-label={`Move block ${i + 1} up`} disabled={i === 0} onClick={() => change(move(blocks, i, -1))}>↑</IconButton>
-                      <IconButton size="small" aria-label={`Move block ${i + 1} down`} disabled={i === blocks.length - 1} onClick={() => change(move(blocks, i, 1))}>↓</IconButton>
-                      <IconButton size="small" aria-label={`Remove block ${i + 1}`} onClick={() => { change(blocks.filter((x) => x.id !== b.id)); if (selected === b.id) setSelected(null); }}>×</IconButton>
-                    </Stack>
-                  ))}
-                </List>
+              <BlockTree blocks={blocks} selected={selected} onSelect={setSelected} onChange={change} />
+              {current && (
+                <BlockFields block={current} components={doc.components} tokens={tokens} canMove={(way) => canMove(blocks, current.id, way)} onMove={(way) => change(moveBlock(blocks, current.id, way))}
+                  onCopy={() => { const copy = copyOf(current); add(copy, duplicate(blocks, current.id, copy)); }} onChange={(values) => change(update(blocks, current.id, (b) => ({ ...b, ...values })))} />
               )}
-              {current && <BlockFields block={current} components={doc.components} onChange={(v) => patch(current, v)} />}
             </Stack>
           )}
-          {tab === 'css' && <Field label="CSS of this design" value={css} onChange={(v) => { setCss(v); setDirty(true); }} multiline rows={14} mono help="Added after the site's design system" />}
+          {tab === 'css' && <CodeField label="CSS of this design" value={css} onChange={(v) => { setCss(v); setDirty(true); }} code="css" height={420} help="Added after the site's design system" />}
           {tab === 'js' && (doc.canEditCode
-            ? <Field label="Script" value={js} onChange={(v) => { setJs(v); setDirty(true); }} multiline rows={14} mono help="Runs on the live page only, never in this preview" />
+            ? <CodeField label="Script" value={js} onChange={(v) => { setJs(v); setDirty(true); }} code="script" height={420} help="Runs on the live page only, never in this preview" />
             : <Alert severity="info">Only the organization's owners and admins can change a design's script.{js ? ' This design has a script.' : ''}</Alert>)}
         </Paper>
         <Paper variant="outlined" sx={{ overflow: 'hidden', minHeight: 480 }}>
-          <iframe title="Preview" sandbox="" srcDoc={preview} style={{ width: '100%', height: 640, border: 0, background: '#fff' }} />
+          <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1, p: 1, borderBottom: 1, borderColor: 'divider' }}>
+            <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>{live.problem ? `The live parts could not be drawn: ${live.problem}` : 'How it looks now'}</Typography>
+            <ToggleButtonGroup exclusive size="small" value={device} onChange={(_, v: typeof device | null) => v && setDevice(v)} aria-label="Width of the preview">
+              {DEVICES.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
+            </ToggleButtonGroup>
+          </Stack>
+          <Box sx={{ overflowX: 'auto', bgcolor: 'action.hover' }}>
+            <iframe title="Preview" sandbox="" srcDoc={preview} style={{ display: 'block', margin: '0 auto', width: DEVICES.find(([value]) => value === device)![2], height: 640, border: 0, background: '#fff' }} />
+          </Box>
         </Paper>
       </Box>
       {dialog === 'share' && <PreviewLinksDialog kind={kind} id={id} name={name} onClose={() => setDialog(null)} />}
@@ -174,31 +179,6 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
           if (r.published) onReload();
         }} />
       )}
-    </Stack>
-  );
-}
-
-function BlockFields({ block: b, components, onChange }: Readonly<{ block: Block; components: PlacedComponent[]; onChange: (v: Partial<Block>) => void }>) {
-  const text = (label: string, key: 'text' | 'src' | 'alt' | 'href' | 'cite' | 'className', extra: { multiline?: boolean; help?: string } = {}) => (
-    <Field label={label} value={(b[key] as string | undefined) ?? ''} onChange={(v) => onChange({ [key]: v })} {...extra} />
-  );
-  return (
-    <Stack spacing={1.25} sx={{ pt: 1, borderTop: 1, borderColor: 'divider' }}>
-      <Typography variant="subtitle2">{BLOCK_NAMES[b.type]}</Typography>
-      {b.type === 'heading' && <>{text('Text', 'text')}<Choice label="Level" value={String(b.level ?? 2)} onChange={(v) => onChange({ level: Number(v) as 1 | 2 | 3 })} options={[['1', 'Title (H1)'], ['2', 'Section (H2)'], ['3', 'Sub-section (H3)']]} /></>}
-      {b.type === 'text' && text('Text', 'text', { multiline: true })}
-      {b.type === 'list' && text('Items', 'text', { multiline: true, help: 'One item per line' })}
-      {b.type === 'quote' && <>{text('Quote', 'text', { multiline: true })}{text('Who said it', 'cite')}</>}
-      {b.type === 'image' && <><ImageField label="Image address" value={b.src ?? ''} onChange={(src) => onChange({ src })} onPick={(i) => onChange({ src: i.url, alt: b.alt || i.name })} help="https:// or a site path like /images/team.jpg" />{text('Description for screen readers', 'alt')}</>}
-      {b.type === 'button' && <>{text('Label', 'text')}{text('Link', 'href', { help: '/contact, https://…, mailto: or tel:' })}</>}
-      {b.type === 'spacer' && <Field label="Height (px)" type="number" value={String(b.size ?? 32)} onChange={(v) => onChange({ size: Number(v) || 0 })} />}
-      {b.type === 'html' && <Field label="HTML" value={b.html ?? ''} onChange={(v) => onChange({ html: v })} multiline rows={6} mono />}
-      {b.type === 'component' && (
-        components.length
-          ? <Choice label="Component" value={b.key ?? ''} onChange={(v) => onChange({ key: v })} options={components.map((c) => [c.key, c.name] as const)} allowEmpty="Choose a component" />
-          : <Alert severity="info">Publish a section component of this site to place it here.</Alert>
-      )}
-      {b.type !== 'html' && b.type !== 'component' && text('CSS class', 'className')}
     </Stack>
   );
 }

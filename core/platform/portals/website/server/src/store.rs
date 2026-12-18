@@ -16,6 +16,7 @@ pub const VERSIONS: &str = "_versions";
 pub const SITES: &str = "_site_state";
 pub const REVISIONS: &str = "_site_revisions";
 pub const PREVIEWS: &str = "_previews";
+pub const SETTINGS: &str = "_site_settings";
 /// Published versions kept per page or component, for rollback.
 pub const VERSIONS_KEPT: u64 = 30;
 /// Site revisions listed (all are kept).
@@ -131,6 +132,21 @@ pub struct Revision {
     pub saved_at: String,
 }
 
+/// A site's settings as they were before a change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SiteSettings {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub org: String,
+    pub site: String,
+    pub version: i64,
+    /// The record's values, as JSON.
+    pub values: String,
+    pub saved_by: String,
+    pub saved_at: String,
+}
+
 fn doc_id(org: &str, kind: &str, owner: &str) -> String {
     format!("{org}:{kind}:{owner}")
 }
@@ -164,6 +180,13 @@ pub async fn ensure_indexes(db: &Database) -> StoreResult<()> {
         .create_index(
             IndexModel::builder()
                 .keys(doc! { "org": 1, "kind": 1, "owner": 1 })
+                .build(),
+        )
+        .await?;
+    db.collection::<SiteSettings>(SETTINGS)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "org": 1, "site": 1, "version": -1 })
                 .build(),
         )
         .await?;
@@ -546,6 +569,28 @@ pub async fn revisions(db: &Database, org: &str, site: &str) -> StoreResult<Vec<
     db.collection::<Revision>(REVISIONS)
         .find(doc! { "org": org, "site": site })
         .sort(doc! { "revision": -1 })
+        .limit(REVISIONS_LISTED)
+        .await?
+        .try_collect()
+        .await
+}
+
+/// Keeps what a site's settings were at `version`; keeping them twice changes nothing.
+pub async fn keep_site_settings(db: &Database, s: &SiteSettings) -> StoreResult<()> {
+    let coll = db.collection::<SiteSettings>(SETTINGS);
+    coll.replace_one(doc! { "_id": &s.id }, s)
+        .upsert(true)
+        .await?;
+    let oldest = s.version - REVISIONS_LISTED;
+    coll.delete_many(doc! { "org": &s.org, "site": &s.site, "version": { "$lte": oldest } })
+        .await?;
+    Ok(())
+}
+
+pub async fn site_settings(db: &Database, org: &str, site: &str) -> StoreResult<Vec<SiteSettings>> {
+    db.collection::<SiteSettings>(SETTINGS)
+        .find(doc! { "org": org, "site": site })
+        .sort(doc! { "version": -1 })
         .limit(REVISIONS_LISTED)
         .await?
         .try_collect()

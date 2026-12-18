@@ -1,9 +1,10 @@
 //! Rules on records written through the generic module API, MCP and workflows (`Extension::before_write`): one domain
 //! belongs to one site, a component in use stays, a page goes live only with a published design, content gets its
-//! address and publish date by itself and holds no scripts, and a submission is assigned only to a colleague.
+//! address and publish date by itself and holds no scripts, a video plays and an offer ends after it starts, and a
+//! submission is assigned only to a colleague.
 
 use crate::rules::{self, Errors, text};
-use crate::{store, usage};
+use crate::{live, store, usage};
 use axum::http::StatusCode;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::extension::{Draft, WriteKind};
@@ -14,7 +15,11 @@ pub async fn check(records: &Records, d: &mut Draft) -> ApiResult<()> {
     match d.module.as_str() {
         "sites" => site(records, d).await,
         "pages" | "fragments" => design_record(records, d).await,
-        "posts" | "entries" | "press-releases" | "solutions" => content(d, rules::now_millis()),
+        "posts" | "entries" | "press-releases" | "solutions" | "products" => {
+            content(d, rules::now_millis())
+        }
+        "offers" => offer(d),
+        "videos" => video(d),
         "submissions" => submission(records, d).await,
         "subscribers" => {
             subscriber(d);
@@ -161,7 +166,21 @@ async fn site(records: &Records, d: &mut Draft) -> ApiResult<()> {
             e.insert(field.into(), format!("Choose a {kind} of this site."));
         }
     }
-    finish(e)
+    finish(e)?;
+    if let Some(c) = &d.current {
+        // As they are now, so that this change can be taken back.
+        let before = store::SiteSettings {
+            id: format!("{}:{}:{}", d.org, c.id, c.version),
+            org: d.org.clone(),
+            site: c.id.clone(),
+            version: c.version,
+            values: serde_json::to_string(&c.values).unwrap_or_default(),
+            saved_by: c.updated_by.clone(),
+            saved_at: c.updated_at.clone(),
+        };
+        store::keep_site_settings(&records.db, &before).await?;
+    }
+    Ok(())
 }
 
 /// Pages and components: what their design and their use allow.
@@ -194,6 +213,9 @@ async fn design_record(records: &Records, d: &Draft) -> ApiResult<()> {
     if !saves(d) {
         return Ok(());
     }
+    if d.module == "pages" && d.text("kind").starts_with("collection-") {
+        template(records, d).await?;
+    }
     if d.text("jsonLd") != d.was("jsonLd") && !rules::is_json_or_blank(d.text("jsonLd")) {
         return Err(one("jsonLd", "This is not valid JSON."));
     }
@@ -208,6 +230,24 @@ async fn design_record(records: &Records, d: &Draft) -> ApiResult<()> {
                 "Design it first, then publish it from its design screen.",
             ));
         }
+    }
+    Ok(())
+}
+
+/// A collection's list or item page: it names its collection, and a site has one of each.
+async fn template(records: &Records, d: &Draft) -> ApiResult<()> {
+    if d.text("collection").is_empty() {
+        return Err(one("collection", "Choose the collection it shows."));
+    }
+    let mut same = Map::new();
+    for key in ["site", "kind", "collection"] {
+        same.insert(key.into(), json!(d.text(key)));
+    }
+    let own = d.current.as_ref().map(|c| c.id.as_str());
+    let others = records.all(&d.org, "pages", &same).await?;
+    if others.iter().any(|p| Some(p.id.as_str()) != own) {
+        let taken = "This site already has this page of the collection. Change that one.";
+        return Err(one("collection", taken));
     }
     Ok(())
 }
@@ -255,13 +295,44 @@ fn content(d: &mut Draft, now: i64) -> ApiResult<()> {
                 }
             }
         }
-        "published" if d.module != "solutions" && d.text("publishDate").is_empty() => {
+        "published"
+            if !matches!(d.module.as_str(), "solutions" | "products")
+                && d.text("publishDate").is_empty() =>
+        {
             let day: String = rules::rfc3339(now).chars().take(10).collect();
             d.values.insert("publishDate".into(), json!(day));
         }
         _ => {}
     }
     finish(e)
+}
+
+/// An offer's button goes somewhere, and it ends after it starts.
+fn offer(d: &Draft) -> ApiResult<()> {
+    if !saves(d) {
+        return Ok(());
+    }
+    let mut e = Errors::new();
+    let to = d.text("buttonUrl").trim();
+    if !to.is_empty() && !rules::is_nav_url(to) {
+        let help = "Use a page of the site like /pricing, or a full web address.";
+        e.insert("buttonUrl".into(), help.into());
+    }
+    let at = |key: &str| rules::instant(d.text(key));
+    if let (Some(from), Some(to)) = (at("startsAt"), at("endsAt"))
+        && to <= from
+    {
+        e.insert("endsAt".into(), "Choose an end after the start.".into());
+    }
+    finish(e)
+}
+
+fn video(d: &Draft) -> ApiResult<()> {
+    if saves(d) && live::player(d.text("url")).is_none() {
+        let help = "Use a YouTube or Vimeo address, or an https link to an MP4 or WebM file.";
+        return Err(one("url", help));
+    }
+    Ok(())
 }
 
 async fn submission(records: &Records, d: &mut Draft) -> ApiResult<()> {

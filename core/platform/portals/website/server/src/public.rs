@@ -1,26 +1,27 @@
 //! The public API an organization's live site calls (under /api/public/o/<org>, no sign-in): open jobs and
-//! applying for one, job page views, newsletter sign-up and opt-out, the contact form, a published page composed
-//! with its header, footer, components and the site's design, and the site's navigation.
+//! their page views, composing a page with its header, footer, components, live blocks and the site's design, and the
+//! site's navigation. What is at an address is in `serve.rs`, the forms people fill in in `forms.rs`, the files they
+//! attach in `uploads.rs`.
 //!
 //! These are the engine's public routes (`Extension::public_routes`): no write guard and CORS for any origin, so a
 //! visitor's browser on the organization's own site calls them directly. None of them reads the session cookie; each
 //! write is rate limited per client address (`X-Real-IP`) and per organization: forms 5 a minute per address and 300 per
 //! organization, job views 60 and 6000; past that they answer 429.
 
-use crate::routes::{career_settings, internal, merge};
-use crate::rules::{self, ApplicationInput, Part, text};
+use crate::live::{self, Place, Shown};
+use crate::routes::{career_settings, internal};
+use crate::rules::{self, Part, text};
 use crate::store::{self, SiteState};
-use crate::{Website, content, preview, seo};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use crate::{Website, careers, content, forms, preview, seo, serve, uploads};
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mongodb::bson::{Bson, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::ratelimit::{Limit, client_ip};
-use portal_engine::records::{Actor, RecordView, Records};
+use portal_engine::records::{RecordView, Records};
 use portal_engine::tenancy::ORGS;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -28,30 +29,46 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Public form limits per client address and per organization, per minute (`portal_engine::ratelimit`).
-const FORM_LIMIT: Limit = Limit::per_minute(5, 300);
+pub const FORM_LIMIT: Limit = Limit::per_minute(5, 300);
 /// Job page views are counted more often.
-const VIEW_LIMIT: Limit = Limit::per_minute(60, 6000);
+pub const VIEW_LIMIT: Limit = Limit::per_minute(60, 6000);
 
 /// Counts one public write of `scope`; 429 once the address or the organization is over its limit.
-fn limit(state: &AppState, headers: &HeaderMap, scope: &str, org: &str, l: Limit) -> ApiResult<()> {
+pub fn limit(
+    state: &AppState,
+    headers: &HeaderMap,
+    scope: &str,
+    org: &str,
+    l: Limit,
+) -> ApiResult<()> {
     state
         .limiter
         .check(scope, client_ip(headers).as_deref(), org, l)
 }
-
-/// Who a public write is made by when the visitor gave no email.
-const VISITOR: &str = "visitor@website";
 
 pub fn router(_ext: Arc<Website>) -> Router<AppState> {
     Router::new()
         .route("/public/o/{org}/jobs", get(jobs))
         .route("/public/o/{org}/jobs/{slug}", get(job))
         .route("/public/o/{org}/jobs/{slug}/view", post(viewed))
-        .route("/public/o/{org}/jobs/{slug}/apply", post(apply))
-        .route("/public/o/{org}/newsletter", post(subscribe))
-        .route("/public/o/{org}/newsletter/unsubscribe", post(unsubscribe))
-        .route("/public/o/{org}/contact", post(contact))
-        .route("/public/o/{org}/sites/{site}/page", get(page))
+        .route("/public/o/{org}/jobs/{slug}/apply", post(forms::apply))
+        .route("/public/o/{org}/newsletter", post(forms::subscribe))
+        .route(
+            "/public/o/{org}/newsletter/unsubscribe",
+            post(forms::unsubscribe),
+        )
+        .route(
+            "/public/o/{org}/newsletter/u/{token}",
+            get(forms::unsubscribe_page).post(forms::unsubscribe_by_link),
+        )
+        .route("/public/o/{org}/contact", post(forms::contact))
+        .route("/public/o/{org}/challenge", get(forms::challenge))
+        .route("/public/o/{org}/files", post(uploads::begin))
+        .route("/public/o/{org}/files/{upload}/{part}", post(uploads::part))
+        .route("/public/o/{org}/sites/{site}/page", get(serve::page))
+        .route("/public/o/{org}/sites/{site}/html", get(serve::html))
+        .route("/public/o/{org}/offers", get(content::offers))
+        .route("/public/o/{org}/videos", get(content::videos))
         .route("/public/o/{org}/sites/{site}/navigation", get(navigation))
         .route(
             "/public/o/{org}/sites/{site}/sitemap.xml",
@@ -104,7 +121,18 @@ async fn published_jobs(records: &Records, org: &str) -> ApiResult<Vec<RecordVie
     Ok(list)
 }
 
-async fn job_by_slug(records: &Records, org: &str, slug: &str) -> ApiResult<RecordView> {
+/// The roles the careers page shows: open ones, and closed ones when the settings keep them readable.
+pub async fn open_jobs(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
+    let (settings, _) = career_settings(records, org).await?;
+    let now = rules::now_millis();
+    let mut list = published_jobs(records, org).await?;
+    list.retain(|j| {
+        settings.show_closed_jobs || rules::status_of(&j.values, now) == rules::JobStatus::Open
+    });
+    Ok(list)
+}
+
+pub async fn job_by_slug(records: &Records, org: &str, slug: &str) -> ApiResult<RecordView> {
     let slug = slug.trim().to_lowercase();
     published_jobs(records, org)
         .await?
@@ -138,20 +166,15 @@ async fn jobs(State(state): State<AppState>, Path(org): Path<String>) -> ApiResu
     let (settings, _) = career_settings(records, &org).await?;
     let now = rules::now_millis();
     let counts = applicants(records, &org, settings.show_applicant_count).await?;
-    let items: Vec<Value> = published_jobs(records, &org)
+    let images = careers::pictures(records, &org).await?;
+    let items: Vec<Value> = open_jobs(records, &org)
         .await?
         .iter()
-        .filter(|j| {
-            settings.show_closed_jobs || rules::status_of(&j.values, now) == rules::JobStatus::Open
-        })
         .map(|j| {
-            rules::public_job(
-                &j.id,
-                &j.values,
-                &settings,
-                counts.as_ref().map(|c| c.get(&j.id).copied().unwrap_or(0)),
-                now,
-            )
+            let count = counts.as_ref().map(|c| c.get(&j.id).copied().unwrap_or(0));
+            let mut out = rules::public_job(&j.id, &j.values, &settings, count, now);
+            out["imageUrl"] = json!(images.get(&j.id));
+            out
         })
         .collect();
     Ok(Json(json!({
@@ -170,13 +193,10 @@ async fn job(
     let (settings, _) = career_settings(records, &org).await?;
     let j = job_by_slug(records, &org, &slug).await?;
     let counts = applicants(records, &org, settings.show_applicant_count).await?;
-    Ok(Json(rules::public_job(
-        &j.id,
-        &j.values,
-        &settings,
-        counts.map(|c| c.get(&j.id).copied().unwrap_or(0)),
-        rules::now_millis(),
-    )))
+    let count = counts.map(|c| c.get(&j.id).copied().unwrap_or(0));
+    let mut out = rules::public_job(&j.id, &j.values, &settings, count, rules::now_millis());
+    out["imageUrl"] = json!(careers::pictures(records, &org).await?.get(&j.id));
+    Ok(Json(out))
 }
 
 #[derive(Deserialize, Default)]
@@ -210,194 +230,8 @@ async fn viewed(
         )
         .await
         .map_err(|e| internal(&e))?;
+    careers::count_view(records, &org, &j.id, first).await?;
     Ok(Json(json!({ "ok": true })))
-}
-
-async fn apply(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, slug)): Path<(String, String)>,
-    Json(input): Json<ApplicationInput>,
-) -> ApiResult<Response> {
-    limit(&state, &headers, "website-apply", &org, FORM_LIMIT)?;
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let a = input.clean();
-    rules::check_application(&a).map_err(ApiError::invalid)?;
-    let j = job_by_slug(records, &org, &slug).await?;
-    let (settings, _) = career_settings(records, &org).await?;
-    rules::can_apply(
-        rules::status_of(&j.values, rules::now_millis()),
-        &settings,
-        &a,
-    )
-    .map_err(|m| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m))?;
-    let mut values = Map::new();
-    values.insert("name".into(), json!(a.name));
-    values.insert("email".into(), json!(a.email));
-    values.insert("phone".into(), json!(a.phone));
-    values.insert("job".into(), json!(j.id));
-    values.insert("role".into(), json!(text(&j.values, "title")));
-    values.insert("resumeUrl".into(), json!(a.resume_url));
-    values.insert("portfolioUrl".into(), json!(a.portfolio_url));
-    values.insert("coverNote".into(), json!(a.cover_note));
-    values.insert("status".into(), json!("new"));
-    let made = records
-        .create(
-            &org,
-            "applications",
-            &values,
-            None,
-            &Actor::person(&a.email),
-        )
-        .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "ok": true, "id": made.id, "message": "Thanks for applying. We will be in touch." }))).into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SubscribeBody {
-    email: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    source: Option<String>,
-}
-
-const SOURCES: [&str; 4] = ["website-footer", "website-page", "mobile-web", "other"];
-
-async fn subscriber(records: &Records, org: &str, email: &str) -> ApiResult<Option<RecordView>> {
-    Ok(records
-        .all(org, "subscribers", &Map::new())
-        .await?
-        .into_iter()
-        .find(|s| text(&s.values, "email").is_some_and(|e| rules::same_email(&e, email))))
-}
-
-/// Signs someone up; signing up again after opting out subscribes them again.
-async fn subscribe(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(body): Json<SubscribeBody>,
-) -> ApiResult<Json<Value>> {
-    limit(&state, &headers, "website-newsletter", &org, FORM_LIMIT)?;
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let email = body.email.trim().to_lowercase();
-    match subscriber(records, &org, &email).await? {
-        Some(s) => {
-            if text(&s.values, "status").as_deref() == Some("unsubscribed") {
-                let mut set = Map::new();
-                set.insert("status".into(), json!("subscribed"));
-                set.insert("unsubscribedAt".into(), Value::Null);
-                merge(records, &org, "subscribers", &s.id, set, &email).await?;
-            }
-        }
-        None => {
-            let source = body
-                .source
-                .filter(|s| SOURCES.contains(&s.as_str()))
-                .unwrap_or_else(|| "website-footer".into());
-            let mut values = Map::new();
-            values.insert("email".into(), json!(email));
-            values.insert("name".into(), json!(body.name.map(|n| n.trim().to_owned())));
-            values.insert("signupSource".into(), json!(source));
-            values.insert("status".into(), json!("subscribed"));
-            records
-                .create(&org, "subscribers", &values, None, &Actor::person(&email))
-                .await?;
-        }
-    }
-    Ok(Json(
-        json!({ "ok": true, "message": "You are subscribed." }),
-    ))
-}
-
-#[derive(Deserialize)]
-struct EmailBody {
-    email: String,
-}
-
-async fn unsubscribe(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(body): Json<EmailBody>,
-) -> ApiResult<Json<Value>> {
-    limit(&state, &headers, "website-newsletter", &org, FORM_LIMIT)?;
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let email = body.email.trim().to_lowercase();
-    let Some(s) = subscriber(records, &org, &email).await? else {
-        return Ok(Json(json!({ "ok": false })));
-    };
-    if text(&s.values, "status").as_deref() != Some("unsubscribed") {
-        let mut set = Map::new();
-        set.insert("status".into(), json!("unsubscribed"));
-        set.insert("unsubscribedAt".into(), json!(rules::now_rfc3339()));
-        merge(records, &org, "subscribers", &s.id, set, &email).await?;
-    }
-    Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ContactBody {
-    name: String,
-    email: String,
-    #[serde(default)]
-    phone: Option<String>,
-    #[serde(default)]
-    company: Option<String>,
-    #[serde(default)]
-    subject: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
-    #[serde(default)]
-    form_type: Option<String>,
-    #[serde(default)]
-    page_url: Option<String>,
-}
-
-/// The contact form. Contact, demo and quote requests also become CRM leads (the CRM portal's reaction).
-async fn contact(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(body): Json<ContactBody>,
-) -> ApiResult<Response> {
-    limit(&state, &headers, "website-contact", &org, FORM_LIMIT)?;
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let form = body
-        .form_type
-        .filter(|f| ["contact", "demo", "quote", "other"].contains(&f.as_str()))
-        .unwrap_or_else(|| "contact".into());
-    let email = body.email.trim().to_lowercase();
-    let mut values = Map::new();
-    values.insert("name".into(), json!(body.name.trim()));
-    values.insert("email".into(), json!(email));
-    values.insert("phone".into(), json!(body.phone));
-    values.insert("company".into(), json!(body.company));
-    values.insert("subject".into(), json!(body.subject));
-    values.insert("message".into(), json!(body.message));
-    values.insert("formType".into(), json!(form));
-    values.insert("pageUrl".into(), json!(body.page_url));
-    values.insert("status".into(), json!("new"));
-    let by = if email.is_empty() {
-        VISITOR.to_owned()
-    } else {
-        email
-    };
-    let made = records
-        .create(&org, "submissions", &values, None, &Actor::person(&by))
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "ok": true, "id": made.id })),
-    )
-        .into_response())
 }
 
 pub async fn site_by_key(records: &Records, org: &str, key: &str) -> ApiResult<RecordView> {
@@ -420,6 +254,11 @@ pub struct Chrome {
 }
 
 impl Chrome {
+    pub const ALL: Self = Self {
+        header: true,
+        footer: true,
+    };
+
     /// What a page's settings say; both unless it turns one off.
     pub fn of_page(page: &Map<String, Value>) -> Self {
         let shows = |key: &str| page.get(key).and_then(Value::as_bool) != Some(false);
@@ -431,19 +270,27 @@ impl Chrome {
 }
 
 /// `body` as visitors get it on `site`: between the site's published header and footer, with its published components
-/// in place and the site's design and code. Also answers that design and code.
+/// in place, its live blocks filled in (`shown` is what a collection's own page shows) and the site's design and code.
+/// Also answers that design and code.
 pub async fn compose(
     records: &Records,
     org: &str,
     site: Option<&RecordView>,
     body: &Part,
     chrome: Chrome,
+    shown: Option<&Shown>,
 ) -> ApiResult<(Part, SiteState)> {
     let db = &records.db;
+    let place = Place {
+        records,
+        org,
+        site,
+        shown,
+    };
     let Some(site) = site else {
         let s = SiteState::default();
         let out = rules::compose_page(body, None, None, &HashMap::new(), &s.design, &s.code);
-        return Ok((out, s));
+        return Ok((fill(&place, out).await?, s));
     };
     let mut of_site = Map::new();
     of_site.insert("site".into(), json!(site.id));
@@ -468,82 +315,19 @@ pub async fn compose(
         &s.design,
         &s.code,
     );
-    Ok((out, s))
+    Ok((fill(&place, out).await?, s))
 }
 
-#[derive(Deserialize)]
-struct PageQuery {
-    path: String,
-}
-
-/// A published page composed as the live site serves it. A path with no page answers the site's /404 page (when it
-/// has one) with `status: 404`.
-async fn page(
-    State(state): State<AppState>,
-    Path((org, key)): Path<(String, String)>,
-    Query(q): Query<PageQuery>,
-) -> ApiResult<Json<Value>> {
-    let records = &state.records;
-    open_org(records, &org).await?;
-    let site = site_by_key(records, &org, &key).await?;
-    let pages: Vec<RecordView> = records
-        .all(&org, "pages", &Map::new())
-        .await?
-        .into_iter()
-        .filter(|p| {
-            text(&p.values, "site").as_deref() == Some(site.id.as_str())
-                && text(&p.values, "status").as_deref() == Some("published")
-        })
-        .collect();
-    let path = q.path.trim().to_lowercase();
-    let find = |want: &str| {
-        pages.iter().find(|p| {
-            text(&p.values, "path").as_deref() == Some(want)
-                && text(&p.values, "kind").as_deref().unwrap_or("page") == "page"
-        })
-    };
-    let (found, status) = match find(&path) {
-        Some(p) => (p, rules::error_code_of(&path).unwrap_or(200)),
-        None => (
-            find("/404").ok_or_else(|| ApiError::not_found("No such page."))?,
-            404,
-        ),
-    };
-    let d = store::load_or_new(&records.db, &org, "pages", &found.id).await?;
-    let (out, s) = compose(
-        records,
-        &org,
-        Some(&site),
-        &d.published.part(),
-        Chrome::of_page(&found.values),
-    )
-    .await?;
-    let v = &found.values;
-    let pick = |own: &str, site_key: &str| text(v, own).or_else(|| text(&site.values, site_key));
-    Ok(Json(json!({
-        "status": status,
-        "title": text(v, "title"),
-        "seo": {
-            "title": pick("seoTitle", "seoTitle"),
-            "description": pick("metaDescription", "seoDescription"),
-            "image": pick("ogImageUrl", "ogImageUrl"),
-            "canonical": text(v, "canonicalUrl"),
-            "noindex": rules::flag(v, "noindex") || rules::flag(&site.values, "hideFromSearch") || status != 200,
-            "ogTitle": pick("ogTitle", "ogTitle"),
-            "ogDescription": pick("ogDescription", "ogDescription"),
-            "twitterCard": text(&site.values, "twitterCard").unwrap_or_else(|| "summary".into()),
-            "keywords": pick("keywords", "keywords"),
-            "jsonLd": pick("jsonLd", "jsonLd").filter(|j| rules::is_json_or_blank(j)),
-            "favicon": text(&site.values, "faviconUrl"),
-        },
-        "html": out.html,
-        "css": out.css,
-        "js": out.js,
-        "headHtml": format!("{}{}", s.code.head_html, d.head_html),
-        "bodyEndHtml": s.code.body_end_html,
-        "fontsHref": rules::google_fonts_href(&s.design.fonts),
-        "fontUrls": s.design.font_urls,
-    })))
+/// Fills the live blocks in and adds the designer's own styles, and the script of a form, when the page needs them.
+async fn fill(place: &Place<'_>, mut page: Part) -> ApiResult<Part> {
+    page.html = live::fill(place, &page.html).await?;
+    if page.html.contains("class=\"cms-") {
+        page.css = format!("{}\n{}", live::BLOCK_CSS, page.css);
+    }
+    if page.html.contains("data-cms-form=") {
+        page.js = format!("{}\n{}", live::FORM_JS, page.js);
+    }
+    Ok(page)
 }
 
 /// The site's active header and footer links, grouped under their headings, in order.

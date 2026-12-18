@@ -6,6 +6,7 @@ import type { DesignDocument } from '../api.ts';
 import { API, admin, member } from '../fixtures.ts';
 import { Designer } from './Designer.tsx';
 
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), CodeEditor: (await import('../test/stubs.tsx')).CodeEditor }));
 vi.setConfig({ testTimeout: 30_000 });
 
 const DOC = `${API}/documents/pages/p1`;

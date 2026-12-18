@@ -3,6 +3,7 @@
 //! components and design. It runs in a sandbox (a `Content-Security-Policy` without an origin), so a design's script
 //! works there but reaches nothing of the portal.
 
+use crate::live as live_blocks;
 use crate::public::{self, open_org};
 use crate::routes::{design_module, live, member};
 use crate::rules::{self, Part, text};
@@ -27,7 +28,7 @@ const HOURS: i64 = 24;
 const HOURS_MAX: i64 = 24 * 30;
 const VIEW_LIMIT: Limit = Limit::per_minute(60, 600);
 
-const CSP: &str = "default-src 'none'; img-src https: http: data:; media-src https:; style-src https: 'unsafe-inline'; \
+pub const CSP: &str = "default-src 'none'; img-src https: http: data:; media-src https:; style-src https: 'unsafe-inline'; \
 font-src https: data:; script-src https: 'unsafe-inline'; frame-src https:; connect-src https:; \
 sandbox allow-scripts allow-popups allow-forms";
 
@@ -139,18 +140,25 @@ pub async fn revoke(
     Ok(Json(stop(&state.records, &org, &id).await?))
 }
 
-/// A composed design as a whole document.
-struct Page {
-    title: String,
-    /// What this is, in the strip at the top.
-    note: String,
-    part: Part,
-    head: String,
-    body_end: String,
-    stylesheets: Vec<String>,
+fn strip(note: &str) -> String {
+    format!(
+        "<p style=\"margin:0;padding:10px 16px;background:#111827;color:#ffffff;font:14px/1.4 system-ui,sans-serif\">{}</p>",
+        escape(note)
+    )
 }
 
-fn document(p: &Page) -> String {
+/// A composed design as a whole document.
+pub struct Document {
+    pub title: String,
+    /// What this is, in a strip at the top.
+    pub note: Option<String>,
+    pub part: Part,
+    pub head: String,
+    pub body_end: String,
+    pub stylesheets: Vec<String>,
+}
+
+pub fn document(p: &Document) -> String {
     let links: String = p
         .stylesheets
         .iter()
@@ -160,9 +168,9 @@ fn document(p: &Page) -> String {
     let css = p.part.css.replace("</style", "<\\/style");
     let js = p.part.js.replace("</script", "<\\/script");
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title>{links}<style>{css}</style>{head}</head><body><p style=\"margin:0;padding:10px 16px;background:#111827;color:#ffffff;font:14px/1.4 system-ui,sans-serif\">{note}</p>{html}{end}<script>{js}</script></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title>{links}<style>{css}</style>{head}</head><body>{note}{html}{end}<script>{js}</script></body></html>",
         title = escape(&p.title),
-        note = escape(&p.note),
+        note = p.note.as_deref().map(strip).unwrap_or_default(),
         head = p.head,
         html = p.part.html,
         end = p.body_end,
@@ -204,7 +212,10 @@ async fn render(records: &Records, org: &str, token: &str) -> ApiResult<String> 
     } else {
         public::Chrome::default()
     };
-    let (part, s) = public::compose(records, org, site.as_ref(), &body, chrome).await?;
+    let shown = live_blocks::sample(records, org, site.as_ref(), v).await?;
+    let composed =
+        public::compose(records, org, site.as_ref(), &body, chrome, shown.as_ref()).await?;
+    let (part, s) = composed;
     let title = text(v, if is_page { "title" } else { "name" }).unwrap_or_default();
     let what = p
         .version
@@ -213,8 +224,10 @@ async fn render(records: &Records, org: &str, token: &str) -> ApiResult<String> 
         .into_iter()
         .collect();
     stylesheets.extend(s.design.font_urls.clone());
-    Ok(document(&Page {
-        note: format!("Preview: {what} of “{title}”. Visitors do not see this."),
+    Ok(document(&Document {
+        note: Some(format!(
+            "Preview: {what} of “{title}”. Visitors do not see this."
+        )),
         title,
         part,
         head: format!("{}{}", s.code.head_html, d.head_html),
@@ -269,9 +282,9 @@ mod unit {
 
     #[test]
     fn a_preview_document_cannot_be_broken_out_of() {
-        let html = document(&Page {
+        let html = document(&Document {
             title: "A <b>".into(),
-            note: "Preview: \"x\"".into(),
+            note: Some("Preview: \"x\"".into()),
             part: Part {
                 html: "<main>Hi</main>".into(),
                 css: "a{}</style><i>".into(),

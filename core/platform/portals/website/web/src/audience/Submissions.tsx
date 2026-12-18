@@ -1,6 +1,6 @@
 /** Contact submissions: what visitors sent through the site's forms, who answers each one, and where it stands. */
 import {
-  fileUrl, FormDialog, KeyValues, ModuleDataTable, recordApi, SectionHeader, StaffPicker, StatusChip, useApi, usePortal,
+  fileUrl, FormDialog, KeyValues, ModuleDataTable, recordApi, request, SectionHeader, StaffPicker, StatusChip, useApi, usePortal,
   type ColumnFilter, type DataColumn, type FileValue, type Tone,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
@@ -8,7 +8,7 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { deleteRecord, txt, updateRecord, type Rec } from '../api.ts';
+import { deleteRecord, heldPath, siteApi, txt, updateRecord, type HeldFile, type HeldFiles, type Rec } from '../api.ts';
 import { Choice, day, Field, Loaded, useAct, useParam, useSite } from '../common.tsx';
 
 export const SUBMISSION_STATUS: ReadonlyArray<readonly [string, string]> = [['new', 'New'], ['in-progress', 'In progress'], ['resolved', 'Resolved'], ['archived', 'Archived'], ['spam', 'Spam']];
@@ -92,6 +92,7 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
                 {files.map((f) => <Link key={f.id} href={fileUrl(org, f.id)} target="_blank" rel="noopener noreferrer">{f.name}</Link>)}
               </Stack>
             )}
+            <Held submission={sub.id} />
             <Choice label="Status" value={value('status')} onChange={set('status')} options={SUBMISSION_STATUS} error={errors.status} />
             <StaffPicker label="Who answers it" value={value('assignee') || null} onChange={(m) => set('assignee')(m?.email ?? '')} error={!!errors.assignee} helperText={errors.assignee} />
             <Field label="Note" value={value('note')} onChange={set('note')} error={errors.note} help="Only your team sees this" multiline />
@@ -103,5 +104,33 @@ function SubmissionDialog({ id, onClose, onChanged }: Readonly<{ id: string; onC
         )}
       </Loaded>
     </FormDialog>
+  );
+}
+
+const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** Files that came with it and were held back: not a picture, a PDF or a plain office file. */
+function Held({ submission }: Readonly<{ submission: string }>) {
+  const { org } = useSite();
+  const act = useAct();
+  const state = useApi<HeldFiles>(siteApi(org, `submissions/${encodeURIComponent(submission)}/held`));
+  if (!state.data?.files.length) return null;
+  const { files, canOpen } = state.data;
+  const remove = async (f: HeldFile) => {
+    const ask = { title: `Delete ${f.name}?`, confirmLabel: 'Delete', destructive: true };
+    if (await act(() => request(heldPath(org, submission, f.id), { method: 'DELETE' }), { ask, done: `${f.name} is deleted` })) state.reload();
+  };
+  return (
+    <Stack spacing={0.5} component="section" aria-label="Files held back">
+      <Typography variant="subtitle2" component="h3">Files held back</Typography>
+      <Typography variant="body2" color="text.secondary">{canOpen ? 'These files can harm your computer. Open one only when you know who sent it and you expected it.' : 'These files may not be safe. Only an owner or admin can download them.'}</Typography>
+      {files.map((f) => (
+        <Stack key={f.id} direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography variant="body2" sx={{ flex: '1 1 160px', minWidth: 0, overflowWrap: 'anywhere' }}>{f.name} ({size(f.size)}). {f.reason}. Deleted on {day(f.deletedOn)}.</Typography>
+          {canOpen && <Button size="small" href={heldPath(org, submission, f.id)} download aria-label={`Download ${f.name}`}>Download</Button>}
+          {canOpen && <Button size="small" color="error" onClick={() => void remove(f)} aria-label={`Delete ${f.name}`}>Delete</Button>}
+        </Stack>
+      ))}
+    </Stack>
   );
 }

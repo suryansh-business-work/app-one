@@ -2,7 +2,7 @@
  * Sites: every site of the organization, and one site's workspace (its pages, components, collections, design system,
  * code and search engines) with the design screen for a page or component (`?site=<id>&tab=<tab>&doc=<id>`).
  */
-import { SectionHeader, sectionPath, StatusChip, useApi } from '@dashapp/platform-ui';
+import { SectionHeader, StatusChip, useApi } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -11,14 +11,15 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { deleteRecord, siteApi, txt, type DesignKind, type Rec, type SiteCounts } from '../api.ts';
-import { day, Field, Loaded, Nothing, RowMenu, strings, useAct, useParam, useRecords, useSite } from '../common.tsx';
+import { day, Field, Loaded, many, Nothing, RowMenu, strings, useAct, useParam, useRecords, useSite } from '../common.tsx';
+import { CollectionsTab } from './CollectionsTab.tsx';
 import { ComponentsTab } from './ComponentsTab.tsx';
 import { Designer } from './Designer.tsx';
 import { PagesTab } from './PagesTab.tsx';
 import { SearchEngines } from './SearchEngines.tsx';
 import { SiteDesign } from './SiteDesign.tsx';
+import { SettingsHistory } from './SettingsHistory.tsx';
 import { COLLECTIONS, SiteDialog } from './SiteDialog.tsx';
 
 const TABS = [['pages', 'Pages'], ['components', 'Components'], ['collections', 'Collections'], ['design', 'Design system'], ['code', 'Code'], ['search', 'Search engines']] as const;
@@ -46,7 +47,7 @@ export function Sites({ title }: Readonly<{ title: string }>) {
         {(data) => {
           const chosen = site ? data.find((s) => s.id === site) : undefined;
           if (site && !chosen) return <Typography>This site no longer exists. <Button onClick={() => setSite(null)}>Back to sites</Button></Typography>;
-          if (chosen) return <Workspace site={chosen} onBack={() => setSite(null)} onEdit={() => setEditing(chosen)} />;
+          if (chosen) return <Workspace site={chosen} onBack={() => setSite(null)} onEdit={() => setEditing(chosen)} onChanged={reload} />;
           const shown = data.filter(matches);
           return (
             <>
@@ -67,8 +68,6 @@ export function Sites({ title }: Readonly<{ title: string }>) {
     </Stack>
   );
 }
-
-const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
 function SiteCard({ site: s, counts, onOpen, onEdit, onDelete }: Readonly<{ site: Rec; counts: SiteCounts | undefined; onOpen: () => void; onEdit: () => void; onDelete: () => void }>) {
   const domains = strings(s.values.domains);
@@ -101,57 +100,30 @@ function SiteCard({ site: s, counts, onOpen, onEdit, onDelete }: Readonly<{ site
   );
 }
 
-function Workspace({ site, onBack, onEdit }: Readonly<{ site: Rec; onBack: () => void; onEdit: () => void }>) {
+function Workspace({ site, onBack, onEdit, onChanged }: Readonly<{ site: Rec; onBack: () => void; onEdit: () => void; onChanged: () => void }>) {
+  const [history, setHistory] = useState(false);
   const [tab, setTab] = useParam('tab');
   const [doc, setDoc] = useParam('doc');
   const current: TabId = (TABS.find(([t]) => t === tab)?.[0]) ?? 'pages';
-  if (doc && (current === 'pages' || current === 'components')) {
-    const kind: DesignKind = current === 'pages' ? 'pages' : 'fragments';
+  // A site without collections has no pages of theirs to design.
+  if (doc && (current === 'pages' || current === 'components' || (current === 'collections' && strings(site.values.collections).length))) {
+    const kind: DesignKind = current === 'components' ? 'fragments' : 'pages';
     return <Designer kind={kind} id={doc} onClose={() => setDoc(null)} />;
   }
   return (
     <Stack spacing={2}>
       <SectionHeader title={txt(site, 'name')} description={strings(site.values.domains).join(', ') || undefined}
-        actions={<Stack direction="row" spacing={1}><Button color="inherit" onClick={onBack}>All sites</Button><Button onClick={onEdit}>Settings</Button></Stack>} />
+        actions={<Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}><Button color="inherit" onClick={onBack}>All sites</Button><Button onClick={() => setHistory(true)}>Earlier settings</Button><Button onClick={onEdit}>Settings</Button></Stack>} />
       <Tabs value={current} onChange={(_, v: TabId) => setTab(v)} variant="scrollable" allowScrollButtonsMobile aria-label="Parts of the site">
         {TABS.map(([id, label]) => <Tab key={id} value={id} label={label} />)}
       </Tabs>
       {current === 'pages' && <PagesTab site={site} onOpen={setDoc} />}
       {current === 'components' && <ComponentsTab site={site} onOpen={setDoc} />}
-      {current === 'collections' && <CollectionsTab site={site} />}
+      {current === 'collections' && <CollectionsTab site={site} onOpen={setDoc} />}
       {current === 'design' && <SiteDesign site={site.id} section="design" />}
       {current === 'code' && <SiteDesign site={site.id} section="code" />}
       {current === 'search' && <SearchEngines site={site.id} />}
+      {history && <SettingsHistory site={site} onClose={() => setHistory(false)} onRestored={() => { setHistory(false); onChanged(); }} />}
     </Stack>
-  );
-}
-
-/** The section where a collection's items are written: job posts and subscribers have their own. */
-const HOMES: Record<string, string> = { careers: 'careers', newsletter: 'newsletter' };
-
-function CollectionsTab({ site }: Readonly<{ site: Rec }>) {
-  const { org } = useSite();
-  const state = useRecords('entries', { site: site.id });
-  const enabled = strings(site.values.collections);
-  return (
-    <Loaded state={state}>
-      {(data) => enabled.length === 0 ? <Nothing>This site has no collections. Turn them on in the site's settings.</Nothing> : (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
-          {COLLECTIONS.filter(([c]) => enabled.includes(c)).map(([c, label, key]) => {
-            const entries = data.filter((e) => txt(e, 'collection') === c);
-            const live = entries.filter((e) => txt(e, 'status') === 'published').length;
-            return (
-              <Paper key={c} variant="outlined" sx={{ p: 2 }}>
-                <Typography variant="h3" component="h2">{label}</Typography>
-                <Typography variant="caption" color="text.secondary">At {txt(site, key) || `/${c}`}</Typography>
-                <Typography variant="body2" sx={{ mt: 1 }}>{many(entries.length, 'entry', 'entries')}, {live} published</Typography>
-                {entries.slice(0, 5).map((e) => <Typography key={e.id} variant="body2" color="text.secondary">· {txt(e, 'title')}</Typography>)}
-                <Button component={Link} to={sectionPath(org, HOMES[c] ?? 'entries')} sx={{ mt: 1 }}>Manage {label.toLowerCase()}</Button>
-              </Paper>
-            );
-          })}
-        </Box>
-      )}
-    </Loaded>
   );
 }

@@ -55,6 +55,20 @@ pub fn rfc3339(millis: i64) -> String {
         .unwrap_or_default()
 }
 
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// "2026-12-19" or a full time → "19 Dec 2026"; anything else stays as it is.
+pub fn long_day(s: &str) -> String {
+    let mut parts = s.get(..10).unwrap_or_default().splitn(3, '-');
+    let mut next = || parts.next().and_then(|p| p.parse::<usize>().ok());
+    match (next(), next(), next()) {
+        (Some(y), Some(m @ 1..=12), Some(d)) => format!("{d} {} {y}", MONTHS[m - 1]),
+        _ => s.to_owned(),
+    }
+}
+
 // ---- Addresses ----
 
 /// "Senior Engineer (Remote)!" → "senior-engineer-remote": lowercase words joined by hyphens, at most 180 characters.
@@ -134,6 +148,15 @@ pub fn is_https_or_site_path(s: &str) -> bool {
         || url::Url::parse(s).is_ok_and(|u| u.scheme() == "https")
 }
 
+/// A file this portal serves itself (`/media/…`), also on a local server without https.
+pub fn is_own_file(s: &str) -> bool {
+    let own = format!("{}/media/", portal_engine::config::portal_url("website"));
+    s.strip_prefix(&own).is_some_and(|rest| {
+        rest.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c))
+    })
+}
+
 pub fn is_json_or_blank(s: &str) -> bool {
     s.trim().is_empty() || serde_json::from_str::<Value>(s).is_ok()
 }
@@ -151,12 +174,13 @@ fn is_email(s: &str) -> bool {
 }
 
 /// The collections a site can publish: its value, the field with its address and the address it has until set.
-pub const COLLECTIONS: [(&str, &str, &str); 5] = [
+pub const COLLECTIONS: [(&str, &str, &str); 6] = [
     ("blog", "blogPath", "/blog"),
     ("careers", "careersPath", "/careers"),
     ("newsletter", "newsletterPath", "/newsletter"),
     ("case-studies", "caseStudiesPath", "/case-studies"),
     ("newsroom", "newsroomPath", "/newsroom"),
+    ("products", "productsPath", "/products"),
 ];
 
 /// Does the site publish `collection`?
@@ -230,6 +254,40 @@ pub fn is_active_html(html: &str) -> bool {
             SCRIPT_URL.is_match(t.as_str())
                 || HANDLER.is_match(&QUOTED.replace_all(t.as_str(), "\"\" "))
         })
+}
+
+/// Rich text for a page: as it is when nothing in it can run, and only its words otherwise.
+pub fn calm_html(html: &str) -> String {
+    if is_active_html(html) {
+        body_html(&OPEN_TAG.replace_all(html, " ").replace('<', " "))
+    } else {
+        html.to_owned()
+    }
+}
+
+/// Does a design bring something that runs? The designer's own blocks never do; HTML typed into it may.
+pub fn is_active_design(html: &str, blocks: &str) -> bool {
+    // The designer writes an apostrophe in a text as `&#39;`, which is no hidden letter of a script's address.
+    let active = |html: &str| is_active_html(&html.replace("&#39;", ""));
+    fn typed(v: &Value, found: &mut Vec<String>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|x| typed(x, found)),
+            Value::Object(o) => {
+                for (k, x) in o {
+                    match x {
+                        Value::String(s) if k == "html" => found.push(s.clone()),
+                        x => typed(x, found),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut own = vec![html.to_owned()];
+    if let Ok(v) = serde_json::from_str(blocks) {
+        typed(&v, &mut own);
+    }
+    own.iter().any(|h| active(h))
 }
 
 /// Text written before the editor, or through an API, as HTML: paragraphs and line breaks. HTML stays as it is.
@@ -323,6 +381,7 @@ pub struct CareerSettings {
     pub require_phone: bool,
     pub require_resume: bool,
     pub notify_hr: bool,
+    pub confirm_applicants: bool,
 }
 
 impl Default for CareerSettings {
@@ -338,6 +397,7 @@ impl Default for CareerSettings {
             require_phone: false,
             require_resume: false,
             notify_hr: true,
+            confirm_applicants: true,
         }
     }
 }
@@ -362,6 +422,7 @@ impl CareerSettings {
             require_phone: bool_or("requirePhone", d.require_phone),
             require_resume: bool_or("requireResume", d.require_resume),
             notify_hr: bool_or("notifyHr", d.notify_hr),
+            confirm_applicants: bool_or("confirmApplicants", d.confirm_applicants),
         }
     }
 
@@ -371,6 +432,7 @@ impl CareerSettings {
             "countryCode": self.country_code, "defaultExpiryDays": self.default_expiry_days,
             "showClosedJobs": self.show_closed_jobs, "showApplicantCount": self.show_applicant_count,
             "requirePhone": self.require_phone, "requireResume": self.require_resume, "notifyHr": self.notify_hr,
+            "confirmApplicants": self.confirm_applicants,
         })
     }
 }
@@ -589,18 +651,21 @@ pub struct ApplicationInput {
     pub resume_url: String,
     pub portfolio_url: String,
     pub cover_note: String,
+    /// An upload's token (`uploads.rs`) instead of a link.
+    pub resume_file: String,
 }
 
 impl ApplicationInput {
     /// Trimmed, the email lowercased.
     pub fn clean(&self) -> Self {
         Self {
-            name: self.name.trim().to_owned(),
+            name: crate::settings::one_line(&self.name),
             email: self.email.trim().to_lowercase(),
             phone: self.phone.trim().to_owned(),
             resume_url: self.resume_url.trim().to_owned(),
             portfolio_url: self.portfolio_url.trim().to_owned(),
             cover_note: self.cover_note.trim().to_owned(),
+            resume_file: self.resume_file.trim().to_owned(),
         }
     }
 }
@@ -650,8 +715,8 @@ pub fn can_apply(
     if settings.require_phone && a.phone.is_empty() {
         return Err("A phone number is required for this role.".into());
     }
-    if settings.require_resume && a.resume_url.is_empty() {
-        return Err("A resume link is required for this role.".into());
+    if settings.require_resume && a.resume_url.is_empty() && a.resume_file.is_empty() {
+        return Err("A resume is required for this role.".into());
     }
     Ok(())
 }
@@ -781,6 +846,105 @@ pub struct SiteCode {
     pub js: String,
 }
 
+/// What is open in a stylesheet or a page's code and never closes, or closes what was not open, with its line.
+/// One such slip turns off everything after it, on every page.
+pub fn css_problem(css: &str) -> Option<String> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut line = 1;
+    let mut rest = css.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\n' => line += 1,
+            '/' if rest.peek() == Some(&'*') => {
+                rest.next();
+                let (from, mut before, mut ended) = (line, ' ', false);
+                for x in rest.by_ref() {
+                    if x == '\n' {
+                        line += 1;
+                    }
+                    if before == '*' && x == '/' {
+                        ended = true;
+                        break;
+                    }
+                    before = x;
+                }
+                if !ended {
+                    return Some(format!("Line {from}: this comment never ends with */"));
+                }
+            }
+            '\\' => {
+                rest.next();
+            }
+            '"' | '\'' => {
+                let mut ended = false;
+                while let Some(x) = rest.next() {
+                    match x {
+                        '\\' => {
+                            if rest.next() == Some('\n') {
+                                line += 1;
+                            }
+                        }
+                        '\n' => break,
+                        x if x == c => {
+                            ended = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if !ended {
+                    return Some(format!("Line {line}: a quotation mark is never closed"));
+                }
+            }
+            '{' => open.push(line),
+            '}' if open.pop().is_none() => {
+                return Some(format!("Line {line}: there is a }} without its {{"));
+            }
+            _ => {}
+        }
+    }
+    open.last()
+        .map(|l| format!("Line {l}: the {{ opened here is never closed"))
+}
+
+static CODE_TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"<!--|<(/?)(script|style|noscript)\b[^>]*(>?)").expect("code tag pattern")
+});
+
+/// The same for HTML put on every page: a comment, script or style that never ends swallows the page.
+pub fn html_problem(html: &str) -> Option<String> {
+    let line = |at: usize| html[..at].matches('\n').count() + 1;
+    let low = html.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(c) = CODE_TAG.captures_at(&low, from) {
+        let whole = c.get(0).expect("match");
+        let at = line(whole.start());
+        let name = c.get(2).map(|n| n.as_str());
+        if c.get(1).is_some_and(|slash| slash.as_str() == "/") {
+            return Some(format!("Line {at}: </{}> closes nothing", &c[2]));
+        }
+        if let Some(name) = name
+            && c[3].is_empty()
+        {
+            return Some(format!("Line {at}: the tag <{name} never ends with >"));
+        }
+        // What is inside is not HTML: the first end there is counts, whatever stands before it.
+        let end = name.map_or_else(|| "-->".to_owned(), |n| format!("</{n}"));
+        let Some(found) = low[whole.end()..].find(&end) else {
+            return Some(match name {
+                Some(name) => format!("Line {at}: <{name}> is never closed"),
+                None => format!("Line {at}: this comment never ends with -->"),
+            });
+        };
+        let after = whole.end() + found + end.len();
+        from = match name {
+            Some(_) => after + low[after..].find('>').map_or(0, |i| i + 1),
+            None => after,
+        };
+    }
+    None
+}
+
 pub const MAX_CSS: usize = 1_000_000;
 pub const MAX_CODE: usize = 200_000;
 pub const MAX_HTML: usize = 2_000_000;
@@ -847,7 +1011,9 @@ pub fn check_design(d: &Design) -> Result<(), Errors> {
                 "A fallback cannot contain ; { } < or >".into(),
             );
         }
-        if f.source == "custom" && (f.url.is_empty() || !is_https_or_site_path(&f.url)) {
+        let loads = !f.url.is_empty() && !unsafe_css_value(&f.url) && !f.url.contains('"');
+        let known = is_https_or_site_path(&f.url) || is_own_file(&f.url);
+        if f.source == "custom" && !(loads && known) {
             e.insert(format!("fonts.{i}.url"), "Use an https link".into());
         }
     }
@@ -861,6 +1027,8 @@ pub fn check_design(d: &Design) -> Result<(), Errors> {
     }
     if d.base_css.len() > MAX_CSS {
         e.insert("baseCss".into(), "The stylesheet is too large".into());
+    } else if let Some(p) = css_problem(&d.base_css) {
+        e.insert("baseCss".into(), p);
     }
     if e.is_empty() { Ok(()) } else { Err(e) }
 }
@@ -875,6 +1043,15 @@ pub fn check_code(c: &SiteCode) -> Result<(), Errors> {
     ] {
         if value.len() > max {
             e.insert(key.into(), "This is too large".into());
+            continue;
+        }
+        let problem = match key {
+            "css" => css_problem(value),
+            "headHtml" | "bodyEndHtml" => html_problem(value),
+            _ => None,
+        };
+        if let Some(p) = problem {
+            e.insert(key.into(), p);
         }
     }
     if e.is_empty() { Ok(()) } else { Err(e) }
@@ -1286,7 +1463,7 @@ mod unit {
         settings.require_resume = true;
         assert_eq!(
             can_apply(JobStatus::Open, &settings, &input).unwrap_err(),
-            "A resume link is required for this role."
+            "A resume is required for this role."
         );
     }
 

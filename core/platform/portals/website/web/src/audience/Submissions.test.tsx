@@ -12,7 +12,8 @@ const demo = record({
   attachments: [{ id: 'f9', name: 'brief.pdf', mime: 'application/pdf', size: 5 }], pageUrl: 'https://acme.com/pricing',
 }, { id: 's1', version: 2 });
 const spam = record({ name: 'Bot', email: 'bot@spam.io', formType: 'contact', status: 'spam' }, { id: 's2' });
-const one = (rec: typeof demo) => ({ [`GET ${M('submissions')}`]: page([rec]), [`GET ${R('submissions', rec.id)}`]: rec });
+const HELD = (id: string) => `GET ${API}/submissions/${id}/held`;
+const one = (rec: typeof demo) => ({ [`GET ${M('submissions')}`]: page([rec]), [`GET ${R('submissions', rec.id)}`]: rec, [HELD(rec.id)]: { files: [], canOpen: true } });
 const open = (path = '/o/acme') => renderPage(<Submissions title="Contact submissions" />, { ...admin, path });
 const choose = async (box: HTMLElement, option: string) => {
   await userEvent.click(box);
@@ -92,6 +93,39 @@ describe('Contact submissions', () => {
     await userEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`DELETE ${R('submissions', 's1')}`)[0]!.query.get('version')).toBe('2');
+  });
+
+  it('lists files that were held back, which admins download or delete', async () => {
+    const files = [
+      { id: 'h1', name: 'run.exe', size: 300, reason: 'Not an image, a PDF or an office file', deletedOn: '2026-12-30T00:00:00Z' },
+      { id: 'h2', name: 'big.zip', size: 3_145_728, reason: 'Not an image, a PDF or an office file', deletedOn: '2026-12-30T00:00:00Z' },
+    ];
+    const api = mockApi({ ...one(demo), [HELD('s1')]: { files, canOpen: true }, [`DELETE ${API}/held/h1`]: { ok: true } });
+    open('/o/acme?submission=s1');
+    const part = await screen.findByRole('region', { name: 'Files held back' });
+    expect(within(part).getByText(/run\.exe \(1 KB\)/)).toHaveTextContent('Deleted on 30 Dec 2026.');
+    expect(within(part).getByText(/big\.zip \(3\.0 MB\)/)).toBeInTheDocument();
+    expect(within(part).getByRole('link', { name: 'Download run.exe' })).toHaveAttribute('href', `${API}/held/h1?submission=s1`);
+    const ask = async (answer: string) => {
+      await userEvent.click(await within(part).findByRole('button', { name: 'Delete run.exe' }));
+      const box = (await screen.findByText('Delete run.exe?')).closest('[role="dialog"]') as HTMLElement;
+      await userEvent.click(within(box).getByRole('button', { name: answer }));
+      await vi.waitFor(() => expect(screen.queryByText('Delete run.exe?')).not.toBeInTheDocument());
+    };
+    await ask('Cancel');
+    expect(api.to(`DELETE ${API}/held/h1`)).toHaveLength(0);
+    api.set(HELD('s1'), { files: [], canOpen: true });
+    await ask('Delete');
+    await vi.waitFor(() => expect(screen.queryByText('Files held back')).not.toBeInTheDocument());
+    expect(api.to(`DELETE ${API}/held/h1`)[0]!.query.get('submission')).toBe('s1');
+  });
+
+  it('only tells a member about files held back', async () => {
+    const files = [{ id: 'h1', name: 'run.exe', size: 300, reason: 'Not known', deletedOn: '2026-12-30T00:00:00Z' }];
+    mockApi({ ...one(demo), [HELD('s1')]: { files, canOpen: false } });
+    open('/o/acme?submission=s1');
+    expect(await screen.findByText(/Only an owner or admin can download them/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Download run.exe' })).not.toBeInTheDocument();
   });
 
   it('shows the error when the list or one submission cannot load', async () => {

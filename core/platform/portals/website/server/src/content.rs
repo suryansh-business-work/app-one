@@ -1,10 +1,11 @@
-//! The organization's content for its live site: published blog posts, newsroom items, solutions and the entries of a
-//! site's collections, as lists (searched, filtered, paged) and one at a time; and the schedule that publishes what
+//! The organization's content for its live site: published blog posts, newsroom items, solutions, products, offers,
+//! videos and the entries of a site's collections, as lists (searched, filtered, paged) and one at a time; and the schedule that publishes what
 //! is due.
 
+use crate::items::{label, public_item, published, summary_of, tags};
 use crate::public::{open_org, site_by_key};
 use crate::rules::{self, text};
-use crate::store;
+use crate::{live, store};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use futures::TryStreamExt;
@@ -26,6 +27,7 @@ fn module_of(kind: &str) -> ApiResult<&'static str> {
         "blog" => Ok("posts"),
         "newsroom" => Ok("press-releases"),
         "solutions" => Ok("solutions"),
+        "products" => Ok("products"),
         _ => Err(ApiError::not_found("No such content.")),
     }
 }
@@ -42,102 +44,6 @@ pub struct ListQuery {
     kind: String,
     page: usize,
     page_size: usize,
-}
-
-/// A choice's name as the organization writes it.
-fn label(records: &Records, org: &str, module: &str, field: &str, value: &str) -> String {
-    records
-        .choices(org, module, field)
-        .into_iter()
-        .find(|(v, _)| v == value)
-        .map_or_else(|| value.to_owned(), |(_, l)| l)
-}
-
-fn tags(values: &Map<String, Value>) -> Vec<&str> {
-    values
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
-}
-
-fn summary_of(v: &Map<String, Value>) -> Option<String> {
-    text(v, "excerpt").or_else(|| text(v, "summary"))
-}
-
-/// An item as the live site shows it; `full` adds the text and the search settings.
-fn public_item(records: &Records, org: &str, module: &str, r: &RecordView, full: bool) -> Value {
-    let v = &r.values;
-    let image = text(v, "imageUrl").or_else(|| text(v, "coverImageUrl"));
-    let mut out = json!({
-        "id": r.id,
-        "title": text(v, "title"),
-        "slug": text(v, "slug"),
-        "summary": summary_of(v),
-        "image": image,
-        "publishDate": text(v, "publishDate"),
-        "updatedAt": r.updated_at,
-        "tags": tags(v),
-        "comingSoon": rules::flag(v, "comingSoon"),
-    });
-    for key in ["author", "outlet", "mediaContact"] {
-        if let Some(value) = text(v, key) {
-            out[key] = json!(value);
-        }
-    }
-    for key in ["kind", "audience", "category"] {
-        if let Some(value) = text(v, key) {
-            out[format!("{key}Label")] = json!(label(records, org, module, key, &value));
-            out[key] = json!(value);
-        }
-    }
-    if let Some(url) = text(v, "ctaUrl") {
-        let name = text(v, "ctaLabel").unwrap_or_else(|| "Read more".into());
-        out["button"] = json!({ "label": name, "url": url });
-    }
-    if let Some(extra) = text(v, "customFields") {
-        // One per line, as "Client: Acme".
-        let fields: Map<String, Value> = extra
-            .lines()
-            .filter_map(|l| l.split_once(':'))
-            .map(|(k, x)| (k.trim().to_owned(), json!(x.trim())))
-            .collect();
-        out["fields"] = Value::Object(fields);
-    }
-    if full {
-        out["html"] = json!(rules::body_html(&text(v, "body").unwrap_or_default()));
-        out["seo"] = json!({
-            "title": text(v, "seoTitle").or_else(|| text(v, "title")),
-            "description": text(v, "seoDescription").or_else(|| summary_of(v)),
-            "image": text(v, "ogImageUrl").or(image),
-            "canonical": text(v, "canonicalUrl"),
-            "noindex": rules::flag(v, "noindex"),
-        });
-    }
-    out
-}
-
-/// The published records of `module`: solutions in their order, everything else newest first.
-async fn published(
-    records: &Records,
-    org: &str,
-    module: &str,
-    mut matching: Map<String, Value>,
-) -> ApiResult<Vec<RecordView>> {
-    matching.insert("status".into(), json!("published"));
-    let mut list = records.all(org, module, &matching).await?;
-    if module == "solutions" {
-        let order = |r: &RecordView| rules::number(&r.values, "sortOrder").unwrap_or(f64::MAX);
-        list.sort_by(|a, b| order(a).total_cmp(&order(b)));
-    } else {
-        let date = |r: &RecordView| text(&r.values, "publishDate").unwrap_or_default();
-        list.sort_by(|a, b| {
-            date(b)
-                .cmp(&date(a))
-                .then_with(|| b.created_at.cmp(&a.created_at))
-        });
-    }
-    Ok(list)
 }
 
 fn answer_list(
@@ -205,7 +111,7 @@ async fn answer_one(
     Ok(Json(public_item(records, org, module, r, true)))
 }
 
-/// `GET content/{kind}`: the published blog posts, newsroom items or solutions.
+/// `GET content/{kind}`: the published blog posts, newsroom items, solutions or products.
 pub async fn list(
     State(state): State<AppState>,
     Path((org, kind)): Path<(String, String)>,
@@ -232,6 +138,46 @@ pub async fn item(
         matching.insert("category".into(), json!(q.category.trim()));
     }
     answer_one(records, &org, module, matching, &slug).await
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OfSite {
+    /// The site's key; only what is for every site when left out.
+    site: String,
+}
+
+impl OfSite {
+    async fn find(&self, records: &Records, org: &str) -> ApiResult<Option<RecordView>> {
+        open_org(records, org).await?;
+        match self.site.trim() {
+            "" => Ok(None),
+            key => Ok(Some(site_by_key(records, org, key).await?)),
+        }
+    }
+}
+
+/// `GET offers?site=`: the offers that run now.
+pub async fn offers(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<OfSite>,
+) -> ApiResult<Json<Value>> {
+    let site = q.find(&state.records, &org).await?;
+    let list = live::running(&state.records, &org, site.as_ref()).await?;
+    let items: Vec<Value> = list.iter().map(live::public_offer).collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+/// `GET videos?site=`: the published videos, in their order.
+pub async fn videos(
+    State(state): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<OfSite>,
+) -> ApiResult<Json<Value>> {
+    let site = q.find(&state.records, &org).await?;
+    let items = live::public_videos(&state.records, &org, site.as_ref()).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 /// What the entries of a collection match, when the site publishes it.

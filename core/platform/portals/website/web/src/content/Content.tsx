@@ -1,5 +1,5 @@
 /**
- * The content sections: blog, newsroom, solutions and the entries of a site's collections. Each is a list to search,
+ * The content sections: blog, newsroom, solutions, products and the entries of a site's collections. Each is a list to search,
  * filter, export and publish from, and a writing screen for one item (`?item=<id>`, `?item=new`).
  */
 import { ModuleDataTable, recordApi, SectionHeader, useApi, usePortal, type BulkAction, type ColumnFilter, type TableSelection } from '@dashapp/platform-ui';
@@ -17,11 +17,13 @@ type Kind = Readonly<{ module: string; about: string; must?: readonly string[]; 
 const BLOG: Kind = { module: 'posts', about: 'Posts for your blog. Write one now and let it go live by itself later.' };
 const NEWSROOM: Kind = { module: 'press-releases', about: 'Press releases, announcements and what others wrote about you.' };
 const SOLUTIONS: Kind = { module: 'solutions', about: 'What you offer, and for whom.' };
+const PRODUCTS: Kind = { module: 'products', about: 'What you sell. Each product has its own page on the sites that show products.' };
 const ENTRIES: Kind = { module: 'entries', about: 'The items of a site’s collections: each one belongs to a site and one of its collections.', must: ['site'], bySite: true };
 
 export const Blog = ({ title }: Props) => <ContentSection title={title} kind={BLOG} />;
 export const Newsroom = ({ title }: Props) => <ContentSection title={title} kind={NEWSROOM} />;
 export const Solutions = ({ title }: Props) => <ContentSection title={title} kind={SOLUTIONS} />;
+export const Products = ({ title }: Props) => <ContentSection title={title} kind={PRODUCTS} />;
 export const Entries = ({ title }: Props) => <ContentSection title={title} kind={ENTRIES} />;
 
 function ContentSection({ title, kind }: Props & Readonly<{ kind: Kind }>) {

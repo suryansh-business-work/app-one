@@ -70,6 +70,8 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `legal.notices` | an email in `messages` (category legal) |
 | `analytics.deliveries` | an email in `messages` (reports and alerts) |
 | `finance.alert-messages` | email, WhatsApp: `messages` (category billing); Slack: `slack-messages` |
+| `ecomm.notices` (status queued) | email: `messages` (category transactional) |
+| `website.notices` (status queued) | email: `messages` (transactional, marketing or internal, as the notice says) |
 | `logs.alert-messages` | email, SMS, WhatsApp: `messages` (category internal); Slack: `slack-messages` |
 | `ai.limit-alerts` | an email in `messages` |
 | `crm.broadcast-messages` | `messages` on the broadcast's channel (category marketing, origin campaign) |

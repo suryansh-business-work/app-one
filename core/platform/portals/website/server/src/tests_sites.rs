@@ -16,23 +16,23 @@ const MISSING: StatusCode = StatusCode::NOT_FOUND;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 
 impl World {
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(&self.member, Method::GET, path, None).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(&self.member, Method::POST, path, Some(body))
             .await
     }
 
     /// Creates a record as the portal's pages do, with every rule.
-    async fn make(&self, module: &str, values: Value) -> (StatusCode, Value) {
+    pub async fn make(&self, module: &str, values: Value) -> (StatusCode, Value) {
         self.post(&format!("/m/{module}"), json!({ "values": values }))
             .await
     }
 
     /// Changes some of a record's values the same way.
-    async fn change(&self, module: &str, id: &str, set: Value) -> (StatusCode, Value) {
+    pub async fn change(&self, module: &str, id: &str, set: Value) -> (StatusCode, Value) {
         let r = self.record(module, id).await;
         let mut values = r["values"].clone();
         for (k, v) in set.as_object().unwrap() {
@@ -44,13 +44,13 @@ impl World {
             .await
     }
 
-    async fn delete(&self, module: &str, id: &str) -> (StatusCode, Value) {
+    pub async fn delete(&self, module: &str, id: &str) -> (StatusCode, Value) {
         let path = format!("/m/{module}/{id}");
         self.call(&self.member, Method::DELETE, &path, None).await
     }
 
     /// Saves `html` as the draft of a page or component and puts it live.
-    async fn publish(&self, kind: &str, id: &str, html: &str) {
+    pub async fn publish(&self, kind: &str, id: &str, html: &str) {
         let at = format!("/documents/{kind}/{id}");
         let (_, now) = self.get(&at).await;
         let body = json!({ "html": html, "baseUpdatedAt": now["updatedAt"] });
@@ -63,7 +63,7 @@ impl World {
         assert_eq!(s, OK, "{b}");
     }
 
-    async fn raw_get(&self, path: &str) -> Response {
+    pub async fn raw_get(&self, path: &str) -> Response {
         self.h
             .raw(Method::GET, path, Body::empty(), None, None)
             .await
@@ -76,7 +76,7 @@ impl World {
     }
 
     /// A site with two pages, a component and the blog.
-    async fn site(&self) -> Site {
+    pub async fn site(&self) -> Site {
         let site = self
             .seed(
                 "sites",
@@ -97,14 +97,14 @@ impl World {
     }
 }
 
-struct Site {
-    id: String,
-    home: String,
+pub struct Site {
+    pub id: String,
+    pub home: String,
     about: String,
     offer: String,
 }
 
-async fn text_of(res: Response) -> String {
+pub async fn text_of(res: Response) -> String {
     let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     String::from_utf8(bytes.to_vec()).unwrap()
 }
@@ -667,13 +667,13 @@ async fn another_organization_reaches_nothing() {
 }
 
 /// A tool call that must work, as someone who is sure and says why.
-async fn tool(c: &mut McpClient, name: &str, args: Value) -> Value {
+pub async fn tool(c: &mut McpClient, name: &str, args: Value) -> Value {
     call(c, name, args)
         .await
         .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-async fn call(c: &mut McpClient, name: &str, mut args: Value) -> Result<Value, String> {
+pub async fn call(c: &mut McpClient, name: &str, mut args: Value) -> Result<Value, String> {
     args["org"] = json!(ORG);
     if args["reason"].is_null() {
         args.as_object_mut().unwrap().remove("reason");

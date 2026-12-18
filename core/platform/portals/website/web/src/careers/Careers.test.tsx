@@ -10,24 +10,110 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const JOBS = `GET ${API}/careers/jobs`;
 const closed = record({ ...job.values, title: 'Designer', applicationsClosed: true }, { id: 'j2' });
-const list = { rows: [{ job, status: 'open', applications: 4, applicants: 3, newApplications: 2, hrEmail: 'hr@acme.com' }, { job: closed, status: 'closed', applications: 0, applicants: 0, newApplications: 0, hrEmail: 'hr@acme.com' }], settings };
+const list = { rows: [{ job, status: 'open', imageUrl: 'https://acme.com/team.png', applications: 4, applicants: 3, newApplications: 2, hrEmail: 'hr@acme.com' }, { job: closed, status: 'closed', imageUrl: null, applications: 1, applicants: 1, newApplications: 0, hrEmail: 'hr@acme.com' }], settings, careersUrl: 'https://acme.com/careers' };
+const stats = { views: 12, uniqueViews: 9, applications: 4, applicants: 3, byStatus: { new: 2, shortlisted: 2 }, days: [{ day: '2026-12-18', views: 5, applications: 1 }, { day: '2026-12-19', views: 7, applications: 3 }] };
+const STATS = `GET ${API}/careers/jobs/j1/stats`;
+const row = async (name: string) => (await screen.findByText(name)).closest('tr')!;
 const open = (path = '/o/acme') => renderPage(<Careers title="Job posts" />, { ...admin, path });
 
 describe('Job posts', () => {
   it('lists each post with its status, views and applications', async () => {
     mockApi({ [JOBS]: list });
     open();
-    const rows = await screen.findAllByRole('row');
-    expect(within(rows[1]!).getByText('Backend Engineer')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('Open')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('12 (9 unique)')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('4 · 2 new')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('Full-time · Hybrid')).toBeInTheDocument();
-    expect(within(rows[2]!).getByText('Closed')).toBeInTheDocument();
+    const first = await row('Backend Engineer');
+    expect(within(first).getByText('Open')).toBeInTheDocument();
+    expect(within(first).getByText('12 (9 unique)')).toBeInTheDocument();
+    expect(within(first).getByText('4 · 2 new')).toBeInTheDocument();
+    expect(within(first).getByText('Full-time · Hybrid')).toBeInTheDocument();
+    expect(within(await row('Designer')).getByText('Closed')).toBeInTheDocument();
+    for (const [label, value] of [['Open now', '1'], ['Views', '24'], ['All applications', '5'], ['Not looked at', '2']] as const) {
+      expect(screen.getAllByText(label).some((x) => x.nextSibling?.textContent === value)).toBe(true);
+    }
+  });
+
+  it('sorts by the HR contact and the number of applications', async () => {
+    const [first, second] = list.rows;
+    mockApi({ [JOBS]: { ...list, rows: [{ ...first, hrEmail: 'zoe@acme.com' }, { ...second, hrEmail: 'amy@acme.com' }] } });
+    open();
+    const sort = async (header: string) => userEvent.click(within(await screen.findByRole('columnheader', { name: new RegExp(header) })).getByText(header));
+    const contacts = () => screen.getAllByText(/@acme\.com$/).map((x) => x.textContent);
+    await sort('HR contact');
+    await vi.waitFor(() => expect(contacts()).toEqual(['amy@acme.com', 'zoe@acme.com']));
+    await sort('Applications');
+    await vi.waitFor(() => expect(contacts()).toEqual(['zoe@acme.com', 'amy@acme.com']));
+  });
+
+  it('searches and filters the posts', async () => {
+    mockApi({ [JOBS]: list });
+    open();
+    await row('Designer');
+    const choose = async (box: string, option: string) => {
+      await userEvent.click(screen.getByRole('combobox', { name: box }));
+      await userEvent.click(screen.getByRole('option', { name: option }));
+    };
+    await choose('Status', 'Closed');
+    await vi.waitFor(() => expect(screen.queryByText('Backend Engineer')).not.toBeInTheDocument());
+    await choose('Status', 'Draft');
+    expect(await screen.findByText('No job post matches.')).toBeInTheDocument();
+    await choose('Status', 'All');
+    await choose('Department', 'Tech');
+    fireEvent.change(await screen.findByPlaceholderText('Search job posts'), { target: { value: 'backend' } });
+    await vi.waitFor(() => expect(screen.queryByText('Designer')).not.toBeInTheDocument());
+    expect(screen.getByText('Backend Engineer')).toBeInTheDocument();
+  });
+
+  it('opens a live post on the website and deletes one after asking', async () => {
+    const go = vi.spyOn(window, 'open').mockReturnValue(null);
+    const api = mockApi({ [JOBS]: list, [`DELETE ${API}/careers/jobs/j1`]: { ok: true }, [`DELETE ${API}/careers/jobs/j2`]: { status: 409, body: { error: 'Someone changed it' } } });
+    open();
+    const pick = async (name: string, action: string) => {
+      await userEvent.click(await screen.findByRole('button', { name: `${name} actions` }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: action }));
+      await vi.waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument(), { timeout: 5000 });
+    };
+    await pick('Backend Engineer', 'Open on the website');
+    expect(go).toHaveBeenCalledWith('https://acme.com/careers/backend-engineer', '_blank', 'noopener');
+    await userEvent.click(await screen.findByRole('button', { name: 'Designer actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Open on the website' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText(/Its application stays in Applications/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Someone changed it')).toBeInTheDocument();
+    await pick('Backend Engineer', 'Delete');
+    expect(await screen.findByText(/Its 4 applications stay in Applications/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await vi.waitFor(() => expect(api.to(JOBS)).toHaveLength(2));
+    expect(api.to(`DELETE ${API}/careers/jobs/j1`)[0]!.query.get('version')).toBe('3');
+    go.mockRestore();
+  });
+
+  it('shows how a post is doing and keeps its picture', async () => {
+    const api = mockApi({ [JOBS]: list, [STATS]: stats, [`PUT ${API}/careers/jobs/j1`]: { job } });
+    open('/o/acme?job=j1');
+    const bars = await screen.findByRole('list', { name: 'Views in the last 30 days' });
+    expect(within(bars).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('33% of unique views')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open applications' })).toHaveAttribute('href', '/o/acme/applications?job=j1');
+    const picture = screen.getByLabelText('Picture');
+    expect(picture).toHaveValue('https://acme.com/team.png');
+    fireEvent.change(picture, { target: { value: 'team.png' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save job post' }));
+    expect(screen.getByText('Use an http(s) link to a picture')).toBeInTheDocument();
+    fireEvent.change(picture, { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save job post' }));
+    await vi.waitFor(() => expect(api.to(`PUT ${API}/careers/jobs/j1`)).toHaveLength(1));
+    expect((api.to(`PUT ${API}/careers/jobs/j1`)[0]!.body as { imageUrl: string }).imageUrl).toBe('');
+  });
+
+  it('shows a post nobody opened yet', async () => {
+    mockApi({ [JOBS]: list, [STATS]: { ...stats, views: 0, uniqueViews: 0, byStatus: { hired: 1 } } });
+    open('/o/acme?job=j1');
+    expect(await screen.findByText('0 unique')).toBeInTheDocument();
+    expect(screen.queryByText(/of unique views/)).not.toBeInTheDocument();
   });
 
   it('says when there are no posts', async () => {
-    mockApi({ [JOBS]: { rows: [], settings } });
+    mockApi({ [JOBS]: { rows: [], settings, careersUrl: null } });
     open();
     expect(await screen.findByText(/No job posts yet/)).toBeInTheDocument();
   });
@@ -39,7 +125,7 @@ describe('Job posts', () => {
   });
 
   it('checks a new post before sending it', async () => {
-    const api = mockApi({ [JOBS]: { rows: [], settings } });
+    const api = mockApi({ [JOBS]: { rows: [], settings, careersUrl: null } });
     open('/o/acme?job=new');
     await userEvent.click(await screen.findByRole('button', { name: 'Save job post' }));
     expect(screen.getByText('Job title is required')).toBeInTheDocument();
@@ -49,7 +135,7 @@ describe('Job posts', () => {
   });
 
   it('creates a post with its values and the default closing date', async () => {
-    const api = mockApi({ [JOBS]: { rows: [], settings }, [`POST ${API}/careers/jobs`]: { status: 201, body: { job } } });
+    const api = mockApi({ [JOBS]: { rows: [], settings, careersUrl: null }, [`POST ${API}/careers/jobs`]: { status: 201, body: { job } } });
     open('/o/acme?job=new');
     await userEvent.type(await screen.findByLabelText(/Job title/), 'Backend Engineer');
     await userEvent.type(screen.getByLabelText(/Department/), 'Tech');
@@ -90,23 +176,41 @@ describe('Job posts', () => {
 
   it('fills gaps in a row and opens a post from it, then closes it', async () => {
     const bare = record({ title: 'Writer', department: 'Content', location: 'Remote', employmentType: 'gig', workMode: 'hybrid' }, { id: 'j3' });
-    mockApi({ [JOBS]: { rows: [{ job: bare, status: 'draft', applications: 1, applicants: 1, newApplications: 0, hrEmail: '' }], settings } });
+    const api = mockApi({ [JOBS]: { rows: [{ job: bare, status: 'draft', imageUrl: null, applications: 1, applicants: 1, newApplications: 0, hrEmail: '' }], settings, careersUrl: null } });
     open();
-    const rows = await screen.findAllByRole('row');
-    expect(within(rows[1]!).getByText('gig · Hybrid')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('Draft')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('0')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('1')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('—')).toBeInTheDocument();
-    await userEvent.click(within(rows[1]!).getByText('Writer'));
+    const only = await row('Writer');
+    for (const text of ['gig · Hybrid', 'Draft', '0', '1', '—']) expect(within(only).getByText(text)).toBeInTheDocument();
+    expect(screen.getByText('Of 1 post')).toBeInTheDocument();
+    await userEvent.click(within(only).getByRole('button', { name: 'Writer actions' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
     expect(await screen.findByDisplayValue('Writer')).toBeInTheDocument();
     expect(screen.getByText('Lives at /careers/writer')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'New job post' })).toBeInTheDocument();
+    // A click on the row opens it as well.
+    await userEvent.click(await screen.findByText('gig · Hybrid'));
+    expect(await screen.findByDisplayValue('Writer')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(api.to(JOBS)).toHaveLength(1);
+  });
+
+  it('keeps a post when the question is answered with no', async () => {
+    const writer = record({ title: 'Writer', department: 'Content' }, { id: 'j3' });
+    const api = mockApi({ [JOBS]: { ...list, rows: [...list.rows, { job: writer, status: 'draft', imageUrl: null, applications: 0, applicants: 0, newApplications: 0, hrEmail: '' }] } });
+    open();
+    await userEvent.click(screen.queryByRole('combobox', { name: 'Department' }) ?? await screen.findByRole('combobox', { name: 'Department' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Every department', 'Content', 'Tech']);
+    await userEvent.click(screen.getByRole('option', { name: 'Content' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Writer actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText('The job page stops working.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.some((c) => c.method === 'DELETE')).toBe(false);
   });
 
   it('opens the empty form from the list', async () => {
-    mockApi({ [JOBS]: { rows: [], settings } });
+    mockApi({ [JOBS]: { rows: [], settings, careersUrl: null } });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'New job post' }));
     expect(await screen.findByRole('button', { name: 'Save job post' })).toBeInTheDocument();
@@ -121,7 +225,7 @@ describe('Job posts', () => {
   });
 
   it('leaves the closing date and HR email empty when the settings have none', async () => {
-    mockApi({ [JOBS]: { rows: [], settings: { ...settings, defaultExpiryDays: 0, hrEmail: '' } } });
+    mockApi({ [JOBS]: { rows: [], careersUrl: null, settings: { ...settings, defaultExpiryDays: 0, hrEmail: '' } } });
     open('/o/acme?job=new');
     expect(await screen.findByLabelText(/Apply by/)).toHaveValue('');
     expect(screen.queryByText(/Leave empty to close/)).not.toBeInTheDocument();

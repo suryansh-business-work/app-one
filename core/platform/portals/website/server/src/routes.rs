@@ -1,12 +1,15 @@
-//! The Website staff API (under /api, behind the engine's write guard): careers with each job's standing and
-//! application counts, the designer's drafts, publishing and versions, preview links, each site's design system and
+//! The Website staff API (under /api, behind the engine's write guard): the careers and form settings (job posts and
+//! applications are in `careers.rs`), the designer's drafts, publishing and versions, preview links, each site's design system and
 //! code with revisions, what search engines get, duplicating pages and ordering navigation. Every route needs a member
 //! of the organization; a site's design and code and a page's head code (which put script and styles on a public
 //! domain) need an owner or admin. What the MCP tools (`tools.rs`) also do is a function without the request.
 
 use crate::rules::{self, CareerSettings, Design, SiteCode, text};
 use crate::store::{self, Draft, Saved, SiteState};
-use crate::{Website, preview, seo, usage};
+use crate::{
+    Website, careers, fonts, live as live_blocks, preview, seo, settings as form_settings, uploads,
+    usage,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -23,12 +26,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub fn router(_ext: Arc<Website>) -> Router<AppState> {
-    Router::new()
-        .route("/o/{org}/careers/jobs", get(jobs).post(create_job))
-        .route("/o/{org}/careers/jobs/{id}", put(update_job))
+    careers::routes()
         .route(
             "/o/{org}/careers/settings",
             get(settings).put(save_settings),
+        )
+        .route(
+            "/o/{org}/forms/settings",
+            get(read_form_settings).put(save_form_settings),
+        )
+        .route("/o/{org}/submissions/{id}/held", get(uploads::held))
+        .route(
+            "/o/{org}/held/{id}",
+            get(uploads::download_held).delete(uploads::delete_held),
         )
         .route("/o/{org}/documents/{kind}/{id}", get(document))
         .route("/o/{org}/documents/{kind}/{id}/draft", put(save_draft))
@@ -61,6 +71,13 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
             "/o/{org}/sites/{id}/revisions/{n}/restore",
             post(restore_revision),
         )
+        .route(
+            "/o/{org}/sites/{id}/settings-history",
+            get(settings_history),
+        )
+        .route("/o/{org}/live-blocks", post(live_blocks::draw))
+        .route("/o/{org}/fonts", get(fonts::list).post(fonts::add))
+        .route("/o/{org}/fonts/{id}", axum::routing::delete(fonts::remove))
         .route("/o/{org}/navigation/reorder", post(reorder))
 }
 
@@ -72,7 +89,7 @@ fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-fn view(r: &RecordView) -> Value {
+pub fn view(r: &RecordView) -> Value {
     serde_json::to_value(r).unwrap_or(Value::Null)
 }
 
@@ -88,7 +105,7 @@ pub fn can_manage(user: &User, access: &OrgAccess) -> bool {
     user.admin || matches!(access.role.as_str(), "owner" | "admin")
 }
 
-async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
+pub async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
     let (user, access) = member(state, headers, org).await?;
     if !can_manage(&user, &access) {
         return Err(ApiError::forbidden(
@@ -166,41 +183,6 @@ pub async fn career_settings(
     ))
 }
 
-async fn jobs(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
-    let records = &state.records;
-    let (settings, _) = career_settings(records, &org).await?;
-    let apps = records.all(&org, "applications", &Map::new()).await?;
-    let counts = rules::application_counts(apps.iter().map(|a| &a.values));
-    let now = rules::now_millis();
-    let mut list = records.all(&org, "jobs", &Map::new()).await?;
-    list.sort_by(|a, b| {
-        let order = |r: &RecordView| rules::number(&r.values, "sortOrder").unwrap_or(0.0);
-        order(a)
-            .total_cmp(&order(b))
-            .then_with(|| b.created_at.cmp(&a.created_at))
-    });
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|j| {
-            let c = counts.get(&j.id).copied().unwrap_or_default();
-            json!({
-                "job": view(j),
-                "status": rules::status_of(&j.values, now).as_str(),
-                "applications": c.applications,
-                "applicants": c.applicants,
-                "newApplications": c.new_applications,
-                "hrEmail": text(&j.values, "hrEmail").unwrap_or_else(|| settings.hr_email.clone()),
-            })
-        })
-        .collect();
-    Ok(Json(json!({ "rows": rows, "settings": settings.json() })))
-}
-
 #[derive(Deserialize)]
 struct ValuesBody {
     values: Map<String, Value>,
@@ -209,7 +191,7 @@ struct ValuesBody {
 }
 
 /// The job's values as they are saved: checked, its address settled, the view counters never taken from the form.
-fn job_values(
+pub fn job_values(
     input: &Map<String, Value>,
     current: Option<&RecordView>,
 ) -> ApiResult<Map<String, Value>> {
@@ -245,49 +227,6 @@ fn job_values(
         values.insert("published".into(), Value::Bool(true));
     }
     Ok(values)
-}
-
-async fn create_job(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(body): Json<ValuesBody>,
-) -> ApiResult<Response> {
-    let (user, _) = member(&state, &headers, &org).await?;
-    let values = job_values(&body.values, None)?;
-    let made = state
-        .records
-        .create(&org, "jobs", &values, None, &Actor::person(&user.email))
-        .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "job": view(&made) }))).into_response())
-}
-
-async fn update_job(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(body): Json<ValuesBody>,
-) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
-    let current = live(&state.records, &org, "jobs", &id, "Job not found").await?;
-    let values = job_values(&body.values, Some(&current))?;
-    let version = body.version.unwrap_or(current.version);
-    match state
-        .records
-        .update(
-            &org,
-            "jobs",
-            &id,
-            &values,
-            version,
-            &Actor::person(&user.email),
-        )
-        .await?
-    {
-        Outcome::Done(v) => Ok(Json(json!({ "job": view(&v) }))),
-        Outcome::Conflict(c) => Err(ApiError::conflict(view(&c))),
-        Outcome::NotFound => Err(ApiError::not_found("Job not found")),
-    }
 }
 
 async fn settings(
@@ -354,6 +293,31 @@ async fn save_settings(
     Ok(Json(
         json!({ "settings": settings.json(), "record": view(&saved) }),
     ))
+}
+
+pub const NO_APPLICATION: &str = "Application not found";
+
+// ---- Forms ----
+
+async fn read_form_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    Ok(Json(form_settings::read(&state.records, &org).await?))
+}
+
+async fn save_form_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<ValuesBody>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let records = &state.records;
+    let saved = form_settings::save(records, &org, &body.values, body.version, &user.email);
+    Ok(Json(saved.await?))
 }
 
 // ---- Designer ----
@@ -447,7 +411,7 @@ pub async fn design(
         "published": d.published,
         "updatedAt": if d.updated_at.is_empty() { Value::Null } else { Value::String(d.updated_at.clone()) },
         "versions": versions.iter().map(|v| json!({ "version": v.version, "publishedAt": v.published_at, "publishedBy": v.published_by })).collect::<Vec<_>>(),
-        "site": { "css": css, "fontsHref": fonts_href, "fontUrls": font_urls },
+        "site": { "id": site, "css": format!("{}\n{css}", live_blocks::BLOCK_CSS), "fontsHref": fonts_href, "fontUrls": font_urls },
         "components": components,
         "canEditCode": manages,
     }))
@@ -518,8 +482,17 @@ pub async fn keep_draft(
     {
         return Err(refuse("This design is too large to save."));
     }
+    if let Some(p) = rules::css_problem(&body.css) {
+        return Err(ApiError::invalid([("css".to_owned(), p)].into()));
+    }
     let db = &records.db;
     let current = store::load_or_new(db, org, module, id).await?;
+    let changed = body.html != current.draft.html || body.blocks != current.draft.blocks;
+    if !manages && changed && rules::is_active_design(&body.html, &body.blocks) {
+        return Err(ApiError::forbidden(
+            "Only the organization's owners and admins can save HTML with scripts, frames, forms, styles or event handlers.",
+        ));
+    }
     let js = match body.js {
         Some(js) if js != current.draft.js => {
             if !manages {
@@ -953,6 +926,29 @@ async fn restore_revision(
     Ok(Json(
         json!({ "design": s.design, "code": s.code, "revision": revision }),
     ))
+}
+
+/// What the site's settings were before each change, newest first. Bringing one back is an ordinary save.
+pub async fn earlier_settings(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
+    let site = live(records, org, "sites", id, "Site not found").await?;
+    let list = store::site_settings(&records.db, org, id).await?;
+    let items: Vec<Value> = list
+        .iter()
+        .map(|s| {
+            let values: Value = serde_json::from_str(&s.values).unwrap_or_default();
+            json!({ "version": s.version, "savedBy": s.saved_by, "savedAt": s.saved_at, "values": values })
+        })
+        .collect();
+    Ok(json!({ "current": view(&site), "items": items }))
+}
+
+async fn settings_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    Ok(Json(earlier_settings(&state.records, &org, &id).await?))
 }
 
 // ---- Navigation ----

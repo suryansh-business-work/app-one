@@ -23,8 +23,9 @@ const SUMMARIES = ['excerpt', 'summary'];
 const GROUPS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['When it shows', ['status', 'publishAt', 'publishDate', 'comingSoon', 'sortOrder']],
   ['Where it belongs', ['site', 'collection', 'kind', 'audience', 'category', 'tags', 'author', 'outlet', 'mediaContact', 'customFields']],
+  ['What it offers', ['price', 'priceNote', 'features']],
   ['Picture', ['imageUrl', 'coverImageUrl']],
-  ['Button', ['ctaLabel', 'ctaUrl']],
+  ['Button', ['ctaLabel', 'ctaUrl', 'secondLabel', 'secondUrl']],
   ['Search engines', ['seoTitle', 'seoDescription', 'ogImageUrl', 'canonicalUrl', 'noindex']],
 ];
 

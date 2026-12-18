@@ -57,7 +57,8 @@ export function PagesTab({ site, onOpen }: Readonly<{ site: Rec; onOpen: (id: st
   const done = () => { close(); state.reload(); };
   const word = q.trim().toLowerCase();
   const shown = (pages: Rec[]) => pages
-    .filter((p) => (!status || txt(p, 'status') === status) && `${txt(p, 'title')} ${txt(p, 'path')}`.toLowerCase().includes(word))
+    // The pages of a collection are designed from the Collections tab.
+    .filter((p) => !txt(p, 'kind').startsWith('collection-') && (!status || txt(p, 'status') === status) && `${txt(p, 'title')} ${txt(p, 'path')}`.toLowerCase().includes(word))
     .sort((a, b) => txt(a, 'path').localeCompare(txt(b, 'path')));
   return (
     <Stack spacing={1.5}>

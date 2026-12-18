@@ -1,10 +1,11 @@
 import type { CustomSections } from '@dashapp/platform-ui';
+import { FormSettings } from './audience/FormSettings.tsx';
 import { Newsletter } from './audience/Newsletter.tsx';
 import { Submissions } from './audience/Submissions.tsx';
 import { Applications } from './careers/Applications.tsx';
 import { Careers } from './careers/Careers.tsx';
 import { CareerSettings } from './careers/CareerSettings.tsx';
-import { Blog, Entries, Newsroom, Solutions } from './content/Content.tsx';
+import { Blog, Entries, Newsroom, Products, Solutions } from './content/Content.tsx';
 import { Images } from './images/Images.tsx';
 import { ErrorPages } from './sites/ErrorPages.tsx';
 import { Navigation } from './sites/Navigation.tsx';
@@ -19,10 +20,12 @@ export const custom: CustomSections = {
   blog: Blog,
   newsroom: Newsroom,
   solutions: Solutions,
+  products: Products,
   images: Images,
   careers: Careers,
   applications: Applications,
   'career-settings': CareerSettings,
   submissions: Submissions,
   newsletter: Newsletter,
+  'form-settings': FormSettings,
 };

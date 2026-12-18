@@ -11,6 +11,7 @@ import { settingsSchema, type SettingsForm } from '../schemas.ts';
 export const settingsForm = (s: Settings): SettingsForm => ({
   hrEmail: s.hrEmail, hrName: s.hrName, hrPhone: s.hrPhone, countryCode: s.countryCode, defaultExpiryDays: String(s.defaultExpiryDays),
   showClosedJobs: s.showClosedJobs, showApplicantCount: s.showApplicantCount, requirePhone: s.requirePhone, requireResume: s.requireResume, notifyHr: s.notifyHr,
+  confirmApplicants: s.confirmApplicants,
 });
 
 export function CareerSettings({ title }: Readonly<{ title: string }>) {
@@ -65,7 +66,8 @@ function SettingsEditor({ answer, onSaved }: Readonly<{ answer: SettingsAnswer; 
             <Field label="HR phone" value={form.hrPhone} onChange={set('hrPhone')} error={errors.hrPhone} />
             <Field label="Country code" value={form.countryCode} onChange={(v) => set('countryCode')(v.toUpperCase())} error={errors.countryCode} help="Two letters, like IN" maxLength={2} />
           </Row>
-          <Toggle label="Tell HR about every new application" checked={form.notifyHr} onChange={set('notifyHr')} />
+          <Toggle label="Tell HR by email about every new application" checked={form.notifyHr} onChange={set('notifyHr')} />
+          <Toggle label="Tell applicants by email that their application arrived" checked={form.confirmApplicants} onChange={set('confirmApplicants')} />
         </Stack>
       </Card>
       <Card title="Careers page">
@@ -74,7 +76,7 @@ function SettingsEditor({ answer, onSaved }: Readonly<{ answer: SettingsAnswer; 
           <Toggle label="Show closed roles" checked={form.showClosedJobs} onChange={set('showClosedJobs')} />
           <Toggle label="Show how many people applied" checked={form.showApplicantCount} onChange={set('showApplicantCount')} />
           <Toggle label="Ask for a phone number" checked={form.requirePhone} onChange={set('requirePhone')} />
-          <Toggle label="Ask for a resume link" checked={form.requireResume} onChange={set('requireResume')} />
+          <Toggle label="Ask for a resume" checked={form.requireResume} onChange={set('requireResume')} />
         </Stack>
       </Card>
       {problem && <Alert severity="error">{problem}</Alert>}

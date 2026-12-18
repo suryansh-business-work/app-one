@@ -7,6 +7,7 @@ import { API, admin, M, member, page, R, site } from '../fixtures.ts';
 import { usesText } from './ComponentsTab.tsx';
 import { Sites } from './Sites.tsx';
 
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), CodeEditor: (await import('../test/stubs.tsx')).CodeEditor }));
 vi.setConfig({ testTimeout: 30_000 });
 
 const home = record({ title: 'Home', path: '/', site: 's1', kind: 'page', status: 'published' }, { id: 'p1', version: 3 });

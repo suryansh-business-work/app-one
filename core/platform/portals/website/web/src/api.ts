@@ -38,10 +38,29 @@ export type JobStatus = 'draft' | 'open' | 'closed' | 'expired';
 export type CareerSettings = {
   hrEmail: string; hrName: string; hrPhone: string; countryCode: string; defaultExpiryDays: number;
   showClosedJobs: boolean; showApplicantCount: boolean; requirePhone: boolean; requireResume: boolean; notifyHr: boolean;
+  confirmApplicants: boolean;
 };
-export type JobRow = { job: Rec; status: JobStatus; applications: number; applicants: number; newApplications: number; hrEmail: string };
-export type JobList = { rows: JobRow[]; settings: CareerSettings };
+export type JobRow = { job: Rec; status: JobStatus; imageUrl: string | null; applications: number; applicants: number; newApplications: number; hrEmail: string };
+/** `careersUrl` is where the posts are on the organization's site; null without a site that shows them. */
+export type JobList = { rows: JobRow[]; settings: CareerSettings; careersUrl: string | null };
+export type ApplicationTotals = { applications: number; applicants: number; byStatus: Record<string, number> };
+/** One post's numbers; `days` are the last 30. */
+export type JobStats = ApplicationTotals & { views: number; uniqueViews: number; days: Array<{ day: string; views: number; applications: number }> };
+export const removeJob = (org: string, job: Rec) =>
+  request<{ ok: boolean }>(withQuery(siteApi(org, `careers/jobs/${encodeURIComponent(job.id)}`), `version=${job.version}`), { method: 'DELETE' });
 export type SettingsAnswer = { settings: CareerSettings; record: Rec | null };
+
+// ---- Forms ----
+
+export type FormSettings = {
+  alertEmails: string[]; autoReply: boolean; replySubject: string; replyText: string; welcome: boolean; welcomeSubject: string; welcomeText: string;
+  allowFiles: boolean; askQuestion: boolean;
+};
+export type FormSettingsAnswer = { settings: FormSettings; version: number | null };
+/** A file a visitor sent that may not be opened here. */
+export type HeldFile = { id: string; name: string; size: number; reason: string; deletedOn: string };
+export type HeldFiles = { files: HeldFile[]; canOpen: boolean };
+export const heldPath = (org: string, submission: string, id: string) => withQuery(siteApi(org, `held/${encodeURIComponent(id)}`), `submission=${encodeURIComponent(submission)}`);
 
 // ---- Designs ----
 
@@ -58,7 +77,8 @@ export type DesignDocument = {
   published: Published | null;
   updatedAt: string | null;
   versions: VersionInfo[];
-  site: { css: string; fontsHref: string | null; fontUrls: string[] };
+  /** The design's site: its CSS, and its id to draw live blocks with. */
+  site: { id?: string | null; css: string; fontsHref: string | null; fontUrls: string[] };
   components: PlacedComponent[];
   canEditCode: boolean;
 };
@@ -83,6 +103,8 @@ export type SearchEngines = {
 
 export type Token = { name: string; value: string; group: string };
 export type Font = { family: string; source: 'google' | 'custom'; weights: number[]; italic: boolean; role: string; fallback: string; url: string };
+/** A font file of the organization; `url` is public. */
+export type OwnFont = { id: string; name: string; url: string; size: number; addedBy: string; addedAt: string };
 export type Design = { tokens: Token[]; fonts: Font[]; fontUrls: string[]; baseCss: string };
 export type SiteCode = { headHtml: string; bodyEndHtml: string; css: string; js: string };
 export type Revision = { revision: number; section: 'design' | 'code'; restoredFrom: number | null; savedBy: string; savedAt: string };

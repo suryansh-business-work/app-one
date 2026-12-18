@@ -12,12 +12,13 @@ import { useState } from 'react';
 import { createRecord, siteApi, txt, updateRecord, type ComponentUse, type Rec } from '../api.ts';
 import { Choice, DesignStatus, Field, Loaded, Nothing, RowMenu, useRecords, useSite } from '../common.tsx';
 import { SLUG, slugify } from '../schemas.ts';
+import { CodeDialog } from './CodeDialog.tsx';
 import { PreviewLinksDialog, VersionsDialog } from './History.tsx';
 import { useDesignActions } from './PagesTab.tsx';
 
 const FRAGMENT_KINDS = [['section', 'Section'], ['header', 'Header'], ['footer', 'Footer']] as const;
 const PLACES = { header: 'Header of the site', footer: 'Footer of the site' } as const;
-type Open = { what: 'new' } | { what: 'edit' | 'versions' | 'share'; component: Rec };
+type Open = { what: 'new' } | { what: 'edit' | 'code' | 'versions' | 'share'; component: Rec };
 
 /** "Header of the site, About, Pricing and 2 more". */
 export function usesText(uses: readonly ComponentUse[]): string {
@@ -54,7 +55,7 @@ export function ComponentsTab({ site, onOpen }: Readonly<{ site: Rec; onOpen: (i
                         <TableCell><DesignStatus status={txt(f, 'status')} /></TableCell>
                         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                           <Button size="small" onClick={() => onOpen(f.id)}>Design</Button>
-                          <RowMenu name={txt(f, 'name')} actions={[{ label: 'Edit details', onClick: () => setOpen({ what: 'edit', component: f }) }, ...first, last]} />
+                          <RowMenu name={txt(f, 'name')} actions={[{ label: 'Edit details', onClick: () => setOpen({ what: 'edit', component: f }) }, { label: 'Edit code', onClick: () => setOpen({ what: 'code', component: f }) }, ...first, last]} />
                         </TableCell>
                       </TableRow>
                     );
@@ -67,6 +68,7 @@ export function ComponentsTab({ site, onOpen }: Readonly<{ site: Rec; onOpen: (i
       </Loaded>
       {open?.what === 'new' && <ComponentDialog site={site} component={null} onClose={close} onSaved={(f) => { done(); onOpen(f.id); }} />}
       {open?.what === 'edit' && <ComponentDialog site={site} component={open.component} onClose={close} onSaved={done} />}
+      {open?.what === 'code' && <CodeDialog component={open.component} onClose={close} onSaved={done} />}
       {open?.what === 'versions' && <VersionsDialog kind="fragments" id={open.component.id} onClose={close} onRestored={done} />}
       {open?.what === 'share' && <PreviewLinksDialog kind="fragments" id={open.component.id} name={txt(open.component, 'name')} onClose={close} />}
     </Stack>

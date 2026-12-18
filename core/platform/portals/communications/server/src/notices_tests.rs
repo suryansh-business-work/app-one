@@ -359,3 +359,60 @@ async fn the_tools_read_and_switch_notices() {
     assert_eq!(r["items"][5]["enabled"], false);
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn the_shops_emails_go_out_once_they_are_queued() {
+    let (w, _, _) = world().await;
+    let mut mail = json!({
+        "subject": "Order SO-1001", "email": "asha@example.com", "kind": "order-placed",
+        "body": "<p>Thank you, Asha.</p>", "status": "draft",
+    });
+    w.hear("ecomm.notices.created", "n0", mail.clone()).await;
+    mail["status"] = json!("queued");
+    w.hear("ecomm.notices.created", "n1", mail).await;
+    let all = w.written().await;
+    assert_eq!(all.len(), 1);
+    let m = &all[0];
+    assert_eq!(
+        json!([
+            m["recipient"],
+            m["channel"],
+            m["category"],
+            m["subject"],
+            m["status"]
+        ]),
+        json!([
+            "asha@example.com",
+            "email",
+            "transactional",
+            "Order SO-1001",
+            "queued"
+        ])
+    );
+    assert!(m["body"].as_str().unwrap().contains("Thank you, Asha."));
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_website_emails_go_out_under_their_own_category() {
+    let (w, _, _) = world().await;
+    for (id, kind, category) in [
+        ("n1", "applicant", "transactional"),
+        ("n2", "hr-alert", "internal"),
+    ] {
+        let notice = json!({
+            "subject": "Application received", "email": "asha@example.com", "kind": kind, "category": category,
+            "message": "<p>Thank you, Asha.</p>", "status": "queued",
+        });
+        w.hear("website.notices.created", id, notice).await;
+    }
+    let all = w.written().await;
+    let mut kinds: Vec<&str> = all.iter().filter_map(|m| m["category"].as_str()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["internal", "transactional"]);
+    assert!(
+        all.iter()
+            .all(|m| m["status"] == "queued" && m["body"].as_str().unwrap().contains("Thank you"))
+    );
+    w.h.drop().await;
+}

@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { admin, definition, M, page, R, site } from '../fixtures.ts';
-import { Blog, Entries, Newsroom, Solutions } from './Content.tsx';
+import { Blog, Entries, Newsroom, Products, Solutions } from './Content.tsx';
 import { bodyHtml, BODY_MAX, formOf, toLocal, valuesOf } from './form.ts';
 
 // The editor needs a layout jsdom does not have: a plain text box here.
@@ -211,5 +211,19 @@ describe('Content sections', () => {
     view.unmount();
     open('/o/acme?item=new', Solutions);
     expect(await screen.findByRole('combobox', { name: /^For/ })).toBeInTheDocument();
+  });
+
+  it('writes a product with its price and what it offers', async () => {
+    const P = M('products');
+    const desk = record({ title: 'Desk', slug: 'desk', status: 'draft', price: 4999 }, { id: 'd1' });
+    const api = mockApi({ [`GET ${P}`]: page([]), [`POST ${P}`]: desk, [`GET ${R('products', 'd1')}`]: desk });
+    open('/o/acme?item=new', Products);
+    fireEvent.change(await screen.findByLabelText(/^Title/), { target: { value: 'Desk' } });
+    const offer = within(screen.getByRole('region', { name: 'What it offers' }));
+    fireEvent.change(offer.getByLabelText(/^Price/), { target: { value: '4999' } });
+    fireEvent.change(offer.getByLabelText(/^Features/), { target: { value: 'Fast' } });
+    expect(within(screen.getByRole('region', { name: 'Button' })).getByLabelText(/^Second button label/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(api.to(`POST ${P}`)[0]?.body).toMatchObject({ values: { title: 'Desk', slug: 'desk', price: 4999, features: 'Fast' } }));
   });
 });

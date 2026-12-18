@@ -7,15 +7,20 @@ Runs an organization's websites: sites with their pages, components and collecti
 | Module | What it holds |
 | --- | --- |
 | sites | One record per site. Key, domains, collections it publishes (blog, careers, newsletter, case studies, newsroom) and the path of each, header and footer components, SEO and social defaults, JSON-LD, and what search engines may see (`hideFromSearch`, `blockedPaths`). A domain belongs to one site. |
-| pages | A site's pages: path (unique per site), kind (page, collection list, collection detail), status, SEO fields, header and footer switches, published version. |
+| pages | A site's pages: path (unique per site), kind (page, collection list, collection detail), status, SEO fields, header and footer switches, published version. A collection has one list page and one item page of its own at most; without them it has standard ones. |
 | fragments ("Components") | Headers, footers and sections built once and placed on many pages by key (unique per site). |
 | entries | Collection entries (blog, careers, newsletter, case studies, newsroom) of a site: slug unique per site and collection, body, cover, tags, SEO, and a time to go live (`publishAt`). |
 | posts ("Blog"), press-releases ("Newsroom"), solutions | The organization's own content: rich text (at most 100 000 characters with its formatting), picture, button, SEO, and a time to go live. Blog categories and solution audiences are option lists (Settings, Lists). |
+| products | What the organization sells: price in its currency, features, two buttons, page text, SEO. Categories are an option list. |
+| offers | Short sections that run between two dates, on one site or on all: badge, text, picture, code, button. |
+| videos | The video library: a YouTube, Vimeo or file link, an upright one is a `reel`; topics are an option list. |
 | images | Pictures for the website, in folders (an option list). Each has a public address, `/media/{org}/{id}`, that stays when the picture is replaced. |
 | jobs ("Job posts") | Roles on the careers page, with pay, lists (one item per line), apply-by date, HR contact, SEO and view counters. |
 | applications | Applications for a job: applicant, job (`ref`), resume link or file, portfolio, cover note and status. |
 | career-settings | One record (`default`): HR contact, country, default closing days, what the careers page shows and asks for. |
 | submissions ("Contact submissions") | What visitors sent through the site's forms, with attachments, a status, the colleague who answers it and a note for the team. |
+| form-settings | One record (`default`): who is told about a submission, the automatic reply, the newsletter's welcome email, whether files may be attached and whether a small sum is asked. |
+| notices ("Emails sent") | The portal's outbox. Communications sends what is `queued`; its answer sets the status here and clears the text, which can hold a personal link. |
 | nav-items ("Navigation") | Header and footer links of a site, grouped and ordered. |
 | subscribers | Newsletter sign-ups: email (unique), where they signed up (`signupSource`), status. |
 
@@ -24,46 +29,63 @@ Runs an organization's websites: sites with their pages, components and collecti
 | Section | Page |
 | --- | --- |
 | sites | Site cards with what each holds, search, settings and delete; a site's workspace (`?site=`, `?tab=`) with pages and components (search, settings, publish, versions, preview links, duplicate, delete; where a component is used), collections, design system (tokens, fonts, stylesheets, base CSS), code (head, body end, CSS, script) with earlier saves, and search engines (sitemap, robots.txt, what is left out and why); the design screen (`?doc=`). |
-| blog, newsroom, solutions, entries | A list with search, filters, saved views, export and bulk publish, and the writing screen (`?item=new` or `?item=<id>`): text, picture from the library, schedule, SEO, preview. |
+| blog, newsroom, solutions, products, entries | A list with search, filters, saved views, export and bulk publish, and the writing screen (`?item=new` or `?item=<id>`): text, picture from the library, schedule, SEO, preview. |
 | images | The picture library: upload, rename, move between folders, replace, delete. |
 | error-pages | The 404, 500 and 503 page of each site: create, then design. |
 | navigation | Header and footer links per site, picked from its pages or typed, reordered with up and down. |
-| careers | Job posts with status, views and applications; the job post editor (`?job=new` or `?job=<id>`). |
-| applications | Applications by status, one with its resume and a status to move it on. |
+| careers | Job posts with search, filters, paging, totals and delete; the numbers of one post (views and applications by day); the job post editor (`?job=new` or `?job=<id>`) with its picture. |
+| applications | Applications with search, filters, paging, totals and delete; one with its resume, a status to move it on and the email about it. |
 | career-settings | Careers settings. |
-| submissions | Submissions by form and status, searched and exported; one with its attachments, who answers it, a note, a reply by email and delete (`?submission=<id>`). |
+| submissions | Submissions by form and status, searched and exported; one with its attachments, who answers it, a note, a reply by email and delete (`?submission=<id>`); the files held back; the settings of the forms. |
 | newsletter | Subscriber counts and list with export; add, unsubscribe and subscribe again by hand. |
 
-The design screen builds a page or component from blocks (heading, paragraph, image, button, list, quote, divider, spacer, HTML and a placed component). It saves the blocks and the HTML they make, previews them in a sandboxed frame with the site's design system and the live components (scripts never run there), and publishes, unpublishes, shows and restores published versions (into the draft or straight live), and makes preview links. Only owners and admins change a design's script, a page's head code, the site's design system and its code.
+The design screen builds a page or component from blocks: heading, paragraph, image, button, list, quote, divider, spacer, video, HTML, a placed component, and the boxes section and columns that hold other blocks. Each block can have its own look (colours from the design system, alignment, spacing, corners, width, hidden on phones or computers). Blocks move with buttons or with Alt and the arrow keys: up, down, right (into the box above) and left (out of it).
+
+Live blocks fill themselves when a visitor opens the page: latest content, open jobs, offers, the video library, a form and, on a collection's own pages, its items, page links and the parts of one item. In the HTML of a page a live block is `<cms-live data-kind="posts" data-options="{&quot;count&quot;:3}"></cms-live>`; `live.rs` holds the kinds and their options, and the MCP tool `list_live_blocks` lists them.
+
+The design screen saves the blocks and the HTML they make, previews them in a sandboxed frame with the site's design system and the live components (scripts never run there), and publishes, unpublishes, shows and restores published versions (into the draft or straight live), and makes preview links. Only owners and admins change a design's script, a page's head code, the site's design system and its code.
 
 ## Extension API (`server/`, under `/api/o/{org}`, signed in)
 
 | Area | Routes |
 | --- | --- |
-| Careers | `GET/POST careers/jobs` (rows with status, applications and HR contact, plus settings), `PUT careers/jobs/{id}`, `GET/PUT careers/settings` |
+| Careers | `GET/POST careers/jobs` (rows with status, applications and HR contact, plus settings), `PUT careers/jobs/{id}`, `DELETE careers/jobs/{id}`, `GET careers/jobs/{id}/stats`, `GET careers/applications/totals`, `POST careers/applications/{id}/status`, `GET/PUT careers/settings` |
+| Forms | `GET/PUT forms/settings`, `GET submissions/{id}/held`, `GET/DELETE held/{id}` (files held back, owners and admins) |
 | Designs | `GET documents/{pages or fragments}/{id}`, `PUT .../draft` (stale `baseUpdatedAt` answers 409), `POST .../publish`, `POST .../unpublish`, `GET .../versions/{n}`, `POST .../versions/{n}/restore` (`?publish=true` makes it live; the last 30 published versions are kept), `PUT documents/pages/{id}/head` (`{headHtml}`, owners and admins) |
 | Preview links | `GET/POST documents/{pages or fragments}/{id}/previews` (`{version?, hours?}`, 1 hour to 30 days; only the answer to `POST` has the `url`, the database keeps a hash), `POST previews/{id}/revoke` |
 | Pages | `POST pages/{id}/duplicate` (`{title, path}`, a draft with the same design) |
-| Sites | `GET sites-overview` (what each site holds), `GET sites/{id}/component-uses`, `GET sites/{id}/search-engines`, `GET/PUT sites/{id}/design`, `PUT sites/{id}/code`, `POST sites/{id}/revisions/{n}/restore` (owners and admins) |
+| Sites | `GET sites-overview` (what each site holds), `GET sites/{id}/component-uses`, `GET sites/{id}/search-engines`, `GET/PUT sites/{id}/design`, `PUT sites/{id}/code`, `POST sites/{id}/revisions/{n}/restore` (owners and admins), `GET sites/{id}/settings-history` (the settings before each change) |
+| Live blocks | `POST live-blocks` (`{site?, page?, blocks: [{kind, options}]}`, answers the HTML of each, for the preview) |
+| Fonts | `GET fonts`, `POST fonts?name=` (the file itself, at most 250 KB), `DELETE fonts/{id}` (owners and admins) |
 | Navigation | `POST navigation/reorder` (`{ids}`) |
 
 ## Rules on every write (`guards.rs`)
 
-They hold for the module API, imports, MCP and workflows alike: a domain belongs to one site; a site that still holds pages, components, entries or links stays; collections have their own paths; a component in use is not deleted, nor does its key change; a page or component goes live only with a published design; content gets its web address from its title and its publish date by itself, is scheduled only for a time ahead, and holds no scripts or frames; a submission is given only to a colleague who can open the portal.
+They hold for the module API, imports, MCP and workflows alike: a domain belongs to one site; a site that still holds pages, components, entries or links stays; collections have their own paths; a component in use is not deleted, nor does its key change; a page or component goes live only with a published design; content gets its web address from its title and its publish date by itself, is scheduled only for a time ahead, and holds no scripts or frames; code put on every page and base CSS are refused, with the line, when a brace, comment, script or style never ends; a person applies once for a job; a submission is given only to a colleague who can open the portal.
 
 Every minute `website.publish-due` publishes the content whose `publishAt` has come.
 
 ## MCP tools (`tools.rs`)
 
-Besides the record tools of every module: `website_overview`, `site_search_engines`, `list_component_uses`, `get_design`, `save_design`, `publish_design`, `unpublish_design`, `restore_design_version`, `create_preview_link`, `list_preview_links`, `revoke_preview_link`, `duplicate_page`, `reorder_navigation`. They follow the same rules and roles as the pages; saving, publishing, unpublishing and restoring ask for confirmation.
+Besides the record tools of every module: `website_overview`, `site_search_engines`, `list_component_uses`, `get_design`, `save_design`, `publish_design`, `unpublish_design`, `restore_design_version`, `create_preview_link`, `list_preview_links`, `revoke_preview_link`, `duplicate_page`, `reorder_navigation`, `render_page`, `list_live_blocks`, `site_settings_history`, `running_offers`, `list_fonts`, `delete_font`, `save_job`, `delete_job`, `job_stats`, `application_totals`, `set_application_status`, `get_form_settings`, `save_form_settings`, `list_held_files`. They follow the same rules and roles as the pages; saving, publishing, unpublishing, restoring and deleting ask for confirmation.
 
 ## Public API (under `/api/public/o/{org}`, no sign-in)
 
-`GET jobs`, `GET jobs/{slug}`, `POST jobs/{slug}/view`, `POST jobs/{slug}/apply`, `POST newsletter`, `POST newsletter/unsubscribe`, `POST contact`, `GET sites/{key}/page?path=` (the published page with its header, footer, components and the site's design; a missing path answers the site's `/404` page with status 404), `GET sites/{key}/navigation`, `GET content/{blog, newsroom or solutions}` and `GET content/{kind}/{slug}`, `GET sites/{key}/collections/{collection}` and `.../{slug}` (lists take `q`, `category`, `tag`, `page`, `pageSize`), `GET sites/{key}/sitemap.xml`, `GET sites/{key}/robots.txt`, `GET preview/{token}` (a whole page, never indexed). The site serves the sitemap and robots.txt at its own address from these.
+`GET jobs`, `GET jobs/{slug}`, `POST jobs/{slug}/view`, `POST jobs/{slug}/apply`, `POST newsletter`, `POST newsletter/unsubscribe`, `GET/POST newsletter/u/{token}` (the link in the welcome email: a page with one button), `POST contact`, `GET challenge`, `POST files`, `POST files/{upload}/{part}`, `GET offers?site=`, `GET videos?site=`, `GET sites/{key}/page?path=` (the published page, a collection's list or one of its items, with its header, footer, components and the site's design, live blocks filled in; `page` and `category` are for lists; a missing path answers the site's `/404` page with status 404), `GET sites/{key}/html?path=` (the same as a whole HTML document), `GET sites/{key}/navigation`, `GET content/{blog, newsroom, solutions or products}` and `GET content/{kind}/{slug}`, `GET sites/{key}/collections/{collection}` and `.../{slug}` (lists take `q`, `category`, `tag`, `page`, `pageSize`), `GET sites/{key}/sitemap.xml`, `GET sites/{key}/robots.txt`, `GET preview/{token}` (a whole page, never indexed). The site serves the sitemap and robots.txt at its own address from these.
 
-Outside `/api`: `GET /media/{org}/{imageId}`, the picture of an `images` record.
+**A site without its own code.** A small proxy on the site's own domain can pass every address to `sites/{key}/html?path=`. That answer carries a `Content-Security-Policy: sandbox` header, because on the portal's address the site's scripts must not act as the portal; the proxy on the site's own domain removes it.
+
+**Forms.** Every form takes a field `website` that the site hides from people: when it is filled, the answer is a thank you and nothing is kept. `GET challenge` says whether files may be attached (`files`) and whether a sum is asked (`ask`, `question`, `challenge`); send `challenge` and `answer` with the form. The form live block does all of this by itself.
+
+**Files.** `POST files` (`{name, size}`, at most 10 MB) answers `{upload, partBytes}`; send the pieces to `files/{upload}/{n}` from 0, then name the uploads in `files` of the contact form (at most 5). What is not an image, a PDF or an office file without macros is held back: only owners and admins can download it, and it is deleted after 30 days.
+
+Outside `/api`: `GET /media/{org}/{imageId}`, the picture of an `images` record, and `GET /media/{org}/fonts/{file}`, a font of the organization.
 
 These are public routes (the engine's `Extension::public_routes`): no session, no `x-portal-request`, CORS for any origin, so the visitor's browser on the organization's site calls them directly. Applying, newsletter sign-up and opt-out and the contact form are rate limited (engine `ratelimit`): 5 a minute per client address (`X-Real-IP`, set by nginx) and 300 per organization; job views 60 and 6000. Past that they answer 429.
+
+## Emails
+
+`mail.rs` writes to the `notices` outbox: "we have your application", its status changed, "Tell HR", a new submission for the team, the automatic reply, and the newsletter's welcome with its own unsubscribe link. They go out when Communications listens to `website.notices.created`.
 
 ## Events out
 
@@ -76,5 +98,5 @@ The engine publishes `website.<module>.created/updated` for every module. The on
 ## Tests
 
 - Rules: `server/src/rules.rs` (`mod unit`).
-- Integration (database): `server/src/tests.rs` and `server/src/tests_sites.rs`.
+- Integration (database): `server/src/tests.rs`, `tests_sites.rs`, `tests_forms.rs` and `tests_live.rs`.
 - Pages: `npx vitest run --root portals/website/web` from `core/platform`.

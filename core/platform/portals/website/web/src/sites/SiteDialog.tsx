@@ -13,6 +13,7 @@ import { siteSchema, SLUG, slugify, type SiteForm } from '../schemas.ts';
 export const COLLECTIONS: ReadonlyArray<readonly [string, string, string]> = [
   ['blog', 'Blog', 'blogPath'], ['careers', 'Careers', 'careersPath'], ['newsletter', 'Newsletter', 'newsletterPath'],
   ['case-studies', 'Case studies', 'caseStudiesPath'], ['newsroom', 'Newsroom', 'newsroomPath'],
+  ['products', 'Products', 'productsPath'],
 ];
 const CARDS = [['summary', 'Small picture'], ['summary-large-image', 'Large picture']] as const;
 

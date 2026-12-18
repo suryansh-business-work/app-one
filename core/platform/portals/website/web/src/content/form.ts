@@ -1,4 +1,4 @@
-/** Content items as form values and back: blog posts, newsroom items, solutions and collection entries. */
+/** Content items as form values and back: blog posts, newsroom items, solutions, products and collection entries. */
 import type { Field, FieldInput, Module } from '@dashapp/platform-ui';
 import { txt, type Rec } from '../api.ts';
 import { strings } from '../common.tsx';
@@ -39,7 +39,7 @@ function savedValue(field: Field, value: Value): unknown {
   if (typeof value !== 'string') return value;
   const text = value.trim();
   if (text === '') return null;
-  if (field.type === 'number') return Number(text);
+  if (field.type === 'number' || field.type === 'currency') return Number(text);
   if (field.type === 'datetime') return new Date(text).toISOString();
   return text;
 }

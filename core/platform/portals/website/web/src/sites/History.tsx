@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react';
 import { documentPath, post, siteApi, type DesignDocument, type DesignKind, type Draft, type OldVersion, type PreviewLink } from '../api.ts';
 import { Choice, CopyField, day, Loaded, useAct, useSite } from '../common.tsx';
 import { previewDocument } from './blocks.ts';
+import { useLive } from './live.ts';
 
 export type Restored = { version: number; draft: Draft; updatedAt: string; published: boolean };
 type Doc = Readonly<{ kind: DesignKind; id: string }>;
@@ -54,9 +55,10 @@ export function VersionsDialog({ kind, id, onClose, onRestored }: Doc & Readonly
 function VersionView({ kind, id, doc, version }: Doc & Readonly<{ doc: DesignDocument; version: number }>) {
   const { org } = useSite();
   const { data, error, loading } = useApi<OldVersion>(siteApi(org, `${documentPath(kind, id)}/versions/${version}`));
+  const live = useLive(data?.html ?? '', doc.site.id ?? null, doc.record);
   const html = useMemo(
-    () => (data ? previewDocument({ html: data.html, css: data.css, siteCss: doc.site.css, fontsHref: doc.site.fontsHref, fontUrls: doc.site.fontUrls, components: doc.components }) : ''),
-    [data, doc],
+    () => (data ? previewDocument({ html: data.html, css: data.css, siteCss: doc.site.css, fontsHref: doc.site.fontsHref, fontUrls: doc.site.fontUrls, components: doc.components, live: live.drawn }) : ''),
+    [data, doc, live.drawn],
   );
   return <HtmlPreview title={`Version ${version}`} html={html} loading={loading} error={error?.message} height={320} />;
 }

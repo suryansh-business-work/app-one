@@ -47,6 +47,19 @@ fn origin(site: &RecordView) -> Option<String> {
         .map(|d| format!("https://{d}"))
 }
 
+/// Where job posts live: the careers path of the first active site that publishes them and has a domain.
+pub async fn careers_address(records: &Records, org: &str) -> ApiResult<Option<String>> {
+    let sites = records.all(org, "sites", &Map::new()).await?;
+    Ok(sites
+        .iter()
+        .filter(|s| s.values.get("active").and_then(Value::as_bool) != Some(false))
+        .filter(|s| rules::publishes(&s.values, "careers"))
+        .find_map(|s| {
+            let path = text(&s.values, "careersPath").unwrap_or_else(|| "/careers".into());
+            Some(format!("{}{path}", origin(s)?))
+        }))
+}
+
 fn join(base: &str, slug: &str) -> String {
     format!("{}/{slug}", base.trim_end_matches('/'))
 }
@@ -111,6 +124,7 @@ pub async fn addresses(
         match collection {
             "blog" => list.extend(records.all(org, "posts", &published).await?),
             "newsroom" => list.extend(records.all(org, "press-releases", &published).await?),
+            "products" => list.extend(records.all(org, "products", &published).await?),
             "careers" => {
                 let now = rules::now_millis();
                 let jobs = records.all(org, "jobs", &Map::new()).await?;

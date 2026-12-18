@@ -37,6 +37,7 @@ export type JobForm = {
   skills: string; benefits: string; applyBy: string; applicationsClosed: boolean; hrEmail: string; hrPhone: string; seoTitle: string;
   seoDescription: string; published: boolean; sortOrder: string;
 };
+export const isPicture = (url: string) => url === '' || (url.length <= 1000 && /^https?:\/\/\S+$/.test(url));
 
 export const emptyJob: JobForm = {
   title: '', slug: '', department: '', summary: '', description: '', employmentType: 'full-time', workMode: 'on-site', location: '',
@@ -137,6 +138,7 @@ export function jobForm(values: Record<string, unknown> | null): JobForm {
 export type SettingsForm = {
   hrEmail: string; hrName: string; hrPhone: string; countryCode: string; defaultExpiryDays: string;
   showClosedJobs: boolean; showApplicantCount: boolean; requirePhone: boolean; requireResume: boolean; notifyHr: boolean;
+  confirmApplicants: boolean;
 };
 
 export const settingsSchema = z
@@ -151,6 +153,7 @@ export const settingsSchema = z
       .refine((v) => v === '' || (Number.isInteger(Number(v)) && Number(v) >= 0), 'Enter a whole number')
       .refine((v) => v === '' || Number(v) <= L.expiryDays, `At most ${L.expiryDays} days`),
     showClosedJobs: z.boolean(), showApplicantCount: z.boolean(), requirePhone: z.boolean(), requireResume: z.boolean(), notifyHr: z.boolean(),
+    confirmApplicants: z.boolean(),
   })
   .transform((v) => ({
     ...v,
@@ -159,6 +162,25 @@ export const settingsSchema = z
     countryCode: v.countryCode || null,
     defaultExpiryDays: v.defaultExpiryDays === '' ? null : Number(v.defaultExpiryDays),
   }));
+
+// ---- Form settings ----
+
+export type FormsForm = {
+  alertEmails: string; autoReply: boolean; replySubject: string; replyText: string; welcome: boolean; welcomeSubject: string; welcomeText: string;
+  allowFiles: boolean; askQuestion: boolean;
+};
+const words = (max: number) => z.string().trim().max(max, `Use ${max} characters or fewer`).transform((v) => v || null);
+const addresses = (s: string) => [...new Set(s.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+
+export const formsSchema = z.object({
+  alertEmails: z.string()
+    .refine((v) => addresses(v).every((e) => EMAIL.test(e)), 'List emails like hello@example.com, separated by commas')
+    .refine((v) => addresses(v).length <= 10, 'At most 10 emails')
+    .transform(addresses),
+  autoReply: z.boolean(), replySubject: words(150), replyText: words(4000),
+  welcome: z.boolean(), welcomeSubject: words(150), welcomeText: words(4000),
+  allowFiles: z.boolean(), askQuestion: z.boolean(),
+});
 
 // ---- Navigation ----
 

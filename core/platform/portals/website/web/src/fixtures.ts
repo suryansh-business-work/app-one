@@ -16,7 +16,7 @@ export const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, p
 
 export const settings = {
   hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: '', countryCode: 'IN', defaultExpiryDays: 30,
-  showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true,
+  showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true, confirmApplicants: true,
 };
 
 export const job = record({

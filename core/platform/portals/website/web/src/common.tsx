@@ -79,7 +79,8 @@ export function RowMenu({ name, actions }: Readonly<{ name: string; actions: rea
   return (
     <>
       <IconButton aria-label={`${name} actions`} aria-haspopup="menu" onClick={(e) => setAt(e.currentTarget)}><MoreVert fontSize="small" /></IconButton>
-      <Menu open={at !== null} anchorEl={at} onClose={() => setAt(null)}>
+      {/* The menu is drawn elsewhere, but React still passes its clicks to the row it belongs to, which would open the row. */}
+      <Menu open={at !== null} anchorEl={at} onClose={() => setAt(null)} onClick={(e) => e.stopPropagation()}>
         {actions.map((a) => <MenuItem key={a.label} sx={a.danger ? { color: 'error.main' } : undefined} onClick={() => { setAt(null); a.onClick(); }}>{a.label}</MenuItem>)}
       </Menu>
     </>
@@ -174,6 +175,9 @@ export function Toggle({ label, checked, onChange, disabled }: Readonly<{ label:
 export function Row({ children }: Readonly<{ children: ReactNode }>) {
   return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>{children}</Box>;
 }
+
+/** "1 page", "3 pages". */
+export const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
 /** The texts of a list value. */
 export const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);

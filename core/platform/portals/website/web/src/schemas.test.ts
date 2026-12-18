@@ -59,7 +59,7 @@ describe('job post rules', () => {
 });
 
 describe('careers settings', () => {
-  const base = { hrEmail: 'hr@acme.com', hrName: '', hrPhone: '', countryCode: 'IN', defaultExpiryDays: '30', showClosedJobs: false, showApplicantCount: false, requirePhone: true, requireResume: false, notifyHr: true };
+  const base = { hrEmail: 'hr@acme.com', hrName: '', hrPhone: '', countryCode: 'IN', defaultExpiryDays: '30', showClosedJobs: false, showApplicantCount: false, requirePhone: true, requireResume: false, notifyHr: true, confirmApplicants: true };
   it('needs an HR email and keeps the rest in shape', () => {
     expect(check(settingsSchema, { ...base, hrEmail: '' }).errors).toEqual({ hrEmail: 'HR email is required' });
     expect(check(settingsSchema, { ...base, hrEmail: 'x', hrPhone: 'abc', countryCode: 'IND', defaultExpiryDays: '400' }).errors).toEqual({
@@ -118,7 +118,7 @@ describe('the rest of the rules', () => {
   });
 
   it('keeps a set phone and sends a blank closing period as none', () => {
-    const base = { hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: '+919876543210', countryCode: '', defaultExpiryDays: '', showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true };
+    const base = { hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: '+919876543210', countryCode: '', defaultExpiryDays: '', showClosedJobs: false, showApplicantCount: false, requirePhone: false, requireResume: false, notifyHr: true, confirmApplicants: true };
     expect(check(settingsSchema, base).value).toMatchObject({ hrName: 'Meera', hrPhone: '+919876543210', countryCode: null, defaultExpiryDays: null });
   });
 

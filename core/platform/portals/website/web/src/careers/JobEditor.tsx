@@ -1,12 +1,15 @@
-/** The job post form: every field of a post in sections, checked as the server checks it before saving. */
-import { ApiError, Card, errorMessage, SectionHeader } from '@dashapp/platform-ui';
+/** The job post form: its numbers, then every field of a post in sections, checked as the server checks it. */
+import { ApiError, Card, DayBars, errorMessage, SectionHeader, sectionPath, Stat, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useState, type FormEvent } from 'react';
-import { post, put, type CareerSettings, type Rec } from '../api.ts';
-import { Choice, Field, Row, Toggle, useSite } from '../common.tsx';
-import { EMPLOYMENT_TYPES, JOB_LIMITS as L, jobForm, jobIssues, jobValues, SALARY_PERIODS, slugify, WORK_MODES, type JobForm } from '../schemas.ts';
+import { Link } from 'react-router-dom';
+import { post, put, siteApi, type CareerSettings, type JobRow, type JobStats, type Rec } from '../api.ts';
+import { Choice, day, Field, Loaded, Row, Toggle, useSite } from '../common.tsx';
+import { ImageField } from '../images/Images.tsx';
+import { EMPLOYMENT_TYPES, isPicture, JOB_LIMITS as L, jobForm, jobIssues, jobValues, SALARY_PERIODS, slugify, WORK_MODES, type JobForm } from '../schemas.ts';
 
 /** The date `days` from today (YYYY-MM-DD, UTC), where a new post closes by default; empty for none. */
 export function expiryDate(days: number, now = new Date()): string {
@@ -14,10 +17,12 @@ export function expiryDate(days: number, now = new Date()): string {
   return new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-type Props = Readonly<{ job: Rec | null; settings: CareerSettings; onClose: () => void; onSaved: (job: Rec) => void }>;
+type Props = Readonly<{ row: JobRow | null; settings: CareerSettings; onClose: () => void; onSaved: (job: Rec) => void }>;
 
-export function JobEditor({ job, settings, onClose, onSaved }: Props) {
+export function JobEditor({ row, settings, onClose, onSaved }: Props) {
   const { org } = useSite();
+  const job = row?.job ?? null;
+  const [image, setImage] = useState(row?.imageUrl ?? '');
   const [form, setForm] = useState<JobForm>(() => (job ? jobForm(job.values) : { ...jobForm(null), applyBy: expiryDate(settings.defaultExpiryDays) }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -29,7 +34,7 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const issues = jobIssues(form);
+    const issues = { ...jobIssues(form), ...(isPicture(image.trim()) ? {} : { imageUrl: 'Use an http(s) link to a picture' }) };
     setErrors(issues);
     setProblem(null);
     if (Object.keys(issues).length) {
@@ -40,8 +45,8 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
     try {
       const values = jobValues(form);
       const answer = job
-        ? await put<{ job: Rec }>(org, `careers/jobs/${encodeURIComponent(job.id)}`, { values, version: job.version })
-        : await post<{ job: Rec }>(org, 'careers/jobs', { values });
+        ? await put<{ job: Rec }>(org, `careers/jobs/${encodeURIComponent(job.id)}`, { values, imageUrl: image.trim(), version: job.version })
+        : await post<{ job: Rec }>(org, 'careers/jobs', { values, imageUrl: image.trim() });
       onSaved(answer.job);
     } catch (error) {
       if (error instanceof ApiError) setErrors(error.fields);
@@ -59,6 +64,7 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
         actions={<Stack direction="row" spacing={1}><Button color="inherit" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Saving…' : 'Save job post'}</Button></Stack>}
       />
       {problem && <Alert severity="error">{problem}</Alert>}
+      {job && <Numbers job={job} />}
       <Card title="The role">
         <Stack spacing={1.5}>
           <Row>{text('title', 'Job title', { required: true, maxLength: L.title })}{text('slug', 'Web address (slug)', { help: 'Leave empty to make one from the title' })}</Row>
@@ -69,6 +75,7 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
           </Row>
           {text('summary', 'Summary', { required: true, multiline: true, help: 'One or two lines for the job list' })}
           {text('description', 'Description', { required: true, multiline: true, rows: 6 })}
+          <ImageField label="Picture" value={image} onChange={setImage} error={errors.imageUrl} help="Shown with the post on the careers page" />
         </Stack>
       </Card>
       <Card title="Experience and pay">
@@ -114,5 +121,28 @@ export function JobEditor({ job, settings, onClose, onSaved }: Props) {
         </Stack>
       </Card>
     </Stack>
+  );
+}
+
+/** How often the post was opened and how many applied, with the last 30 days. */
+function Numbers({ job }: Readonly<{ job: Rec }>) {
+  const { org } = useSite();
+  const state = useApi<JobStats>(siteApi(org, `careers/jobs/${encodeURIComponent(job.id)}/stats`));
+  return (
+    <Card title="How it is doing" action={<Button component={Link} to={`${sectionPath(org, 'applications')}?job=${encodeURIComponent(job.id)}`} size="small">Open applications</Button>}>
+      <Loaded state={state}>
+        {(s) => (
+          <Stack spacing={1.5}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1 }}>
+              <Stat label="Views" value={s.views} hint={`${s.uniqueViews} unique`} />
+              <Stat label="People who applied" value={s.applicants} hint={s.uniqueViews ? `${Math.round((s.applicants / s.uniqueViews) * 100)}% of unique views` : undefined} />
+              <Stat label="Shortlisted" value={s.byStatus.shortlisted ?? 0} />
+              <Stat label="Hired" value={s.byStatus.hired ?? 0} />
+            </Box>
+            <DayBars label="Views in the last 30 days" bars={s.days.map((d) => ({ key: d.day, text: `${day(d.day)}: ${d.views} views, ${d.applications} applications`, parts: [{ value: d.views, color: 'primary.main' }] }))} />
+          </Stack>
+        )}
+      </Loaded>
+    </Card>
   );
 }

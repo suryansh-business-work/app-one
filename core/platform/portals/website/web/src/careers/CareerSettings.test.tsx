@@ -37,7 +37,7 @@ describe('Careers settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await vi.waitFor(() => expect(api.to(PUT)).toHaveLength(1));
     expect(api.to(PUT)[0]!.body).toEqual({
-      values: { hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: null, countryCode: 'IN', defaultExpiryDays: 30, showClosedJobs: false, showApplicantCount: false, requirePhone: true, requireResume: false, notifyHr: true },
+      values: { hrEmail: 'hr@acme.com', hrName: 'Meera', hrPhone: null, countryCode: 'IN', defaultExpiryDays: 30, showClosedJobs: false, showApplicantCount: false, requirePhone: true, requireResume: false, notifyHr: true, confirmApplicants: true },
       version: 2,
     });
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();

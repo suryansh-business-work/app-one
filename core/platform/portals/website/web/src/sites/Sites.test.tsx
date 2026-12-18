@@ -6,6 +6,7 @@ import type { SiteDesign } from '../api.ts';
 import { API, admin, M, member, page, R, site } from '../fixtures.ts';
 import { Sites } from './Sites.tsx';
 
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), CodeEditor: (await import('../test/stubs.tsx')).CodeEditor }));
 vi.setConfig({ testTimeout: 30_000 });
 
 const home = record({ title: 'Home', path: '/', site: 's1', kind: 'page', status: 'published' }, { id: 'p1' });
@@ -112,7 +113,7 @@ describe('Sites', () => {
   });
 
   it('counts each collection’s entries', async () => {
-    mockApi({ [`GET ${M('sites')}`]: page([site]), [`GET ${M('entries')}`]: page([post]) });
+    mockApi({ [`GET ${M('sites')}`]: page([site]), [`GET ${M('pages')}`]: page([]), [`GET ${M('entries')}`]: page([post]) });
     open('/o/acme?site=s1&tab=collections');
     expect(await screen.findByText('1 entry, 1 published')).toBeInTheDocument();
     expect(screen.getByText('At /blog')).toBeInTheDocument();
@@ -338,9 +339,10 @@ describe('Site design system and code', () => {
     change(screen.getAllByLabelText('Name')[1]!, '--gap');
     change(screen.getAllByLabelText('Value')[1]!, '8px');
     change(screen.getAllByLabelText('Group')[1]!, 'space');
-    change(screen.getAllByLabelText('Family')[0]!, 'Inter Tight');
+    change(screen.getAllByLabelText('Family')[0]!, 'Inter T');
     await userEvent.click(screen.getAllByRole('combobox', { name: 'From' })[0]!);
     await userEvent.click(screen.getByRole('option', { name: 'Own file' }));
+    change(screen.getAllByLabelText('Family')[0]!, 'Inter Tight');
     change(screen.getByLabelText('File address'), 'https://cdn.acme.com/inter.woff2');
     await userEvent.click(screen.getAllByRole('combobox', { name: 'Used for' })[0]!);
     await userEvent.click(screen.getByRole('option', { name: 'Headings' }));
@@ -358,7 +360,7 @@ describe('Site design system and code', () => {
       tokens: [{ name: '--a', value: '1px', group: '' }, { name: '--gap', value: '8px', group: 'space' }],
       fonts: [
         { family: 'Inter Tight', source: 'custom', weights: [300, 500], italic: true, role: 'heading', fallback: 'serif', url: 'https://cdn.acme.com/inter.woff2' },
-        { family: 'Lora', source: 'google', weights: [400, 700], italic: false, role: 'body', fallback: 'sans-serif', url: '' },
+        { family: 'Lora', source: 'google', weights: [400, 700], italic: false, role: 'body', fallback: 'serif', url: '' },
       ],
       fontUrls: ['https://fonts.example.com/a.css'], baseCss: 'body{margin:0}',
     });
