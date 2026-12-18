@@ -1,17 +1,16 @@
 /** The Products section: the catalogue at `/o/:org/products`, a new product at `…/new`, one product at `…/:id` and its form at `…/:id/edit`. */
-import { FieldInput, ModuleDataTable, notifySuccess, request, SectionHeader, usePortal, type BulkAction, type ColumnFilter, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
+import { FieldInput, ModuleDataTable, notifySuccess, request, SectionHeader, usePortal, type BulkAction, type ColumnFilter, type DataColumn, type PortalRecord, type TableSelection } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
-import { photosOf, text } from '../api.ts';
+import { photosOf, text, type BulkResult } from '../api.ts';
 import { ChoiceChip, Missing, Photo, useSection, useShop } from '../common.tsx';
+import { FileProducts, ParcelFile, refusals } from './ManyProducts.tsx';
 import { EditProduct, ProductEditor } from './ProductEditor.tsx';
 import { ProductView } from './ProductView.tsx';
-
-type Result = { id: string; name?: string; ok: boolean; error?: string };
 
 /** The photo beside the name, and statuses in colour. */
 const withPhotos = (columns: DataColumn<PortalRecord>[]): DataColumn<PortalRecord>[] => columns.map((c) => {
@@ -28,20 +27,30 @@ function ProductList({ title, onOpen, onNew }: Readonly<{ title: string; onOpen:
   const refetch = useRef<(() => void) | null>(null);
   const [only, setOnly] = useState<Record<string, string>>({ category: '', brand: '' });
   const filters = useMemo<ColumnFilter[]>(() => Object.entries(only).filter(([, id]) => id).map(([field, value]) => ({ field, op: 'eq', value })), [only]);
-  const actions = useMemo<BulkAction<PortalRecord>[]>(() => [['active', 'Put on sale'], ['draft', 'Take off sale'], ['archived', 'Archive']].map(([status, label]) => ({
-    id: status!, label: label!, scopes: ['rows'], confirm: (count: number) => `${label}: ${count} ${count === 1 ? 'product' : 'products'}?`,
-    run: async (selection) => {
+  const [filing, setFiling] = useState<string[] | null>(null);
+  const [parcels, setParcels] = useState(false);
+  const reload = () => refetch.current?.();
+  const actions = useMemo<BulkAction<PortalRecord>[]>(() => [...[['active', 'Put on sale'], ['draft', 'Take off sale'], ['archived', 'Archive']].map(([status, label]) => ({
+    id: status!, label: label!, scopes: ['rows'] as const, confirm: (count: number) => `${label}: ${count} ${count === 1 ? 'product' : 'products'}?`,
+    run: async (selection: TableSelection<PortalRecord>) => {
       const { ids } = selection as Extract<typeof selection, { kind: 'rows' }>;
-      const { results } = await request<{ results: Result[] }>(`${api}/products/status`, { method: 'POST', body: { ids, status } });
-      const failed = results.filter((r) => !r.ok);
-      if (results.length > failed.length) notifySuccess(`${label}: ${results.length - failed.length}`);
+      const { results } = await request<{ results: BulkResult[] }>(`${api}/products/status`, { method: 'POST', body: { ids, status } });
+      const worked = results.filter((r) => r.ok).length;
+      if (worked) notifySuccess(`${label}: ${worked}`);
       refetch.current?.();
-      if (failed.length) throw new Error(`${failed.length} not changed. ${[...new Set(failed.map((r) => r.error))].join(' ')}`);
+      const problem = refusals(results);
+      if (problem) throw new Error(problem);
     },
-  })), [api]);
+  })), {
+    id: 'file', label: 'Category, brand, parcel', scopes: ['rows'],
+    run: (selection) => setFiling((selection as Extract<typeof selection, { kind: 'rows' }>).ids),
+  }], [api]);
   return (
     <Stack spacing={1.5}>
-      <SectionHeader title={title} description={module.description} actions={<Button variant="contained" color="inherit" startIcon={<Add />} onClick={onNew}>New product</Button>} />
+      <SectionHeader title={title} description={module.description} actions={<>
+        <Button color="inherit" variant="outlined" onClick={() => setParcels(true)}>Parcel sizes</Button>
+        <Button variant="contained" color="inherit" startIcon={<Add />} onClick={onNew}>New product</Button>
+      </>} />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         {['category', 'brand'].map((key) => {
           const field = module.fields.find((f) => f.key === key)!;
@@ -50,6 +59,8 @@ function ProductList({ title, onOpen, onNew }: Readonly<{ title: string; onOpen:
       </Stack>
       <ModuleDataTable module={module} tableId="ecomm-products" columns={withPhotos} externalFilters={filters} bulkActions={actions} refetchRef={refetch} onRowClick={(r) => onOpen(r.id)}
         searchPlaceholder="Search name, SKU or barcode" emptyText="No products here." />
+      {filing && <FileProducts ids={filing} onSaved={reload} onClose={() => setFiling(null)} />}
+      {parcels && <ParcelFile onSaved={reload} onClose={() => setParcels(false)} />}
     </Stack>
   );
 }

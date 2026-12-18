@@ -1,4 +1,4 @@
-//! The rules of the lists people edit directly: categories, brands, tax rates and shipping rates.
+//! The rules of the lists people edit directly: categories, brands, filters, shop pages, tax rates and shipping rates.
 
 use crate::money;
 use crate::settings::percent;
@@ -19,7 +19,7 @@ pub async fn check(records: &Records, draft: &mut Draft) -> ApiResult<()> {
             only_managers(records, draft).await?;
             if draft.kind == WriteKind::Delete {
                 if draft.module == "tax-rates" {
-                    unused(records, draft, "taxRate", "This tax rate").await?;
+                    unused(records, draft, "values.taxRate", "This tax rate").await?;
                 }
                 return Ok(());
             }
@@ -37,18 +37,31 @@ pub async fn check(records: &Records, draft: &mut Draft) -> ApiResult<()> {
             };
             if draft.kind == WriteKind::Delete {
                 let what = format!("This {field}");
-                unused(records, draft, field, &what).await?;
+                unused(records, draft, &format!("values.{field}"), &what).await?;
+                not_collected(records, draft, field, &what).await?;
                 return match draft.module.as_str() {
                     CATEGORIES => no_children(records, draft).await,
                     _ => Ok(()),
                 };
             }
-            slug(records, draft).await?;
+            slug(records, draft, "name").await?;
             if draft.module == CATEGORIES {
                 parents(records, draft).await?;
             }
             Ok(())
         }
+        "filters" if draft.kind == WriteKind::Delete => {
+            unused(records, draft, "detail.facets.filter", "This filter").await
+        }
+        "filters" => {
+            let choices = draft.values.get("choices").and_then(Value::as_array);
+            let fine = choices.is_some_and(|c| (1..=100).contains(&c.len()));
+            if !fine {
+                return Err(bad_field("choices", "Add 1 to 100 values."));
+            }
+            slug(records, draft, "name").await
+        }
+        "pages" if draft.kind != WriteKind::Delete => slug(records, draft, "title").await,
         _ => Ok(()),
     }
 }
@@ -73,8 +86,7 @@ async fn count(records: &Records, module: &str, filter: mongodb::bson::Document)
 /// Refuses to delete what products still use.
 async fn unused(records: &Records, draft: &Draft, field: &str, what: &str) -> ApiResult<()> {
     let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
-    let filter =
-        doc! { "orgId": &draft.org, "deletedAt": Bson::Null, format!("values.{field}"): id };
+    let filter = doc! { "orgId": &draft.org, "deletedAt": Bson::Null, field: id };
     let n = count(records, "products", filter).await?;
     if n == 0 {
         return Ok(());
@@ -83,6 +95,19 @@ async fn unused(records: &Records, draft: &Draft, field: &str, what: &str) -> Ap
         "{what} is used by {}. Change them first.",
         plural(n, "product", "products")
     )))
+}
+
+/// Refuses to delete what finds the products of a collection.
+async fn not_collected(records: &Records, draft: &Draft, field: &str, what: &str) -> ApiResult<()> {
+    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
+    let filter =
+        doc! { "orgId": &draft.org, "deletedAt": Bson::Null, format!("values.{field}"): id };
+    if count(records, "collections", filter).await? > 0 {
+        return Err(conflict(format!(
+            "{what} is a rule of a collection. Change the collection first."
+        )));
+    }
+    Ok(())
 }
 
 async fn no_children(records: &Records, draft: &Draft) -> ApiResult<()> {
@@ -96,24 +121,45 @@ async fn no_children(records: &Records, draft: &Draft) -> ApiResult<()> {
     Ok(())
 }
 
-/// Gives a web address from the name, or checks the one asked for. Nobody else in the module may have it.
-async fn slug(records: &Records, draft: &mut Draft) -> ApiResult<()> {
-    let asked = slugify(s(&draft.values, "slug"));
+async fn slug(records: &Records, draft: &mut Draft, name: &str) -> ApiResult<()> {
+    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
+    free_slug(
+        records,
+        &draft.org,
+        &draft.module,
+        id,
+        &mut draft.values,
+        name,
+    )
+    .await
+}
+
+/// Gives a web address from the `name` field, or checks the one asked for. Nobody else in the module may have it.
+pub async fn free_slug(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    values: &mut Values,
+    name: &str,
+) -> ApiResult<()> {
+    let asked = slugify(s(values, "slug"));
     let base = if asked.is_empty() {
-        slugify(s(&draft.values, "name"))
+        Some(slugify(s(values, name)))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| module.trim_end_matches('s').to_owned())
     } else {
         asked.clone()
     };
-    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
     for n in 1..100 {
         let slug = if n == 1 {
             base.clone()
         } else {
             format!("{base}-{n}")
         };
-        let filter = doc! { "orgId": &draft.org, "deletedAt": Bson::Null, "values.slug": &slug, "_id": { "$ne": id } };
-        if count(records, &draft.module, filter).await? == 0 {
-            draft.values.insert("slug".into(), json!(slug));
+        let filter = doc! { "orgId": org, "deletedAt": Bson::Null, "values.slug": &slug, "_id": { "$ne": id } };
+        if count(records, module, filter).await? == 0 {
+            values.insert("slug".into(), json!(slug));
             return Ok(());
         }
         if !asked.is_empty() {

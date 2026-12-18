@@ -31,6 +31,10 @@ pub struct Variant {
     pub compare_at_price: Option<i64>,
     pub cost: Option<i64>,
     pub weight: Option<i64>,
+    /// The packed parcel in whole centimetres.
+    pub length: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
     /// One of the product's photos.
     pub image: Option<String>,
     pub active: bool,
@@ -46,7 +50,8 @@ impl Variant {
         json!({
             "id": self.id, "sku": self.sku, "barcode": self.barcode, "options": self.options, "label": self.label(),
             "price": money::major(self.price), "compareAtPrice": money::major_opt(self.compare_at_price),
-            "cost": money::major_opt(self.cost), "weight": self.weight, "image": self.image, "active": self.active,
+            "cost": money::major_opt(self.cost), "weight": self.weight,
+            "length": self.length, "width": self.width, "height": self.height, "image": self.image, "active": self.active,
             "stock": self.stock,
         })
     }
@@ -59,6 +64,9 @@ impl Variant {
             compare_at_price: self.compare_at_price.map(Money),
             cost: self.cost.map(Money),
             weight: self.weight,
+            length: self.length,
+            width: self.width,
+            height: self.height,
             image: self.image,
             active: Some(self.active),
             ..VariantInput::default()
@@ -71,6 +79,16 @@ impl Variant {
 pub struct Pair {
     pub name: String,
     pub value: String,
+}
+
+/// What a product has of one of the shop's filters: Material is Cotton and Linen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Facet {
+    /// The filter's record id.
+    pub filter: String,
+    /// Some of the filter's values.
+    pub values: Vec<String>,
 }
 
 /// The longer texts of a product's page.
@@ -93,6 +111,7 @@ pub struct Detail {
     pub options: Vec<OptionSet>,
     pub variants: Vec<Variant>,
     pub content: Content,
+    pub facets: Vec<Facet>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -112,6 +131,10 @@ pub struct VariantInput {
     pub cost: Option<Money>,
     /// In grams.
     pub weight: Option<i64>,
+    /// The packed parcel in whole centimetres.
+    pub length: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
     /// The file id of one of the product's photos.
     pub image: Option<String>,
     /// Left out or true: on sale.
@@ -134,6 +157,8 @@ pub struct Input {
     /// Every variant of the product; left out stays as it is. A variant that is missing from the list is removed.
     pub variants: Option<Vec<VariantInput>>,
     pub content: Option<Content>,
+    /// What the product has of the shop's filters; left out stays as it is.
+    pub facets: Option<Vec<Facet>>,
 }
 
 fn text(errors: &mut FieldErrors, key: &str, t: &str, max: usize) -> String {
@@ -283,6 +308,15 @@ fn clean_variant(
     if !in_range(v.weight) {
         errors.insert(key("weight"), "Enter whole grams.".into());
     }
+    for (k, n) in [
+        ("length", v.length),
+        ("width", v.width),
+        ("height", v.height),
+    ] {
+        if !in_range(n) {
+            errors.insert(key(k), "Enter whole centimetres.".into());
+        }
+    }
     if !in_range(v.stock) {
         errors.insert(key("stock"), "Enter a whole number from 0.".into());
     }
@@ -295,6 +329,9 @@ fn clean_variant(
         compare_at_price: v.compare_at_price.map(|m| m.0).filter(|m| *m > 0),
         cost: v.cost.map(|m| m.0),
         weight: v.weight.filter(|w| *w > 0),
+        length: v.length.filter(|n| *n > 0),
+        width: v.width.filter(|n| *n > 0),
+        height: v.height.filter(|n| *n > 0),
         image: v.image.clone().filter(|x| !x.is_empty()),
         active: v.active.unwrap_or(true),
         stock: was.map_or(v.stock.unwrap_or(0), |w| w.stock),
@@ -380,6 +417,7 @@ mod tests {
                 id: Some("gone".into()),
                 sku: "a b".into(),
                 weight: Some(-1),
+                height: Some(-1),
                 stock: Some(-1),
                 compare_at_price: Some(Money(50)),
                 ..off("S")
@@ -399,6 +437,7 @@ mod tests {
             "variants.0.id",
             "variants.0.sku",
             "variants.0.weight",
+            "variants.0.height",
             "variants.0.stock",
             "variants.0.compareAtPrice",
             "variants.1.options",

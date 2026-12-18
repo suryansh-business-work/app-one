@@ -145,9 +145,21 @@ pub struct Detail {
     pub shipping_rate: Option<String>,
     pub shipping_name: String,
     pub shipping: i64,
+    /// The charge for paying on delivery.
+    pub fee: i64,
+    /// Paid on delivery when it was priced.
+    pub cod: bool,
+    /// The tax on shipping and the fee.
     pub shipping_tax: i64,
     pub shipping_tax_rate: i64,
     pub inclusive: bool,
+    /// The coupon's record id and code.
+    pub coupon: Option<String>,
+    pub coupon_code: String,
+    /// Placed on the shop page.
+    pub web: bool,
+    /// The hash of the key the shopper's browser got: who has the key placed the order.
+    pub key: Option<String>,
     pub points_used: i64,
     pub points_worth: i64,
     pub points_earned: i64,
@@ -197,9 +209,14 @@ impl Detail {
             .iter()
             .map(|l| (l.tax_name.clone(), l.tax_rate, l.gross - l.off, l.tax));
         let shipping = (
-            "Shipping".to_owned(),
+            if self.fee > 0 {
+                "Shipping and fee"
+            } else {
+                "Shipping"
+            }
+            .to_owned(),
             self.shipping_tax_rate,
-            self.shipping,
+            self.shipping + self.fee,
             self.shipping_tax,
         );
         for (name, rate, amount, tax) in lines.chain([shipping]) {
@@ -234,7 +251,8 @@ impl Detail {
             "pointsUsed": self.points_used, "pointsWorth": money::major(self.points_worth),
             "pointsEarned": self.points_earned - self.points_taken,
             "subtotal": money::major(self.subtotal), "discount": money::major(self.discount),
-            "shipping": money::major(self.shipping), "tax": money::major(self.tax),
+            "shipping": money::major(self.shipping), "fee": money::major(self.fee),
+            "coupon": self.coupon.as_ref().map(|_| &self.coupon_code), "fromShopPage": self.web, "tax": money::major(self.tax),
             "roundOff": json!({ "minus": self.round_off < 0, "amount": money::major(self.round_off.abs()) }),
             "total": money::major(self.total), "events": self.events,
         })
@@ -265,6 +283,7 @@ pub fn put_figures(values: &mut Values, d: &Detail) {
         ("subtotal", money::major(d.subtotal)),
         ("discount", money::major(d.discount + d.points_worth)),
         ("shipping", money::major(d.shipping)),
+        ("fee", money::major(d.fee)),
         ("tax", money::major(d.tax)),
         ("total", money::major(d.total)),
         ("paid", money::major(d.paid)),
@@ -313,6 +332,10 @@ pub struct Input {
     pub channel: Option<String>,
     /// Paid when it arrives: the order can be sent before it is paid.
     pub pay_on_delivery: bool,
+    /// The charge for paying on delivery; left out, the shop's own.
+    pub fee: Option<Money>,
+    /// A coupon code: it is checked and its percentage is taken off, instead of the discount below.
+    pub coupon: String,
     pub discount_kind: DiscountKind,
     /// An amount, or a percentage of the items when discountKind is percent.
     pub discount: Money,

@@ -1,6 +1,6 @@
 /** What a person types for a product, and the product the server is sent. */
-import type { Field, FileValue, Module } from '@dashapp/platform-ui';
-import { isAmount, isCount, type Pair, type Product, type Texts } from '../api.ts';
+import type { Field, FileValue, Module, PortalRecord } from '@dashapp/platform-ui';
+import { isAmount, isCount, linesOf, type Pair, type Product, type Texts } from '../api.ts';
 import type { Errors } from '../common.tsx';
 import { formValues, recordValues, type Values } from '../values.ts';
 
@@ -14,17 +14,17 @@ export const CARDS: Array<[string, string[]]> = [
 ];
 
 export type VariantForm = {
-  id: string | null; options: string[]; sku: string; barcode: string; price: string; compareAtPrice: string; cost: string; weight: string; image: string; active: boolean; stock: string;
+  id: string | null; options: string[]; sku: string; barcode: string; price: string; compareAtPrice: string; cost: string; weight: string; length: string; width: string; height: string; image: string; active: boolean; stock: string;
 };
 export type OptionForm = { name: string; values: string[] };
 export type ContentForm = { highlights: string; specifications: Pair[]; questions: Pair[]; howToUse: string; care: string };
-export type ProductForm = { values: Values; options: OptionForm[]; variants: VariantForm[]; content: ContentForm };
+export type ProductForm = { values: Values; options: OptionForm[]; variants: VariantForm[]; content: ContentForm; /** The chosen values by filter id. */ facets: Record<string, string[]> };
 
 export const fieldsOf = (module: Module): Field[] => CARDS.flatMap(([, keys]) => keys.map((key) => module.fields.find((f) => f.key === key)!));
 export const fieldsOfCard = (module: Module, title: string): Field[] => CARDS.find(([name]) => name === title)![1].map((key) => module.fields.find((f) => f.key === key)!);
 
 const typed = (n: number | null) => (n === null ? '' : String(n));
-export const NEW_VARIANT: VariantForm = { id: null, options: [], sku: '', barcode: '', price: '', compareAtPrice: '', cost: '', weight: '', image: '', active: true, stock: '' };
+export const NEW_VARIANT: VariantForm = { id: null, options: [], sku: '', barcode: '', price: '', compareAtPrice: '', cost: '', weight: '', length: '', width: '', height: '', image: '', active: true, stock: '' };
 
 export function productForm(module: Module, product?: Product): ProductForm {
   return {
@@ -32,9 +32,11 @@ export function productForm(module: Module, product?: Product): ProductForm {
     options: product?.options ?? [],
     variants: product?.variants.map((v) => ({
       id: v.id, options: v.options, sku: v.sku, barcode: v.barcode, price: String(v.price), compareAtPrice: typed(v.compareAtPrice), cost: typed(v.cost), weight: typed(v.weight),
+      length: typed(v.length), width: typed(v.width), height: typed(v.height),
       image: v.image ?? '', active: v.active, stock: String(v.stock),
     })) ?? [NEW_VARIANT],
     content: product ? { ...product.content, highlights: product.content.highlights.join('\n') } : { highlights: '', specifications: [], questions: [], howToUse: '', care: '' },
+    facets: Object.fromEntries((product?.facets ?? []).map((f) => [f.filter, f.values])),
   };
 }
 
@@ -44,7 +46,7 @@ const combinations = (options: OptionForm[]): string[][] =>
 
 /**
  * One variant for each combination. Those that exist keep everything they have; a new one starts with the first
- * variant's prices. A product that had no options gives what it had to its first combination.
+ * variant's prices and parcel. A product that had no options gives what it had to its first combination.
  */
 export function withOptions(options: OptionForm[], variants: VariantForm[]): VariantForm[] {
   const usable = options.filter((o) => o.values.length > 0);
@@ -54,7 +56,8 @@ export function withOptions(options: OptionForm[], variants: VariantForm[]): Var
     const known = variants.find((v) => v.options.length === row.length && v.options.every((value, at) => value === row[at]));
     if (known) return known;
     if (single && i === 0) return { ...first, options: row };
-    return { ...NEW_VARIANT, options: row, price: first.price, compareAtPrice: first.compareAtPrice, cost: first.cost, weight: first.weight };
+    const { price, compareAtPrice, cost, weight, length, width, height } = first;
+    return { ...NEW_VARIANT, options: row, price, compareAtPrice, cost, weight, length, width, height };
   });
 }
 
@@ -74,10 +77,16 @@ export function withTexts(form: ProductForm, texts: Texts): ProductForm {
   };
 }
 
+/** The values a filter offers. */
+export const choicesOf = (filter: PortalRecord): string[] => (filter.values.choices ?? []) as string[];
+
 export const photosIn = (form: ProductForm): FileValue[] => form.values.images as FileValue[];
 
-/** The product as the server takes it, or what is wrong with it by field. `version`: of the product that is changed. */
-export function productInput(module: Module, form: ProductForm, version?: number): { body: Record<string, unknown>; errors: Errors } {
+/**
+ * The product as the server takes it, or what is wrong with it by field. `version`: of the product that is changed.
+ * `filters`: the shop's filters; until they are loaded the product keeps what it has of them.
+ */
+export function productInput(module: Module, form: ProductForm, version?: number, filters?: readonly PortalRecord[]): { body: Record<string, unknown>; errors: Errors } {
   const { values, errors } = recordValues(fieldsOf(module), form.values);
   const optional = (text: string) => text.trim() || null;
   form.variants.forEach((v, i) => {
@@ -89,9 +98,13 @@ export function productInput(module: Module, form: ProductForm, version?: number
     check('compareAtPrice', isAmount, 'Enter a price such as 120 or 99.50.');
     check('cost', isAmount, 'Enter a price such as 120 or 99.50.');
     check('weight', isCount, 'Enter whole grams.');
+    for (const side of ['length', 'width', 'height'] as const) check(side, isCount, 'Enter whole centimetres.');
     if (!v.id) check('stock', isCount, 'Enter a whole number.');
   });
   const photos = photosIn(form).map((p) => p.id);
+  const whole = (text: string) => (text.trim() ? Number(text) : null);
+  // A value that left its filter leaves the product with the next save.
+  const facets = filters?.map((f) => ({ filter: f.id, values: (form.facets[f.id] ?? []).filter((v) => choicesOf(f).includes(v)) })).filter((f) => f.values.length);
   return {
     errors,
     body: {
@@ -101,9 +114,10 @@ export function productInput(module: Module, form: ProductForm, version?: number
       variants: form.variants.map((v) => ({
         ...(v.id ? { id: v.id } : { stock: Number(v.stock) }),
         options: v.options, sku: v.sku, barcode: v.barcode, price: v.price.trim(), compareAtPrice: optional(v.compareAtPrice), cost: optional(v.cost),
-        weight: v.weight.trim() ? Number(v.weight) : null, image: photos.includes(v.image) ? v.image : null, active: v.active,
+        weight: whole(v.weight), length: whole(v.length), width: whole(v.width), height: whole(v.height), image: photos.includes(v.image) ? v.image : null, active: v.active,
       })),
-      content: { ...form.content, highlights: form.content.highlights.split('\n').map((h) => h.trim()).filter(Boolean) },
+      content: { ...form.content, highlights: linesOf(form.content.highlights) },
+      ...(facets ? { facets } : {}),
     },
   };
 }

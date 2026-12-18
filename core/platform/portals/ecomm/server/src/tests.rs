@@ -5,6 +5,8 @@ mod catalogue;
 mod orders;
 mod people;
 mod returns;
+mod shelves;
+mod store;
 mod tools;
 
 use crate::Ecomm;

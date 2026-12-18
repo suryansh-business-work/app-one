@@ -3,6 +3,9 @@
 //! works is for the organization's owners and admins.
 
 use crate::ai;
+use crate::alerts;
+use crate::bulk;
+use crate::collections;
 use crate::customers;
 use crate::dashboard::{self, Query as DashboardQuery};
 use crate::orders::{self, steps};
@@ -14,7 +17,8 @@ use crate::stock::{self, LevelQuery};
 use crate::tx;
 use crate::util::managers_only;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use portal_engine::error::{ApiError, ApiResult};
@@ -32,6 +36,20 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/settings", get(settings).put(save_settings))
         .route("/o/{org}/shop/products", post(create_product))
         .route("/o/{org}/shop/products/status", post(product_status))
+        .route("/o/{org}/shop/products/bulk", post(change_products))
+        .route("/o/{org}/shop/parcels", get(parcels).post(import_parcels))
+        .route("/o/{org}/shop/collections", post(create_collection))
+        .route(
+            "/o/{org}/shop/collections/preview",
+            post(preview_collection),
+        )
+        .route(
+            "/o/{org}/shop/collections/{id}",
+            get(collection)
+                .put(save_collection)
+                .delete(delete_collection),
+        )
+        .route("/o/{org}/shop/alerts/send", post(send_alerts))
         .route(
             "/o/{org}/shop/products/{id}",
             get(product).put(save_product).delete(delete_product),
@@ -215,6 +233,123 @@ async fn product_status(
     let b: StatusBody = read(body)?;
     let results = products::set_status(&w.records, &org, &b.ids, &b.status, &w.actor).await?;
     Ok(Json(json!({ "results": results })))
+}
+
+async fn change_products(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let results = bulk::set(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(json!({ "results": results })))
+}
+
+/// Every variant's parcel as a CSV file.
+async fn parcels(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> ApiResult<impl IntoResponse> {
+    let w = Staff::of(&st, &h, &org).await?;
+    let csv = bulk::export(&w.records, &org).await?;
+    let names = [
+        (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+        (
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"parcels.csv\"",
+        ),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    Ok((names, csv))
+}
+
+#[derive(Deserialize)]
+struct CsvBody {
+    csv: String,
+}
+
+async fn import_parcels(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: CsvBody = read(body)?;
+    Ok(Json(
+        bulk::import(&w.records, &org, &b.csv, &w.actor).await?,
+    ))
+}
+
+async fn create_collection(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let c = collections::save(&w.records, &org, None, &read(body)?, &w.actor).await?;
+    Ok(Json(collections::view(&w.records, &org, &c).await?))
+}
+
+async fn preview_collection(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(
+        collections::preview(&w.records, &org, &read(body)?).await?,
+    ))
+}
+
+async fn collection(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let missing = collections::MISSING;
+    let c = tx::read(&w.records, &org, collections::MODULE, &id, missing).await?;
+    Ok(Json(collections::view(&w.records, &org, &c).await?))
+}
+
+async fn save_collection(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let c = collections::save(&w.records, &org, Some(&id), &read(body)?, &w.actor).await?;
+    Ok(Json(collections::view(&w.records, &org, &c).await?))
+}
+
+async fn delete_collection(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    collections::delete(&w.records, &org, &id, &w.actor).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct AlertBody {
+    product: Option<String>,
+}
+
+/// Emails those who wait for something that is back, now instead of within the next minutes.
+async fn send_alerts(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: AlertBody = read(body)?;
+    let sent = alerts::send(&w.records, &org, b.product.as_deref(), &w.actor).await?;
+    Ok(Json(json!({ "sent": sent })))
 }
 
 #[derive(Deserialize)]

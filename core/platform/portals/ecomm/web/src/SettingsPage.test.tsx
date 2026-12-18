@@ -43,6 +43,30 @@ test('wrong numbers are named before anything is sent, and the server has the la
   expect(await screen.findByText('No network.')).toBeInTheDocument();
 });
 
+test('opens the shop page and says how shoppers pay', async () => {
+  const start = settings({ socialLinks: ['https://social.example/acme'], codBlocked: ['19', '744'] });
+  const api = mockApi({ [GET]: start, [PUT]: settings({ version: 5, pageOn: true }) });
+  show();
+  expect(await screen.findByLabelText('No pay on delivery at postal codes starting with')).toHaveValue('19\n744');
+  expect(screen.queryByLabelText('Social links')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /\/p\/acme/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Let shoppers open the shop page'));
+  expect(screen.getByRole('link', { name: /\/p\/acme/ })).toHaveAttribute('href', '/p/acme');
+  expect(screen.getByLabelText('Social links')).toHaveValue('https://social.example/acme');
+  type('Social links', ' https://social.example/shop \n\nhttps://video.example/acme');
+  type('No pay on delivery at postal codes starting with', '');
+  type('Charge for paying on delivery (₹)', '25');
+  fireEvent.click(screen.getByLabelText('Shoppers may order first and pay afterwards'));
+  type('How to pay', 'Account 1234');
+  type('Days an unpaid order waits', '3');
+  fireEvent.click(screen.getByLabelText('Email customers about their orders, returns and refunds'));
+  click('Save the settings');
+  await waitFor(() => expect(api.to(PUT)).toHaveLength(1));
+  expect(api.to(PUT)[0]!.body).toMatchObject({
+    pageOn: true, socialLinks: ['https://social.example/shop', 'https://video.example/acme'], codBlocked: [], codFee: '25', codOn: true, payLaterOn: true, payNote: 'Account 1234', holdDays: 3, customerEmails: true, shoppersCancel: true,
+  });
+});
+
 test('a member only reads them', async () => {
   mockApi({ [GET]: settings() });
   show('member');

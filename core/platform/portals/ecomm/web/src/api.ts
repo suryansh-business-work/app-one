@@ -16,7 +16,8 @@ export type TimelineEvent = { at: string; kind: string; text: string; note: stri
 /** The money of an order or of a quote. */
 export type Figures = {
   subtotal: number; discount: number; pointsUsed: number; pointsWorth: number; pointsEarned: number; shipping: number; shippingName: string;
-  shippingTax: number; pricesIncludeTax: boolean; tax: number; taxes: Array<{ name: string; rate: number; taxable: number; tax: number }>;
+  /** The charge for paying on delivery. */
+  fee: number; shippingTax: number; pricesIncludeTax: boolean; tax: number; taxes: Array<{ name: string; rate: number; taxable: number; tax: number }>;
   roundOff: { minus: boolean; amount: number }; total: number;
 };
 export type Quote = Figures & {
@@ -29,7 +30,9 @@ export type Shop = {
 export type OrderAction = 'change' | 'contact' | 'pack' | 'ship' | 'deliver' | 'track' | 'cancel' | 'pay' | 'refund' | 'return' | 'lateReturn';
 export type Order = Figures & {
   record: PortalRecord; lines: OrderLine[]; delivery: Address; billing: Address | null; discountKind: 'amount' | 'percent'; discountValue: number;
-  shippingRate: string | null; events: TimelineEvent[]; actions: Record<OrderAction, boolean>; refundable: number;
+  shippingRate: string | null;
+  /** The code of the coupon the discount comes from. */
+  coupon: string | null; fromShopPage: boolean; events: TimelineEvent[]; actions: Record<OrderAction, boolean>; refundable: number;
   payments: PortalRecord[]; returns: PortalRecord[]; shop: Shop;
 };
 
@@ -45,12 +48,14 @@ export type Customer = {
 
 export type Variant = {
   id: string; sku: string; barcode: string; options: string[]; label: string; price: number; compareAtPrice: number | null; cost: number | null;
-  weight: number | null; image: string | null; active: boolean; stock: number;
+  weight: number | null; length: number | null; width: number | null; height: number | null; image: string | null; active: boolean; stock: number;
 };
+/** What a product has of one of the shop's filters. */
+export type Facet = { filter: string; values: string[] };
 export type Pair = { name: string; value: string };
 export type Content = { highlights: string[]; specifications: Pair[]; questions: Pair[]; howToUse: string; care: string };
 export type Product = {
-  record: PortalRecord; options: Array<{ name: string; values: string[] }>; variants: Variant[]; content: Content;
+  record: PortalRecord; options: Array<{ name: string; values: string[] }>; variants: Variant[]; content: Content; facets: Facet[];
   checks: Array<{ id: string; label: string; ok: boolean; needed: boolean }>; lowStockAt: number;
   recent?: { orders: number; units: number; sales: number };
 };
@@ -82,7 +87,19 @@ export type Settings = {
   open: boolean; orderPrefix: string; returnPrefix: string; skuPrefix: string; pricesIncludeTax: boolean; shippingTax: number; roundTotal: boolean;
   lowStockAt: number; minOrder: number; maxPerLine: number; restockOnCancel: boolean; returnsOn: boolean; returnDays: number; publishNeeds: string[];
   loyaltyOn: boolean; spendPerPoint: number; pointValue: number; minPoints: number; maxPointsPercent: number;
+  pageOn: boolean; tagline: string; announcement: string; whatsapp: string; socialLinks: string[]; codOn: boolean; codFee: number; codMin: number; codMax: number;
+  codBlocked: string[]; payLaterOn: boolean; payNote: string; holdDays: number; shoppersCancel: boolean; reviewsOn: boolean; stockAlertsOn: boolean;
+  customerEmails: boolean; teamEmail: string;
 };
+
+/** What became of each product of a change to many. */
+export type BulkResult = { id: string; name?: string; ok: boolean; error?: string };
+/** A CSV file of parcels that was read: how many variants changed, and the rows that were left out. */
+export type ParcelResult = { changed: number; same: number; problems: Array<{ row: number; sku: string; problem: string }> };
+
+export type CollectionProduct = { id: string; name: string; price: number; status: string; image: string | null };
+export type Found = { products: CollectionProduct[]; total: number };
+export type Collection = Found & { record: PortalRecord };
 
 /** A record's value as text ('' for none). */
 export const text = (record: PortalRecord, key: string): string => {
@@ -97,3 +114,5 @@ export const photosOf = (record: PortalRecord): FileValue[] => (record.values.im
 export const isAmount = (value: string): boolean => /^\d{1,10}(\.\d{1,2})?$/.test(value.trim());
 /** A whole number from 0. */
 export const isCount = (value: string): boolean => /^\d{1,9}$/.test(value.trim());
+/** A text with one thing per line as a list, without the empty ones. */
+export const linesOf = (value: string): string[] => value.split('\n').map((l) => l.trim()).filter(Boolean);

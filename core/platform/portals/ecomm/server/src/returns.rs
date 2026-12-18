@@ -2,6 +2,7 @@
 
 use crate::in_tx;
 use crate::money;
+use crate::notices::{self, SHOPPER};
 use crate::orders::{self, Detail as Order, steps};
 use crate::pricing::share;
 use crate::settings::Settings;
@@ -211,6 +212,12 @@ pub async fn open(
             Save::Figure,
         )
         .await?;
+        notices::returned(tx, &settings, &saved, &d.events[0]).await?;
+        if actor.email == SHOPPER {
+            let subject = format!("{} asks for a return", s(saved.values(), "customerName"));
+            let lines = vec![s(saved.values(), "items").to_owned(), comments.clone()];
+            notices::team(tx, &settings, subject, lines, &order).await?;
+        }
         Ok(saved)
     })
 }
@@ -304,8 +311,13 @@ pub async fn step(
             );
         }
         d.event(actor, to, &text, &note);
-        tx.save(MODULE, &before, &values, Some(&d), Save::Change)
-            .await
+        let saved = tx
+            .save(MODULE, &before, &values, Some(&d), Save::Change)
+            .await?;
+        if let Some(news) = d.events.last() {
+            notices::returned(tx, &settings, &saved, news).await?;
+        }
+        Ok(saved)
     })
 }
 

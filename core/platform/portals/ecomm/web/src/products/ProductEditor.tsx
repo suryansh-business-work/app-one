@@ -1,5 +1,5 @@
 /** The product form: texts, photos, options and their variants, stock rules, tax and search engine texts. */
-import { ApiError, Card, errorMessage, FieldInput, moneyLabel, notifySuccess, RepeatingRows, request, SectionHeader, useApi, usePortal, type Field as FieldDef, type Module } from '@dashapp/platform-ui';
+import { ApiError, Card, errorMessage, FieldInput, listQuery, moduleApi, moneyLabel, notifySuccess, RepeatingRows, request, SectionHeader, useApi, usePortal, withQuery, type Field as FieldDef, type Module, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -10,7 +10,8 @@ import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import { text, type Pair, type Product, type Texts } from '../api.ts';
 import { AskDialog, Choice, Field, Loaded, Row, Toggle, useShop, type Errors } from '../common.tsx';
-import { fieldsOfCard, photosIn, productForm, productInput, withOptions, withTexts, type OptionForm, type ProductForm, type VariantForm } from './productForm.ts';
+import { PARCEL } from './ManyProducts.tsx';
+import { choicesOf, fieldsOfCard, photosIn, productForm, productInput, withOptions, withTexts, type OptionForm, type ProductForm, type VariantForm } from './productForm.ts';
 
 const WIDE = ['images', 'description', 'shortDescription', 'seoDescription'];
 const VALUES: FieldDef = { key: 'values', label: 'Values', type: 'tags', required: true, help: 'Type one and press Enter, such as S, M, L.' };
@@ -18,7 +19,7 @@ const VALUES: FieldDef = { key: 'values', label: 'Values', type: 'tags', require
 function Variant({ variant, photos, name, errors, onChange }: Readonly<{
   variant: VariantForm; photos: Array<{ value: string; label: string }>; name: string; errors: (key: string) => string | undefined; onChange: (next: VariantForm) => void;
 }>) {
-  const part = (key: 'sku' | 'barcode' | 'price' | 'compareAtPrice' | 'cost' | 'weight' | 'stock') => ({ value: variant[key], onChange: (value: string) => onChange({ ...variant, [key]: value }), error: errors(key) });
+  const part = (key: 'sku' | 'barcode' | 'price' | 'compareAtPrice' | 'cost' | 'stock' | (typeof PARCEL)[number][0]) => ({ value: variant[key], onChange: (value: string) => onChange({ ...variant, [key]: value }), error: errors(key) });
   return (
     <Paper variant="outlined" role="group" aria-label={name} sx={{ p: 1.25 }}>
       <Stack direction="row" sx={{ alignItems: 'center', mb: 1 }}>
@@ -29,11 +30,11 @@ function Variant({ variant, photos, name, errors, onChange }: Readonly<{
         <Field label={moneyLabel('Price ({currency})')} required {...part('price')} />
         <Field label={moneyLabel('Old price ({currency})')} {...part('compareAtPrice')} help="Shown crossed out." />
         <Field label={moneyLabel('Cost ({currency})')} {...part('cost')} help="What the shop pays." />
-        <Field label="Weight (g)" {...part('weight')} />
         <Field label="SKU" {...part('sku')} help="Left empty, one is made." />
         <Field label="Barcode" {...part('barcode')} />
         <Field label="In stock" {...part('stock')} disabled={!!variant.id} help={variant.id ? 'Change it under Stock.' : undefined} />
         {photos.length > 0 && <Choice label="Photo" value={photos.some((p) => p.value === variant.image) ? variant.image : ''} onChange={(image) => onChange({ ...variant, image })} options={photos} empty="The first one" />}
+        {PARCEL.map(([key, label]) => <Field key={key} label={label} {...part(key)} />)}
       </Row>
     </Paper>
   );
@@ -43,6 +44,21 @@ function Pairs({ label, prefix, rows, onChange, names, error }: Readonly<{ label
   return (
     <RepeatingRows label={label} prefix={prefix} rows={rows} onChange={onChange} newRow={() => ({ name: '', value: '' })} max={40} error={error} reorderable addLabel={`Add a ${label.toLowerCase()}`}
       renderRow={(row, { set }) => <Row><Field label={names[0]} value={row.name} onChange={(v) => set('name', v)} /><Field label={names[1]} value={row.value} onChange={(v) => set('value', v)} multiline /></Row>} />
+  );
+}
+
+/** What the product has of the shop's filters, so shoppers find it when they narrow a list. */
+function Filters({ filters, value, onChange, error }: Readonly<{ filters: PortalRecord[]; value: ProductForm['facets']; onChange: (next: ProductForm['facets']) => void; error?: string }>) {
+  return (
+    <Card title="Filters">
+      <Row>
+        {filters.map((f) => (
+          <FieldInput key={f.id} value={value[f.id] ?? []} onChange={(next) => onChange({ ...value, [f.id]: next as string[] })}
+            field={{ key: f.id, label: text(f, 'name'), type: 'multiselect', options: choicesOf(f).map((c) => ({ value: c, label: c })) }} />
+        ))}
+      </Row>
+      {error && <Typography variant="caption" color="error" role="alert">{error}</Typography>}
+    </Card>
   );
 }
 
@@ -63,7 +79,8 @@ function Writer({ id, onTexts, onClose }: Readonly<{ id: string; onTexts: (texts
 type EditorProps = Readonly<{ module: Module; product?: Product; onSaved: (id: string) => void; onCancel: () => void }>;
 
 export function ProductEditor({ module, product, onSaved, onCancel }: EditorProps) {
-  const { api } = useShop();
+  const { api, org } = useShop();
+  const filters = useApi<RecordPage>(withQuery(moduleApi(org, 'filters'), listQuery({ pageSize: 100, sort: { field: 'position', dir: 'asc' } }))).data?.items;
   const record = product?.record;
   const [form, setForm] = useState<ProductForm>(() => productForm(module, product));
   const [errors, setErrors] = useState<Errors>({});
@@ -76,7 +93,7 @@ export function ProductEditor({ module, product, onSaved, onCancel }: EditorProp
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const checked = productInput(module, form, record?.version);
+    const checked = productInput(module, form, record?.version, filters);
     setErrors(checked.errors);
     if (Object.keys(checked.errors).length) return setProblem('Some fields need another look.');
     setProblem(null);
@@ -135,6 +152,7 @@ export function ProductEditor({ module, product, onSaved, onCancel }: EditorProp
             ))}
           </Stack>
         </Card>
+        {!!filters?.length && <Filters filters={filters} value={form.facets} onChange={(facets) => set({ facets })} error={errors.facets} />}
         <Card title="Stock and tax">{plain('Stock and tax')}</Card>
         <Card title="Texts">
           <Stack spacing={1.5}>

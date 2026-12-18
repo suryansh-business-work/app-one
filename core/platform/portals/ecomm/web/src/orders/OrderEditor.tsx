@@ -130,12 +130,13 @@ function Terms({ form, set, errors, isNew }: PartProps & Readonly<{ isNew: boole
   return (
     <Card title="Payment and details">
       <Stack spacing={1.5}>
-        <Row columns={3}>
+        <Field label="Coupon" value={form.coupon} onChange={(coupon) => set({ coupon })} error={errors.coupon} help="A code made in Marketing. It takes the place of a discount." />
+        {!form.coupon.trim() && <Row columns={3}>
           <Choice label="Discount is" value={form.discountKind} onChange={(kind) => set({ discountKind: kind as OrderForm['discountKind'] })}
             options={[{ value: 'amount', label: 'An amount' }, { value: 'percent', label: 'A percentage' }]} />
           <Field label={form.discountKind === 'percent' ? 'Discount (%)' : moneyLabel('Discount ({currency})')} value={form.discount} onChange={(discount) => set({ discount })} error={errors.discount} />
           <Field label="Discount code" value={form.discountCode} onChange={(discountCode) => set({ discountCode })} error={errors.discountCode} help="Only written on the order." />
-        </Row>
+        </Row>}
         <Row>
           <Choice label="Sold through" value={form.channel} onChange={(channel) => set({ channel })} options={channels.offered(form.channel)} empty="Not set" error={errors.channel} />
           <Field label="Reference" value={form.reference} onChange={(reference) => set({ reference })} error={errors.reference} help="The order's number in another system." />

@@ -2,13 +2,16 @@
 
 use super::shape::put_figures;
 use super::{Detail, MISSING, MODULE};
-use crate::customers;
 use crate::in_tx;
 use crate::money::{self, Money};
+use crate::notices::{self, SHOPPER};
 use crate::settings::Settings;
 use crate::stock::{self, Why};
 use crate::tx::{Save, Stored, Tx, next_number, same_version};
 use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
+use crate::{coupons, customers};
+use futures::TryStreamExt;
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, Records};
 use schemars::JsonSchema;
@@ -65,7 +68,7 @@ pub async fn record(
     Ok(())
 }
 
-/// Saves an order after a step and counts its customer again.
+/// Saves an order after a step, counts its customer again and tells the customer.
 pub async fn keep(
     tx: &mut Tx<'_>,
     before: &Stored,
@@ -79,6 +82,9 @@ pub async fn keep(
     if let Some(c) = opt(&values, "customer") {
         customers::recount(tx, c).await?;
     }
+    let known = before.detail::<Detail>()?.events.len();
+    let settings = Settings::of(tx.records, tx.org).await?;
+    notices::order(tx, &settings, &saved, d, &d.events[known..]).await?;
     Ok(saved)
 }
 
@@ -95,7 +101,7 @@ async fn earn(
     if s(values, "status") != "delivered" || d.due(false) > 0 || d.points_earned > 0 {
         return Ok(());
     }
-    let points = customers::earned_for(d.total - d.shipping - d.refunded, settings);
+    let points = customers::earned_for(d.total - d.shipping - d.fee - d.refunded, settings);
     if points > 0 && tx.maybe(customers::MODULE, &customer).await?.is_some() {
         let number = s(values, "number").to_owned();
         let note = "Earned on an order";
@@ -405,6 +411,9 @@ pub async fn cancel(
             let note = "The order was cancelled";
             customers::points(tx, c, "given-back", d.points_used, Some(&number), note).await?;
         }
+        if let Some(c) = &d.coupon {
+            coupons::count(tx, c, -1).await?;
+        }
         d.event(
             tx,
             "cancelled",
@@ -422,6 +431,70 @@ pub async fn cancel(
             let amount = r.amount.map_or(d.paid - d.refunded, |m| m.0);
             give_back(tx, &before, &values, &mut d, amount, r).await?;
         }
-        keep(tx, &before, values, &d).await
+        let saved = keep(tx, &before, values, &d).await?;
+        if actor.email == SHOPPER {
+            let subject = format!("Order {number} was cancelled by the customer");
+            let mut lines = vec![s(saved.values(), "items").to_owned()];
+            if d.paid > d.refunded {
+                lines.push("It was paid: give the money back on the order's page.".into());
+            }
+            notices::team(tx, &settings, subject, lines, &saved).await?;
+        }
+        Ok(saved)
     })
+}
+
+/// Who cancels what nobody paid.
+const SWEEP: &str = "shop@ecomm";
+
+/// Cancels orders of the shop page that waited too long for their payment. Orders paid on delivery do not wait, and
+/// what was paid in part is for a person to decide. Answers how many.
+pub async fn cancel_unpaid(records: &Records, org: &str) -> ApiResult<u32> {
+    let settings = Settings::of(records, org).await?;
+    let days = settings.page.hold_days;
+    if days == 0 {
+        return Ok(0);
+    }
+    let before = DateTime::from_millis(DateTime::now().timestamp_millis() - days * 86_400_000);
+    let waiting = doc! {
+        "orgId": org, "deletedAt": Bson::Null, "detail.web": true, "detail.paid": 0_i64,
+        "values.status": "pending", "values.payOnDelivery": false, "createdAt": { "$lt": before },
+    };
+    let why = "payment-failed";
+    let offered = records.offered(org, MODULE, "cancelReason");
+    let known = offered.iter().any(|(v, _)| v == why);
+    let late: Vec<Document> = records
+        .coll(MODULE)
+        .find(waiting)
+        .limit(500)
+        .await?
+        .try_collect()
+        .await?;
+    let mut done = 0;
+    for o in late.into_iter().map(Stored::new) {
+        let input = Cancel {
+            // Somebody who pays in this moment keeps the order.
+            version: Some(o.view.version),
+            why: known.then(|| why.to_owned()),
+            note: "Not paid in time.".into(),
+            ..Cancel::default()
+        };
+        match cancel(records, org, o.id(), &input, &Actor::person(SWEEP)).await {
+            Ok(_) => done += 1,
+            Err(e) if e.status.is_server_error() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(done)
+}
+
+/// [`cancel_unpaid`] for every organization, on a clock.
+pub async fn sweep(records: Records) -> Result<(), String> {
+    let mut failed = None;
+    for org in portal_engine::schedule::orgs(&records).await? {
+        if let Err(e) = cancel_unpaid(&records, &org).await {
+            failed = Some(format!("{org}: {}", e.message));
+        }
+    }
+    failed.map_or(Ok(()), Err)
 }

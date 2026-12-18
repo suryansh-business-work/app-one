@@ -58,6 +58,14 @@ describe('the list', () => {
 });
 
 describe('an order', () => {
+  test('one from the shop page with a coupon says so', async () => {
+    mockApi({ [`GET ${ONE}`]: order({ fromShopPage: true, coupon: 'XMAS', values: { discountCode: 'XMAS' } }) });
+    show();
+    expect(await screen.findByText('From the shop page')).toBeInTheDocument();
+    expect(screen.getByText('Coupon')).toBeInTheDocument();
+    expect(screen.getByText('XMAS')).toBeInTheDocument();
+  });
+
   test('shows what was bought, its money, where it goes and what happened', async () => {
     mockApi({
       [`GET ${ONE}`]: order({

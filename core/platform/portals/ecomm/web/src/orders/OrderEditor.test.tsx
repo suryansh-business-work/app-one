@@ -101,6 +101,20 @@ test('a quote the server refuses shows why; so does an answer that never came', 
   await waitFor(() => expect(screen.getAllByText('No network.')).toHaveLength(2));
 });
 
+test('a coupon hides the discount; one that does not count says why', async () => {
+  const api = mockApi({ ...stock, [`POST ${SHOP}/orders/quote`]: { status: 422, body: { error: 'Look again.', fields: { coupon: 'This coupon has ended.' } } } });
+  show(NEW);
+  await pick('Add a product', 'shirt', /Cotton shirt/);
+  type('Coupon', 'OLD10');
+  expect(screen.queryByLabelText('Discount (₹)')).not.toBeInTheDocument();
+  expect(await screen.findByText('This coupon has ended.')).toBeInTheDocument();
+  api.set(`POST ${SHOP}/orders/quote`, quote({ fee: 25 }));
+  type('Coupon', '');
+  expect(await screen.findByText('Paying on delivery')).toBeInTheDocument();
+  expect(screen.getByLabelText('Discount (₹)')).toBeInTheDocument();
+  expect(api.to(`POST ${SHOP}/orders/quote`).some((c) => (c.body as { coupon?: string }).coupon === 'OLD10')).toBe(true);
+});
+
 test('a customer that cannot be read leaves the form as it was; leaving the customer out empties the points', async () => {
   const api = mockApi({ ...stock, [`GET ${M('customers')}`]: page([buyer]), [`GET ${M('customers')}/c1`]: { status: 500, body: { error: 'Try later.' } } });
   show(NEW);

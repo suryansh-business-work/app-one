@@ -12,20 +12,27 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { AdjustStock } from '../AdjustStock.tsx';
-import { num, photosOf, text, yes, type Pair, type Product } from '../api.ts';
+import { num, photosOf, text, yes, type Pair, type Product, type Variant } from '../api.ts';
 import { act, ChoiceChip, Facts, Photo, useSection, useShop } from '../common.tsx';
+
+/** The parcel of a variant: `200 g · 30 × 20 × 5 cm`, as far as it is known. */
+function parcelOf({ weight, length, width, height }: Variant): string {
+  const sides = [length, width, height];
+  return [weight !== null && `${weight} g`, sides.some((n) => n !== null) && `${sides.map((n) => n ?? '?').join(' × ')} cm`].filter(Boolean).join(' · ');
+}
 
 function Variants({ product }: Readonly<{ product: Product }>) {
   const tracked = yes(product.record, 'trackStock');
   return (
     <ScrollBox label="Variants">
       <Table size="small" aria-label="Variants">
-        <TableHead><TableRow><TableCell>Variant</TableCell><TableCell>SKU</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Cost</TableCell><TableCell align="right">In stock</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell>Variant</TableCell><TableCell>SKU</TableCell><TableCell>Parcel</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Cost</TableCell><TableCell align="right">In stock</TableCell></TableRow></TableHead>
         <TableBody>
           {product.variants.map((v) => (
             <TableRow key={v.id} sx={v.active ? undefined : { '& td': { color: 'text.secondary' } }}>
               <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Photo id={v.image} size={28} /><span>{v.label || text(product.record, 'name')}{!v.active && ' (not on sale)'}</span></Stack></TableCell>
               <TableCell>{v.sku}{v.barcode && <Typography variant="caption" color="text.secondary" component="div">{v.barcode}</Typography>}</TableCell>
+              <TableCell>{parcelOf(v)}</TableCell>
               <TableCell align="right">{formatMoney(v.price)}{v.compareAtPrice !== null && <Typography variant="caption" color="text.secondary" component="s" sx={{ ml: 0.75 }}>{formatMoney(v.compareAtPrice)}</Typography>}</TableCell>
               <TableCell align="right">{formatMoney(v.cost)}</TableCell>
               <TableCell align="right">{tracked ? v.stock : 'Not tracked'}</TableCell>
@@ -153,6 +160,7 @@ export function ProductView({ id }: Readonly<{ id: string }>) {
       <Facts title="About" columns={1} items={[
         ['Category', record.refs?.category?.title], ['Brand', record.refs?.brand?.title], ['Tax', record.refs?.taxRate?.title], ['Tax code', text(record, 'taxCode')],
         ['Web address', text(record, 'slug')], ['Can be returned', yes(record, 'returnable') ? 'Yes' : 'No'], ['Sold when out of stock', yes(record, 'allowBackorder') ? 'Yes' : 'No'], ['Badge', text(record, 'badge')],
+        ['Filters', product.facets.flatMap((f) => f.values).join(', ')],
       ]} />
     </>}>
       {counting && <AdjustStock start={product.variants.map((v) => ({ variant: v.id, name, label: v.label, sku: v.sku, stock: v.stock }))} onSaved={state.reload} onClose={() => setCounting(false)} />}

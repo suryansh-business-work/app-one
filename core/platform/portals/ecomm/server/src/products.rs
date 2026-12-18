@@ -13,7 +13,7 @@ use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, Records};
 use portal_engine::values::FieldErrors;
 use serde_json::{Map, Value, json};
-pub use shape::{Content, Detail, Input, Variant};
+pub use shape::{Content, Detail, Facet, Input, Variant};
 use shape::{clean_content, clean_options, clean_variants};
 use std::collections::{BTreeSet, HashSet};
 
@@ -262,6 +262,30 @@ fn plain_values(
     Ok(values)
 }
 
+/// What a caller says a product has of the shop's filters: only values the filters know.
+async fn clean_facets(
+    records: &Records,
+    org: &str,
+    input: &[Facet],
+    errors: &mut FieldErrors,
+) -> ApiResult<Vec<Facet>> {
+    let known = records.all(org, "filters", &Map::new()).await?;
+    let mut out: Vec<Facet> = Vec::new();
+    for f in input.iter().filter(|f| !f.values.is_empty()) {
+        let choices = known
+            .iter()
+            .find(|k| k.id == f.filter)
+            .and_then(|k| k.values.get("choices"))
+            .and_then(Value::as_array);
+        let fits = |v: &String| choices.is_some_and(|c| c.iter().any(|x| x == v.as_str()));
+        if !f.values.iter().all(fits) || out.iter().any(|o| o.filter == f.filter) {
+            errors.insert("facets".into(), "Choose from the shop's filters.".into());
+        }
+        out.push(f.clone());
+    }
+    Ok(out)
+}
+
 /// Creates (`id` None) or changes a product.
 pub async fn save(
     records: &Records,
@@ -311,6 +335,10 @@ pub async fn save(
         .content
         .as_ref()
         .map_or_else(|| old.content.clone(), |c| clean_content(c, &mut errors));
+    let facets = match &input.facets {
+        Some(f) => clean_facets(records, org, f, &mut errors).await?,
+        None => old.facets.clone(),
+    };
     let mut values = before
         .as_ref()
         .map(|b| b.values().clone())
@@ -341,6 +369,7 @@ pub async fn save(
         options,
         variants,
         content,
+        facets,
     };
     in_tx!(records, org, actor, |tx| {
         write(tx, id, &values, &detail, &settings, input.version).await
@@ -470,6 +499,7 @@ pub async fn duplicate(records: &Records, org: &str, id: &str, actor: &Actor) ->
         options: Some(d.options),
         variants: Some(d.variants.into_iter().map(Variant::again).collect()),
         content: Some(d.content),
+        facets: Some(d.facets),
     };
     save(records, org, None, &input, actor).await
 }
@@ -524,6 +554,7 @@ pub async fn view(records: &Records, org: &str, p: &Stored) -> ApiResult<Value> 
         "options": d.options,
         "variants": d.variants.iter().map(Variant::json).collect::<Vec<_>>(),
         "content": d.content,
+        "facets": d.facets,
         "checks": checks(p.values(), &d.variants, &settings),
         "lowStockAt": low_at(p.values(), &settings),
     }))

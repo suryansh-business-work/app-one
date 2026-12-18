@@ -64,7 +64,7 @@ export const order = ({ values, actions, version = 3, ...change }: OrderChange =
     number: 'ORD-1001', status: 'pending', paymentStatus: 'unpaid', customerName: 'Asha Rao', customer: 'c1', email: 'asha@acme.com', phone: '98765', channel: 'phone', payOnDelivery: false,
     units: 2, total: 190, paid: 0, refunded: 0, due: 190, ...values,
   }, { id: 'o1', version, refs: { customer: { id: 'c1', title: 'Asha Rao', deleted: false } } }),
-  lines: [line()], delivery: home, billing: null, discountKind: 'amount', discountValue: 10, shippingRate: null, shippingName: '', shippingTax: 0, pricesIncludeTax: true,
+  lines: [line()], delivery: home, billing: null, discountKind: 'amount', discountValue: 10, shippingRate: null, coupon: null, fromShopPage: false, fee: 0, shippingName: '', shippingTax: 0, pricesIncludeTax: true,
   taxes: [{ name: 'GST 5', rate: 5, taxable: 180.95, tax: 9.05 }], pointsUsed: 0, pointsWorth: 0, pointsEarned: 0, subtotal: 200, discount: 10, shipping: 0, tax: 9.05,
   roundOff: { minus: false, amount: 0 }, total: 190, events: [{ at: '2026-12-01T10:00:00Z', kind: 'placed', text: 'Order placed', note: '', by: 'asha@acme.com' }],
   actions: { ...NO_ACTIONS, ...actions }, refundable: 0, payments: [], returns: [],
@@ -89,7 +89,7 @@ export const buyer = record({
 export const customer = (change: Partial<Customer> = {}): Customer => ({ record: buyer, orders: [], returns: [], reviews: [], points: [], pointsWorth: 12, loyaltyOn: true, ...change });
 
 export const variant = (change: Partial<Variant> = {}): Variant => ({
-  id: 'v1', sku: 'SKU-1', barcode: '890', options: ['M'], label: 'M', price: 100, compareAtPrice: 120, cost: 60, weight: 200, image: 'f1', active: true, stock: 4, ...change,
+  id: 'v1', sku: 'SKU-1', barcode: '890', options: ['M'], label: 'M', price: 100, compareAtPrice: 120, cost: 60, weight: 200, length: null, width: null, height: null, image: 'f1', active: true, stock: 4, ...change,
 });
 type ProductChange = Partial<Omit<Product, 'record'>> & { values?: PortalRecord['values'] };
 export const product = ({ values, ...change }: ProductChange = {}): Product => ({
@@ -99,6 +99,7 @@ export const product = ({ values, ...change }: ProductChange = {}): Product => (
   }, { id: 'p1', version: 6, refs: { category: { id: 'cat1', title: 'Shirts', deleted: false } } }),
   options: [{ name: 'Size', values: ['M'] }], variants: [variant()],
   content: { highlights: ['Soft'], specifications: [{ name: 'Material', value: 'Cotton' }], questions: [{ name: 'Does it shrink?', value: 'No' }], howToUse: 'Wear it', care: 'Wash cold' },
+  facets: [],
   checks: [{ id: 'photo', label: 'At least one photo', ok: true, needed: true }, { id: 'category', label: 'A category', ok: false, needed: true }, { id: 'description', label: 'A description', ok: false, needed: false }],
   lowStockAt: 5, recent: { orders: 3, units: 4, sales: 400 }, ...change,
 });
@@ -114,5 +115,7 @@ export const dashboard = (change: Partial<Dashboard> = {}): Dashboard => ({
 export const settings = (change: Partial<Settings> = {}): Settings => ({
   version: 4, shopName: 'Acme Shop', legalName: '', taxNumber: '', address: '', email: '', phone: '', website: '', invoiceNote: '', open: true, orderPrefix: 'ORD-', returnPrefix: 'RET-', skuPrefix: 'SKU-',
   pricesIncludeTax: true, shippingTax: 0, roundTotal: false, lowStockAt: 5, minOrder: 0, maxPerLine: 100, restockOnCancel: true, returnsOn: true, returnDays: 14, publishNeeds: ['photo', 'category'],
-  loyaltyOn: false, spendPerPoint: 100, pointValue: 1, minPoints: 1, maxPointsPercent: 100, ...change,
+  loyaltyOn: false, spendPerPoint: 100, pointValue: 1, minPoints: 1, maxPointsPercent: 100,
+  pageOn: false, tagline: '', announcement: '', whatsapp: '', socialLinks: [], codOn: true, codFee: 0, codMin: 0, codMax: 0, codBlocked: [], payLaterOn: false, payNote: '', holdDays: 0,
+  shoppersCancel: true, reviewsOn: true, stockAlertsOn: true, customerEmails: false, teamEmail: '', ...change,
 });

@@ -103,7 +103,7 @@ function Delivery({ order }: Readonly<{ order: Order }>) {
   );
 }
 
-function Buyer({ record }: Readonly<{ record: PortalRecord }>) {
+function Buyer({ record, coupon }: Readonly<{ record: PortalRecord; coupon: boolean }>) {
   const channels = useChoices('orders', 'channel');
   const reasons = useChoices('orders', 'cancelReason');
   const customer = text(record, 'customer');
@@ -116,7 +116,7 @@ function Buyer({ record }: Readonly<{ record: PortalRecord }>) {
       ['Phone', text(record, 'phone')],
       ['Sold through', channels.label(record.values.channel)],
       ['Reference', text(record, 'reference')],
-      ['Discount code', text(record, 'discountCode')],
+      [coupon ? 'Coupon' : 'Discount code', text(record, 'discountCode')],
       ['Cancelled because', reasons.label(record.values.cancelReason)],
       ['Note', text(record, 'note')],
     ]} />
@@ -143,6 +143,7 @@ export function OrderView({ id }: Readonly<{ id: string }>) {
           <ChoiceChip module="orders" field="status" value={record.values.status} />
           <ChoiceChip module="orders" field="paymentStatus" value={record.values.paymentStatus} />
           {yes(record, 'payOnDelivery') && <StatusChip label="Pay on delivery" />}
+          {order.fromShopPage && <StatusChip label="From the shop page" />}
         </>}
         actions={<>
           {actions.change && <ActionButton label="Change order" onClick={() => go(`/${record.id}/edit`)} />}
@@ -158,7 +159,7 @@ export function OrderView({ id }: Readonly<{ id: string }>) {
           <StatTile label="Pieces" value={num(record, 'units')} />
           {order.pointsEarned > 0 && <StatTile label="Points earned" value={order.pointsEarned} />}
         </>} />
-    )} side={<><Buyer record={record} /><Delivery order={order} /><Payments payments={order.payments} />{order.returns.length > 0 && <Returns returns={order.returns} />}</>}>
+    )} side={<><Buyer record={record} coupon={order.coupon !== null} /><Delivery order={order} /><Payments payments={order.payments} />{order.returns.length > 0 && <Returns returns={order.returns} />}</>}>
       <Lines order={order} />
       <Card title="History"><Timeline events={order.events} /></Card>
       {open === 'invoice' || open === 'slip' ? <Invoice order={order} kind={open} onClose={close} /> : null}

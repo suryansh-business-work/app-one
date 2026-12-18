@@ -1,0 +1,219 @@
+/** A shopper's order: found with the key this browser kept, or with its number and the email or phone number; cancelling, sending back, reviewing. */
+import { Card, formatDateTime, FormDialog, KeyValues, Loading, notifySuccess, StatusChip } from '@dashapp/platform-ui';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Stack from '@mui/material/Stack';
+import Step from '@mui/material/Step';
+import StepLabel from '@mui/material/StepLabel';
+import Stepper from '@mui/material/Stepper';
+import Typography from '@mui/material/Typography';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { AskDialog, Choice, Field, Row, type Errors } from '../common.tsx';
+import { toneOf } from '../labels.ts';
+import { post, useStore, type Order, type OrderLine, type Proof } from './api.ts';
+import { Quantity, useForm } from './forms.tsx';
+import { Picture, Sums, Title, To, useTitle } from './parts.tsx';
+
+const STATUS: Record<string, string> = { pending: 'Waiting for payment', paid: 'Confirmed', packed: 'Packed', shipped: 'On its way', delivered: 'Delivered', cancelled: 'Cancelled' };
+const RETURNS: Record<string, string> = { requested: 'Asked for', approved: 'Approved', received: 'Arrived', refunded: 'Money given back', closed: 'Closed', rejected: 'Not approved' };
+const STEPS = ['Ordered', 'Packed', 'On its way', 'Delivered'];
+const stepOf = (status: string) => ['packed', 'shipped', 'delivered'].indexOf(status) + 1;
+/** An unpaid order that is paid at the door is as good as confirmed. */
+const called = (o: Order) => (o.status === 'pending' && (o.payOnDelivery || o.due === 0) ? STATUS.paid! : STATUS[o.status] ?? o.status);
+
+const RATINGS = [['5', '5 stars'], ['4', '4 stars'], ['3', '3 stars'], ['2', '2 stars'], ['1', '1 star']].map(([value, label]) => ({ value: value!, label: label! }));
+
+type Acting = { proof: Proof; onDone: (order: Order) => void; onClose: () => void };
+
+function ReturnDialog({ order, proof, onDone, onClose }: Readonly<Acting & { order: Order }>) {
+  const { api, facts } = useStore();
+  const lines = order.lines.filter((l) => l.returnable > 0);
+  const [counts, setCounts] = useState<Record<string, number>>(() => (lines.length === 1 ? { [lines[0]!.variant]: lines[0]!.returnable } : {}));
+  const [why, setWhy] = useState('');
+  const [comments, setComments] = useState('');
+  const [errors, setErrors] = useState<Errors>({});
+  const submit = async () => {
+    const back = lines.filter((l) => counts[l.variant]).map((l) => ({ variant: l.variant, quantity: counts[l.variant] }));
+    onDone(await post<Order>(`${api}/orders/return`, { proof, lines: back, why: why || null, comments }));
+    notifySuccess('The shop has your return and will write to you.');
+    onClose();
+  };
+  const wrong = Object.entries(errors).find(([key]) => key.startsWith('lines'));
+  return (
+    <FormDialog title="Send something back" description="Choose what you send back. The shop looks at it and tells you what to do next." submitLabel="Ask for the return" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
+      {lines.map((l) => (
+        <Stack key={l.variant} direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <Typography sx={{ flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{l.title}</Typography>
+          <Quantity label={`Send back ${l.title}`} value={counts[l.variant] ?? 0} least={0} most={l.returnable} onChange={(n) => setCounts((now) => ({ ...now, [l.variant]: n }))} />
+        </Stack>
+      ))}
+      {wrong && <Typography variant="body2" color="error">{wrong[1]}</Typography>}
+      <Choice label="Why" value={why} onChange={setWhy} options={facts.returnReasons} empty="Not said" error={errors.reason} />
+      <Field label="Tell the shop more" value={comments} onChange={setComments} multiline error={errors.comments} />
+    </FormDialog>
+  );
+}
+
+function Lines({ order, onReview }: Readonly<{ order: Order; onReview: (line: OrderLine) => void }>) {
+  const { money } = useStore();
+  return (
+    <Box component="ul" aria-label="Products" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1.5 }}>
+      {order.lines.map((l) => (
+        <Stack key={l.variant} component="li" direction="row" sx={{ gap: 1.5, alignItems: 'flex-start' }}>
+          <Picture id={l.slug && l.image} size={56} />
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+            <Typography sx={{ overflowWrap: 'anywhere' }}>{l.slug ? <To to={`/item/${l.slug}`}>{l.title}</To> : l.title}</Typography>
+            <Typography variant="body2" color="text.secondary">{l.quantity} x {money(l.price)}</Typography>
+            {l.review && <Button size="small" onClick={() => onReview(l)} aria-label={`Review ${l.title}`}>Write a review</Button>}
+          </Box>
+          <Typography sx={{ whiteSpace: 'nowrap' }}>{money(l.total)}</Typography>
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+
+function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; proof: Proof; isNew: boolean; onChange: (order: Order) => void }>) {
+  const { api, facts, money } = useStore();
+  const [asking, setAsking] = useState<'cancel' | 'return' | null>(null);
+  const [reviewing, setReviewing] = useState<OrderLine | null>(null);
+  const close = () => { setAsking(null); setReviewing(null); };
+  const off = order.status === 'cancelled';
+  const sent: Array<[string, string | null | undefined]> = [
+    ['Ordered', formatDateTime(order.placedAt)], ['Name', order.name], ['Email', order.email], ['Phone', order.phone],
+    ['Sent to', order.delivery ? [order.delivery.line1, order.delivery.line2, order.delivery.city, order.delivery.region, order.delivery.postalCode, order.delivery.country].filter(Boolean).join(', ') : order.city],
+    ['Sent with', order.courier], ['Tracking number', order.trackingNumber],
+  ];
+  return (
+    <Stack spacing={2}>
+      {isNew && <Alert severity="success">Thank you. The shop has your order. This device remembers it; elsewhere, use its number with your email or phone number.</Alert>}
+      <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Title>Order {order.number}</Title>
+        <StatusChip label={called(order)} tone={toneOf(order.status)} />
+      </Stack>
+      {!off && (
+        <Stepper activeStep={stepOf(order.status) + (order.status === 'delivered' ? 1 : 0)} alternativeLabel aria-label="Where it is">
+          {STEPS.map((s) => <Step key={s}><StepLabel>{s}</StepLabel></Step>)}
+        </Stepper>
+      )}
+      {order.due > 0 && !off && (
+        <Alert severity="info" sx={{ whiteSpace: 'pre-line' }}>
+          {order.payOnDelivery ? `Please have ${money(order.due)} ready when it arrives.` : `${money(order.due)} is still to be paid.`}
+          {order.payNote && `\n${order.payNote}`}
+        </Alert>
+      )}
+      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+        {order.trackingUrl && <Button component="a" href={order.trackingUrl} target="_blank" rel="noopener noreferrer" variant="outlined">Follow the parcel</Button>}
+        {order.canReturn && order.lines.some((l) => l.returnable > 0) && <Button variant="outlined" onClick={() => setAsking('return')}>Send something back</Button>}
+        {order.canCancel && <Button variant="outlined" color="error" onClick={() => setAsking('cancel')}>Cancel the order</Button>}
+      </Stack>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 340px' }, alignItems: 'start' }}>
+        <Stack spacing={2}>
+          <Card title="Products"><Lines order={order} onReview={setReviewing} /></Card>
+          {order.returns.length > 0 && (
+            <Card title="Returns">
+              {order.returns.map((r) => (
+                <Stack key={r.number} direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Typography variant="body2" sx={{ flexGrow: 1, whiteSpace: 'pre-line' }}>{r.number}: {r.items}</Typography>
+                  {!!r.refundAmount && <Typography variant="body2">{money(r.refundAmount)}</Typography>}
+                  <StatusChip label={RETURNS[r.status] ?? r.status} tone={toneOf(r.status)} />
+                </Stack>
+              ))}
+            </Card>
+          )}
+          <Card title="What happened">
+            <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
+              {order.events.toReversed().map((e) => <Typography key={`${e.at}-${e.text}`} component="li" variant="body2">{formatDateTime(e.at)}: {e.text}</Typography>)}
+            </Box>
+          </Card>
+        </Stack>
+        <Stack spacing={2}>
+          <Card title="Total"><Sums of={order} /></Card>
+          <Card title="Details">
+            <KeyValues columns={1} items={sent.filter(([, value]) => value) as Array<[string, string]>} />
+          </Card>
+          {!order.full && <Alert severity="info">Enter the email and the phone number of the order to see everything, cancel it or send something back.</Alert>}
+        </Stack>
+      </Box>
+      {asking === 'return' && <ReturnDialog order={order} proof={proof} onDone={onChange} onClose={close} />}
+      {asking === 'cancel' && (
+        <AskDialog title="Cancel the order" description="The shop is told at once. What you already paid is given back by the shop." danger submitLabel="Cancel the order"
+          asks={[{ key: 'note', label: 'Why (if you like)', kind: 'long' }]} onClose={close}
+          onSubmit={async ({ note }) => {
+            onChange(await post<Order>(`${api}/orders/cancel`, { proof, note }));
+            notifySuccess('The order was cancelled.');
+          }} />
+      )}
+      {reviewing && (
+        <AskDialog title={`Review ${reviewing.title}`} description={`${facts.name} looks at every review before it is shown, with your first name.`} submitLabel="Send the review" start={{ rating: '5' }}
+          asks={[{ key: 'rating', label: 'Stars', kind: 'choice', options: RATINGS, required: true }, { key: 'comment', label: 'What do you think?', kind: 'long' }]} onClose={close}
+          onSubmit={async ({ rating, comment }) => {
+            onChange(await post<Order>(`${api}/orders/review`, { proof, product: reviewing.product, rating: Number(rating), comment }));
+            notifySuccess('Thank you for the review.');
+          }} />
+      )}
+    </Stack>
+  );
+}
+
+/** Asks for the order's number and who placed it. */
+function Find({ start, onFound }: Readonly<{ start: string; onFound: (order: Order, proof: Proof) => void }>) {
+  const { api, contact, orders } = useStore();
+  const [proof, setProof] = useState({ order: start, email: contact?.email ?? '', phone: contact?.phone ?? '' });
+  const form = useForm();
+  const set = (key: keyof typeof proof) => (value: string) => setProof((now) => ({ ...now, [key]: value }));
+  return (
+    <Stack spacing={2} sx={{ maxWidth: 640 }}>
+      <Title text="Enter its number, with the email or the phone number you ordered with. With both you can also change it.">Where is my order?</Title>
+      <Card>
+        <Box component="form" noValidate aria-label="Find an order" onSubmit={(event) => void form.submit(async () => onFound(await post<Order>(`${api}/orders/find`, proof), proof))(event)}>
+          <Stack spacing={1.5}>
+            <Field label="Order number" value={proof.order} onChange={set('order')} />
+            <Row>
+              <Field label="Email" type="email" value={proof.email} onChange={set('email')} />
+              <Field label="Phone" type="tel" value={proof.phone} onChange={set('phone')} />
+            </Row>
+            <Box><Button type="submit" variant="contained" color="inherit" disabled={form.busy}>Find the order</Button></Box>
+            {form.problem}
+          </Stack>
+        </Box>
+      </Card>
+      {orders.length > 0 && (
+        <Card title="Ordered on this device">
+          <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>{orders.map((o) => <To key={o.number} to={`/track?order=${encodeURIComponent(o.number)}`}>{o.number}</To>)}</Stack>
+        </Card>
+      )}
+    </Stack>
+  );
+}
+
+function Tracked({ number, isNew }: Readonly<{ number: string; isNew: boolean }>) {
+  const { api, orders } = useStore();
+  const own = orders.find((o) => o.number === number);
+  const [found, setFound] = useState<{ order: Order; proof: Proof } | null>(null);
+  const [looking, setLooking] = useState(own !== undefined);
+  const key = own?.key;
+  useEffect(() => {
+    if (!key) return;
+    const proof = { order: number, key };
+    // Whatever goes wrong, the shopper can still look for it by hand.
+    post<Order>(`${api}/orders/find`, proof).then((order) => setFound({ order, proof }), () => undefined).finally(() => setLooking(false));
+  }, [api, number, key]);
+  useTitle(number ? `Order ${number}` : 'Where is my order?');
+  if (looking) return <Loading />;
+  if (!found) return <Find start={number} onFound={(order, proof) => setFound({ order, proof })} />;
+  return (
+    <Stack spacing={2}>
+      <OrderView order={found.order} proof={found.proof} isNew={isNew} onChange={(order) => setFound({ ...found, order })} />
+      <Box><Button onClick={() => setFound(null)}>Look for another order</Button></Box>
+    </Stack>
+  );
+}
+
+export function TrackPage() {
+  const [query] = useSearchParams();
+  const number = query.get('order') ?? '';
+  return <Tracked key={number} number={number} isNew={query.get('new') === '1'} />;
+}

@@ -1,18 +1,19 @@
-/** The shop's settings: what stands on invoices, how orders are counted and taxed, returns, stock and loyalty points. */
+/** The shop's settings: the page shoppers open, how they pay, what stands on invoices, how orders are counted and taxed, returns, stock, emails and loyalty points. */
 import { ApiError, Card, errorMessage, moneyLabel, notifySuccess, request, SectionHeader, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
-import { isAmount, isCount, type Settings } from './api.ts';
+import { isAmount, isCount, linesOf, type Settings } from './api.ts';
 import { Field, Loaded, Row, Toggle, useShop, type Errors } from './common.tsx';
 
 type Key = Exclude<keyof Settings, 'version' | 'publishNeeds'>;
-type Item = { key: Key; label: string; help?: string; kind?: 'long' | 'amount' | 'count' | 'switch'; when?: Key };
+type Item = { key: Key; label: string; help?: string; kind?: 'long' | 'lines' | 'amount' | 'count' | 'switch'; when?: Key };
 
 const CARDS: Array<[string, Item[]]> = [
   ['The shop', [
@@ -24,6 +25,30 @@ const CARDS: Array<[string, Item[]]> = [
     { key: 'website', label: 'Website' },
     { key: 'address', label: 'Address', kind: 'long' },
     { key: 'invoiceNote', label: 'Note under every invoice', kind: 'long' },
+  ]],
+  ['Shop page', [
+    { key: 'pageOn', label: 'Let shoppers open the shop page', kind: 'switch', help: 'Everyone with its address can look and order.' },
+    { key: 'tagline', label: 'Line under the shop’s name', when: 'pageOn' },
+    { key: 'whatsapp', label: 'WhatsApp number', help: 'With the country code.', when: 'pageOn' },
+    { key: 'announcement', label: 'Announcement over every page', help: 'Such as a sale or closing days.', kind: 'long', when: 'pageOn' },
+    { key: 'socialLinks', label: 'Social links', kind: 'lines', help: 'One address per line, starting with https://.', when: 'pageOn' },
+    { key: 'reviewsOn', label: 'Shoppers may review what they received', kind: 'switch', help: 'Reviews show after someone checked them.', when: 'pageOn' },
+    { key: 'stockAlertsOn', label: 'Shoppers may ask for an email when something is back', kind: 'switch', when: 'pageOn' },
+    { key: 'shoppersCancel', label: 'Shoppers may cancel an order that is not packed yet', kind: 'switch', when: 'pageOn' },
+  ]],
+  ['Paying', [
+    { key: 'codFee', label: 'Charge for paying on delivery ({currency})', kind: 'amount', help: '0 for none. Also added to orders entered here.' },
+    { key: 'codOn', label: 'Shoppers may pay on delivery', kind: 'switch' },
+    { key: 'codMin', label: 'Pay on delivery from ({currency})', kind: 'amount', when: 'codOn' },
+    { key: 'codMax', label: 'Pay on delivery up to ({currency})', kind: 'amount', help: '0 for any amount.', when: 'codOn' },
+    { key: 'codBlocked', label: 'No pay on delivery at postal codes starting with', kind: 'lines', help: 'One per line.', when: 'codOn' },
+    { key: 'payLaterOn', label: 'Shoppers may order first and pay afterwards', kind: 'switch', help: 'By a bank transfer or a payment link, say.' },
+    { key: 'payNote', label: 'How to pay', kind: 'long', help: 'Shown after ordering and in the email: an account number, a payment link.', when: 'payLaterOn' },
+    { key: 'holdDays', label: 'Days an unpaid order waits', kind: 'count', help: 'Then it is cancelled and its products are free again. 0 for ever.', when: 'payLaterOn' },
+  ]],
+  ['Emails', [
+    { key: 'customerEmails', label: 'Email customers about their orders, returns and refunds', kind: 'switch', help: 'The Communications portal sends them.' },
+    { key: 'teamEmail', label: 'Tell this address about orders from the shop page' },
   ]],
   ['Orders', [
     { key: 'open', label: 'Take new orders', kind: 'switch', help: 'Off while the shop is closed.' },
@@ -58,13 +83,20 @@ const ITEMS = CARDS.flatMap(([, items]) => items);
 /** What a product can be asked to have before it goes on sale; it always needs a price. */
 const NEEDS: Array<[string, string]> = [['photo', 'A photo'], ['category', 'A category'], ['description', 'A description'], ['stock', 'Something in stock']];
 
+/** What takes the whole width of its card. */
+const WIDE = ['long', 'lines', 'switch'];
+
 type Form = Record<Key, string | boolean>;
 /** What only matters while something is on is hidden, and left as it is, while it is off. */
 const shown = (item: Item, form: Form) => !item.when || form[item.when] === true;
-const formOf = (s: Settings): Form => Object.fromEntries(ITEMS.map(({ key, kind }) => [key, kind === 'switch' ? s[key] : String(s[key])])) as Form;
+const formOf = (s: Settings): Form => Object.fromEntries(ITEMS.map(({ key }) => {
+  const value = s[key];
+  if (Array.isArray(value)) return [key, value.join('\n')];
+  return [key, typeof value === 'boolean' ? value : String(value)];
+})) as Form;
 
 function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: boolean }>) {
-  const { api } = useShop();
+  const { api, org } = useShop();
   const [version, setVersion] = useState(start.version);
   const [form, setForm] = useState<Form>(() => formOf(start));
   const [needs, setNeeds] = useState(start.publishNeeds);
@@ -79,6 +111,7 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
       const value = form[key];
       if (kind === 'amount' && !isAmount(String(value))) found[key] = 'Enter a number such as 120 or 99.50.';
       if (kind === 'count' && !isCount(String(value))) found[key] = 'Enter a whole number.';
+      if (kind === 'lines') return [key, linesOf(String(value))];
       return [key, kind === 'count' ? Number(value) : value];
     }));
     setErrors(found);
@@ -106,13 +139,16 @@ function SettingsForm({ start, manager }: Readonly<{ start: Settings; manager: b
           <Card key={title} title={title}>
             <Row>
               {items.filter((i) => shown(i, form)).map((i) => (
-                <Box key={i.key} sx={{ gridColumn: i.kind === 'long' || i.kind === 'switch' ? '1 / -1' : undefined }}>
+                <Box key={i.key} sx={{ gridColumn: WIDE.includes(i.kind ?? '') ? '1 / -1' : undefined }}>
                   {i.kind === 'switch'
                     ? <Toggle label={i.label} value={form[i.key] === true} onChange={set(i.key)} help={i.help} disabled={!manager} />
-                    : <Field label={moneyLabel(i.label)} value={String(form[i.key])} onChange={set(i.key)} help={i.help} error={errors[i.key]} multiline={i.kind === 'long'} disabled={!manager} />}
+                    : <Field label={moneyLabel(i.label)} value={String(form[i.key])} onChange={set(i.key)} help={i.help} error={errors[i.key]} multiline={i.kind === 'long' || i.kind === 'lines'} disabled={!manager} />}
                 </Box>
               ))}
             </Row>
+            {title === 'Shop page' && form.pageOn === true && (
+              <Typography variant="body2" sx={{ mt: 1.5 }}>Its address, once saved: <Link href={`/p/${org}`} target="_blank" rel="noopener">{`${window.location.origin}/p/${org}`}</Link></Typography>
+            )}
             {title === 'Products and stock' && (
               <Box role="group" aria-label="Before a product goes on sale" sx={{ mt: 1.5 }}>
                 <Typography variant="body2">Before a product goes on sale it needs a price and</Typography>

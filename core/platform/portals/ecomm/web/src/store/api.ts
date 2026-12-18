@@ -1,0 +1,85 @@
+/** What the shop page's API answers (`/api/public/shop/:org`, see the portal README). Amounts are in whole units of the currency. */
+import { request } from '@dashapp/platform-ui';
+import { createContext, useContext } from 'react';
+import type { Content, Pair } from '../api.ts';
+import type { StoredState } from './stored.ts';
+
+export type Category = { id: string; slug: string; name: string; parent: string | null; description: string | null; image: string | null; menu: boolean };
+export type Group = { slug: string; name: string; description: string | null; image: string | null };
+export type Option = { value: string; label: string };
+export type Facts = {
+  name: string; logo: string | null; open: boolean; currency: string; tagline: string; announcement: string; email: string; phone: string; address: string;
+  legalName: string; taxNumber: string; whatsapp: string; socialLinks: string[]; categories: Category[]; brands: Group[]; collections: Group[];
+  pages: Array<{ slug: string; title: string; footer: boolean }>; productTypes: Option[]; returnReasons: Option[]; pricesIncludeTax: boolean; minOrder: number;
+  maxPerLine: number; returnsOn: boolean; returnDays: number; codOn: boolean; payLaterOn: boolean; payNote: string; reviewsOn: boolean; alertsOn: boolean;
+};
+
+/** A product in a list. `variant` is set when there is only one to buy; `from`: others cost more. */
+export type ProductCard = {
+  id: string; slug: string; name: string; image: string | null; price: number; compareAtPrice: number | null; badge: string | null; rating: number | null;
+  reviewCount: number | null; brand: string | null; soldOut: boolean; variant: string | null; from: boolean;
+};
+export type HomeRow = { title: string; text: string | null; more: Record<string, string>; products: ProductCard[] };
+type Count = Option & { count: number };
+export type Listing = {
+  items: ProductCard[]; total: number; page: number; pages: number; price: { min: number | null; max: number | null };
+  about: { slug: string; name: string; description: string | null; seoTitle: string | null; seoDescription: string | null } | null;
+  brands: Count[]; types: Count[]; filters: Array<{ slug: string; name: string; values: Count[] }>;
+};
+export type Suggestions = { products: ProductCard[]; groups: Array<{ kind: 'category' | 'brand'; slug: string; name: string }> };
+
+export type ItemVariant = {
+  id: string; sku: string; options: string[]; label: string; image: string | null; price: number; compareAtPrice: number | null; soldOut: boolean; left: number | null;
+};
+export type Item = {
+  id: string; slug: string; name: string; badge: string | null; shortDescription: string | null; description: string | null; images: string[];
+  options: Array<{ name: string; values: string[] }>; variants: ItemVariant[]; content: Content; facts: Pair[]; brand: { slug: string; name: string } | null;
+  path: Array<{ slug: string; name: string }>; returnable: boolean; returnDays: number; rating: number | null; reviewCount: number | null;
+  seoTitle: string | null; seoDescription: string | null; related: ProductCard[];
+};
+export type Reviews = {
+  items: Array<{ id: string; name: string; rating: number; comment: string | null; verified: boolean; reply: string | null; at: string }>;
+  stars: Record<string, number>; total: number; pages: number;
+};
+
+export type Rate = { id: string; name: string; amount: number; deliveryTime: string | null };
+export type DeliveryAnswer = { delivers: boolean; rates: Rate[]; cod: boolean };
+export type CartLine = {
+  variant: string; quantity: number; gone: boolean; problem: string | null;
+  slug?: string; title?: string; image?: string | null; price?: number; total?: number; most?: number;
+};
+/** The cart as the server works it out. What depends on prices is missing while nothing in it can be ordered. */
+export type Quote = {
+  lines: CartLine[]; subtotal: number; total: number; shippingRates: Rate[]; problem?: string; couponProblem?: string; discount?: number; coupon?: string | null;
+  shipping?: number; shippingRate?: string | null; shippingName?: string; fee?: number; tax?: number; pricesIncludeTax?: boolean; delivers?: boolean;
+  cod?: { ok: boolean; why: string | null; fee: number };
+};
+
+export type OrderLine = {
+  product: string; variant: string; title: string; slug: string | null; image: string | null; quantity: number; price: number; total: number; returnable: number; review: boolean;
+};
+export type Order = {
+  number: string; status: string; paymentStatus: string; placedAt: string; lines: OrderLine[]; events: Array<{ at: string; kind: string; text: string }>; full: boolean;
+  subtotal: number; discount: number; code: string | null; shipping: number; shippingName: string; fee: number; tax: number; pricesIncludeTax: boolean; total: number; due: number;
+  payOnDelivery: boolean; payNote: string | null; courier: string | null; trackingNumber: string | null; trackingUrl: string | null; email: string; city: string;
+  canCancel: boolean; canReturn: boolean; returns: Array<{ number: string; status: string; items: string; refundAmount: number | null }>;
+  name?: string; phone?: string; delivery?: Place;
+};
+/** What shows that an order is the shopper's. */
+export type Proof = { order: string; key?: string; email?: string; phone?: string };
+
+export const PLACE_PARTS = ['line1', 'line2', 'city', 'region', 'postalCode', 'country'] as const;
+export type Place = Record<(typeof PLACE_PARTS)[number], string>;
+export type Contact = { name: string; email: string; phone: string; delivery: Place };
+export const NOBODY: Contact = { name: '', email: '', phone: '', delivery: { line1: '', line2: '', city: '', region: '', postalCode: '', country: '' } };
+
+export const shopApi = (org: string): string => `/api/public/shop/${encodeURIComponent(org)}`;
+export const post = <T>(path: string, body: unknown): Promise<T> => request<T>(path, { method: 'POST', body });
+
+/** The open shop, for every page of it. */
+export type Shop = StoredState & { org: string; api: string; facts: Facts; money: (amount: number) => string; image: (id: string) => string };
+export const ShopContext = createContext<Shop | null>(null);
+export const useStore = (): Shop => useContext(ShopContext)!;
+
+/** A key nobody can guess: whoever has it placed the order. */
+export const newKey = (): string => Array.from(crypto.getRandomValues(new Uint8Array(24)), (n) => n.toString(16).padStart(2, '0')).join('');

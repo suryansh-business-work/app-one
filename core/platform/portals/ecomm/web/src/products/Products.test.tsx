@@ -57,14 +57,87 @@ describe('the list', () => {
   });
 });
 
+describe('many products at once', () => {
+  const BULK = `POST ${SHOP}/products/bulk`;
+  const PARCELS = `POST ${SHOP}/parcels`;
+  const rows = page([product().record, record({ name: 'Glass jar', status: 'draft' }, { id: 'p2' })]);
+
+  test('files ticked products and gives them a parcel', async () => {
+    const api = mockApi({ [`GET ${M('products')}`]: rows, [`GET ${M('categories')}`]: page([record({ name: 'Shirts' }, { id: 'cat1' })]), [BULK]: { results: [{ id: 'p1', ok: true }, { id: 'p2', ok: false, error: 'It was deleted.' }] } });
+    show('/o/acme/products');
+    await screen.findByText('Glass jar');
+    for (const name of ['Cotton shirt', 'Glass jar']) fireEvent.click(screen.getByRole('checkbox', { name: `Select ${name}` }));
+    click('Category, brand, parcel');
+    const box = await dialog();
+    expect(within(box).getByText('Change 2 products')).toBeInTheDocument();
+    type('Weight (g)', '1.5', box);
+    click('Change them', box);
+    expect(await within(box).findByText('Enter a whole number.')).toBeInTheDocument();
+    expect(api.to(BULK)).toHaveLength(0);
+    type('Weight (g)', '300', box);
+    await pick(/Category/, 'shi', 'Shirts', box);
+    click('Change them', box);
+    expect(await within(box).findByText('1 not changed. It was deleted.')).toBeInTheDocument();
+    expect(api.to(BULK)[0]!.body).toEqual({ ids: ['p1', 'p2'], category: 'cat1', parcel: { weight: 300 } });
+    api.set(BULK, { results: [{ id: 'p1', ok: true }] });
+    click('Change them', box);
+    await gone();
+    expect(screen.getByText('Changed: 1')).toBeInTheDocument();
+  });
+
+  test('one product alone, and Cancel', async () => {
+    mockApi({ [`GET ${M('products')}`]: rows });
+    show('/o/acme/products');
+    await screen.findByText('Glass jar');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Glass jar' }));
+    click('Category, brand, parcel');
+    const box = await dialog();
+    expect(within(box).getByText('Change 1 product')).toBeInTheDocument();
+    click('Cancel', box);
+    await gone();
+  });
+
+  test('parcel sizes come from a CSV file', async () => {
+    const api = mockApi({ [`GET ${M('products')}`]: rows, [PARCELS]: { status: 422, body: { error: 'Look again.', fields: { csv: 'The file needs a column SKU.' } } } });
+    show('/o/acme/products');
+    await screen.findByText('Glass jar');
+    click('Parcel sizes');
+    const box = await dialog();
+    expect(within(box).getByRole('link', { name: 'Download the file' })).toHaveAttribute('href', `${SHOP}/parcels`);
+    expect(within(box).getByRole('button', { name: 'Read the file' })).toBeDisabled();
+    const choose = (files: File[]) => fireEvent.change(within(box).getByLabelText('CSV file'), { target: { files } });
+    choose([new File(['Code\nA'], 'wrong.csv')]);
+    click('Read the file', box);
+    expect(await within(box).findByText('The file needs a column SKU.')).toBeInTheDocument();
+    choose([new File(['SKU,Weight (g)\nSKU-1,5'], 'parcels.csv')]);
+    expect(within(box).getByText('parcels.csv')).toBeInTheDocument();
+    api.set(PARCELS, { changed: 1, same: 2, problems: [{ row: 4, sku: 'NO', problem: 'No product has this SKU.' }] });
+    click('Read the file', box);
+    expect(await within(box).findByText('Changed: 1. Already so: 2. Left out: 1.')).toBeInTheDocument();
+    expect(within(box).getByText('No product has this SKU.')).toBeInTheDocument();
+    expect(api.to(PARCELS).at(-1)!.body).toEqual({ csv: 'SKU,Weight (g)\nSKU-1,5' });
+    api.set(PARCELS, { changed: 3, same: 0, problems: [] });
+    click('Read the file', box);
+    expect(await within(box).findByText('Changed: 3. Already so: 0. Left out: 0.')).toBeInTheDocument();
+    expect(within(box).queryByText('No product has this SKU.')).not.toBeInTheDocument();
+    choose([]);
+    expect(within(box).getByRole('button', { name: 'Read the file' })).toBeDisabled();
+    click('Cancel', box);
+    await gone();
+  });
+});
+
 describe('a product', () => {
   test('shows its variants, photos, texts and movements', async () => {
-    const other = variant({ id: 'v2', label: '', sku: 'SKU-2', barcode: '', compareAtPrice: null, cost: null, image: null, active: false, stock: 0 });
-    const api = mockApi({ [`GET ${ONE}`]: product({ variants: [variant(), other] }), [`GET ${M('stock-movements')}`]: page([]) });
+    const other = variant({ id: 'v2', label: '', sku: 'SKU-2', barcode: '', compareAtPrice: null, cost: null, image: null, active: false, stock: 0, weight: null, length: 30, width: 20 });
+    const api = mockApi({ [`GET ${ONE}`]: product({ variants: [variant(), other], facets: [{ filter: 'f-m', values: ['Linen', 'Cotton blend'] }] }), [`GET ${M('stock-movements')}`]: page([]) });
     show();
     expect(await screen.findByRole('heading', { name: 'Cotton shirt' })).toBeInTheDocument();
     expect(screen.getByText('4 pieces in 3 orders')).toBeInTheDocument();
     expect(screen.getByText('4.5 of 5')).toBeInTheDocument();
+    expect(screen.getByText('200 g')).toBeInTheDocument();
+    expect(screen.getByText('30 × 20 × ? cm')).toBeInTheDocument();
+    expect(screen.getByText('Linen, Cotton blend')).toBeInTheDocument();
     expect(screen.getByText(/Cotton shirt \(not on sale\)/)).toBeInTheDocument();
     expect(screen.getByText('A description (a good idea)')).toBeInTheDocument();
     expect(screen.getByText('Shirts')).toBeInTheDocument();

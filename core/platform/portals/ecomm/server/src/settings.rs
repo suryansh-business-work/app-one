@@ -40,6 +40,67 @@ impl Default for Loyalty {
     }
 }
 
+/// The shop page shoppers open without signing in (`/p/{org}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ShopPage {
+    pub on: bool,
+    pub tagline: String,
+    /// A line over every page.
+    pub announcement: String,
+    pub whatsapp: String,
+    pub social_links: Vec<String>,
+    /// Shoppers may pay when the order arrives.
+    pub cod: bool,
+    /// What that costs on top, minor units.
+    pub cod_fee: i64,
+    /// Orders that may be paid on delivery; a most of 0 is any.
+    pub cod_min: i64,
+    pub cod_max: i64,
+    /// Starts of postal codes where nobody can pay on delivery.
+    pub cod_blocked: Vec<String>,
+    /// Shoppers may order now and pay as `pay_note` says.
+    pub pay_later: bool,
+    pub pay_note: String,
+    /// Days an order waits for that payment before it is cancelled; 0 is for ever.
+    pub hold_days: i64,
+    /// Shoppers may cancel what was not packed yet.
+    pub may_cancel: bool,
+    pub reviews: bool,
+    /// Shoppers may ask for an email when something is back.
+    pub alerts: bool,
+    /// Customers get emails about their orders and returns.
+    pub emails: bool,
+    /// Who hears about orders and returns from the shop page.
+    pub team_email: String,
+}
+
+impl Default for ShopPage {
+    fn default() -> Self {
+        Self {
+            on: false,
+            tagline: String::new(),
+            announcement: String::new(),
+            whatsapp: String::new(),
+            social_links: Vec::new(),
+            cod: true,
+            cod_fee: 0,
+            cod_min: 0,
+            cod_max: 0,
+            cod_blocked: Vec::new(),
+            pay_later: false,
+            pay_note: String::new(),
+            hold_days: 0,
+            may_cancel: true,
+            reviews: true,
+            alerts: true,
+            emails: false,
+            team_email: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -76,6 +137,8 @@ pub struct Settings {
     /// Which of [`NEEDS`] a product must have before it goes on sale.
     pub publish_needs: Vec<String>,
     pub loyalty: Loyalty,
+    /// What shoppers see and may do on the shop's own page.
+    pub page: ShopPage,
 }
 
 impl Default for Settings {
@@ -105,6 +168,7 @@ impl Default for Settings {
             return_days: 14,
             publish_needs: vec!["photo".into(), "category".into()],
             loyalty: Loyalty::default(),
+            page: ShopPage::default(),
         }
     }
 }
@@ -156,6 +220,39 @@ pub struct Patch {
     pub min_points: Option<i64>,
     /// The most of an order points may pay, in percent.
     pub max_points_percent: Option<i64>,
+    /// The shop page is open to everyone with its address.
+    pub page_on: Option<bool>,
+    pub tagline: Option<String>,
+    /// A line over every page of the shop.
+    pub announcement: Option<String>,
+    pub whatsapp: Option<String>,
+    /// Addresses starting with https://, at most 8.
+    pub social_links: Option<Vec<String>>,
+    /// Shoppers may pay when the order arrives.
+    pub cod_on: Option<bool>,
+    /// The charge for paying on delivery, also on orders staff enter.
+    pub cod_fee: Option<Money>,
+    /// The least and most an order's items may cost to be paid on delivery on the shop page; a most of 0 is any.
+    pub cod_min: Option<Money>,
+    pub cod_max: Option<Money>,
+    /// Starts of postal codes where nobody can pay on delivery.
+    pub cod_blocked: Option<Vec<String>>,
+    /// Shoppers may order now and pay later, as payNote says.
+    pub pay_later_on: Option<bool>,
+    /// How to pay: an account number, a payment link.
+    pub pay_note: Option<String>,
+    /// Days an order of the shop page waits for its payment before it is cancelled; 0 is for ever.
+    pub hold_days: Option<i64>,
+    /// Shoppers may cancel an order that was not packed yet.
+    pub shoppers_cancel: Option<bool>,
+    /// Shoppers may review what was delivered to them.
+    pub reviews_on: Option<bool>,
+    /// Shoppers may ask for an email when something is back in stock.
+    pub stock_alerts_on: Option<bool>,
+    /// Customers get emails about their orders and returns.
+    pub customer_emails: Option<bool>,
+    /// Who gets an email about orders and returns from the shop page.
+    pub team_email: Option<String>,
 }
 
 impl Settings {
@@ -173,7 +270,7 @@ impl Settings {
 
     /// As the pages and tools show it: amounts in whole units.
     pub fn json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "version": self.version,
             "shopName": self.shop_name, "legalName": self.legal_name, "taxNumber": self.tax_number,
             "address": self.address, "email": self.email, "phone": self.phone, "website": self.website,
@@ -187,7 +284,20 @@ impl Settings {
             "loyaltyOn": self.loyalty.on, "spendPerPoint": money::major(self.loyalty.spend_per_point),
             "pointValue": money::major(self.loyalty.point_value), "minPoints": self.loyalty.min_points,
             "maxPointsPercent": self.loyalty.max_percent,
-        })
+        });
+        let p = &self.page;
+        let page = json!({
+            "pageOn": p.on, "tagline": p.tagline, "announcement": p.announcement, "whatsapp": p.whatsapp,
+            "socialLinks": p.social_links, "codOn": p.cod, "codFee": money::major(p.cod_fee),
+            "codMin": money::major(p.cod_min), "codMax": money::major(p.cod_max), "codBlocked": p.cod_blocked,
+            "payLaterOn": p.pay_later, "payNote": p.pay_note, "holdDays": p.hold_days,
+            "shoppersCancel": p.may_cancel, "reviewsOn": p.reviews, "stockAlertsOn": p.alerts,
+            "customerEmails": p.emails, "teamEmail": p.team_email,
+        });
+        for (k, v) in page.as_object().into_iter().flatten() {
+            out[k] = v.clone();
+        }
+        out
     }
 
     /// These settings with `p` applied, or every problem by field.
@@ -214,6 +324,41 @@ impl Settings {
         text(&mut n.order_prefix, p.order_prefix, "orderPrefix", 10);
         text(&mut n.return_prefix, p.return_prefix, "returnPrefix", 10);
         text(&mut n.sku_prefix, p.sku_prefix, "skuPrefix", 10);
+        let page = &mut n.page;
+        text(&mut page.tagline, p.tagline, "tagline", 160);
+        text(&mut page.announcement, p.announcement, "announcement", 200);
+        text(&mut page.whatsapp, p.whatsapp, "whatsapp", 40);
+        text(&mut page.pay_note, p.pay_note, "payNote", 1000);
+        text(&mut page.team_email, p.team_email, "teamEmail", 254);
+        if !page.team_email.is_empty() && !is_email(&page.team_email) {
+            errors.insert("teamEmail".into(), "Enter a full email address.".into());
+        }
+        let digits = page.whatsapp.chars().filter(char::is_ascii_digit).count();
+        if !page.whatsapp.is_empty() && !(7..=15).contains(&digits) {
+            errors.insert(
+                "whatsapp".into(),
+                "Enter the whole number with its country code.".into(),
+            );
+        }
+        if let Some(links) = p.social_links {
+            page.social_links = tidy(&links);
+            let fine = |l: &String| l.starts_with("https://") && l.len() <= 300;
+            if page.social_links.len() > 8 || !page.social_links.iter().all(fine) {
+                errors.insert(
+                    "socialLinks".into(),
+                    "Use at most 8 addresses that start with https://.".into(),
+                );
+            }
+        }
+        if let Some(starts) = p.cod_blocked {
+            page.cod_blocked = tidy(&starts);
+            if page.cod_blocked.len() > 500 || page.cod_blocked.iter().any(|c| c.len() > 20) {
+                errors.insert(
+                    "codBlocked".into(),
+                    "Use at most 500 postal codes or their first digits.".into(),
+                );
+            }
+        }
         if !n.email.is_empty() && !is_email(&n.email) {
             errors.insert("email".into(), "Enter a full email address.".into());
         }
@@ -246,6 +391,13 @@ impl Settings {
             (&mut n.restock_on_cancel, p.restock_on_cancel),
             (&mut n.returns_on, p.returns_on),
             (&mut n.loyalty.on, p.loyalty_on),
+            (&mut n.page.on, p.page_on),
+            (&mut n.page.cod, p.cod_on),
+            (&mut n.page.pay_later, p.pay_later_on),
+            (&mut n.page.may_cancel, p.shoppers_cancel),
+            (&mut n.page.reviews, p.reviews_on),
+            (&mut n.page.alerts, p.stock_alerts_on),
+            (&mut n.page.emails, p.customer_emails),
         ] {
             *to = from.unwrap_or(*to);
         }
@@ -302,6 +454,28 @@ impl Settings {
                 1,
                 100,
             ),
+            (
+                "codFee",
+                &mut n.page.cod_fee,
+                amount(p.cod_fee),
+                0,
+                money::MAX,
+            ),
+            (
+                "codMin",
+                &mut n.page.cod_min,
+                amount(p.cod_min),
+                0,
+                money::MAX,
+            ),
+            (
+                "codMax",
+                &mut n.page.cod_max,
+                amount(p.cod_max),
+                0,
+                money::MAX,
+            ),
+            ("holdDays", &mut n.page.hold_days, p.hold_days, 0, 365),
         ] {
             if let Some(v) = from {
                 if !(min..=max).contains(&v) {
@@ -322,6 +496,21 @@ impl Settings {
                 }
                 *to = v;
             }
+        }
+        if n.page.cod_max > 0 && n.page.cod_max < n.page.cod_min {
+            errors.insert(
+                "codMax".into(),
+                "Must be at least the smallest order, or 0 for any.".into(),
+            );
+        }
+        if n.page.pay_later && n.page.pay_note.is_empty() {
+            errors.insert("payNote".into(), "Say how shoppers can pay.".into());
+        }
+        if n.page.on && !n.page.cod && !n.page.pay_later {
+            errors.insert(
+                "codOn".into(),
+                "Choose at least one way to pay for the shop page.".into(),
+            );
         }
         if let Some(needs) = p.publish_needs {
             if needs.iter().any(|x| !NEEDS.contains(&x.as_str())) {
@@ -372,6 +561,17 @@ impl Settings {
             ))
         }
     }
+}
+
+/// Texts without blanks, each once.
+fn tidy(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in list.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        if !out.iter().any(|o| o == t) {
+            out.push(t.to_owned());
+        }
+    }
+    out
 }
 
 /// A percentage a record or caller holds, in hundredths of a percent: 18 → 1800, 12.5 → 1250.
@@ -435,6 +635,33 @@ mod tests {
         }
         assert_eq!(fields["shippingTax"], "Enter a rate from 0 to 100.");
         assert_eq!(fields["spendPerPoint"], "Enter an amount above 0.");
+    }
+
+    #[test]
+    fn checks_the_shop_page() {
+        let page = |v: Value| Settings::default().with(patch(v));
+        let s = page(json!({
+            "pageOn": true, "codFee": 49, "codMin": 100, "codMax": 5000, "codBlocked": ["7", " 7 ", ""],
+            "socialLinks": ["https://social.example/shop"], "whatsapp": "+91 98765 43210",
+            "payLaterOn": true, "payNote": "Send it to account 12.", "holdDays": 3, "teamEmail": "shop@example.com"
+        }))
+        .unwrap();
+        assert!(s.page.on && s.page.cod && s.page.pay_later);
+        assert_eq!((s.page.cod_fee, s.page.hold_days), (4900, 3));
+        assert_eq!(s.json()["codBlocked"], json!(["7"]));
+        assert_eq!(s.json()["codMax"], 5000);
+        let problem = |v: Value, k: &str| {
+            let fields = page(v).unwrap_err().extra.unwrap().1;
+            assert!(fields[k].is_string(), "{k}: {fields}");
+        };
+        problem(json!({ "pageOn": true, "codOn": false }), "codOn");
+        problem(json!({ "payLaterOn": true }), "payNote");
+        problem(json!({ "codMin": 10, "codMax": 5 }), "codMax");
+        problem(json!({ "socialLinks": ["http://x"] }), "socialLinks");
+        problem(json!({ "codBlocked": ["1".repeat(21)] }), "codBlocked");
+        problem(json!({ "whatsapp": "call us" }), "whatsapp");
+        problem(json!({ "teamEmail": "me" }), "teamEmail");
+        problem(json!({ "holdDays": 366 }), "holdDays");
     }
 
     #[test]

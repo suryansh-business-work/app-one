@@ -4,8 +4,10 @@
 mod shape;
 pub mod steps;
 
+use crate::coupons;
 use crate::customers::{self, Who};
 use crate::money::{self, MAX};
+use crate::notices;
 use crate::pricing::{self, Item, Terms};
 use crate::products;
 use crate::settings::Settings;
@@ -18,8 +20,8 @@ use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, Records};
 use serde_json::{Map, Value, json};
-pub use shape::{Address, Contact, Detail, DiscountKind, Event, Input, Line};
-use shape::{LineInput, put_figures};
+use shape::put_figures;
+pub use shape::{Address, Contact, Detail, DiscountKind, Event, Input, Line, LineInput};
 use std::collections::HashMap;
 
 pub const MODULE: &str = "orders";
@@ -30,8 +32,8 @@ pub struct Draft {
     pub detail: Detail,
     /// What is left of every line's variant, and whether it can be sold beyond that.
     left: Vec<(i64, bool)>,
-    /// The shipping rates that fit the order: `(id, name, charge, delivery time)`.
-    rates: Vec<(String, String, i64, String)>,
+    /// The shipping rates that fit the order.
+    rates: Vec<Rate>,
 }
 
 /// The line of one variant: as it is sold now, or as it was already ordered.
@@ -139,6 +141,45 @@ fn rate_charge(rate: &Values, items: i64) -> i64 {
     }
 }
 
+/// A shipping rate that fits: `(id, name, charge, delivery time)`.
+pub type Rate = (String, String, i64, String);
+
+/// The active shipping rates that fit, in the order of the list.
+pub async fn rates_for(
+    tx: &mut Tx<'_>,
+    to: &Address,
+    items: i64,
+    weight: i64,
+) -> ApiResult<Vec<Rate>> {
+    let mut known = tx
+        .all("shipping-rates", doc! { "values.active": true })
+        .await?;
+    known.sort_by_key(|r| (int(r.values(), "position"), r.view.created_at.clone()));
+    let fits = known
+        .iter()
+        .filter(|r| rate_fits(r.values(), to, items, weight));
+    Ok(fits
+        .map(|r| {
+            let v = r.values();
+            (
+                r.id().to_owned(),
+                s(v, "name").to_owned(),
+                rate_charge(v, items),
+                s(v, "deliveryTime").to_owned(),
+            )
+        })
+        .collect())
+}
+
+pub fn rates_json(rates: &[Rate]) -> Value {
+    rates
+        .iter()
+        .map(|(id, name, charge, time)| {
+            json!({ "id": id, "name": name, "amount": money::major(*charge), "deliveryTime": time })
+        })
+        .collect()
+}
+
 /// Works out an order; nothing is written. `old` is the order being changed.
 async fn work_out(
     tx: &mut Tx<'_>,
@@ -178,10 +219,25 @@ async fn work_out(
         .ok()
         .filter(|t| *t <= MAX)
         .ok_or_else(|| bad_field("lines", "This order is too large."))?;
-    let discount = match input.discount_kind {
-        DiscountKind::Amount => input.discount.0,
-        DiscountKind::Percent if input.discount.0 <= 10_000 => {
-            money::mul_div(subtotal, input.discount.0, 10_000)
+    let code = input.coupon.trim().to_uppercase();
+    let coupon = match old.filter(|o| o.coupon.is_some() && o.coupon_code == code) {
+        _ if code.is_empty() => None,
+        // A coupon that counted when the order was placed goes on counting.
+        Some(o) => Some(coupons::Found {
+            id: o.coupon.clone().unwrap_or_default(),
+            code,
+            percent: o.discount_value,
+        }),
+        None => Some(coupons::find(tx, &code, subtotal, &input.email, &input.phone).await?),
+    };
+    let (discount_kind, discount_value) = match &coupon {
+        Some(c) => (DiscountKind::Percent, c.percent),
+        None => (input.discount_kind, input.discount.0),
+    };
+    let discount = match discount_kind {
+        DiscountKind::Amount => discount_value,
+        DiscountKind::Percent if discount_value <= 10_000 => {
+            money::mul_div(subtotal, discount_value, 10_000)
         }
         DiscountKind::Percent => {
             return Err(bad_field("discount", "Enter a percentage from 0 to 100."));
@@ -228,22 +284,7 @@ async fn work_out(
     };
     let weight: i64 = lines.iter().map(|l| l.weight * l.quantity).sum();
     let delivery = input.delivery.cleaned("delivery")?;
-    let mut rates = Vec::new();
-    let mut known = tx
-        .all("shipping-rates", doc! { "values.active": true })
-        .await?;
-    known.sort_by_key(|r| (int(r.values(), "position"), r.view.created_at.clone()));
-    for r in known {
-        let v = r.values();
-        if rate_fits(v, &delivery, net, weight) {
-            rates.push((
-                r.id().to_owned(),
-                s(v, "name").to_owned(),
-                rate_charge(v, net),
-                s(v, "deliveryTime").to_owned(),
-            ));
-        }
-    }
+    let rates = rates_for(tx, &delivery, net, weight).await?;
     let picked = input.shipping_rate.as_deref().filter(|r| !r.is_empty());
     let (shipping_name, shipping) = match (picked, input.shipping) {
         (Some(id), None) => match (rates.iter().find(|r| r.0 == id), old) {
@@ -261,10 +302,17 @@ async fn work_out(
         (_, Some(own)) => ("Shipping".into(), own.0),
         (None, None) => (String::new(), 0),
     };
+    let fee = match (input.pay_on_delivery, input.fee) {
+        (false, _) => 0,
+        (true, Some(own)) => own.0,
+        (true, None) => old
+            .filter(|o| o.cod)
+            .map_or(settings.page.cod_fee, |o| o.fee),
+    };
     let terms = Terms {
         discount,
         points: points.1,
-        shipping,
+        shipping: shipping + fee,
         shipping_tax_rate: settings.shipping_tax,
         inclusive: old.map_or(settings.prices_include_tax, |o| o.inclusive),
         round: settings.round_total,
@@ -284,8 +332,12 @@ async fn work_out(
             .as_ref()
             .map(|b| b.cleaned("billing"))
             .transpose()?,
-        discount_kind: input.discount_kind,
-        discount_value: input.discount.0,
+        discount_kind,
+        discount_value,
+        coupon_code: coupon.as_ref().map(|c| c.code.clone()).unwrap_or_default(),
+        coupon: coupon.map(|c| c.id),
+        fee,
+        cod: input.pay_on_delivery,
         shipping_rate: picked
             .filter(|_| input.shipping.is_none())
             .map(str::to_owned),
@@ -340,15 +392,9 @@ pub async fn quote(
         l["left"] = json!(left);
         l["short"] = json!(!free && l["quantity"].as_i64().unwrap_or(0) > left);
     }
-    out["shippingRates"] = d
-        .rates
-        .iter()
-        .map(|(id, name, charge, time)| {
-            json!({ "id": id, "name": name, "amount": money::major(*charge), "deliveryTime": time })
-        })
-        .collect();
+    out["shippingRates"] = rates_json(&d.rates);
     out["pointsEarned"] = json!(customers::earned_for(
-        d.detail.total - d.detail.shipping,
+        d.detail.total - d.detail.shipping - d.detail.fee,
         &settings
     ));
     Ok(out)
@@ -424,6 +470,17 @@ pub async fn place(
     input: &Input,
     actor: &Actor,
 ) -> ApiResult<Stored> {
+    place_from(records, org, input, None, actor).await
+}
+
+/// [`place`]; an order of the shop page brings the hash of its `key`.
+pub async fn place_from(
+    records: &Records,
+    org: &str,
+    input: &Input,
+    key: Option<String>,
+    actor: &Actor,
+) -> ApiResult<Stored> {
     let settings = Settings::of(records, org).await?;
     if !settings.open {
         return Err(conflict("The shop is closed: new orders are not taken."));
@@ -441,7 +498,7 @@ pub async fn place(
         next_number(records, org, MODULE).await?
     );
     in_tx!(records, org, actor, |tx| {
-        place_in(tx, &input, &settings, &number).await
+        place_in(tx, &input, &settings, &number, key.clone()).await
     })
 }
 
@@ -450,7 +507,15 @@ async fn place_in(
     input: &Input,
     settings: &Settings,
     number: &str,
+    key: Option<String>,
 ) -> ApiResult<Stored> {
+    if let Some(k) = &key {
+        // The same click twice: one order.
+        let filter = doc! { "orgId": tx.org, "deletedAt": Bson::Null, "detail.key": k };
+        if let Some(o) = tx.find_one(MODULE, filter).await? {
+            return Ok(Stored::new(o));
+        }
+    }
     let reference = input.reference.trim();
     if !reference.is_empty() {
         let filter =
@@ -464,6 +529,11 @@ async fn place_in(
     }
     let mut d = work_out(tx, input, None, settings).await?.detail;
     let mut values = header(tx.records, tx.org, input, "pending", number)?;
+    (d.web, d.key) = (key.is_some(), key);
+    if let Some(c) = &d.coupon {
+        values.insert("discountCode".into(), json!(d.coupon_code));
+        coupons::count(tx, c, 1).await?;
+    }
     let who = Who {
         id: input.customer.as_deref(),
         name: input.name.trim(),
@@ -502,6 +572,19 @@ async fn place_in(
     if let Some(c) = &customer {
         customers::recount(tx, c).await?;
     }
+    notices::order(tx, settings, &order, &d, &d.events).await?;
+    if d.web {
+        let total = money::shown(d.total, &tx.records.currency(tx.org));
+        let subject = format!("New order {number} for {total}");
+        let lines = vec![
+            format!(
+                "{} ordered on the shop page.",
+                s(order.values(), "customerName")
+            ),
+            s(order.values(), "items").to_owned(),
+        ];
+        notices::team(tx, settings, subject, lines, &order).await?;
+    }
     Ok(order)
 }
 
@@ -528,6 +611,14 @@ pub async fn change(
         let mut d = work_out(tx, &input, Some(&old), &settings).await?.detail;
         (d.paid, d.refunded) = (old.paid, old.refunded);
         d.events.clone_from(&old.events);
+        (d.web, d.key) = (old.web, old.key.clone());
+        if d.coupon != old.coupon {
+            for (c, by) in [(&old.coupon, -1), (&d.coupon, 1)] {
+                if let Some(c) = c {
+                    coupons::count(tx, c, by).await?;
+                }
+            }
+        }
         if d.total < d.paid - d.refunded {
             return Err(conflict(
                 "The order would cost less than what is already paid. Give money back first.",
@@ -550,6 +641,9 @@ pub async fn change(
         stock::shift(tx, &moved, &why, &settings).await?;
         d.event(tx, "changed", "Order changed", "");
         let mut values = header(tx.records, tx.org, &input, "pending", &number)?;
+        if d.coupon.is_some() {
+            values.insert("discountCode".into(), json!(d.coupon_code));
+        }
         // The customer of an order stays; contact details may differ.
         values.insert("customer".into(), before.values()["customer"].clone());
         if d.due(false) == 0 {

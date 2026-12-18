@@ -6,7 +6,9 @@ use crate::routes::{change_settings, full_product};
 use crate::settings::{Patch, Settings};
 use crate::stock::{self, LevelQuery};
 use crate::util::managers_only;
-use crate::{ai, customers, dashboard, orders, products, returns, reviews, tx};
+use crate::{
+    ai, alerts, bulk, collections, customers, dashboard, orders, products, returns, reviews, tx,
+};
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall};
 use schemars::JsonSchema;
@@ -46,6 +48,28 @@ struct ProductStatus {
     ids: Vec<String>,
     /// draft, active (on sale) or archived.
     status: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveCollection {
+    /// The collection's record id; leave it out to create one.
+    id: Option<String>,
+    collection: collections::Input,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ParcelFile {
+    /// A CSV text with the column SKU and any of Weight (g), Length (cm), Width (cm), Height (cm).
+    csv: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SendAlerts {
+    /// Only those who wait for this product (a record id).
+    product: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -164,7 +188,14 @@ async fn return_view(call: &ToolCall, r: &tx::Stored) -> ApiResult<Value> {
 }
 
 /// What the shop's staff (plain members) may use, as in the portal; the other tools are for owners and admins.
-const STAFF: [&str; 26] = [
+const STAFF: [&str; 33] = [
+    "change_products",
+    "import_parcels",
+    "get_collection",
+    "preview_collection",
+    "save_collection",
+    "delete_collection",
+    "send_stock_alerts",
     "get_shop_dashboard",
     "get_product",
     "save_product",
@@ -200,6 +231,7 @@ fn manages(call: &ToolCall) -> bool {
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = catalogue();
+    all.extend(shelf_tools());
     all.extend(order_tools());
     all.extend(people_tools());
     all.into_iter()
@@ -211,6 +243,71 @@ pub fn tools() -> Vec<McpTool> {
             }
         })
         .collect()
+}
+
+fn shelf_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::write(
+            "change_products",
+            "Files up to 100 products under a category or brand, or sets the parcel (grams, centimetres) of all their variants. Answers what became of each.",
+            |c: ToolCall, a: bulk::Set| async move {
+                bulk::set(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        ),
+        McpTool::write(
+            "import_parcels",
+            "Sets the weight and size of variants by SKU from a CSV text. Blank cells stay as they are; rows with a problem are answered and left out.",
+            |c: ToolCall, a: ParcelFile| async move {
+                bulk::import(&c.state.records, &c.org, &a.csv, &c.actor).await
+            },
+        ),
+        McpTool::read(
+            "get_collection",
+            "A collection of the shop page with its products. Find collections with list_records of the module collections.",
+            |c: ToolCall, a: Id| async move {
+                let missing = collections::MISSING;
+                let r = &c.state.records;
+                let found = tx::read(r, &c.org, collections::MODULE, &a.id, missing).await?;
+                collections::view(r, &c.org, &found).await
+            },
+        ),
+        McpTool::read(
+            "preview_collection",
+            "Which products the rules of a collection would find: the first twelve and how many. Nothing is saved.",
+            |c: ToolCall, a: collections::Input| async move {
+                collections::preview(&c.state.records, &c.org, &a).await
+            },
+        ),
+        McpTool::write(
+            "save_collection",
+            "Creates or changes a collection of the shop page: products chosen by hand, or found by rules such as a category, a brand, tags, a price range or at least so much off.",
+            |c: ToolCall, a: SaveCollection| async move {
+                let r = &c.state.records;
+                let id = a.id.as_deref();
+                let saved = collections::save(r, &c.org, id, &a.collection, &c.actor).await?;
+                collections::view(r, &c.org, &saved).await
+            },
+        ),
+        McpTool::write(
+            "delete_collection",
+            "Deletes a collection. Its products stay.",
+            |c: ToolCall, a: Id| async move {
+                collections::delete(&c.state.records, &c.org, &a.id, &c.actor).await?;
+                Ok(json!({ "ok": true }))
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "send_stock_alerts",
+            "Emails the shoppers who wait for something that can be bought again. This also happens by itself every 15 minutes.",
+            |c: ToolCall, a: SendAlerts| async move {
+                let only = a.product.as_deref();
+                let sent = alerts::send(&c.state.records, &c.org, only, &c.actor).await?;
+                Ok(json!({ "sent": sent }))
+            },
+        )
+        .confirmed(),
+    ]
 }
 
 fn catalogue() -> Vec<McpTool> {
@@ -286,7 +383,7 @@ fn catalogue() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_shop_settings",
-            "How the shop works: its details, number prefixes, tax in prices, shipping tax, rounding, low-stock level, return days, what products need to go on sale, and loyalty points.",
+            "How the shop works: its details, number prefixes, tax in prices, shipping tax, rounding, low-stock level, return days, what products need to go on sale, loyalty points, and the shop page with how shoppers pay and which emails they get.",
             |c: ToolCall, _: Nothing| async move {
                 Ok(Settings::of(&c.state.records, &c.org).await?.json())
             },

@@ -23,6 +23,7 @@ export function Totals({ of, paid, refunded, due }: Readonly<{ of: Figures; paid
       {of.discount > 0 && <Sum label="Discount" value={`− ${formatMoney(of.discount)}`} />}
       {of.pointsUsed > 0 && <Sum label={`${of.pointsUsed} points`} value={`− ${formatMoney(of.pointsWorth)}`} />}
       {of.shippingName && <Sum label={of.shippingName} value={of.shipping > 0 ? formatMoney(of.shipping) : 'Free'} />}
+      {of.fee > 0 && <Sum label="Paying on delivery" value={formatMoney(of.fee)} />}
       {of.taxes.map((t) => <Sum key={`${t.name}-${t.rate}`} label={`${t.name} ${t.rate}%${of.pricesIncludeTax ? ' (in the price)' : ''}`} value={formatMoney(t.tax)} />)}
       {amount > 0 && <Sum label="Rounding" value={`${minus ? '− ' : ''}${formatMoney(amount)}`} />}
       <Sum label="Total" value={formatMoney(of.total)} strong />

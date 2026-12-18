@@ -5,12 +5,17 @@
 //! cannot sell the same last piece.
 
 mod ai;
+mod alerts;
+mod bulk;
+mod collections;
+mod coupons;
 mod customers;
 mod dashboard;
 mod guard;
 mod links;
 mod mcp;
 mod money;
+mod notices;
 mod orders;
 mod pricing;
 mod products;
@@ -19,6 +24,7 @@ mod reviews;
 mod routes;
 mod settings;
 mod stock;
+mod store;
 #[cfg(test)]
 mod tests;
 mod tx;
@@ -32,8 +38,10 @@ use portal_engine::error::ApiResult;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Ecomm;
 
@@ -56,6 +64,7 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         ("products", "values.slug"),
         ("orders", "values.number"),
         ("orders", "values.reference"),
+        ("orders", "detail.key"),
         ("returns", "values.number"),
         ("customers", "values.email"),
     ] {
@@ -66,6 +75,9 @@ async fn indexes(records: &Records) -> Result<(), mongodb::error::Error> {
         ("orders", "detail.lines.product"),
         ("payments", "values.order"),
         ("customers", "values.phone"),
+        ("coupons", "values.code"),
+        ("stock-alerts", "values.status"),
+        ("reviews", "values.product"),
     ] {
         let index = IndexModel::builder()
             .keys(doc! { "orgId": 1, key: 1 })
@@ -90,6 +102,25 @@ impl Extension for Ecomm {
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router()
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        store::router()
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![
+            Schedule::every(
+                "ecomm.back-in-stock",
+                Duration::from_secs(900),
+                alerts::sweep,
+            ),
+            Schedule::every(
+                "ecomm.unpaid-orders",
+                Duration::from_secs(3600),
+                orders::steps::sweep,
+            ),
+        ]
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {

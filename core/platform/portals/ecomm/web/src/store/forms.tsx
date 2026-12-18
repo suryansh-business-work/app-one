@@ -1,0 +1,73 @@
+/** Forms of the shop page: sending one, how many of something, and what the cart costs now. */
+import { ApiError, errorMessage, useDebounced } from '@dashapp/platform-ui';
+import Add from '@mui/icons-material/Add';
+import Remove from '@mui/icons-material/Remove';
+import Alert from '@mui/material/Alert';
+import IconButton from '@mui/material/IconButton';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { post, useStore, type Quote } from './api.ts';
+
+/** Sends a form: whether it is on its way, the fields that were wrong, and what went wrong besides them. */
+export function useForm() {
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState('');
+  const submit = (work: () => Promise<unknown>) => async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErrors({});
+    setMessage('');
+    try {
+      await work();
+    } catch (error) {
+      const fields = error instanceof ApiError ? error.fields : {};
+      setErrors(fields);
+      setMessage(errorMessage(error));
+    }
+    setBusy(false);
+  };
+  const problem: ReactNode = message && <Alert severity="error" sx={{ mt: 1 }}>{message}</Alert>;
+  return { busy, errors, problem, submit };
+}
+
+/** How many: typed, or one more or less. */
+export function Quantity({ label, value, most, least = 1, onChange }: Readonly<{ label: string; value: number; most: number; least?: number; onChange: (value: number) => void }>) {
+  const [typed, setTyped] = useState(String(value));
+  useEffect(() => setTyped(String(value)), [value]);
+  const set = (next: number) => onChange(Math.max(least, Math.min(most, next)));
+  const leave = () => {
+    const next = Number.parseInt(typed, 10);
+    setTyped(String(value));
+    if (!Number.isNaN(next)) set(next);
+  };
+  return (
+    <Stack direction="row" role="group" aria-label={label} sx={{ alignItems: 'center' }}>
+      <IconButton aria-label={`Fewer: ${label}`} disabled={value <= least} onClick={() => set(value - 1)}><Remove fontSize="small" /></IconButton>
+      <TextField size="small" value={typed} onChange={(e) => setTyped(e.target.value)} onBlur={leave} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); leave(); } }}
+        sx={{ width: 64 }} slotProps={{ htmlInput: { 'aria-label': label, inputMode: 'numeric', style: { textAlign: 'center' } } }} />
+      <IconButton aria-label={`More: ${label}`} disabled={value >= most} onClick={() => set(value + 1)}><Add fontSize="small" /></IconButton>
+    </Stack>
+  );
+}
+
+/** What the server says the cart costs now, with whatever else (address, payment) is known. Keeps the last answer while it asks again. */
+export function useQuote(more: Record<string, unknown> = {}) {
+  const { api, cart, coupon } = useStore();
+  const body = useDebounced(JSON.stringify({ lines: cart, coupon, ...more }), 300);
+  const [answer, setAnswer] = useState<{ body: string; quote: Quote | null; error: Error | null; tick: number } | null>(null);
+  const [tick, setTick] = useState(0);
+  const empty = cart.length === 0;
+  useEffect(() => {
+    if (empty) return undefined;
+    let current = true;
+    // An older question may be answered after a newer one.
+    const tell = (quote: Quote | null, error: Error | null) => { if (current) setAnswer((now) => ({ body, quote: quote ?? now?.quote ?? null, error, tick })); };
+    post<Quote>(`${api}/cart`, JSON.parse(body)).then((quote) => tell(quote, null), (error: Error) => tell(null, error));
+    return () => { current = false; };
+  }, [api, body, empty, tick]);
+  const wanted = JSON.stringify({ lines: cart, coupon, ...more });
+  return { quote: answer?.quote ?? null, error: answer?.error ?? null, fresh: !answer?.error && answer?.body === wanted && answer.tick === tick, reload: () => setTick((n) => n + 1) };
+}
