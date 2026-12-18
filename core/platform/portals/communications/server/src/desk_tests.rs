@@ -442,6 +442,33 @@ async fn limits_per_person_and_day_and_what_a_message_costs() {
 }
 
 #[tokio::test]
+async fn a_personal_link_stays_only_until_the_message_is_out() {
+    let (w, _, _) = world().await;
+    let link = format!("https://support.dashapp.cloud/s/{}", "a".repeat(43));
+    let body = format!("Your tickets: {link}");
+    let m = w
+        .seed(
+            "messages",
+            json!({ "recipient": "a@acme.com", "channel": "email", "category": "transactional", "status": "queued", "body": body }),
+        )
+        .await;
+    // The provider's portal reads it from here, and a failed one can be sent again.
+    for (version, status) in [(1, "failed"), (2, "queued")] {
+        w.answer("messages", &m, version, json!({ "status": status }))
+            .await;
+        assert_eq!(w.message(&m).await["body"], body);
+    }
+    w.answer("messages", &m, 3, json!({ "status": "sent" }))
+        .await;
+    let sent = w.message(&m).await;
+    assert_eq!(
+        sent["body"],
+        "Your tickets: https://support.dashapp.cloud/s/…"
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn the_dashboard_compares_periods_and_spots_a_dead_channel() {
     let (w, _, _) = world().await;
     for status in ["sent", "read"] {

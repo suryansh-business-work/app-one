@@ -13,6 +13,7 @@ import FormControl from '@mui/material/FormControl';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import FormLabel from '@mui/material/FormLabel';
+import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -196,7 +197,7 @@ function Preview({ rule, form, problem, onWords }: Readonly<{ rule: NetworkRule;
 export function Shown({ address }: Readonly<{ address: string }>) {
   if (!address) return null;
   if (address.startsWith(`${window.location.origin}/`)) return <Box component="img" src={address} alt="The post's picture" sx={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain' }} />;
-  return <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}><a href={address} target="_blank" rel="noreferrer">Open the picture or video</a></Typography>;
+  return <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}><Link href={address} target="_blank" rel="noreferrer" variant="body2">Open the picture or video</Link></Typography>;
 }
 
 function Picture({ address, field, onPicked }: Readonly<{ address: string; field: ReactNode; onPicked: (address: string) => void }>) {

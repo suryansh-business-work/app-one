@@ -138,6 +138,10 @@ fi
 if ! grep -q '^FINANCE_SEAL_KEY=' platform/finance.env; then
   printf 'FINANCE_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/finance.env
 fi
+# Developers seals the secrets that sign webhooks. Losing this key means a new secret for every webhook.
+if ! grep -q '^DEVELOPERS_SEAL_KEY=' platform/developers.env; then
+  printf 'DEVELOPERS_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/developers.env
+fi
 # Employee seals a new bank account number with BANK_TRANSIT_KEY and HR opens it: the same line in both files, nowhere
 # else, so the number crosses RabbitMQ and the event log as ciphertext. Losing it only affects changes still on the way.
 if ! grep -q '^BANK_TRANSIT_KEY=' platform/employee.env; then

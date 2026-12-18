@@ -187,7 +187,8 @@ impl Book {
     }
 
     /// The values of a record of `portal.module` that may be shown outside that portal: only fields it described and
-    /// did not call private. File events ([`crate::file_events`]) are the engine's own and hold nothing private.
+    /// did not call private, and without the tokens of personal links in their texts. File events
+    /// ([`crate::file_events`]) are the engine's own and hold nothing private.
     pub fn shareable(
         &self,
         portal: &str,
@@ -204,7 +205,11 @@ impl Book {
         values
             .iter()
             .filter(|(k, _)| shown(k))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| {
+                let mut v = v.clone();
+                crate::links::hide_links(&mut v);
+                (k.clone(), v)
+            })
             .collect()
     }
 

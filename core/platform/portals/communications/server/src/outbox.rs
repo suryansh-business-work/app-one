@@ -7,6 +7,7 @@ use crate::rules::{self, flag, number, text};
 use crate::{envelope, preferences, routes};
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::links::hide_links;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::values::FieldErrors;
 use serde::{Deserialize, Serialize};
@@ -222,6 +223,10 @@ pub async fn prepare(
         }
     };
     if step(&status).is_some() {
+        // It is out: what is kept to read later opens nobody's page.
+        for v in values.values_mut() {
+            hide_links(v);
+        }
         first(values, "sentAt");
         if status != "sent" {
             first(values, "deliveredAt");

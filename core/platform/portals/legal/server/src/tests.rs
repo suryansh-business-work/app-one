@@ -11,6 +11,7 @@ use crate::routes::{
 };
 use crate::rules::content_hash;
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::files;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Value, json};
@@ -540,6 +541,100 @@ async fn only_published_policies_are_accepted_and_consents_need_a_name() {
     assert_eq!(
         e["fields"]["signedName"],
         "Type the name the consent is signed with"
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_support_ticket_moved_to_grievances_opens_one_grievance() {
+    let w = world().await;
+    let ticket = |values: Value| {
+        let data =
+            json!({ "id": "t1", "title": "Refund", "values": values, "changed": ["category"] });
+        let kind = "support.tickets.updated";
+        Envelope::new(kind, "support", ORG, "agent@acme.com", 1, data)
+    };
+    let refund = json!({
+        "ticketNo": "ST-1A2B3C", "subject": "Refund", "customer": "Ravi", "email": "Ravi@X.com", "phone": "12",
+        "category": "grievance", "channel": "web-form", "description": "No refund yet",
+    });
+    let but = |key: &str, v: Value| {
+        let mut other = refund.clone();
+        other[key] = v;
+        ticket(other)
+    };
+    // Other categories, a ticket without its number yet, and one nobody can answer open nothing.
+    for (key, v) in [
+        ("category", json!("billing")),
+        ("ticketNo", Value::Null),
+        ("email", Value::Null),
+    ] {
+        w.h.send(but(key, v)).await;
+    }
+    for _ in 0..2 {
+        w.h.send(ticket(refund.clone())).await;
+    }
+    let second = json!({
+        "ticketNo": "ST-9", "subject": "Rude call", "email": "asha@x.com", "phone": "+91 98765 43210",
+        "category": "grievance", "channel": "phone",
+    });
+    w.h.send(ticket(second)).await;
+
+    let rows =
+        w.h.records
+            .all(ORG, "grievances", &serde_json::Map::new())
+            .await
+            .unwrap();
+    let mut seen: Vec<Value> = rows
+        .iter()
+        .map(|g| {
+            let v = &g.values;
+            json!([
+                v["grievanceNo"],
+                v["supportTicketRef"],
+                v["name"],
+                v["email"],
+                v["phone"],
+                v["raisedVia"],
+                v["description"],
+                v["status"]
+            ])
+        })
+        .collect();
+    seen.sort_by_key(ToString::to_string);
+    assert_eq!(
+        json!(seen),
+        json!([
+            [
+                "GRV-000001",
+                "ST-1A2B3C",
+                "Ravi",
+                "ravi@x.com",
+                null,
+                "website",
+                "No refund yet",
+                "received"
+            ],
+            [
+                "GRV-000002",
+                "ST-9",
+                "asha@x.com",
+                "asha@x.com",
+                "+91 98765 43210",
+                "portal",
+                "Rude call",
+                "received"
+            ],
+        ])
+    );
+    let told =
+        w.h.records
+            .all(ORG, "notices", &serde_json::Map::new())
+            .await
+            .unwrap();
+    assert!(
+        told.iter()
+            .any(|n| n.values["policyTitle"] == "We received your grievance GRV-000001")
     );
     w.h.drop().await;
 }

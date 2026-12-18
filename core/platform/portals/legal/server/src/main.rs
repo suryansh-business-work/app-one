@@ -4,6 +4,7 @@
 //! wording, the emails people get, the grievance and appeal decisions, reminders, and the public legal pages.
 
 mod copies;
+mod from_support;
 mod html;
 mod intake;
 mod mail;
@@ -18,11 +19,13 @@ mod tools;
 mod work;
 
 use axum::Router;
-use portal_engine::extension::Extension;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::http::AppState;
 use portal_engine::links::PublicPage;
 use portal_engine::mail::MailOutbox;
 use portal_engine::mcp::McpTool;
+use portal_engine::records::Records;
 use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -30,6 +33,25 @@ use std::sync::Arc;
 pub struct Legal;
 
 impl Extension for Legal {
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if from_support::EVENTS.contains(&ev.kind.as_str()) {
+                from_support::take(records, ev)
+                    .await
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        from_support::EVENTS.map(Into::into).to_vec()
+    }
+
     fn routes(self: Arc<Self>) -> Router<AppState> {
         routes::router(self)
     }

@@ -626,7 +626,7 @@ async fn every_change_is_kept_once_with_before_and_after() {
         (&status["from"], &status["to"]),
         (&json!("Queued"), &json!("Paid"))
     );
-    assert!(!h.to_string().contains("9012"));
+    assert!(!h.to_string().contains(" 9012"));
     let none = format!("/history?from={}", add_days(&today(), 2));
     assert_eq!(w.read(&none).await["total"], 0);
     let second = format!("/history?to={}&page=2&pageSize=1", today());

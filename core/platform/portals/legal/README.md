@@ -85,6 +85,8 @@ Numbers are never reused: the next one counts from the highest ever handed out, 
 
 Emails leave through `notices`. A schedule goes over each organization every hour and says everything once: it reminds people who have not signed (at most five times), ends requests whose time is up, warns before a contract ends and before an obligation or a compliance task is due, and expires a contract past its end that does not renew by itself. Where a record names nobody the alert addresses are told. A repeating obligation or compliance task that is done gets its next one. New grievances, appeals and requests alert them at once, and the person gets a receipt and an email for every change of status.
 
+A support ticket in the category `grievance` opens a grievance here by itself, also when an agent moves it there later: one per ticket, with the ticket number as its reference. A ticket without an email stays with Support.
+
 ## MCP tools
 
 Reading the modules works through the generic tools. Besides them: `create_document`, `edit_document`, `copy_document`, `create_contract`, `edit_contract`, `archive_contract`, `delete_legal_record`, `template_variables`, `save_template`, `use_template`, `create_policy`, `edit_policy`, `tell_policy_change`, `signing_status`, `ask_signatures`, `remind_signer`, `cancel_signature_request`, `stop_signing`, `send_signed_copy`, `record_acceptance`, `log_grievance`, `set_grievance_status`, `log_appeal`, `decide_appeal`, `log_legal_request`, `update_legal_request`, `legal_settings` and `save_legal_settings`. Whatever emails somebody, deletes, or decides asks for a confirmation first. Nobody can sign through MCP.

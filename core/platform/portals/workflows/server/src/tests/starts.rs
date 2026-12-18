@@ -189,7 +189,7 @@ async fn a_portal_starts_nothing_until_it_says_what_it_is_made_of() {
 
     // An event of a module its portal did not name starts a run without its values.
     let id = w.live("Quotes", &on("crm.quote-links.created")).await;
-    let values = json!({ "amount": 4711 });
+    let values = json!({ "amount": "Rs 47 only" });
     w.h.send(event(
         "crm.quote-links.created",
         "acme",
@@ -202,7 +202,7 @@ async fn a_portal_starts_nothing_until_it_says_what_it_is_made_of() {
     let run = text(&runs_of(&w, &id).await[0]["id"]);
     let run = w.after(&run).await;
     assert_eq!(run["event"]["values"], json!({}), "{run}");
-    assert!(!run.to_string().contains("4711"), "{run}");
+    assert!(!run.to_string().contains("Rs 47 only"), "{run}");
     w.h.drop().await;
 }
 

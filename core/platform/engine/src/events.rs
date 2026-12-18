@@ -538,6 +538,7 @@ async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
         *logo = json!({ "mime": logo.get("mime"), "data": "(image)" });
     }
     mask_accounts(&mut data);
+    crate::links::hide_links(&mut data);
     let at = DateTime::parse_rfc3339_str(&ev.occurred_at).unwrap_or_else(|_| DateTime::now());
     let row = doc! {
         "_id": &ev.id, "orgId": &ev.org_id, "type": &ev.kind, "source": &ev.source, "actor": &ev.actor,

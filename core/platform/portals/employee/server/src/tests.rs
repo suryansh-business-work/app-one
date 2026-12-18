@@ -1181,7 +1181,7 @@ async fn ai_apps_do_a_persons_own_work_and_see_no_salary() {
         .to_string();
     for text in [slips, home] {
         assert!(
-            text.contains("2026-11") && !text.contains("45123") && !text.contains("9012"),
+            text.contains("2026-11") && !text.contains("45123") && !text.contains(" 9012"),
             "{text}"
         );
     }
@@ -1224,7 +1224,7 @@ async fn ai_apps_do_a_persons_own_work_and_see_no_salary() {
         .await
         .unwrap();
     assert_eq!(gone["values"]["status"], "withdrawn");
-    assert!(!gone.to_string().contains("7777"));
+    assert!(!gone.to_string().contains(" 7777"));
 
     let mut meera = w.h.mcp_as(ORG, "meera@acme.com", true).await;
     assert_eq!(

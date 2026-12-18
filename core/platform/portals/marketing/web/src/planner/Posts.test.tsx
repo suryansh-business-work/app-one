@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { API, definition, owner } from '../fixtures.ts';
 import type { Planner, PostRow } from './api.ts';
-import { choose, detail, planner, post } from './fixtures.ts';
+import { choose, detail, dismiss, planner, post } from './fixtures.ts';
 import { Posts } from './Posts.tsx';
 
 const ROWS: PostRow[] = [
@@ -96,6 +96,7 @@ describe('Social posts', () => {
     expect(await screen.findByText(/Publishing is stopped since .* by owner@acme.com: Wrong price/)).toBeInTheDocument();
     expect(screen.getByText(/No social account is added yet/)).toBeInTheDocument();
     expect(api.to(`POST ${API}/planner/guard`)[1]?.body).toEqual({ paused: true, reason: 'Wrong price' });
+    await dismiss('Publishing is stopped.');
     await press('Start again');
     expect(await screen.findByText('Publishing goes on.')).toBeInTheDocument();
   });

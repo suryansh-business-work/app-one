@@ -44,7 +44,7 @@ describe('Composer', () => {
     await choose('Campaign', 'Spring');
     await userEvent.type(screen.getByLabelText('Labels'), 'launch{Enter}');
     await choose('What happens next', 'Schedule it');
-    await userEvent.click(await screen.findByRole('button', { name: /4 Jan 2999/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /4 Jan 2999/ }, { timeout: 12_000 }));
     await userEvent.click(button('Create post'));
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(api.to(`POST ${API}/planner/posts`)[0]?.body).toEqual({

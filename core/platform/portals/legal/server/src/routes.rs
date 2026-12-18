@@ -1197,6 +1197,16 @@ pub async fn new_grievance(
     input: &GrievanceInput,
 ) -> ApiResult<RecordView> {
     let values = rules::check_grievance(input).map_err(ApiError::invalid)?;
+    open_grievance(records, org, by, values).await
+}
+
+/// Numbers a checked grievance and tells the person and the team.
+pub async fn open_grievance(
+    records: &Records,
+    org: &str,
+    by: &str,
+    values: Map<String, Value>,
+) -> ApiResult<RecordView> {
     let g = create_numbered(records, org, "grievances", values, by).await?;
     tell_arrived(records, org, by, "grievances", &g).await?;
     Ok(g)
