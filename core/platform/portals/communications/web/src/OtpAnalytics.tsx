@@ -1,5 +1,5 @@
 /** OTP analytics: sign-in code traffic per day over a window (newest day first) and the window's totals. */
-import { check, dates, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { check, dates, SectionHeader, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -42,6 +42,8 @@ export function OtpAnalytics({ title }: Readonly<{ title: string }>) {
     if (c.ok) setRange(c.value);
   };
 
+  // The table shows the newest day first; the chart reads left to right.
+  const days = [...(data?.days ?? [])].reverse();
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description={`Sign-in codes asked for each day, how they went out and how many were verified: up to ${OTP_MAX_DAYS} days at a time.`} />
@@ -60,6 +62,12 @@ export function OtpAnalytics({ title }: Readonly<{ title: string }>) {
             <Stat label="Retries" value={count(data.total.retries)} />
             <Stat label="SMS sent" value={count(data.total.sms)} hint={`WhatsApp ${count(data.total.whatsapp)} · Email ${count(data.total.email)} · Voice ${count(data.total.voice)}`} />
           </Box>
+          {data.total.total > 0 && (
+            <TrendChart
+              title="Codes per day" labels={days.map((d) => d.date)}
+              series={[{ key: 'total', label: 'Requests', data: days.map((d) => d.total) }, { key: 'verified', label: 'Verified', data: days.map((d) => d.verified) }]}
+            />
+          )}
           {data.total.total === 0 ? (
             <Empty>No code was asked for between {range.start} and {range.end}.</Empty>
           ) : (

@@ -2,8 +2,8 @@
 //! from the message log, rendering and sending email templates, mail preferences, OTP analytics, the calls
 //! dashboard and the Slack summary. Every route needs access to the organization in this portal.
 
-use crate::Communications;
 use crate::rules::{self, CallRow, Change, Fragment, LogRow, OtpRow, Turn};
+use crate::{desk, outbox, preferences, traffic};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -15,11 +15,10 @@ use portal_engine::values::FieldErrors;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-/// The routes; the extension itself holds no state.
-pub fn router(_ext: Arc<Communications>) -> Router<AppState> {
-    Router::new()
+/// The routes; the ones over several logs, the sending rules and the ready-made templates are in [`desk`].
+pub fn router() -> Router<AppState> {
+    desk::router()
         .route("/o/{org}/email/dashboard", get(email_dashboard))
         .route("/o/{org}/email/usage", get(email_usage))
         .route("/o/{org}/email/render", post(render))
@@ -34,12 +33,12 @@ pub fn router(_ext: Arc<Communications>) -> Router<AppState> {
 }
 
 /// The longest message body the records keep (a longtext field).
-const BODY_MAX: usize = 10_000;
+pub const BODY_MAX: usize = 10_000;
 
-type Params = Query<HashMap<String, String>>;
+pub type Params = Query<HashMap<String, String>>;
 
 /// The signed-in person's email, once they may open this portal in the organization.
-async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     Ok(state.org(headers, org).await?.0.email)
 }
 
@@ -47,15 +46,15 @@ async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<Reco
     records.all(org, module, &Map::new()).await
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     mongodb::bson::DateTime::now().timestamp_millis()
 }
 
-fn created(r: &RecordView) -> i64 {
+pub fn created(r: &RecordView) -> i64 {
     rules::millis(&r.created_at).unwrap_or(0)
 }
 
-fn int(params: &HashMap<String, String>, key: &str) -> Option<i64> {
+pub fn int(params: &HashMap<String, String>, key: &str) -> Option<i64> {
     params.get(key).and_then(|v| v.trim().parse().ok())
 }
 
@@ -67,7 +66,7 @@ fn invalid(pairs: &[(&str, String)]) -> ApiError {
     ApiError::invalid(fields)
 }
 
-fn refuse(message: impl Into<String>) -> ApiError {
+pub fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
@@ -89,9 +88,17 @@ async fn email_dashboard(
     Query(q): Params,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let days = rules::clamp_email_days(int(&q, "days"));
-    let rows = email_log(&state.records, &org).await?;
-    Ok(Json(json!(rules::email_dashboard(&rows, days, now_ms()))))
+    Ok(Json(
+        dashboard_of(&state.records, &org, int(&q, "days")).await?,
+    ))
+}
+
+pub async fn dashboard_of(records: &Records, org: &str, days: Option<i64>) -> ApiResult<Value> {
+    let days = rules::clamp_email_days(days);
+    let rows = email_log(records, org).await?;
+    let mut board = json!(rules::email_dashboard(&rows, days, now_ms()));
+    board["alerts"] = json!(traffic::health(records, org, "email").await?);
+    Ok(board)
 }
 
 async fn email_usage(
@@ -100,8 +107,12 @@ async fn email_usage(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let rows = email_log(&state.records, &org).await?;
-    Ok(Json(json!({ "items": rules::template_usage(&rows) })))
+    Ok(Json(usage_of(&state.records, &org).await?))
+}
+
+pub async fn usage_of(records: &Records, org: &str) -> ApiResult<Value> {
+    let rows = email_log(records, org).await?;
+    Ok(json!({ "items": rules::template_usage(&rows) }))
 }
 
 /// The fragment a template names: Ok when it exists, Err(the id) when it is gone.
@@ -144,22 +155,21 @@ fn rendered(
     )
 }
 
-fn vars_of(value: &Value) -> ApiResult<HashMap<String, String>> {
+pub fn vars_of(value: &Value) -> ApiResult<HashMap<String, String>> {
     rules::parse_vars(value).map_err(|e| invalid(&[("vars", e)]))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RenderBody {
-    #[serde(default)]
+#[derive(Default, Deserialize, portal_engine::mcp::schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+pub struct RenderBody {
+    /// The template's HTML with {{variables}}.
     body: String,
-    #[serde(default)]
     subject: String,
-    #[serde(default)]
+    /// The fragment's id, for its header and footer.
     fragment: Option<String>,
-    #[serde(default)]
     footer_note: String,
-    #[serde(default)]
+    /// The values by name, as an object or its JSON text.
     vars: Value,
 }
 
@@ -171,21 +181,25 @@ async fn render(
     Json(b): Json<RenderBody>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
+    Ok(Json(render_of(&state.records, &org, &b).await?))
+}
+
+pub async fn render_of(records: &Records, org: &str, b: &RenderBody) -> ApiResult<Value> {
     let vars = vars_of(&b.vars)?;
-    let frag = fragment(&state.records, &org, b.fragment.as_deref()).await?;
+    let frag = fragment(records, org, b.fragment.as_deref()).await?;
     let mut template = Map::new();
     template.insert("body".into(), json!(b.body));
     template.insert("subject".into(), json!(b.subject));
     template.insert("footerNote".into(), json!(b.footer_note));
-    Ok(Json(json!(rendered(&template, frag, &vars))))
+    Ok(json!(rendered(&template, frag, &vars)))
 }
 
 #[derive(Deserialize)]
-struct TestBody {
+pub struct TestBody {
     #[serde(default)]
-    to: String,
+    pub to: String,
     #[serde(default)]
-    vars: Value,
+    pub vars: Value,
 }
 
 /// A message record for one rendered email, queued for Integrations (or skipped / failed with the reason).
@@ -232,7 +246,7 @@ fn too_long(r: &rules::Rendered) -> Option<String> {
     })
 }
 
-async fn template(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
+pub async fn template(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
     records
         .get(org, "templates", id)
         .await?
@@ -249,10 +263,21 @@ async fn send_test(
     Json(b): Json<TestBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
+    let done = test_email(&state.records, &org, &id, &b, &Actor::person(&email)).await?;
+    Ok((StatusCode::CREATED, Json(done)))
+}
+
+pub async fn test_email(
+    records: &Records,
+    org: &str,
+    id: &str,
+    b: &TestBody,
+    actor: &Actor,
+) -> ApiResult<Value> {
     let Some(to) = rules::single_email(&b.to) else {
         return Err(invalid(&[("to", rules::TEST_REFUSED.to_owned())]));
     };
-    let t = template(&state.records, &org, &id).await?;
+    let t = template(records, org, id).await?;
     if rules::text(&t.values, "channel") != "email" {
         return Err(refuse("Only email templates send a test email."));
     }
@@ -264,8 +289,8 @@ async fn send_test(
         )));
     }
     let frag = fragment(
-        &state.records,
-        &org,
+        records,
+        org,
         t.values.get("fragment").and_then(Value::as_str),
     )
     .await?;
@@ -275,27 +300,29 @@ async fn send_test(
     }
     r.subject = format!("[Test] {}", r.subject);
     let values = message(&to, &t.values, &r, &vars, "queued", "", "test");
-    let made = state
-        .records
-        .create(&org, "messages", &values, None, &Actor::person(&email))
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(
-            json!({ "ok": true, "message": format!("Test queued to {to}."), "record": made, "warnings": r.warnings }),
-        ),
-    ))
+    let made = outbox::create(records, org, values, actor).await?;
+    let said = if rules::text(&made.values, "status") == "queued" {
+        format!("Test queued to {to}.")
+    } else {
+        format!(
+            "The test was not sent: {}.",
+            rules::text(&made.values, "error")
+        )
+    };
+    Ok(json!({ "ok": true, "message": said, "record": made, "warnings": r.warnings }))
 }
 
-#[derive(Deserialize)]
-struct SendBody {
-    #[serde(default)]
+#[derive(Default, Deserialize, portal_engine::mcp::schemars::JsonSchema)]
+#[serde(default)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+pub struct SendBody {
+    /// The template's name, e.g. "welcome".
     template: String,
-    #[serde(default)]
+    /// One or more addresses, separated by commas.
     to: String,
-    #[serde(default)]
+    /// The values by name, as an object or its JSON text.
     vars: Value,
-    #[serde(default)]
+    /// Which language of the template (default en).
     language: String,
 }
 
@@ -308,7 +335,16 @@ async fn send(
     Json(b): Json<SendBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let records = &state.records;
+    let made = send_email(&state.records, &org, &b, &Actor::person(&email)).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "message": made }))))
+}
+
+pub async fn send_email(
+    records: &Records,
+    org: &str,
+    b: &SendBody,
+    actor: &Actor,
+) -> ApiResult<RecordView> {
     let vars = vars_of(&b.vars)?;
     let name = b.template.trim().to_owned();
     if name.is_empty() {
@@ -320,7 +356,7 @@ async fn send(
     } else {
         b.language.trim().to_owned()
     };
-    let candidates: Vec<RecordView> = every(records, &org, "templates")
+    let candidates: Vec<RecordView> = every(records, org, "templates")
         .await?
         .into_iter()
         .filter(|t| {
@@ -349,13 +385,13 @@ async fn send(
         Some(t) => {
             let frag = fragment(
                 records,
-                &org,
+                org,
                 t.values.get("fragment").and_then(Value::as_str),
             )
             .await?;
             let r = rendered(&t.values, frag, &vars);
             let category = rules::message_category(&rules::text(&t.values, "category")).to_owned();
-            let changes = changes(records, &org).await?;
+            let changes = changes(records, org).await?;
             let wanted = rules::still_wanted(&changes, "email", &to, &category);
             if to.is_empty() {
                 (
@@ -393,10 +429,7 @@ async fn send(
     if to.is_empty() {
         values.insert("recipient".into(), json!("(no address)"));
     }
-    let made = records
-        .create(&org, "messages", &values, None, &Actor::person(&email))
-        .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "message": made }))))
+    outbox::create(records, org, values, actor).await
 }
 
 /// Every preference change, oldest first.
@@ -423,14 +456,26 @@ async fn preference_summary(
     Query(q): Params,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let days = rules::clamp_preference_days(int(&q, "days"));
-    let changes = changes(&state.records, &org).await?;
-    Ok(Json(json!(rules::preference_summary(
+    let days = int(&q, "days");
+    Ok(Json(
+        summary_of(&state.records, &org, channel_param(&q), days).await?,
+    ))
+}
+
+pub async fn summary_of(
+    records: &Records,
+    org: &str,
+    channel: &str,
+    days: Option<i64>,
+) -> ApiResult<Value> {
+    let days = rules::clamp_preference_days(days);
+    let changes = changes(records, org).await?;
+    Ok(json!(rules::preference_summary(
         &changes,
-        channel_param(&q),
+        channel,
         days,
         now_ms()
-    ))))
+    )))
 }
 
 /// The most changes one person's details list.
@@ -444,15 +489,23 @@ async fn person(
     Query(q): Params,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let email = q
-        .get("email")
-        .map(|e| e.trim().to_lowercase())
-        .unwrap_or_default();
+    let email = q.get("email").cloned().unwrap_or_default();
+    Ok(Json(
+        person_of(&state.records, &org, &email, channel_param(&q)).await?,
+    ))
+}
+
+pub async fn person_of(
+    records: &Records,
+    org: &str,
+    email: &str,
+    channel: &str,
+) -> ApiResult<Value> {
+    let email = email.trim().to_lowercase();
     if email.is_empty() {
         return Err(invalid(&[("email", "Enter an email address".to_owned())]));
     }
-    let channel = channel_param(&q);
-    let all = every(&state.records, &org, "preference-changes").await?;
+    let all = every(records, org, "preference-changes").await?;
     let mine: Vec<&RecordView> = all
         .iter()
         .filter(|r| rules::text(&r.values, "email").to_lowercase() == email)
@@ -479,129 +532,23 @@ async fn person(
         })
         .collect();
     let history: Vec<&RecordView> = mine.iter().rev().take(HISTORY_LIMIT).copied().collect();
-    Ok(Json(
-        json!({ "email": email, "channel": channel, "categories": categories, "history": history }),
-    ))
+    Ok(json!({ "email": email, "channel": channel, "categories": categories, "history": history }))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChangeBody {
-    #[serde(default)]
-    email: String,
-    #[serde(default)]
-    phone: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    category: String,
-    #[serde(default)]
-    channel: String,
-    #[serde(default)]
-    subscribed: bool,
-    #[serde(default)]
-    origin: String,
-    #[serde(default)]
-    trigger: String,
-    #[serde(default)]
-    reason: String,
-    #[serde(default, rename = "ref")]
-    reference: String,
-    #[serde(default)]
-    note: String,
-}
-
-/// Records a change someone asked for (by phone, by reply): a category people can see, never an opt-out of mail
-/// that is sent whatever the preference says. The ref is kept only when it names a campaign or template, and a
-/// reason only goes with an opt-out.
+/// Records a change someone asked for (by phone, by reply).
 async fn change_preference(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
-    Json(b): Json<ChangeBody>,
+    Json(b): Json<preferences::ChangeInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor = viewer(&state, &headers, &org).await?;
-    let mut errors = Vec::new();
-    let email = rules::single_email(&b.email);
-    if email.is_none() {
-        errors.push(("email", "Enter one valid email address".to_owned()));
-    }
-    if b.channel == "whatsapp" && rules::phone_digits(&b.phone).is_empty() {
-        errors.push((
-            "phone",
-            "Enter the WhatsApp number this is about".to_owned(),
-        ));
-    }
-    let category = b.category.trim();
-    if !rules::is_preference_category(category) {
-        errors.push((
-            "category",
-            "Choose one of the categories people can see".to_owned(),
-        ));
-    } else if !b.subscribed && !rules::is_optional_category(category) {
-        errors.push((
-            "category",
-            "This kind of email is sent whatever the preference says, so it cannot be switched off"
-                .to_owned(),
-        ));
-    }
-    if !errors.is_empty() {
-        return Err(invalid(&errors));
-    }
-    let mut values = Map::new();
-    values.insert(
-        "email".into(),
-        json!(email.unwrap_or_default().to_lowercase()),
-    );
-    let put = |values: &mut Map<String, Value>, k: &str, v: &str| {
-        if !v.trim().is_empty() {
-            values.insert(k.into(), json!(v.trim()));
-        }
-    };
-    put(&mut values, "name", &b.name);
-    if b.channel == "whatsapp" {
-        put(&mut values, "phone", &b.phone);
-    }
-    values.insert("category".into(), json!(category));
-    values.insert(
-        "channel".into(),
-        json!(if b.channel == "whatsapp" {
-            "whatsapp"
-        } else {
-            "email"
-        }),
-    );
-    values.insert("subscribed".into(), json!(b.subscribed));
-    put(
-        &mut values,
-        "origin",
-        if b.origin.is_empty() {
-            "portal"
-        } else {
-            &b.origin
-        },
-    );
-    put(&mut values, "trigger", &b.trigger);
-    if !b.subscribed {
-        put(&mut values, "reason", &b.reason);
-    }
-    put(&mut values, "ref", &rules::clean_ref(&b.reference));
-    put(&mut values, "note", &b.note);
-    let made = state
-        .records
-        .create(
-            &org,
-            "preference-changes",
-            &values,
-            None,
-            &Actor::person(&actor),
-        )
-        .await?;
+    let made = preferences::record(&state.records, &org, &b, &Actor::person(&actor)).await?;
     Ok((StatusCode::CREATED, Json(json!(made))))
 }
 
 /// Today as YYYY-MM-DD in UTC, or the viewer's own `today` when it is a date.
-fn today(q: &HashMap<String, String>) -> String {
+pub fn today(q: &HashMap<String, String>) -> String {
     q.get("today")
         .filter(|t| portal_engine::calendar::day_number(t).is_some())
         .cloned()
@@ -615,18 +562,29 @@ async fn otp_analytics(
     Query(q): Params,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let start = q.get("start").cloned().unwrap_or_default();
-    let end = q.get("end").cloned().unwrap_or_default();
-    if let Err(errors) = rules::check_window(&start, &end, &today(&q), rules::OTP_MAX_DAYS) {
+    let text = |k: &str| q.get(k).map_or("", String::as_str);
+    Ok(Json(
+        otp_of(&state.records, &org, text("start"), text("end"), &today(&q)).await?,
+    ))
+}
+
+pub async fn otp_of(
+    records: &Records,
+    org: &str,
+    start: &str,
+    end: &str,
+    today: &str,
+) -> ApiResult<Value> {
+    if let Err(errors) = rules::check_window(start, end, today, rules::OTP_MAX_DAYS) {
         let pairs: Vec<(&str, String)> = errors.into_iter().collect();
         return Err(invalid(&pairs));
     }
-    let rows: Vec<OtpRow> = every(&state.records, &org, "otp-logs")
+    let rows: Vec<OtpRow> = every(records, org, "otp-logs")
         .await?
         .iter()
         .map(|r| OtpRow::from_values(&r.values, &r.created_at))
         .collect();
-    Ok(Json(json!(rules::otp_analytics(&rows, &start, &end))))
+    Ok(json!(rules::otp_analytics(&rows, start, end)))
 }
 
 async fn call_stats(
@@ -636,18 +594,21 @@ async fn call_stats(
     Query(q): Params,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let days = rules::clamp_call_days(int(&q, "days"));
+    Ok(Json(calls_of(&state.records, &org, int(&q, "days")).await?))
+}
+
+pub async fn calls_of(records: &Records, org: &str, days: Option<i64>) -> ApiResult<Value> {
+    let days = rules::clamp_call_days(days);
     let to = now_ms();
     let from = to - days * rules::DAY_MS;
-    let calls: Vec<CallRow> = every(&state.records, &org, "calls")
+    let calls: Vec<CallRow> = every(records, org, "calls")
         .await?
         .iter()
         .map(|r| CallRow::from_values(&r.values, created(r)))
         .collect();
-    let turns: Vec<Turn> = state
-        .records
+    let turns: Vec<Turn> = records
         .all(
-            &org,
+            org,
             "call-events",
             json!({ "kind": "ai-turn" }).as_object().expect("object"),
         )
@@ -655,13 +616,13 @@ async fn call_stats(
         .iter()
         .map(|r| Turn::from_values(&r.values, created(r)))
         .collect();
-    Ok(Json(json!({
+    Ok(json!({
         "days": days,
         "from": rules::iso(from),
         "to": rules::iso(to),
         "providers": rules::provider_stats(&calls, from),
         "aiLatency": rules::latency_stats(&turns, from),
-    })))
+    }))
 }
 
 async fn slack_summary(
@@ -670,10 +631,14 @@ async fn slack_summary(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     viewer(&state, &headers, &org).await?;
-    let rows: Vec<Map<String, Value>> = every(&state.records, &org, "slack-messages")
+    Ok(Json(slack_of(&state.records, &org).await?))
+}
+
+pub async fn slack_of(records: &Records, org: &str) -> ApiResult<Value> {
+    let rows: Vec<Map<String, Value>> = every(records, org, "slack-messages")
         .await?
         .into_iter()
         .map(|r| r.values)
         .collect();
-    Ok(Json(json!(rules::slack_summary(&rows))))
+    Ok(json!(rules::slack_summary(&rows)))
 }

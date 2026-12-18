@@ -8,6 +8,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import { useState } from 'react';
 import { dashboardPath, type EmailDashboard as Dashboard } from './api.ts';
+import { AlertsCard } from './Traffic.tsx';
 import { BucketBars, count, DaysPicker, Empty, Loading, Problem } from './common.tsx';
 
 /** A message sent without a template is raw HTML from code or a person. */
@@ -29,6 +30,7 @@ export function EmailDashboard({ title }: Readonly<{ title: string }>) {
       {loading && !data && <Loading />}
       {data && (
         <>
+          <AlertsCard items={data.alerts} />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, 1fr)' }, gap: 1.5 }}>
             <Stat label="Attempts (log rows)" value={count(data.attempts)} hint="Sent, skipped and failed; still queued is not an attempt yet" />
             <Stat label="Recipients addressed" value={count(data.recipients)} />

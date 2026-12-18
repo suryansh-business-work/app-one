@@ -5,8 +5,9 @@ import { CallsDashboard } from './CallsDashboard.tsx';
 import { categoryLabel, count, ms } from './common.tsx';
 import { custom } from './custom.tsx';
 import { EmailDashboard } from './EmailDashboard.tsx';
-import { EmailLogs } from './EmailLogs.tsx';
+import { EmailLogs } from './Logs.tsx';
 import { EmailTemplates } from './EmailTemplates.tsx';
+import { definition } from './fixtures.ts';
 import { Fragments } from './Fragments.tsx';
 import { MailPreferences } from './MailPreferences.tsx';
 import { OtpAnalytics } from './OtpAnalytics.tsx';
@@ -49,9 +50,10 @@ describe('figures and labels', () => {
   });
 
   it('gives each custom section its page', () => {
-    expect(custom).toEqual({
+    expect(custom).toMatchObject({
       'email-dashboard': EmailDashboard, 'email-templates': EmailTemplates, fragments: Fragments, 'email-logs': EmailLogs,
       'mail-preferences': MailPreferences, slack: SlackWorkspace, 'otp-analytics': OtpAnalytics, 'calls-dashboard': CallsDashboard,
     });
+    expect(Object.keys(custom).sort()).toEqual(definition.sections.filter((s) => s.kind === 'custom').map((s) => s.id).sort());
   });
 });

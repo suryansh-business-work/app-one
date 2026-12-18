@@ -1,11 +1,16 @@
 /**
  * Email templates: the list on the left (with how much each was used), an editor on the right with a live preview
- * through the template's fragment, its variables with sample values, and a test send to one address.
+ * through the template's fragment, its variables with sample values, an AI writer, and a test send to one address.
+ * Ready-made templates can be added, and put back as they were after a change.
  */
-import { check, Card, errorMessage, FormDialog, formatDateTime, SectionHeader, useApi, useDebounced, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import {
+  canManage, Card, check, CodeEditor, errorMessage, FormDialog, formatDateTime, HtmlPreview, notifySuccess, SectionHeader, useApi, useConfirm, useDebounced, usePortal,
+  type PortalRecord, type RecordPage,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
@@ -16,12 +21,14 @@ import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   createRecord, detectVariables, listPath, render, sendTest, str, updateRecord, usagePath, variablesOf,
   type Rendered, type TemplateUsage, type Variable,
 } from './api.ts';
 import { categoryLabel, Empty, Loading, Problem } from './common.tsx';
+import { draftEmail, installStarters, libraryPath, removeRecord, resetToOriginal, type Library } from './deskApi.ts';
+import { useRecords } from './records.ts';
 import { editorSchema, templateSchema, testSchema } from './schemas.ts';
 
 const CATEGORIES = ['transactional', 'authentication', 'marketing', 'service', 'notification', 'support', 'billing', 'legal', 'internal'];
@@ -55,6 +62,9 @@ export function draftVariables(d: Draft): Variable[] {
     .filter((k) => k !== 'footer_note')
     .map((key) => ({ key, sample: d.samples[key] ?? '' }));
 }
+
+/** A draft as it is saved: what counts as a change, and what autosave has already tried. */
+const snapshot = (d: Draft) => JSON.stringify([d.subject.trim(), d.body.trim(), d.footerNote.trim(), d.fragment, d.active, draftVariables(d)]);
 
 function CreateDialog({ org, onClose, onCreated }: Readonly<{ org: string; onClose: () => void; onCreated: (r: PortalRecord) => void }>) {
   const [draft, setDraft] = useState({ name: '', description: '', category: 'transactional', subject: '' });
@@ -115,7 +125,55 @@ function TestDialog({ org, template, vars, onClose }: Readonly<{ org: string; te
   );
 }
 
-function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: string; template: PortalRecord; fragments: PortalRecord[]; usage?: TemplateUsage; onSaved: (r: PortalRecord) => void }>) {
+/** Asks the AI for a subject and body; nothing is saved until the person saves the template. */
+function WriterDialog({ org, category, draft, onWritten, onClose }: Readonly<{ org: string; category: string; draft: Draft; onWritten: (subject: string, body: string, samples: Record<string, string>) => void; onClose: () => void }>) {
+  const [instruction, setInstruction] = useState('');
+  const [error, setError] = useState<string | undefined>();
+  const submit = async () => {
+    setError(undefined);
+    const a = await draftEmail(org, { instruction, category, subject: draft.subject, body: draft.body });
+    onWritten(a.subject, a.body, Object.fromEntries(a.variables.map((v) => [v.key, v.sample ?? ''])));
+  };
+  return (
+    <FormDialog title="Write with AI" description="The AI sees this template as it is now. Read what it wrote before you save." submitLabel="Write" busyLabel="Writing…" onSubmit={submit} onFieldErrors={(f) => setError(f.instruction)} onClose={onClose}>
+      <TextField label="What should the email say?" value={instruction} onChange={(e) => setInstruction(e.target.value)} required multiline minRows={3} error={!!error} helperText={error ?? 'For example: shorter and friendlier, or: tell people their booking is confirmed, with the date and place.'} />
+    </FormDialog>
+  );
+}
+
+/** The ready-made templates: the ones not here yet can be added. */
+function StarterDialog({ org, library, onAdded, onClose }: Readonly<{ org: string; library: Library; onAdded: () => void; onClose: () => void }>) {
+  const [chosen, setChosen] = useState(() => library.items.filter((i) => !i.id).map((i) => i.name));
+  const submit = async () => {
+    const { added } = await installStarters(org, chosen);
+    notifySuccess(`${added.length} template${added.length === 1 ? '' : 's'} added.`);
+    onAdded();
+  };
+  const state = (i: Library['items'][number]) => (i.id ? (i.changed ? ' Added, changed since.' : ' Added.') : '');
+  return (
+    <FormDialog title="Ready-made templates" description="Common emails and WhatsApp messages to start from. Change them as you like; each can be put back as it was." submitLabel="Add" busyLabel="Adding…" disabled={chosen.length === 0} onSubmit={submit} onClose={onClose}>
+      <Stack>
+        {library.items.map((i) => (
+          <FormControlLabel
+            key={i.name} disabled={!!i.id} label={`${i.name} (${i.channel === 'email' ? 'Email' : 'WhatsApp'}): ${i.description}${state(i)}`}
+            control={<Checkbox checked={!!i.id || chosen.includes(i.name)} onChange={(e) => setChosen((c) => (e.target.checked ? [...c, i.name] : c.filter((n) => n !== i.name)))} />}
+          />
+        ))}
+      </Stack>
+    </FormDialog>
+  );
+}
+
+type EditorProps = Readonly<{
+  org: string; template: PortalRecord; fragments: PortalRecord[]; usage?: TemplateUsage; manager: boolean;
+  /** It is a ready-made template that was changed. */
+  resettable: boolean;
+  autosave: boolean; onAutosave: (on: boolean) => void;
+  onSaved: (r: PortalRecord) => void; onReset: (r: PortalRecord) => void; onDeleted: () => void;
+}>;
+
+function Editor({ org, template, fragments, usage, manager, resettable, autosave, onAutosave, onSaved, onReset, onDeleted }: EditorProps) {
+  const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft>(() => draftOf(template));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Rendered | null>(null);
@@ -123,8 +181,9 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
-  const saved = useMemo(() => draftOf(template), [template]);
-  const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
+  const [writing, setWriting] = useState(false);
+  const now = snapshot(draft);
+  const dirty = snapshot(draftOf(template)) !== now;
   const variables = draftVariables(draft);
   const vars = Object.fromEntries(variables.map((v) => [v.key, v.sample || `{{${v.key}}}`]));
   const settled = useDebounced(JSON.stringify({ draft, vars }), 400);
@@ -138,7 +197,7 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
     return () => { live = false; };
   }, [org, settled]);
 
-  const set = (k: 'subject' | 'body' | 'footerNote' | 'fragment') => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
+  const set = (k: 'subject' | 'footerNote' | 'fragment') => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
   const save = async () => {
     const c = check(editorSchema, draft);
     setErrors(c.errors);
@@ -161,13 +220,43 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
     }
   };
 
+  // Saves once there is a pause in typing; a text that was refused is not tried again until it changes.
+  const typed = useDebounced(now, 1200);
+  const tried = useRef<string | null>(null);
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => {
+    if (!autosave || !dirty || saving || typed !== now || tried.current === now) return;
+    tried.current = now;
+    void latest.current();
+  }, [autosave, dirty, saving, typed, now]);
+
+  const name = str(template.values.name);
+  const act = async (question: Parameters<typeof confirm>[0], work: () => Promise<void>) => {
+    if (!(await confirm({ ...question, destructive: true }))) return;
+    setSaveError(null);
+    try {
+      await work();
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    }
+  };
+  const reset = () => act({ title: `Put ${name} back as it was?`, message: 'Your changes to this template are lost.', confirmLabel: 'Put back' }, async () => onReset(await resetToOriginal(org, 'templates', template.id)));
+  const remove = () => act({ title: `Delete ${name}?`, message: 'What sends this template stops sending it. The email log stays.', confirmLabel: 'Delete' }, async () => {
+    await removeRecord(org, 'templates', template);
+    onDeleted();
+  });
+
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{str(template.values.name)}</Typography>
-        <Typography variant="caption" color="text.secondary">{dirty ? 'Unsaved changes' : 'All changes saved'}</Typography>
+        <Typography variant="h2" component="h2" sx={{ flexGrow: 1 }}>{name}</Typography>
+        <Typography variant="caption" color="text.secondary">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved'}</Typography>
+        {manager && <Button color="error" onClick={() => void remove()}>Delete</Button>}
+        {resettable && <Button onClick={() => void reset()}>Put back as it was</Button>}
+        <Button onClick={() => setWriting(true)}>Write with AI</Button>
         <Button onClick={() => setTesting(true)} disabled={dirty}>Send test email</Button>
-        <Button variant="contained" onClick={() => void save()} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save'}</Button>
+        <Button variant="contained" onClick={() => void save()} disabled={!dirty || saving}>Save</Button>
       </Stack>
       <Typography variant="body2" color="text.secondary">{usageLine(usage)}</Typography>
       {saveError && <Alert severity="error">{saveError}</Alert>}
@@ -175,6 +264,7 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
         control={<Switch checked={draft.active} onChange={(e) => setDraft((d) => ({ ...d, active: e.target.checked }))} />}
         label="Active"
       />
+      <FormControlLabel control={<Switch checked={autosave} onChange={(e) => onAutosave(e.target.checked)} />} label="Save as I type" />
       {!draft.active && <Alert severity="warning">A switched-off template sends nothing, even when an automation asks for it. Every skipped send is logged.</Alert>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 1.5 }}>
         <Stack spacing={1.5}>
@@ -184,11 +274,7 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
             {fragments.map((f) => <MenuItem key={f.id} value={f.id}>{str(f.values.name)}{f.values.active === false ? ' (off)' : ''}</MenuItem>)}
           </TextField>
           <TextField label="Footer note" value={draft.footerNote} onChange={set('footerNote')} error={!!errors.footerNote} helperText={errors.footerNote ?? 'Fills {{footer_note}} in the fragment, e.g. "You get this because you joined {{company}}."'} />
-          <TextField
-            label="Body (HTML)" value={draft.body} onChange={set('body')} multiline minRows={10} required
-            error={!!errors.body} helperText={errors.body}
-            slotProps={{ htmlInput: { spellCheck: false, style: { fontFamily: 'monospace', fontSize: 13 } } }}
-          />
+          <CodeEditor label="Body (HTML)" language="html" value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))} height={360} error={!!errors.body} helperText={errors.body} />
           <Card title="Variables">
             {variables.length === 0 ? (
               <Empty>No {'{{variables}}'} in the subject, body or footer note.</Empty>
@@ -206,53 +292,77 @@ function Editor({ org, template, fragments, usage, onSaved }: Readonly<{ org: st
           </Card>
         </Stack>
         <Stack spacing={1}>
-          <Typography variant="caption" color="text.secondary">Preview</Typography>
           {previewError && <Alert severity="error">{previewError}</Alert>}
           {preview?.errors.map((e) => <Alert key={e} severity="error">{e}</Alert>)}
           {preview?.warnings.map((w) => <Alert key={w} severity="warning">{w}</Alert>)}
           {preview && <Typography variant="body2" sx={{ fontWeight: 600 }}>Subject: {preview.subject}</Typography>}
-          <Paper variant="outlined" sx={{ overflow: 'hidden', minHeight: 360 }}>
-            {preview && <Box component="iframe" title="Email preview" sandbox="" srcDoc={preview.html} sx={{ border: 0, width: '100%', height: 480, bgcolor: '#fff' }} />}
-          </Paper>
+          {preview && <HtmlPreview html={preview.html} title="Email preview" height={480} />}
         </Stack>
       </Box>
       {testing && <TestDialog org={org} template={template} vars={vars} onClose={() => setTesting(false)} />}
+      {writing && (
+        <WriterDialog
+          org={org} category={str(template.values.category)} draft={draft} onClose={() => setWriting(false)}
+          onWritten={(subject, body, samples) => { setDraft((d) => ({ ...d, subject, body, samples: { ...samples, ...d.samples } })); setWriting(false); }}
+        />
+      )}
     </Stack>
   );
 }
 
+type Order = 'name' | 'used' | 'recent';
+const ORDERS: Array<[Order, string]> = [['name', 'Name'], ['used', 'Most used'], ['recent', 'Changed last']];
+
 export function EmailTemplates({ title }: Readonly<{ title: string }>) {
-  const { org } = usePortal();
+  const { org, session } = usePortal();
   const templates = useApi<RecordPage>(listPath(org.slug, 'templates', { channel: 'email' }, 'name'));
   const fragments = useApi<RecordPage>(listPath(org.slug, 'fragments', {}, 'name'));
   const usage = useApi<{ items: TemplateUsage[] }>(usagePath(org.slug));
   const [chosen, setChosen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [local, setLocal] = useState<Record<string, PortalRecord>>({});
-  const items = (templates.data?.items ?? []).map((t) => local[t.id] ?? t);
-  const created = Object.values(local).filter((r) => !items.some((t) => t.id === r.id));
-  const all = [...items, ...created];
+  const [starting, setStarting] = useState(false);
+  const [autosave, setAutosave] = useState(false);
+  const [find, setFind] = useState('');
+  const [order, setOrder] = useState<Order>('name');
+  // A template put back as it was opens its editor anew; a save must not, or the cursor would jump.
+  const [round, setRound] = useState(0);
+  const library = useApi<Library>(libraryPath(org.slug));
+  const { all, keep, drop } = useRecords(templates.data?.items);
   const selected = all.find((t) => t.id === chosen) ?? null;
   const usageOf = (t: PortalRecord) => usage.data?.items.find((u) => u.slug === str(t.values.name));
-  const keep = (r: PortalRecord) => setLocal((l) => ({ ...l, [r.id]: r }));
+  const shown = all.filter((t) => [t.values.name, t.values.subject, t.values.description].some((v) => str(v).toLowerCase().includes(find.trim().toLowerCase())));
+  if (order === 'used') shown.sort((a, b) => (usageOf(b)?.total ?? 0) - (usageOf(a)?.total ?? 0));
+  if (order === 'recent') shown.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const saved = (r: PortalRecord) => { keep(r); library.reload(); };
 
   return (
     <Stack spacing={2}>
       <SectionHeader
         title={title}
         description="HTML emails sent between a fragment's header and footer. Counts come from the email log, test sends included."
-        actions={<Button variant="contained" onClick={() => setCreating(true)}>New email template</Button>}
+        actions={(
+          <Stack direction="row" sx={{ gap: 1 }}>
+            <Button onClick={() => setStarting(true)} disabled={!library.data}>Ready-made templates</Button>
+            <Button variant="contained" onClick={() => setCreating(true)}>New email template</Button>
+          </Stack>
+        )}
       />
       {templates.error && <Problem error={templates.error} retry={templates.reload} />}
       {templates.loading && !templates.data && <Loading />}
       {templates.data && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '280px 1fr' }, gap: 2, alignItems: 'start' }}>
           <Paper variant="outlined">
-            {all.length === 0 ? (
-              <Box sx={{ px: 2 }}><Empty>No templates yet.</Empty></Box>
+            <Stack spacing={1} sx={{ p: 1 }}>
+              <TextField size="small" label="Search" value={find} onChange={(e) => setFind(e.target.value)} />
+              <TextField size="small" select label="Sort by" value={order} onChange={(e) => setOrder(e.target.value as Order)}>
+                {ORDERS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+              </TextField>
+            </Stack>
+            {shown.length === 0 ? (
+              <Box sx={{ px: 2 }}><Empty>{all.length ? 'No template matches.' : 'No templates yet.'}</Empty></Box>
             ) : (
               <List dense aria-label="Email templates">
-                {all.map((t) => (
+                {shown.map((t) => (
                   <ListItemButton key={t.id} selected={t.id === chosen} onClick={() => setChosen(t.id)}>
                     <ListItemText
                       primary={`${str(t.values.name)}${t.values.active === false ? ' (off)' : ''}`}
@@ -264,11 +374,20 @@ export function EmailTemplates({ title }: Readonly<{ title: string }>) {
             )}
           </Paper>
           {selected ? (
-            <Editor key={`${selected.id}/${selected.version}`} org={org.slug} template={selected} fragments={fragments.data?.items ?? []} usage={usageOf(selected)} onSaved={keep} />
+            <Editor
+              key={`${selected.id}/${round}`} org={org.slug} template={selected} fragments={fragments.data?.items ?? []} usage={usageOf(selected)}
+              manager={canManage(session, org)} resettable={library.data?.items.some((i) => i.id === selected.id && i.changed) ?? false}
+              autosave={autosave} onAutosave={setAutosave} onSaved={saved}
+              onReset={(r) => { saved(r); setRound((n) => n + 1); }}
+              onDeleted={() => { drop(selected.id); setChosen(null); library.reload(); }}
+            />
           ) : (
             <Empty>Select a template from the left.</Empty>
           )}
         </Box>
+      )}
+      {starting && library.data && (
+        <StarterDialog org={org.slug} library={library.data} onClose={() => setStarting(false)} onAdded={() => { setStarting(false); templates.reload(); fragments.reload(); library.reload(); }} />
       )}
       {creating && (
         <CreateDialog

@@ -5,6 +5,7 @@
 import { Card, check, FormDialog, formatDateTime, LogView, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -29,9 +30,9 @@ const REASONS: Record<string, string> = {
 const ORIGINS: Record<string, string> = { app: 'App', website: 'Website', portal: 'Portal', email: 'Email link', whatsapp: 'WhatsApp', import: 'Import', unrecorded: 'Not recorded' };
 
 function ChangeDialog({ org, channel, initialEmail, onClose, onSaved }: Readonly<{ org: string; channel: 'email' | 'whatsapp'; initialEmail: string; onClose: () => void; onSaved: () => void }>) {
-  const [draft, setDraft] = useState<PreferenceInput>({ email: initialEmail, phone: '', name: '', category: 'marketing', channel, subscribed: false, origin: 'portal', reason: '', ref: '', note: '' });
+  const [draft, setDraft] = useState<PreferenceInput>({ email: initialEmail, phone: '', name: '', category: 'marketing', channel, subscribed: false, origin: 'portal', reason: '', ref: '', note: '', confirm: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof PreferenceInput) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
+  const set = (k: Exclude<keyof PreferenceInput, 'subscribed' | 'confirm'>) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
   const submit = async () => {
     const c = check(preferenceSchema, draft);
     setErrors(c.errors);
@@ -64,6 +65,7 @@ function ChangeDialog({ org, channel, initialEmail, onClose, onSaved }: Readonly
         </TextField>
       )}
       <TextField label="Note" value={draft.note} onChange={set('note')} multiline minRows={2} error={!!errors.note} helperText={errors.note} />
+      <FormControlLabel control={<Checkbox checked={draft.confirm} onChange={(e) => setDraft((d) => ({ ...d, confirm: e.target.checked }))} />} label="Send the person a message that says what changed" />
     </FormDialog>
   );
 }

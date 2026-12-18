@@ -7,6 +7,8 @@ import { API, definition, member } from './fixtures.ts';
 import { OtpAnalytics } from './OtpAnalytics.tsx';
 import { otpWindowSchema } from './schemas.ts';
 
+vi.mock('react-chartjs-2', () => import('./test/stubs.tsx'));
+
 const PATH = `${API}/otp/analytics`;
 const day = (date: string, total: number, verified: number) => ({ date, total, verified, token_verified: verified, retries: 1, sms: total, whatsapp: 0, email: 0, voice: 0 });
 const analytics = { days: [day('2026-12-12', 2, 1), day('2026-12-11', 1, 1)], total: day('total', 3, 2), verify_rate: 67 };

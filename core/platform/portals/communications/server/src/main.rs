@@ -1,71 +1,158 @@
 //! The Communications portal (communications.dashapp.cloud). The definition (`../portal.json`) holds the records:
-//! messages, templates and fragments, mail preferences, mailboxes, Slack, OTP logs and calls. This crate adds the
-//! routes that work across them: rendering and sending email templates through their fragment, the email
-//! dashboard and template usage from the message log, mail preferences (who may switch what off, who is opted out
-//! now), OTP analytics and the calls dashboard. Sending itself stays with Integrations: a message saved as
-//! `queued` is what it sends, so every message obeys the mail preferences on its way to `queued`.
+//! messages, templates and fragments, mail preferences, mailboxes, Slack, OTP logs, calls and the sending rules.
+//! This crate adds the routes and MCP tools that work across them: rendering and sending templates, the logs with
+//! retry and clean-up, the dashboards, mail preferences with their public page, ready-made templates, the AI writer,
+//! OTP analytics and the calls dashboard. Sending itself stays with Integrations: a message saved as `queued` is
+//! what it sends, so every message obeys the mail preferences and the sending rules on its way to `queued`.
 
+mod desk;
+#[cfg(test)]
+mod desk_tests;
+mod library;
+mod logs;
+mod mcp;
+mod outbox;
+mod preferences;
 mod routes;
 mod rules;
 #[cfg(test)]
 mod tests;
+mod traffic;
 
 use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
-use portal_engine::records::Records;
-use serde_json::{Value, json};
+use portal_engine::records::{Actor, Records};
+use portal_engine::schedule::{self, Schedule};
+use serde_json::{Map, Value, json};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Templates show pictures and calls play recordings from other hosts; nothing else may load from outside.
+const CSP: &str = "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; \
+font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 pub struct Communications;
 
 impl Extension for Communications {
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        routes::router()
     }
 
-    /// Whoever queues a message (a person, another portal's campaign, a retry), the people who switched its kind off
-    /// do not get it: they are taken out, and a message nobody is left for is logged as skipped with the reason.
+    /// Whoever queues a message (a person, another portal's campaign, a retry), the sending rules hold: see
+    /// [`outbox::prepare`]. A fragment that templates still use cannot be deleted.
     fn before_write<'a>(
         &'a self,
         records: &'a Records,
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
-            if draft.module != "messages"
-                || !matches!(draft.kind, WriteKind::Create | WriteKind::Update)
-                || draft.text("status") != "queued"
-            {
-                return Ok(());
-            }
-            let (channel, category) = (
-                draft.text("channel").to_owned(),
-                draft.text("category").to_owned(),
-            );
-            if !rules::is_optional_category(&category)
-                || !matches!(channel.as_str(), "email" | "whatsapp")
-            {
-                return Ok(());
-            }
-            let changes = routes::changes(records, &draft.org).await?;
-            match rules::still_wanted(&changes, &channel, draft.text("recipient"), &category) {
-                None => {}
-                Some(kept) if kept.is_empty() => {
-                    draft.values.insert("status".into(), json!("skipped"));
-                    draft.values.insert(
-                        "error".into(),
-                        Value::String(rules::opted_out_reason(&channel, &category)),
-                    );
+            match (draft.module.as_str(), draft.kind) {
+                ("messages", WriteKind::Create | WriteKind::Update) => {
+                    let was = draft.current.as_ref().map(|c| &c.values);
+                    outbox::prepare(records, &draft.org, was, &mut draft.values).await
                 }
-                Some(kept) => {
-                    draft
-                        .values
-                        .insert("recipient".into(), Value::String(kept.join(", ")));
+                ("fragments", WriteKind::Delete) => {
+                    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
+                    match library::users_of(records, &draft.org, id).await? {
+                        0 => Ok(()),
+                        n => Err(routes::refuse(format!(
+                            "{n} {} this fragment. Connect them to another one first.",
+                            if n == 1 {
+                                "template uses"
+                            } else {
+                                "templates use"
+                            }
+                        ))),
+                    }
                 }
+                _ => Ok(()),
             }
-            Ok(())
         })
     }
+
+    /// What Integrations reports about a call becomes a line of the call's event log.
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if !ev.kind.starts_with("integrations.deliveries.") {
+                return Ok(());
+            }
+            call_event(records, ev).await.map_err(|e| e.message)
+        })
+    }
+
+    fn csp(&self) -> Option<&'static str> {
+        Some(CSP)
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<portal_engine::mcp::McpTool> {
+        mcp::tools()
+    }
+
+    /// Messages on hold go as soon as their channel runs and has room.
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![Schedule::every(
+            "communications.release-held",
+            Duration::from_secs(60),
+            |records| async move {
+                for org in schedule::orgs(&records).await? {
+                    outbox::release(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
+                }
+                Ok(())
+            },
+        )]
+    }
+
+    fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {
+        library::prompts()
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<portal_engine::links::PublicPage> {
+        vec![preferences::public_page()]
+    }
+}
+
+async fn call_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let empty = Map::new();
+    let values = ev.data["values"].as_object().unwrap_or(&empty);
+    let Some((message, kind, level)) = traffic::call_event(values) else {
+        return Ok(());
+    };
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    let delivery = format!("integrations.deliveries:{id}");
+    let Some(call) = records
+        .find_by_source(&ev.org_id, "calls", &delivery)
+        .await?
+    else {
+        return Ok(());
+    };
+    // One line per status, however often the event is delivered.
+    let status = rules::text(values, "status");
+    let source = format!("{delivery}:{status}");
+    if records
+        .find_by_source(&ev.org_id, "call-events", &source)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let line = json!({
+        "message": message, "call": call.id, "kind": kind, "level": level, "provider": rules::text(values, "provider"),
+        "data": Value::Object(values.clone()).to_string().chars().take(routes::BODY_MAX).collect::<String>(),
+    });
+    let line = line.as_object().cloned().unwrap_or_default();
+    let actor = Actor::person("integrations@communications");
+    records
+        .create(&ev.org_id, "call-events", &line, Some(source), &actor)
+        .await?;
+    Ok(())
 }
 
 const DEFINITION: &str = include_str!("../../portal.json");

@@ -203,7 +203,9 @@ pub fn render(
         Some(Ok(f)) => compose_fragment(body, &f.header, &f.footer),
     };
     let filled = with_footer_note(footer_note, vars);
-    let variables = detect_variables(&format!("{subject}\n{source}"));
+    let mut variables = detect_variables(&format!("{subject}\n{source}"));
+    // The person's own link is filled in when the email is sent.
+    variables.retain(|v| v != "unsubscribe_url");
     for v in &variables {
         if !filled.contains_key(v) {
             warnings.push(format!("No value for {{{{{v}}}}}"));
@@ -424,7 +426,7 @@ pub fn opted_out_now(changes: &[Change], channel: &str) -> BTreeMap<String, Vec<
 }
 
 /// The address inside `Asha <asha@acme.com>`, or the text itself.
-fn bare_address(to: &str) -> String {
+pub fn bare_address(to: &str) -> String {
     let inner = to
         .rsplit_once('<')
         .and_then(|(_, rest)| rest.split_once('>'))
@@ -651,7 +653,13 @@ pub fn reason_bucket(reason: &str) -> &'static str {
         "Template missing"
     } else if reason.starts_with("Opted out") {
         "Opted out"
-    } else if reason.starts_with("No ") && reason.contains("connection is available") {
+    } else if reason.starts_with("Weekly limit") || reason.starts_with("Daily limit") {
+        "Sending limit"
+    } else if reason.contains("sending is paused") {
+        "Channel paused"
+    } else if (reason.starts_with("No ") && reason.contains("connection"))
+        || reason.starts_with("The default ")
+    {
         "No connection"
     } else if reason.starts_with("Refused by the mail server") {
         "Mail server refused"

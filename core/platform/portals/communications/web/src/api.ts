@@ -1,5 +1,6 @@
 /** The Communications portal's own API (`/api/o/:org/...`, server/src/routes.rs) and the shapes it answers with. */
 import { moduleApi, orgApi, recordApi, request, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import type { Health } from './deskApi.ts';
 
 export type Bucket = { key: string; count: number };
 
@@ -14,6 +15,7 @@ export type EmailDashboard = {
   not_delivered_reasons: Bucket[];
   not_delivered_templates: Bucket[];
   repeat_failures: Array<{ address: string; failures: number; last_reason: string; last_failed_at: string | null }>;
+  alerts: Health[];
 };
 
 export type TemplateUsage = {
@@ -57,6 +59,8 @@ export type PreferenceInput = {
   reason: string;
   ref: string;
   note: string;
+  /** Send the person an email that says what changed. */
+  confirm: boolean;
 };
 
 export type OtpDay = {

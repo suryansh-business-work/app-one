@@ -11,8 +11,9 @@ const dashboard = {
   not_delivered_reasons: [{ key: 'Opted out', count: 2 }, { key: 'Mailbox does not exist', count: 2 }],
   not_delivered_templates: [{ key: 'promo', count: 3 }, { key: '', count: 1 }],
   repeat_failures: [{ address: 'gone@example.com', failures: 2, last_reason: '550 No such user', last_failed_at: '2026-12-11T09:00:00Z' }],
+  alerts: [{ channel: 'email', name: 'Email', kind: 'stuck', count: 4, since: '2026-12-11T09:00:00Z', reason: 'No provider', advice: 'Connect an email provider in Integrations.' }],
 };
-const empty = { ...dashboard, attempts: 0, recipients: 0, sent: 0, skipped: 0, failed: 0, partially_refused: 0, not_delivered_reasons: [], not_delivered_templates: [], repeat_failures: [] };
+const empty = { ...dashboard, attempts: 0, recipients: 0, sent: 0, skipped: 0, failed: 0, partially_refused: 0, not_delivered_reasons: [], not_delivered_templates: [], repeat_failures: [], alerts: [] };
 
 describe('Email dashboard', () => {
   it('shows the tiles, the reasons, the templates and the addresses failing again', async () => {
@@ -21,6 +22,8 @@ describe('Email dashboard', () => {
     expect(await screen.findByText('Attempts (log rows)')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('1 partly refused')).toBeInTheDocument();
+    expect(screen.getByText('Email: 4 messages are waiting to go out')).toBeInTheDocument();
+    expect(screen.getByText(/No provider. Connect an email provider in Integrations./)).toBeInTheDocument();
     const reasons = screen.getByRole('list', { name: 'Why nothing went out' });
     expect(within(reasons).getByText('Opted out')).toBeInTheDocument();
     const templates = screen.getByRole('list', { name: 'Templates that did not deliver' });

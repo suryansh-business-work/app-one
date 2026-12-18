@@ -9,15 +9,20 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    asha: String,
+pub struct World {
+    pub h: Harness,
+    pub asha: String,
 }
 
 impl World {
-    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         self.h
             .call(
                 method,
@@ -28,15 +33,15 @@ impl World {
             .await
     }
 
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(Method::GET, path, None).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(Method::POST, path, Some(body)).await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -46,15 +51,15 @@ impl World {
             .id
     }
 
-    async fn messages(&self) -> Vec<Value> {
+    pub async fn messages(&self) -> Vec<Value> {
         let (_, page) = self.get("/m/messages?pageSize=100").await;
         page["items"].as_array().unwrap().clone()
     }
 }
 
 /// Asha is a member of Acme with this portal; Acme has a general fragment and a welcome and a promo template.
-async fn world() -> (World, String, String) {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Communications))).await;
+pub async fn world() -> (World, String, String) {
+    let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(Communications))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(
         ORG,

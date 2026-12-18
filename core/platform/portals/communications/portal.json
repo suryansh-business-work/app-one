@@ -37,12 +37,18 @@
         { "key": "template", "label": "Template", "type": "text", "search": true, "help": "The template's name. For WhatsApp and SMS providers that need approved templates, each line of the message fills one parameter." },
         { "key": "body", "label": "Message", "type": "longtext", "help": "For email made from a template, the HTML as it was sent." },
         { "key": "variables", "label": "Variables", "type": "longtext", "help": "The template variables it was rendered with, as JSON." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "queued", "label": "Queued" }, { "value": "held", "label": "On hold" }, { "value": "sent", "label": "Sent" }, { "value": "delivered", "label": "Delivered" }, { "value": "read", "label": "Read" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
         { "key": "origin", "label": "Origin", "type": "select", "defaultValue": "manual", "filter": true, "help": "What made it: a person, a template send, a test, an automation or a campaign.", "options": [{ "value": "manual", "label": "Manual" }, { "value": "template", "label": "Template" }, { "value": "test", "label": "Test" }, { "value": "automation", "label": "Automation" }, { "value": "campaign", "label": "Campaign" }] },
         { "key": "provider", "label": "Provider", "type": "text", "search": true },
         { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message." },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
-        { "key": "error", "label": "Error", "type": "text", "help": "Why it was skipped or failed, as decided here or reported by the provider." }
+        { "key": "error", "label": "Error", "type": "text", "help": "Why it was skipped, held or failed, as decided here or reported by the provider." },
+        { "key": "queuedAt", "label": "Queued at", "type": "datetime", "help": "Filled by itself when it is handed to Integrations." },
+        { "key": "deliveredAt", "label": "Delivered at", "type": "datetime", "help": "Filled by itself when the provider reports it." },
+        { "key": "readAt", "label": "Read at", "type": "datetime", "help": "Filled by itself when the provider reports it." },
+        { "key": "failedAt", "label": "Failed at", "type": "datetime", "help": "Filled by itself when a send fails." },
+        { "key": "attempts", "label": "Tries", "type": "number", "help": "How many times it was handed to Integrations." },
+        { "key": "cost", "label": "Cost", "type": "currency", "currency": "INR", "help": "From the rates in Sending rules, when it goes out." }
       ]
     },
     {
@@ -63,8 +69,12 @@
         { "key": "subject", "label": "Subject", "type": "text", "help": "Email only. May use {{variables}}." },
         { "key": "body", "label": "Body", "type": "longtext", "required": true, "search": true, "help": "Email: HTML with {{variable}} placeholders. WhatsApp and SMS: use {{1}}, {{2}} … for the parts filled in when sending." },
         { "key": "fragment", "label": "Header and footer", "type": "ref", "module": "fragments", "filter": true, "help": "Email only: the fragment that wraps the body. Empty sends it bare." },
-        { "key": "footerNote", "label": "Footer note", "type": "text", "help": "Email only: this template's own sentence for {{footer_note}} in the footer." },
-        { "key": "variables", "label": "Variables", "type": "longtext", "help": "Email only: the variables it uses, as JSON [{ key, description, sample }]." },
+        { "key": "footerNote", "label": "Footer note", "type": "text", "help": "Email: this template's own sentence for {{footer_note}} in the footer. WhatsApp: the small line under the message." },
+        { "key": "variables", "label": "Variables", "type": "longtext", "help": "The variables it uses, as JSON [{ key, description, sample }]. WhatsApp and SMS keys are 1, 2 …" },
+        { "key": "header", "label": "WhatsApp header", "type": "select", "defaultValue": "none", "help": "WhatsApp only: what stands above the message in the approved template.", "options": [{ "value": "none", "label": "None" }, { "value": "text", "label": "Text" }, { "value": "image", "label": "Image" }, { "value": "video", "label": "Video" }, { "value": "document", "label": "Document" }] },
+        { "key": "headerText", "label": "Header text", "type": "text", "help": "WhatsApp only: the bold line of a text header, or the file name of a document." },
+        { "key": "mediaUrl", "label": "Header media", "type": "url", "help": "WhatsApp only: the public https address of the header's image, video or document." },
+        { "key": "buttons", "label": "Buttons", "type": "longtext", "help": "WhatsApp only: its buttons, as JSON [{ text, kind: reply | url | phone, value }]." },
         { "key": "active", "label": "Active", "type": "boolean", "defaultValue": true, "filter": true, "help": "A switched-off email template is skipped, not sent." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "pending-approval", "label": "Pending approval" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] }
       ]
@@ -207,7 +217,7 @@
       "fields": [
         { "key": "contact", "label": "Contact", "type": "text", "required": true, "list": true, "search": true },
         { "key": "phone", "label": "Phone", "type": "text", "list": true, "search": true },
-        { "key": "direction", "label": "Direction", "type": "select", "defaultValue": "outbound", "filter": true, "options": [{ "value": "outbound", "label": "Outbound" }, { "value": "inbound", "label": "Inbound" }] },
+        { "key": "direction", "label": "Direction", "type": "select", "defaultValue": "outbound", "list": true, "filter": true, "options": [{ "value": "outbound", "label": "Outbound" }, { "value": "inbound", "label": "Inbound" }] },
         { "key": "mode", "label": "Mode", "type": "select", "defaultValue": "portal", "list": true, "filter": true, "help": "Portal and AI calls are placed by the carrier; device calls ring from a phone.", "options": [{ "value": "portal", "label": "Portal" }, { "value": "ai", "label": "AI agent" }, { "value": "device", "label": "Device" }] },
         { "key": "provider", "label": "Carrier", "type": "text", "list": true, "search": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "initiated", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "initiated", "label": "Started" }, { "value": "ringing", "label": "Ringing" }, { "value": "in-progress", "label": "In progress" }, { "value": "completed", "label": "Completed" }, { "value": "busy", "label": "Busy" }, { "value": "no-answer", "label": "No answer" }, { "value": "failed", "label": "Failed" }, { "value": "cancelled", "label": "Cancelled" }] },
@@ -216,7 +226,7 @@
         { "key": "billedSeconds", "label": "Billed (s)", "type": "number" },
         { "key": "cost", "label": "Cost", "type": "number", "help": "What the carrier charged, in the call's currency." },
         { "key": "costCurrency", "label": "Currency", "type": "select", "defaultValue": "inr", "options": [{ "value": "inr", "label": "INR" }, { "value": "usd", "label": "USD" }, { "value": "eur", "label": "EUR" }, { "value": "gbp", "label": "GBP" }] },
-        { "key": "fromNumber", "label": "From number", "type": "text" },
+        { "key": "fromNumber", "label": "From number", "type": "text", "search": true },
         { "key": "agent", "label": "Agent", "type": "text", "search": true },
         { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true },
         { "key": "recordingUrl", "label": "Recording", "type": "url" },
@@ -250,6 +260,29 @@
         { "key": "totalMs", "label": "Total (ms)", "type": "number", "list": true },
         { "key": "data", "label": "Data", "type": "longtext" }
       ]
+    },
+    {
+      "id": "sending-rules",
+      "name": "Sending rules",
+      "singular": "Sending rule",
+      "description": "Per channel: pause everything, how many messages may go out, what one costs, and the month's target.",
+      "titleField": "name",
+      "writes": "extension",
+      "unique": [["channel"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
+        { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "sms", "label": "SMS" }, { "value": "whatsapp", "label": "WhatsApp" }] },
+        { "key": "paused", "label": "Paused", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Messages wait on hold until it is switched back on." },
+        { "key": "pauseReason", "label": "Why it is paused", "type": "text" },
+        { "key": "dailyCap", "label": "Messages in 24 hours", "type": "number", "list": true, "help": "0 is no limit. What is over it waits on hold." },
+        { "key": "personWeeklyCap", "label": "Optional messages per person in 7 days", "type": "number", "list": true, "help": "0 is no limit. Counts only kinds of message a person can switch off." },
+        { "key": "monthlyTarget", "label": "Messages to send a month", "type": "number", "help": "0 is no target." },
+        { "key": "rateMarketing", "label": "Marketing rate", "type": "currency", "currency": "INR" },
+        { "key": "rateUtility", "label": "Utility rate", "type": "currency", "currency": "INR" },
+        { "key": "rateAuthentication", "label": "Authentication rate", "type": "currency", "currency": "INR" },
+        { "key": "rateService", "label": "Service rate", "type": "currency", "currency": "INR" }
+      ]
     }
   ],
   "kpis": [
@@ -273,22 +306,27 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "dashboard", "label": "Dashboard", "kind": "custom", "group": "Messaging" },
     { "id": "announcements", "label": "Announcements", "kind": "module", "module": "announcements", "group": "Messaging" },
     { "id": "messages", "label": "Outbox", "kind": "module", "module": "messages", "group": "Messaging" },
     { "id": "templates", "label": "All templates", "kind": "module", "module": "templates", "group": "Messaging" },
+    { "id": "sending-rules", "label": "Sending rules", "kind": "custom", "module": "sending-rules", "group": "Messaging" },
     { "id": "email-dashboard", "label": "Email dashboard", "kind": "custom", "group": "Email" },
     { "id": "email-templates", "label": "Email templates", "kind": "custom", "group": "Email" },
     { "id": "fragments", "label": "Fragments", "kind": "custom", "module": "fragments", "group": "Email" },
     { "id": "email-logs", "label": "Email logs", "kind": "custom", "group": "Email" },
     { "id": "mail-preferences", "label": "Mail preferences", "kind": "custom", "module": "preference-changes", "group": "Email" },
     { "id": "mailboxes", "label": "Mail automation", "kind": "module", "module": "mailboxes", "group": "Email" },
+    { "id": "whatsapp-dashboard", "label": "WhatsApp dashboard", "kind": "custom", "group": "WhatsApp" },
+    { "id": "whatsapp-templates", "label": "WhatsApp templates", "kind": "custom", "group": "WhatsApp" },
+    { "id": "whatsapp-logs", "label": "WhatsApp logs", "kind": "custom", "group": "WhatsApp" },
     { "id": "slack", "label": "Slack workspace", "kind": "custom", "module": "slack-channels", "group": "Slack" },
-    { "id": "slack-logs", "label": "Slack logs", "kind": "module", "module": "slack-messages", "group": "Slack" },
-    { "id": "otp-logs", "label": "OTP logs", "kind": "module", "module": "otp-logs", "group": "OTP" },
+    { "id": "slack-logs", "label": "Slack logs", "kind": "custom", "module": "slack-messages", "group": "Slack" },
+    { "id": "otp-logs", "label": "OTP logs", "kind": "custom", "module": "otp-logs", "group": "OTP" },
     { "id": "otp-analytics", "label": "OTP analytics", "kind": "custom", "group": "OTP" },
     { "id": "calls-dashboard", "label": "Calls dashboard", "kind": "custom", "group": "Calls" },
-    { "id": "calls", "label": "All calls", "kind": "module", "module": "calls", "group": "Calls" },
-    { "id": "call-events", "label": "Event log", "kind": "module", "module": "call-events", "group": "Calls" }
+    { "id": "calls", "label": "All calls", "kind": "custom", "module": "calls", "group": "Calls" },
+    { "id": "call-events", "label": "Event log", "kind": "custom", "module": "call-events", "group": "Calls" }
   ],
   "reactions": [
     {"on":"marketing.tasks.created","when":[{"field":"kind","op":"eq","value":"email"},{"field":"status","op":"eq","value":"queued"}],"action":"create","module":"messages","set":{"recipient":"$values.toEmail","channel":"email","category":"marketing","subject":"$values.subject","body":"$values.body","status":"queued","origin":"automation"}},
