@@ -2,7 +2,7 @@
  * The design screen of a page or component: blocks to build it with, its own CSS (and script, for owners and admins),
  * a live preview drawn with the site's design system, and save, publish and earlier versions.
  */
-import { ApiError, errorMessage, FormDialog, StatusChip, useApi } from '@dashapp/platform-ui';
+import { ApiError, errorMessage, StatusChip, useApi, useConfirm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -17,8 +17,10 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { documentPath, post, put, siteApi, txt, type DesignDocument, type DesignKind, type Draft, type PlacedComponent } from '../api.ts';
-import { Choice, day, Field, Loaded, useSite } from '../common.tsx';
+import { Choice, Field, Loaded, useSite } from '../common.tsx';
+import { ImageField } from '../images/Images.tsx';
 import { BLOCK_TYPES, move, newBlock, parseBlocks, previewDocument, toHtml, type Block, type BlockType } from './blocks.ts';
+import { PreviewLinksDialog, VersionsDialog } from './History.tsx';
 
 type Props = Readonly<{ kind: DesignKind; id: string; onClose: () => void }>;
 
@@ -58,7 +60,8 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
-  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dialog, setDialog] = useState<'versions' | 'share' | null>(null);
+  const confirm = useConfirm();
   const html = useMemo(() => toHtml(blocks), [blocks]);
   const preview = useMemo(() => previewDocument({ html, css, siteCss: doc.site.css, fontsHref: doc.site.fontsHref, fontUrls: doc.site.fontUrls, components: doc.components }), [html, css, doc]);
   const current = blocks.find((b) => b.id === selected) ?? null;
@@ -90,14 +93,23 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
     setDirty(false);
   };
 
+  const leave = async () => {
+    if (!dirty || await confirm({ title: 'Leave without saving?', message: 'Your changes since the last save are lost.', confirmLabel: 'Leave', destructive: true })) onClose();
+  };
+  const unpublish = async () => {
+    if (!(await confirm({ title: `Take ${name} off the site?`, message: 'Visitors stop seeing it. The draft stays.', confirmLabel: 'Take it off' }))) return;
+    await run('unpublish', async () => { await post(org, `${documentPath(kind, id)}/unpublish`); onReload(); });
+  };
+
   return (
     <Stack spacing={1.5}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button color="inherit" onClick={onClose}>← Back</Button>
-        <Typography variant="h2" sx={{ flexGrow: 1 }}>{name}</Typography>
+      <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+        <Button color="inherit" onClick={() => void leave()}>← Back</Button>
+        <Typography variant="h2" component="h1" sx={{ flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{name}</Typography>
         <StatusChip label={status === 'published' ? `Published${doc.published ? ` v${doc.published.version}` : ''}` : status === 'archived' ? 'Archived' : 'Draft'} tone={status === 'published' ? 'good' : 'neutral'} />
         {dirty && <Typography variant="caption" color="text.secondary">Unsaved changes</Typography>}
-        <Button onClick={() => setVersionsOpen(true)} disabled={!!busy}>Versions ({doc.versions.length})</Button>
+        <Button onClick={() => setDialog('share')} disabled={!!busy}>Share a preview</Button>
+        <Button onClick={() => setDialog('versions')} disabled={!!busy}>Versions ({doc.versions.length})</Button>
         <Button variant="outlined" disabled={!!busy || !dirty} onClick={() => void run('save', async () => { await save(); setNotice({ tone: 'success', text: 'Draft saved.' }); })}>{busy === 'save' ? 'Saving…' : 'Save draft'}</Button>
         <Button variant="contained" disabled={!!busy} onClick={() => void run('publish', async () => {
           if (dirty) await save();
@@ -106,13 +118,13 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
           onReload();
         })}>{busy === 'publish' ? 'Publishing…' : 'Publish'}</Button>
         {status === 'published' && (
-          <Button color="inherit" disabled={!!busy} onClick={() => void run('unpublish', async () => { await post(org, `${documentPath(kind, id)}/unpublish`); onReload(); })}>Unpublish</Button>
+          <Button color="inherit" disabled={!!busy} onClick={() => void unpublish()}>Unpublish</Button>
         )}
       </Stack>
       {notice && <Alert severity={notice.tone} action={notice.tone === 'warning' ? <Button color="inherit" size="small" onClick={onReload}>Reload</Button> : undefined}>{notice.text}</Alert>}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '380px 1fr' }, gap: 1.5, alignItems: 'start' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '380px minmax(0, 1fr)' }, gap: 1.5, alignItems: 'start' }}>
         <Paper variant="outlined" sx={{ p: 1.5 }}>
-          <Tabs value={tab} onChange={(_, v: typeof tab) => setTab(v)} sx={{ mb: 1 }}>
+          <Tabs value={tab} onChange={(_, v: typeof tab) => setTab(v)} sx={{ mb: 1 }} aria-label="Parts of the design">
             <Tab value="blocks" label="Blocks" />
             <Tab value="css" label="CSS" />
             <Tab value="js" label="Script" />
@@ -126,8 +138,8 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
               {blocks.length === 0 ? <Typography variant="body2" color="text.secondary">Nothing here yet. Add a block to start.</Typography> : (
                 <List dense disablePadding aria-label="Blocks">
                   {blocks.map((b, i) => (
-                    <Stack key={b.id} direction="row" sx={{ alignItems: 'center' }}>
-                      <ListItemButton selected={b.id === selected} onClick={() => setSelected(b.id)} sx={{ borderRadius: 1 }}>
+                    <Stack key={b.id} component="li" direction="row" sx={{ alignItems: 'center' }}>
+                      <ListItemButton selected={b.id === selected} onClick={() => setSelected(b.id)} sx={{ borderRadius: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                         <ListItemText primary={BLOCK_NAMES[b.type]} secondary={blockSummary(b)} />
                       </ListItemButton>
                       <IconButton size="small" aria-label={`Move block ${i + 1} up`} disabled={i === 0} onClick={() => change(move(blocks, i, -1))}>↑</IconButton>
@@ -149,16 +161,17 @@ function Editor({ kind, id, doc, onClose, onReload }: Readonly<{ kind: DesignKin
           <iframe title="Preview" sandbox="" srcDoc={preview} style={{ width: '100%', height: 640, border: 0, background: '#fff' }} />
         </Paper>
       </Box>
-      {versionsOpen && (
-        <VersionsDialog doc={doc} onClose={() => setVersionsOpen(false)} onRestore={async (n) => {
-          const answer = await post<{ draft: Draft; updatedAt: string }>(org, `${documentPath(kind, id)}/versions/${n}/restore`);
-          setBlocks(parseBlocks(answer.draft.blocks, answer.draft.html));
-          setCss(answer.draft.css);
-          setJs(answer.draft.js);
-          setBase(answer.updatedAt);
+      {dialog === 'share' && <PreviewLinksDialog kind={kind} id={id} name={name} onClose={() => setDialog(null)} />}
+      {dialog === 'versions' && (
+        <VersionsDialog kind={kind} id={id} onClose={() => setDialog(null)} onRestored={(r) => {
+          setBlocks(parseBlocks(r.draft.blocks, r.draft.html));
+          setCss(r.draft.css);
+          setJs(r.draft.js);
+          setBase(r.updatedAt);
           setDirty(false);
-          setVersionsOpen(false);
-          setNotice({ tone: 'success', text: `Version ${n} is back in the draft. Publish to make it live.` });
+          setDialog(null);
+          setNotice({ tone: 'success', text: r.published ? `Version ${r.version} is live again.` : `Version ${r.version} is back in the draft. Publish to make it live.` });
+          if (r.published) onReload();
         }} />
       )}
     </Stack>
@@ -176,7 +189,7 @@ function BlockFields({ block: b, components, onChange }: Readonly<{ block: Block
       {b.type === 'text' && text('Text', 'text', { multiline: true })}
       {b.type === 'list' && text('Items', 'text', { multiline: true, help: 'One item per line' })}
       {b.type === 'quote' && <>{text('Quote', 'text', { multiline: true })}{text('Who said it', 'cite')}</>}
-      {b.type === 'image' && <>{text('Image address', 'src', { help: 'https:// or a site path like /images/team.jpg' })}{text('Description for screen readers', 'alt')}</>}
+      {b.type === 'image' && <><ImageField label="Image address" value={b.src ?? ''} onChange={(src) => onChange({ src })} onPick={(i) => onChange({ src: i.url, alt: b.alt || i.name })} help="https:// or a site path like /images/team.jpg" />{text('Description for screen readers', 'alt')}</>}
       {b.type === 'button' && <>{text('Label', 'text')}{text('Link', 'href', { help: '/contact, https://…, mailto: or tel:' })}</>}
       {b.type === 'spacer' && <Field label="Height (px)" type="number" value={String(b.size ?? 32)} onChange={(v) => onChange({ size: Number(v) || 0 })} />}
       {b.type === 'html' && <Field label="HTML" value={b.html ?? ''} onChange={(v) => onChange({ html: v })} multiline rows={6} mono />}
@@ -187,23 +200,5 @@ function BlockFields({ block: b, components, onChange }: Readonly<{ block: Block
       )}
       {b.type !== 'html' && b.type !== 'component' && text('CSS class', 'className')}
     </Stack>
-  );
-}
-
-function VersionsDialog({ doc, onClose, onRestore }: Readonly<{ doc: DesignDocument; onClose: () => void; onRestore: (n: number) => Promise<void> }>) {
-  const [chosen, setChosen] = useState<number | null>(doc.versions[0]?.version ?? null);
-  return (
-    <FormDialog title="Published versions" description="Bring an earlier version back into the draft." submitLabel="Restore" onClose={onClose} disabled={chosen === null}
-      onSubmit={() => onRestore(chosen as number /* Restore stays disabled until a version is chosen */)}>
-      {doc.versions.length === 0 ? <Typography color="text.secondary">Nothing has been published yet.</Typography> : (
-        <List dense>
-          {doc.versions.map((v) => (
-            <ListItemButton key={v.version} selected={v.version === chosen} onClick={() => setChosen(v.version)}>
-              <ListItemText primary={`Version ${v.version}${doc.published?.version === v.version ? ' (live)' : ''}`} secondary={`${day(v.publishedAt)} by ${v.publishedBy}`} />
-            </ListItemButton>
-          ))}
-        </List>
-      )}
-    </FormDialog>
   );
 }

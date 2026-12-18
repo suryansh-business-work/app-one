@@ -36,6 +36,8 @@ export type Field = {
   accept?: string[];
   /** file: the largest file in MB (default 10, at most 25). */
   maxSizeMb?: number;
+  /** longtext: the most characters it takes (default 10 000). */
+  maxLength?: number;
   /** file: a list of up to 10 files instead of one. */
   multiple?: boolean;
   /** Shown on the portal's own pages only: left out of the engine's MCP tools, workflows and file events. */

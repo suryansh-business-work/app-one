@@ -186,33 +186,73 @@ export const ERROR_PAGES = [
 
 // ---- Sites ----
 
-export type SiteForm = { name: string; key: string; domains: string; active: boolean; faviconUrl: string; seoTitle: string; seoDescription: string };
+const short = (max: number) => z.string().trim().max(max, `Use ${max} characters or fewer`);
+const webLink = z.string().trim().refine((v) => v === '' || /^https?:\/\/\S+$/.test(v), 'Use an http(s) link');
+const jsonText = z.string().trim().refine((v) => {
+  if (!v) return true;
+  try {
+    JSON.parse(v);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'This is not valid JSON');
+/** Texts as the server keeps them: a blank one is null. */
+const blankToNull = <T extends Record<string, unknown>>(v: T) =>
+  Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x === '' ? null : x])) as { [K in keyof T]: T[K] | null };
+/** The words or paths of a box, one per line or separated by commas. */
+export const listOf = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))];
+
+/** What search engines and shared links show, for a site (its defaults) and for a page. */
+const shareShape = {
+  seoTitle: short(70), ogImageUrl: webLink, ogTitle: short(120), ogDescription: short(300), keywords: short(300), jsonLd: jsonText,
+};
+
+export type SiteForm = {
+  name: string; key: string; domains: string; active: boolean; faviconUrl: string; seoTitle: string; seoDescription: string;
+  ogImageUrl: string; ogTitle: string; ogDescription: string; twitterCard: string; keywords: string; jsonLd: string;
+  headerFragment: string; footerFragment: string; hideFromSearch: boolean; blockedPaths: string;
+};
 
 export const siteSchema = z
   .object({
     name: z.string().trim().min(1, 'Name the site').max(120, 'Use 120 characters or fewer'),
     key: z.string().trim().min(1, 'Give the site a key').regex(SLUG, 'A key is lowercase letters, digits and hyphens'),
     domains: z.string().refine(
-      (v) => v.split(/[\s,]+/).filter(Boolean).every((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d)),
+      (v) => listOf(v).every((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d)),
       'List domains like example.com, separated by commas',
     ),
     active: z.boolean(),
-    faviconUrl: z.string().trim().refine((v) => v === '' || /^https?:\/\/\S+$/.test(v), 'Use an http(s) link'),
-    seoTitle: z.string().trim().max(70, 'Use 70 characters or fewer'),
-    seoDescription: z.string().trim().max(170, 'Use 170 characters or fewer'),
+    faviconUrl: webLink,
+    seoDescription: short(170),
+    twitterCard: z.string(),
+    headerFragment: z.string(),
+    footerFragment: z.string(),
+    hideFromSearch: z.boolean(),
+    blockedPaths: z.string().refine((v) => listOf(v).every((p) => p.startsWith('/')), 'Start each path with /, like /thank-you'),
+    ...shareShape,
   })
-  .transform((v) => ({
-    name: v.name, key: v.key, active: v.active,
-    domains: v.domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter(Boolean),
-    faviconUrl: v.faviconUrl || null, seoTitle: v.seoTitle || null, seoDescription: v.seoDescription || null,
-  }));
+  .transform((v) => ({ ...blankToNull(v), domains: listOf(v.domains.toLowerCase()), blockedPaths: listOf(v.blockedPaths) }));
 
 export type PageForm = { title: string; path: string };
 
-export const pageSchema = z.object({
+const pageShape = {
   title: z.string().trim().min(1, 'Give the page a title').max(160, 'Use 160 characters or fewer'),
   path: z.string().trim().toLowerCase().regex(SITE_PATH, 'A path looks like /about or /safety/tools: lowercase, no trailing slash'),
-});
+};
+export const pageSchema = z.object(pageShape);
+
+export type PageSettingsForm = PageForm & {
+  seoTitle: string; metaDescription: string; ogImageUrl: string; ogTitle: string; ogDescription: string; keywords: string; jsonLd: string;
+  canonicalUrl: string; noindex: boolean; showHeader: boolean; showFooter: boolean; inNavigation: boolean; owner: string; lastReviewed: string;
+};
+
+export const pageSettingsSchema = z
+  .object({
+    ...pageShape, ...shareShape, metaDescription: short(170), canonicalUrl: webLink, noindex: z.boolean(), showHeader: z.boolean(), showFooter: z.boolean(),
+    inNavigation: z.boolean(), owner: short(120), lastReviewed: z.string(),
+  })
+  .transform(blankToNull);
 
 // ---- Design system ----
 

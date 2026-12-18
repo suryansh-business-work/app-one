@@ -1,7 +1,8 @@
 import { check } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
-import { designSchema, emptyJob, jobForm, jobIssues, jobValues, linesOf, navSchema, pageSchema, settingsSchema, siteSchema, slugify, type JobForm } from './schemas.ts';
+import { designSchema, emptyJob, jobForm, jobIssues, jobValues, linesOf, navSchema, pageSchema, pageSettingsSchema, settingsSchema, siteSchema, slugify, type JobForm } from './schemas.ts';
 
+const moreSite = { ogImageUrl: '', ogTitle: '', ogDescription: '', twitterCard: '', keywords: '', jsonLd: '', headerFragment: '', footerFragment: '', hideFromSearch: false, blockedPaths: '' };
 const valid: JobForm = { ...emptyJob, title: 'Backend Engineer', department: 'Tech', summary: 'Build it', description: 'All of it', location: 'Pune' };
 
 describe('job post rules', () => {
@@ -81,7 +82,7 @@ describe('navigation, sites and pages', () => {
     });
   });
   it('checks a site and lists its domains', () => {
-    const form = { name: 'Acme', key: 'acme', domains: 'acme.com, WWW.acme.com', active: true, faviconUrl: '', seoTitle: '', seoDescription: '' };
+    const form = { name: 'Acme', key: 'acme', domains: 'acme.com, WWW.acme.com', active: true, faviconUrl: '', seoTitle: '', seoDescription: '', ...moreSite };
     expect(check(siteSchema, form).value).toMatchObject({ domains: ['acme.com', 'www.acme.com'], faviconUrl: null });
     expect(check(siteSchema, { ...form, key: 'Acme Site', domains: 'nope' }).errors).toEqual({
       key: 'A key is lowercase letters, digits and hyphens', domains: 'List domains like example.com, separated by commas',
@@ -129,8 +130,19 @@ describe('the rest of the rules', () => {
   });
 
   it('keeps a site’s favicon link', () => {
-    const form = { name: 'Acme', key: 'acme', domains: '', active: true, faviconUrl: 'https://acme.com/icon.png', seoTitle: 'Acme', seoDescription: 'Shop' };
+    const form = { name: 'Acme', key: 'acme', domains: '', active: true, faviconUrl: 'https://acme.com/icon.png', seoTitle: 'Acme', seoDescription: 'Shop', ...moreSite };
     expect(check(siteSchema, form).value).toMatchObject({ domains: [], faviconUrl: 'https://acme.com/icon.png', seoTitle: 'Acme', seoDescription: 'Shop' });
+  });
+
+  it('checks a page’s settings and keeps blank ones as none', () => {
+    const form = {
+      title: 'About', path: '/about', seoTitle: '', metaDescription: '', ogImageUrl: '', ogTitle: '', ogDescription: '', keywords: '', jsonLd: '{"a":1}',
+      canonicalUrl: '', noindex: false, showHeader: true, showFooter: true, inNavigation: false, owner: '', lastReviewed: '',
+    };
+    expect(check(pageSettingsSchema, form).value).toMatchObject({ title: 'About', seoTitle: null, lastReviewed: null, jsonLd: '{"a":1}', noindex: false });
+    expect(check(pageSettingsSchema, { ...form, metaDescription: 'x'.repeat(171), jsonLd: '{', canonicalUrl: '/about' }).errors).toEqual({
+      metaDescription: 'Use 170 characters or fewer', jsonLd: 'This is not valid JSON', canonicalUrl: 'Use an http(s) link',
+    });
   });
 
   it('takes a well-formed custom font', () => {

@@ -7,10 +7,10 @@
 //! write is rate limited per client address (`X-Real-IP`) and per organization: forms 5 a minute per address and 300 per
 //! organization, job views 60 and 6000; past that they answer 429.
 
-use crate::Website;
 use crate::routes::{career_settings, internal, merge};
 use crate::rules::{self, ApplicationInput, Part, text};
-use crate::store;
+use crate::store::{self, SiteState};
+use crate::{Website, content, preview, seo};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -53,10 +53,26 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
         .route("/public/o/{org}/contact", post(contact))
         .route("/public/o/{org}/sites/{site}/page", get(page))
         .route("/public/o/{org}/sites/{site}/navigation", get(navigation))
+        .route(
+            "/public/o/{org}/sites/{site}/sitemap.xml",
+            get(seo::sitemap),
+        )
+        .route("/public/o/{org}/sites/{site}/robots.txt", get(seo::robots))
+        .route(
+            "/public/o/{org}/sites/{site}/collections/{collection}",
+            get(content::entries),
+        )
+        .route(
+            "/public/o/{org}/sites/{site}/collections/{collection}/{slug}",
+            get(content::entry),
+        )
+        .route("/public/o/{org}/content/{kind}", get(content::list))
+        .route("/public/o/{org}/content/{kind}/{slug}", get(content::item))
+        .route("/public/o/{org}/preview/{token}", get(preview::show))
 }
 
 /// The organization exists here (its `superadmin.org.upserted` arrived) and is not suspended.
-async fn open_org(records: &Records, org: &str) -> ApiResult<()> {
+pub async fn open_org(records: &Records, org: &str) -> ApiResult<()> {
     let found = records
         .db
         .collection::<mongodb::bson::Document>(ORGS)
@@ -384,7 +400,7 @@ async fn contact(
         .into_response())
 }
 
-async fn site_by_key(records: &Records, org: &str, key: &str) -> ApiResult<RecordView> {
+pub async fn site_by_key(records: &Records, org: &str, key: &str) -> ApiResult<RecordView> {
     records
         .all(org, "sites", &Map::new())
         .await?
@@ -394,6 +410,65 @@ async fn site_by_key(records: &Records, org: &str, key: &str) -> ApiResult<Recor
                 && s.values.get("active").and_then(Value::as_bool) != Some(false)
         })
         .ok_or_else(|| ApiError::not_found("No such site."))
+}
+
+/// Which of the site's header and footer a design is drawn with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Chrome {
+    pub header: bool,
+    pub footer: bool,
+}
+
+impl Chrome {
+    /// What a page's settings say; both unless it turns one off.
+    pub fn of_page(page: &Map<String, Value>) -> Self {
+        let shows = |key: &str| page.get(key).and_then(Value::as_bool) != Some(false);
+        Self {
+            header: shows("showHeader"),
+            footer: shows("showFooter"),
+        }
+    }
+}
+
+/// `body` as visitors get it on `site`: between the site's published header and footer, with its published components
+/// in place and the site's design and code. Also answers that design and code.
+pub async fn compose(
+    records: &Records,
+    org: &str,
+    site: Option<&RecordView>,
+    body: &Part,
+    chrome: Chrome,
+) -> ApiResult<(Part, SiteState)> {
+    let db = &records.db;
+    let Some(site) = site else {
+        let s = SiteState::default();
+        let out = rules::compose_page(body, None, None, &HashMap::new(), &s.design, &s.code);
+        return Ok((out, s));
+    };
+    let mut of_site = Map::new();
+    of_site.insert("site".into(), json!(site.id));
+    let fragments = records.all(org, "fragments", &of_site).await?;
+    let ids: Vec<String> = fragments.iter().map(|f| f.id.clone()).collect();
+    let parts = store::published_parts(db, org, "fragments", &ids).await?;
+    let by_key: HashMap<String, Part> = fragments
+        .iter()
+        .filter_map(|f| Some((text(&f.values, "key")?, parts.get(&f.id)?.clone())))
+        .collect();
+    let part_of = |field: &str, show: bool| {
+        text(&site.values, field)
+            .filter(|_| show)
+            .and_then(|id| parts.get(&id))
+    };
+    let s = store::site_state(db, org, &site.id).await?;
+    let out = rules::compose_page(
+        body,
+        part_of("headerFragment", chrome.header),
+        part_of("footerFragment", chrome.footer),
+        &by_key,
+        &s.design,
+        &s.code,
+    );
+    Ok((out, s))
 }
 
 #[derive(Deserialize)]
@@ -434,43 +509,15 @@ async fn page(
             404,
         ),
     };
-    let db = &records.db;
-    let docs = store::published_parts(db, &org, "pages", std::slice::from_ref(&found.id))
-        .await
-        .map_err(|e| internal(&e))?;
-    let body = docs.get(&found.id).cloned().unwrap_or_default();
-    let fragments = records.all(&org, "fragments", &Map::new()).await?;
-    let ids: Vec<String> = fragments
-        .iter()
-        .filter(|f| text(&f.values, "site").as_deref() == Some(site.id.as_str()))
-        .map(|f| f.id.clone())
-        .collect();
-    let parts = store::published_parts(db, &org, "fragments", &ids)
-        .await
-        .map_err(|e| internal(&e))?;
-    let by_key: HashMap<String, Part> = fragments
-        .iter()
-        .filter_map(|f| Some((text(&f.values, "key")?, parts.get(&f.id)?.clone())))
-        .collect();
-    let chrome = |field: &str, show: &str| -> Option<Part> {
-        if found.values.get(show).and_then(Value::as_bool) == Some(false) {
-            return None;
-        }
-        parts.get(&text(&site.values, field)?).cloned()
-    };
-    let header = chrome("headerFragment", "showHeader");
-    let footer = chrome("footerFragment", "showFooter");
-    let s = store::site_state(db, &org, &site.id)
-        .await
-        .map_err(|e| internal(&e))?;
-    let out = rules::compose_page(
-        &body,
-        header.as_ref(),
-        footer.as_ref(),
-        &by_key,
-        &s.design,
-        &s.code,
-    );
+    let d = store::load_or_new(&records.db, &org, "pages", &found.id).await?;
+    let (out, s) = compose(
+        records,
+        &org,
+        Some(&site),
+        &d.published.part(),
+        Chrome::of_page(&found.values),
+    )
+    .await?;
     let v = &found.values;
     let pick = |own: &str, site_key: &str| text(v, own).or_else(|| text(&site.values, site_key));
     Ok(Json(json!({
@@ -481,9 +528,10 @@ async fn page(
             "description": pick("metaDescription", "seoDescription"),
             "image": pick("ogImageUrl", "ogImageUrl"),
             "canonical": text(v, "canonicalUrl"),
-            "noindex": rules::flag(v, "noindex") || status != 200,
+            "noindex": rules::flag(v, "noindex") || rules::flag(&site.values, "hideFromSearch") || status != 200,
             "ogTitle": pick("ogTitle", "ogTitle"),
             "ogDescription": pick("ogDescription", "ogDescription"),
+            "twitterCard": text(&site.values, "twitterCard").unwrap_or_else(|| "summary".into()),
             "keywords": pick("keywords", "keywords"),
             "jsonLd": pick("jsonLd", "jsonLd").filter(|j| rules::is_json_or_blank(j)),
             "favicon": text(&site.values, "faviconUrl"),
@@ -491,7 +539,7 @@ async fn page(
         "html": out.html,
         "css": out.css,
         "js": out.js,
-        "headHtml": s.code.head_html,
+        "headHtml": format!("{}{}", s.code.head_html, d.head_html),
         "bodyEndHtml": s.code.body_end_html,
         "fontsHref": rules::google_fonts_href(&s.design.fonts),
         "fontUrls": s.design.font_urls,

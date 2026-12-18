@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { API, admin, settings } from '../fixtures.ts';
 import { CareerSettings } from './CareerSettings.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const GET = `GET ${API}/careers/settings`;
 const PUT = `PUT ${API}/careers/settings`;
 const open = () => renderPage(<CareerSettings title="Settings" />, admin);

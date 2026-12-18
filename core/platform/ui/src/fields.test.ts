@@ -22,6 +22,8 @@ describe('validation', () => {
     expect(checkField(f('url'), 'https://x.com').error).toBeUndefined();
     expect(checkField(f('text'), 'a'.repeat(501)).error).toMatch(/500/);
     expect(checkField(f('longtext'), 'a'.repeat(10_000)).error).toBeUndefined();
+    expect(checkField(f('longtext'), 'a'.repeat(10_001)).error).toBe('Use at most 10,000 characters');
+    expect(checkField({ ...f('longtext'), maxLength: 20_000 }, 'a'.repeat(10_001)).error).toBeUndefined();
     expect(checkField(f('text', { pattern: '^[A-Z]{3}$', patternMessage: 'Three capitals' }), 'abc').error).toBe('Three capitals');
   });
 

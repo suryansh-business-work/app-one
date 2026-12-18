@@ -15,6 +15,7 @@ describe('blocks', () => {
     expect(blockHtml(b({ type: 'button', text: 'Go', href: 'javascript:alert(1)' }))).toBe('<a class="button" href="#">Go</a>');
     expect(blockHtml(b({ type: 'button', text: 'Go', href: '/contact', className: 'cta' }))).toBe('<a class="cta" href="/contact">Go</a>');
     expect(blockHtml(b({ type: 'image', src: 'http://insecure/x.png' }))).toBe('');
+    expect(blockHtml(b({ type: 'image', src: 'http://localhost:10107/media/acme/i1' }))).toContain('src="http://localhost:10107/media/acme/i1"');
     expect(blockHtml(b({ type: 'image', src: 'https://cdn/x.png', alt: '"Team"' }))).toBe('<img src="https://cdn/x.png" alt="&quot;Team&quot;" loading="lazy">');
   });
 

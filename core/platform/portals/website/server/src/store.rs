@@ -15,6 +15,7 @@ pub const DOCUMENTS: &str = "_documents";
 pub const VERSIONS: &str = "_versions";
 pub const SITES: &str = "_site_state";
 pub const REVISIONS: &str = "_site_revisions";
+pub const PREVIEWS: &str = "_previews";
 /// Published versions kept per page or component, for rollback.
 pub const VERSIONS_KEPT: u64 = 30;
 /// Site revisions listed (all are kept).
@@ -67,6 +68,26 @@ pub struct DesignDoc {
     /// Changes at every save: a save based on an older one is refused.
     pub updated_at: String,
     pub updated_by: String,
+    /// A page's own code for `<head>` (owners and admins), live as soon as it is saved.
+    pub head_html: String,
+}
+
+/// A link that shows a draft or an earlier version to someone without an account, until it expires.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Preview {
+    /// The token's hash: the link itself is shown once, when it is made.
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub org: String,
+    pub kind: String,
+    pub owner: String,
+    /// The version it shows; none shows the draft as it is when the link is opened.
+    pub version: Option<i64>,
+    pub created_by: String,
+    pub created_at: String,
+    /// Milliseconds since the epoch.
+    pub expires_at: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +160,109 @@ pub async fn ensure_indexes(db: &Database) -> StoreResult<()> {
                 .build(),
         )
         .await?;
+    db.collection::<Preview>(PREVIEWS)
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "org": 1, "kind": 1, "owner": 1 })
+                .build(),
+        )
+        .await?;
+    for module in SCHEDULED {
+        db.collection::<mongodb::bson::Document>(module)
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "values.status": 1, "values.publishAt": 1 })
+                    .build(),
+            )
+            .await?;
+    }
     Ok(())
+}
+
+/// The modules whose records can go live by themselves at a set time.
+pub const SCHEDULED: [&str; 3] = ["posts", "entries", "press-releases"];
+
+/// The designs of `owners` that were ever saved.
+pub async fn designs(
+    db: &Database,
+    org: &str,
+    kind: &str,
+    owners: &[String],
+) -> StoreResult<Vec<DesignDoc>> {
+    db.collection::<DesignDoc>(DOCUMENTS)
+        .find(doc! { "org": org, "kind": kind, "owner": { "$in": owners } })
+        .await?
+        .try_collect()
+        .await
+}
+
+/// Has the page or component a published design?
+pub async fn is_live(db: &Database, org: &str, kind: &str, owner: &str) -> StoreResult<bool> {
+    Ok(load(db, org, kind, owner)
+        .await?
+        .is_some_and(|d| d.published.published_at.is_some()))
+}
+
+/// Saves a page's own head code. It is no part of the design, so an open design screen stays up to date.
+pub async fn save_head(
+    db: &Database,
+    org: &str,
+    kind: &str,
+    owner: &str,
+    head_html: &str,
+) -> StoreResult<()> {
+    // Only this field: someone may be saving the design at the same moment.
+    db.collection::<DesignDoc>(DOCUMENTS)
+        .update_one(
+            doc! { "_id": doc_id(org, kind, owner) },
+            doc! {
+                "$set": { "headHtml": head_html },
+                "$setOnInsert": { "org": org, "kind": kind, "owner": owner },
+            },
+        )
+        .upsert(true)
+        .await?;
+    Ok(())
+}
+
+// ---- Preview links ----
+
+pub async fn add_preview(db: &Database, p: &Preview) -> StoreResult<()> {
+    db.collection::<Preview>(PREVIEWS).insert_one(p).await?;
+    Ok(())
+}
+
+/// The links of one design that still work, newest first; those that expired are removed.
+pub async fn previews(
+    db: &Database,
+    org: &str,
+    kind: &str,
+    owner: &str,
+    now: i64,
+) -> StoreResult<Vec<Preview>> {
+    let coll = db.collection::<Preview>(PREVIEWS);
+    coll.delete_many(doc! { "org": org, "expiresAt": { "$lte": now } })
+        .await?;
+    coll.find(doc! { "org": org, "kind": kind, "owner": owner })
+        .sort(doc! { "createdAt": -1 })
+        .await?
+        .try_collect()
+        .await
+}
+
+pub async fn preview(db: &Database, org: &str, id: &str, now: i64) -> StoreResult<Option<Preview>> {
+    db.collection::<Preview>(PREVIEWS)
+        .find_one(doc! { "_id": id, "org": org, "expiresAt": { "$gt": now } })
+        .await
+}
+
+pub async fn remove_preview(db: &Database, org: &str, id: &str) -> StoreResult<bool> {
+    Ok(db
+        .collection::<Preview>(PREVIEWS)
+        .delete_one(doc! { "_id": id, "org": org })
+        .await?
+        .deleted_count
+        > 0)
 }
 
 pub async fn load(
@@ -323,6 +446,7 @@ pub async fn copy_draft(
     };
     let mut d = load_or_new(db, org, kind, to).await?;
     d.draft = source.draft;
+    d.head_html = source.head_html;
     d.updated_at = now;
     d.updated_by = by.into();
     put(db, &d).await

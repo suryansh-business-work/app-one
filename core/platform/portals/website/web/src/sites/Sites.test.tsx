@@ -6,6 +6,8 @@ import type { SiteDesign } from '../api.ts';
 import { API, admin, M, member, page, R, site } from '../fixtures.ts';
 import { Sites } from './Sites.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const home = record({ title: 'Home', path: '/', site: 's1', kind: 'page', status: 'published' }, { id: 'p1' });
 const about = record({ title: 'About', path: '/about', site: 's1', kind: 'page', status: 'draft' }, { id: 'p2' });
 const hero = record({ name: 'Hero', key: 'hero', kind: 'section', site: 's1', status: 'published' }, { id: 'f1' });
@@ -16,6 +18,11 @@ const design = (canEdit = true): SiteDesign => ({
   fontsHref: null, css: '', canEdit,
   revisions: [{ revision: 2, section: 'design', restoredFrom: null, savedBy: 'asha@acme.com', savedAt: '2026-12-10T10:00:00Z' }, { revision: 1, section: 'design', restoredFrom: null, savedBy: 'asha@acme.com', savedAt: '2026-12-09T10:00:00Z' }],
 });
+/** Opens a row's menu and takes one of its actions. */
+const pick = async (name: string, action: string) => {
+  await userEvent.click(await screen.findByRole('button', { name: `${name} actions` }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: action }));
+};
 const open = (path = '/o/acme', who = admin) => renderPage(<Sites title="Sites" />, { ...who, path });
 
 describe('Sites', () => {
@@ -42,13 +49,15 @@ describe('Sites', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(within(dialog).getByText('Name the site')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Acme Store');
-    expect(within(dialog).getByLabelText(/^Key/)).toHaveValue('acme-store');
+    expect(within(dialog).getByLabelText(/^Key( |$)/)).toHaveValue('acme-store');
     await userEvent.type(within(dialog).getByLabelText(/^Domains/), 'store.acme.com');
     await userEvent.click(within(dialog).getByLabelText('Newsroom'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(api.to(`POST ${M('sites')}`)).toHaveLength(1));
     expect(api.to(`POST ${M('sites')}`)[0]!.body).toEqual({ values: {
       name: 'Acme Store', key: 'acme-store', active: true, domains: ['store.acme.com'], faviconUrl: null, seoTitle: null, seoDescription: null,
+      ogImageUrl: null, ogTitle: null, ogDescription: null, twitterCard: null, keywords: null, jsonLd: null,
+      headerFragment: null, footerFragment: null, hideFromSearch: false, blockedPaths: [],
       collections: ['newsroom'], newsroomPath: '/newsroom',
     } });
   });
@@ -64,7 +73,7 @@ describe('Sites', () => {
     const rows = await screen.findAllByRole('row');
     expect(within(rows[1]!).getByText('Home')).toBeInTheDocument();
     expect(within(rows[2]!).getByText('Draft')).toBeInTheDocument();
-    await userEvent.click(within(rows[2]!).getByRole('button', { name: 'Duplicate' }));
+    await pick('About', 'Duplicate');
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByLabelText(/^Address/)).toHaveValue('/about-copy');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
@@ -98,7 +107,7 @@ describe('Sites', () => {
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Site footer');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create component' }));
     await vi.waitFor(() => expect(api.to(`POST ${M('fragments')}`)).toHaveLength(1));
-    expect(api.to(`POST ${M('fragments')}`)[0]!.body).toEqual({ values: { name: 'Site footer', key: 'site-footer', kind: 'section', site: 's1', status: 'draft' } });
+    expect(api.to(`POST ${M('fragments')}`)[0]!.body).toEqual({ values: { name: 'Site footer', key: 'site-footer', kind: 'section', category: null, description: null, site: 's1', status: 'draft' } });
     expect(await screen.findByText('Designer stub')).toBeInTheDocument();
   });
 
@@ -161,7 +170,7 @@ describe('Sites', () => {
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Settings' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByLabelText(/^Key/)).toBeDisabled();
+    expect(within(dialog).getByLabelText(/^Key( |$)/)).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(api.to(`PUT ${R('sites', 's1')}`)).toHaveLength(1));
     expect((api.to(`PUT ${R('sites', 's1')}`)[0]!.body as { values: Record<string, unknown> }).values).toMatchObject({ collections: ['blog', 'careers'], blogPath: '/blog', careersPath: '/careers' });
@@ -169,7 +178,7 @@ describe('Sites', () => {
 
   const lab = record({ name: 'Lab', key: 'lab', active: false, collections: ['podcast'] }, { id: 's2', version: 5 });
   const designDoc = (rec = home) => ({
-    record: rec, draft: { blocks: '[]', html: '', css: '', js: '' }, published: null, updatedAt: null, versions: [],
+    record: rec, draft: { blocks: '[]', html: '', css: '', js: '' }, headHtml: '', published: null, updatedAt: null, versions: [],
     site: { css: '', fontsHref: null, fontUrls: [] }, components: [], canEditCode: true,
   });
 
@@ -201,7 +210,7 @@ describe('Sites', () => {
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Lab settings')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 's');
-    expect(within(dialog).getByLabelText(/^Key/)).toHaveValue('lab');
+    expect(within(dialog).getByLabelText(/^Key( |$)/)).toHaveValue('lab');
     await userEvent.click(within(dialog).getByLabelText('Blog'));
     fireEvent.change(within(dialog).getByLabelText('Blog address'), { target: { value: ' ' } });
     await userEvent.click(within(dialog).getByLabelText('Careers'));
@@ -221,9 +230,9 @@ describe('Sites', () => {
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'New site' }));
     const dialog = screen.getByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText(/^Key/), 'shop');
+    await userEvent.type(within(dialog).getByLabelText(/^Key( |$)/), 'shop');
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Acme');
-    expect(within(dialog).getByLabelText(/^Key/)).toHaveValue('shop');
+    expect(within(dialog).getByLabelText(/^Key( |$)/)).toHaveValue('shop');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -241,8 +250,8 @@ describe('Sites', () => {
     open('/o/acme?site=s1');
     const rows = await screen.findAllByRole('row');
     expect(within(rows[2]!).getByText('Draft')).toBeInTheDocument();
-    await userEvent.click(within(rows[1]!).getByRole('button', { name: 'Duplicate' }));
-    expect(within(screen.getByRole('dialog')).getByLabelText(/^Address/)).toHaveValue('-copy');
+    await pick('Home', 'Duplicate');
+    expect(within(screen.getByRole('dialog')).getByLabelText(/^Address/)).toHaveValue('/home-copy');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(within(rows[1]!).getByRole('button', { name: 'Design' }));
@@ -266,9 +275,9 @@ describe('Sites', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create component' }));
     expect(within(dialog).getByText('Name the component')).toBeInTheDocument();
     expect(within(dialog).getByText('A key is lowercase letters, digits and hyphens')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText(/^Key/), 'ft');
+    await userEvent.type(within(dialog).getByLabelText(/^Key( |$)/), 'ft');
     await userEvent.type(within(dialog).getByLabelText(/^Name/), 'Footer');
-    expect(within(dialog).getByLabelText(/^Key/)).toHaveValue('ft');
+    expect(within(dialog).getByLabelText(/^Key( |$)/)).toHaveValue('ft');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);

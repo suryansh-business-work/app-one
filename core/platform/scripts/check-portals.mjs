@@ -63,6 +63,7 @@ function checkLinkField(portal, module, field, fw) {
   const isRef = field.type === 'ref';
   const isFile = field.type === 'file';
   if ((field.module !== undefined) !== isRef) fail(fw, 'module goes with ref fields (and they need one)');
+  if (field.maxLength !== undefined && (field.type !== 'longtext' || !Number.isInteger(field.maxLength) || field.maxLength < 1 || field.maxLength > 200_000)) fail(fw, 'maxLength goes with longtext fields and is 1 to 200000');
   if (!isFile && (field.accept !== undefined || field.maxSizeMb !== undefined || field.multiple !== undefined)) fail(fw, 'accept, maxSizeMb and multiple go with file fields');
   if (!isRef && !isFile) return;
   if (field.search) fail(fw, 'ref and file fields cannot be searched');
@@ -113,7 +114,7 @@ function checkModule(portal, module) {
     if (field.private !== undefined && typeof field.private !== 'boolean') fail(fw, 'private must be true or false');
     if (field.private && (field.filter || field.key === module.titleField)) fail(fw, 'a private field cannot be a filter or the title');
     checkLinkField(portal, module, field, fw);
-    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'optionList', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency', 'module', 'accept', 'maxSizeMb', 'multiple', 'private'].includes(k)) fail(fw, `unknown property ${k}`);
+    for (const k of Object.keys(field)) if (!['key', 'label', 'type', 'help', 'required', 'options', 'optionList', 'pattern', 'patternMessage', 'defaultValue', 'list', 'search', 'filter', 'currency', 'module', 'accept', 'maxSizeMb', 'maxLength', 'multiple', 'private'].includes(k)) fail(fw, `unknown property ${k}`);
   }
   const title = module.fields?.find((f) => f.key === module.titleField);
   if (!title || !['text', 'email'].includes(title.type) || !title.required) fail(where, 'titleField must be a required text field');

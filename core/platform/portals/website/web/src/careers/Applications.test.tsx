@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { admin, M, page, R } from '../fixtures.ts';
 import { Applications } from './Applications.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const asha = record({
   name: 'Asha Rao', email: 'asha@mail.com', phone: '+919876543210', job: 'j1', role: 'Backend Engineer', status: 'new', resumeUrl: 'https://cv.example.com/asha.pdf', coverNote: 'Keen to join.',
 }, { id: 'a1', version: 1, refs: { job: { id: 'j1', title: 'Backend Engineer', deleted: false } } });

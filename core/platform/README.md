@@ -85,7 +85,7 @@ the person it is about, unless the organization has no other owner or admin.
 its own key) and logs every look, and the record keeps `•••• 9012`. The event log masks one that still arrives in full.
 The shared web component is `RevealNumber`.
 
-**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple?, private? }`
+**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple?, maxLength?, private? }`
 - `key` camelCase; not `id orgId createdAt updatedAt createdBy updatedBy version deletedAt values source`.
 - `type`: `text longtext email phone url number currency date datetime select multiselect tags boolean ref file`.
 - `options` (select, multiselect only): `[{ "value": "in-progress", "label": "In progress" }]`, values lowercase-kebab.
@@ -94,7 +94,7 @@ The shared web component is `RevealNumber`.
 - `list` table column and board card line; `search` matched by the search box (text-like types);
   `filter` offered as a filter and indexed (select, multiselect, boolean, ref); `currency` ISO code, required for currency (`INR` means the organization's own currency).
 - Values: `date` is `YYYY-MM-DD`; `datetime` is an ISO 8601 instant; currency ≥ 0, 2 decimals; multiselect and tags are
-  string lists (≤ 30 items, tags ≤ 40 chars each); text ≤ 500, url ≤ 2000, longtext ≤ 10 000 characters;
+  string lists (≤ 30 items, tags ≤ 40 chars each); text ≤ 500, url ≤ 2000, longtext ≤ 10 000 characters, or the field's own `maxLength` (up to 200 000);
   phone matches `^\+?\d[\d ()-]{6,19}$`.
 - `ref` links to a record of `module` (a module of the same portal, the field's own included):
   `{ "key": "manager", "label": "Manager", "type": "ref", "module": "employees", "filter": true }`. The value is the
@@ -207,7 +207,7 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down" }` |
+| GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down", cache: { status: "ok"/"off"/"down", hits, misses } }` |
 | GET | `/api/session` | `Session` (401 `{ error, login }` when not signed in) |
 | GET | `/api/orgs/:org/logo` | the organization's logo image (cached; `?v=` busts) |
 | GET | `/api/o/:org/i18n/:locale?v=` | `{ locale, texts, places }`: the approved texts of this portal in a language the organization has on, cached by version |
@@ -381,6 +381,7 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Scheduled jobs, one replica per tick | `schedule.rs` | `Extension::schedules` | none |
 | AI calls (prompt keys, strict JSON, usage limits) | `ai.rs` | `Extension::ai_prompts` | `/api/o/:org/ai/…` |
 | Web search, places search and email checks | `lookups.rs` | `Extension::lookups` | none |
+| What the other portals are made of | `definitions.rs` | `Extension::definitions` | none |
 | Staff directory | `staff.rs` | always | `/api/o/:org/staff` |
 | Mail through the portal's outbox, @mention emails | `mail.rs` | `Extension::mail_outbox` | none |
 | Saved table views and dashboard layouts (per person) | `views.rs` | always | `/api/o/:org/views/…`, `/api/o/:org/layouts/…` |
@@ -677,6 +678,24 @@ if l.available(&org).await.contains(PLACES) {
 
 Tests: `harness.connect_lookups(org, &["places"])`, then `harness.lookup_reply(org, Ok(data))` or `Err((429, why))`.
 
+**Definitions of other portals** (`portal_engine::definitions`). No portal is built with another's `portal.json`: every
+portal tells what it is made of when it starts, and a portal that turns this on keeps the newest of each in its own
+database (`_definitions`).
+
+```rust
+fn definitions(&self) -> bool { true }
+
+let book = records.definitions();
+let values = book.shareable("hr", "employees", &values);       // only fields HR named and did not call private
+if let Some(m) = book.module("crm", "deals") { /* m.name, m.fields, m.owner, m.section, m.admin_only */ }
+let mine: Arc<Known> = book.made(Known::read);                 // worked out once, again when a definition changes
+```
+
+A portal, module or field nobody heard of counts as private: never show or keep it. Intel finds and indexes nothing of
+such a portal (what it already has of it waits, hidden), and its events start no workflow. Tests:
+`harness.hear_definitions()` (all portals of this repository), `testing::definition_event("crm")` for one, to change and
+send.
+
 **Staff directory** (`portal_engine::staff`): `records.staff().search(&org, Some("asha"), &[], 20)`,
 `records.staff().is_staff(&org, email)` (an assignee or @mention must be a colleague), `records.staff().name_of(email)`.
 
@@ -811,15 +830,25 @@ applied once. Every event:
 | `<portal>.person-languages.updated` | a portal where someone chose a language | `{ email, language, at }` |
 | `admin.screen-formats.snapshot` | Admin | how an organization writes dates and times |
 | `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
+| `<portal>.definition.snapshot` | every portal at start, and as the answer below | `{ id, name, hash, since, modules: [{ id, name, singular, titleField, owner?, adminOnly, section?, fields: [{ key, label, type, private, options?, currency?, module? }] }] }` (Definitions) |
+| `<portal>.definition-requests.created` | a portal that keeps definitions, at start | `{}`: every portal tells its definition again |
 | `<portal>.files.created/updated/deleted` | every portal that stores files | `{ id, title, values: { name, mime, size, width, height, module, field, record, uploadedBy, url } }` (File events) |
 | `uploads.sync-requests.created` | Uploads | `{ values: { portal? } }`: the organization's portals (or one) tell about their files again |
 | `workflows.record-actions.created` | Workflows | `{ values: { portal, module, action, record, values, person, platformAdmin?, run } }` (Record actions) |
 | `<portal>.record-action-results.created` | the portal named, as that answer | `{ values: { status, record, before, after, error }, source }` |
 | `<portal>.<module>.created/updated/deleted/restored` | every portal | `{ id, title, values, changed: [keys], source }` |
 
-Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
+Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.definition-requests.created`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
 A portal writes events to `_outbox` in the same step as the record and a publisher sends them with confirms, so
 nothing is lost while RabbitMQ is down. Events made by a reaction carry `hops + 1`; reactions stop at 4 hops (enough for a record → its Communications message → the Integrations delivery → the result back).
+
+### Definitions
+
+A portal describes only itself: the event's `source`, its name and `id` must agree (and RabbitMQ lets no portal publish
+under another's name). The one with the latest `since` (when the sender's process started) wins, so an old replica that
+answers late changes nothing. One that does not have the right shape goes to the dead letters and the last good one
+stays; a field of a type the listener does not know is left out. KPIs, reactions and other settings are not told. How
+to read them: "Using them from an extension".
 
 ### File events
 
@@ -838,6 +867,28 @@ their own records of an `owner` module, and modules with `"writes": "extension"`
 `before_write` sees it as `Via::Workflow`. `platformAdmin: true` is for the DashApp team, who are in no member list.
 The answer is `done` with the record `before` and `after` (without `private` fields), or `failed` with the reason; a
 request delivered twice creates one record, and a chain of workflows stops at 4 hops (`engine/src/record_actions.rs`).
+
+## Response cache (Redis)
+
+With `REDIS_URL` (`redis://redis:6379/0`) the expensive reads every portal has are kept in Redis for at most a minute:
+the dashboard's figures and charts, a board and a module's list. MongoDB stays the only source of truth. Without the
+variable, or while Redis is down or slow (150 ms, then a pause), a portal works exactly as before; it says so once in
+the log and `/health` shows `cache.status`.
+
+- **Whose answer it is.** The key holds the cache version, the portal and its database, the definition (the
+  organization's own one), the organization, the query and, in a module with an `owner`, the person. So nothing is
+  shared between organizations, between people who see different records, or between two versions of a portal.
+- **Fresh after every write.** Each organization and module has a generation, a part of the key that every write
+  renews. It is read before MongoDB, so a read that ran next to a write is never found again. `engine/src/cache.rs`
+  watches the commands sent to MongoDB, so writes an extension makes itself count too. Nothing to call.
+- **Never kept:** sessions, access, files, error answers, modules with a `private` field and answers above 256 KB.
+- While Redis cannot hear of a write, the writing portal reads from MongoDB only; the minute is the backstop.
+
+Redis holds business data, so it belongs on the private network with no port open and needs no disk:
+`redis-server --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru`. Emptying it is always safe.
+
+Tests run without Redis (a store in memory). `TEST_CACHE=1` runs any portal's tests with the cache on; nothing may
+change. `TEST_REDIS_URL` also runs the test against a real Redis.
 
 ## Integrations (`integrations.dashapp.cloud`)
 

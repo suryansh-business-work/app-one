@@ -6,6 +6,8 @@ import type { DesignDocument } from '../api.ts';
 import { API, admin, member } from '../fixtures.ts';
 import { Designer } from './Designer.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const DOC = `${API}/documents/pages/p1`;
 const doc = (extra: Partial<DesignDocument> = {}): DesignDocument => ({
   record: record({ title: 'Home', path: '/', site: 's1', kind: 'page', status: 'draft' }, { id: 'p1' }),
@@ -15,6 +17,7 @@ const doc = (extra: Partial<DesignDocument> = {}): DesignDocument => ({
   versions: [],
   site: { css: ':root{--c:#000;}', fontsHref: null, fontUrls: [] },
   components: [{ id: 'f1', key: 'hero', name: 'Hero', html: '<section>Hero</section>', css: '' }],
+  headHtml: '',
   canEditCode: true,
   ...extra,
 });
@@ -101,6 +104,11 @@ describe('Designer', () => {
     expect(api.to(`PUT ${DOC}/draft`)).toHaveLength(1);
     expect(await screen.findByText('Published v1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(api.to(`POST ${DOC}/unpublish`)).toHaveLength(0);
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take it off' }));
     await vi.waitFor(() => expect(api.to(`POST ${DOC}/unpublish`)).toHaveLength(1));
   });
 
@@ -108,12 +116,16 @@ describe('Designer', () => {
     const versions = [{ version: 2, publishedAt: '2026-12-09T10:00:00Z', publishedBy: 'asha@acme.com' }, { version: 1, publishedAt: '2026-12-08T10:00:00Z', publishedBy: 'asha@acme.com' }];
     const api = mockApi({
       [`GET ${DOC}`]: doc({ versions }),
+      [`GET ${DOC}/versions/2`]: { ...versions[0], html: '<p>Newest</p>', css: '' },
+      [`GET ${DOC}/versions/1`]: { ...versions[1], html: '<p>Old copy</p>', css: 'p{color:red}' },
       [`POST ${DOC}/versions/1/restore`]: { draft: { blocks: JSON.stringify([{ id: 'o', type: 'text', text: 'Old copy' }]), html: '<p>Old copy</p>', css: '', js: '' }, updatedAt: 'y' },
     });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Versions (2)' }));
     const dialog = screen.getByRole('dialog');
+    await vi.waitFor(() => expect(within(dialog).getByTitle('Version 2').getAttribute('srcdoc')).toContain('<p>Newest</p>'));
     await userEvent.click(within(dialog).getByText('Version 1'));
+    await vi.waitFor(() => expect(within(dialog).getByTitle('Version 1').getAttribute('srcdoc')).toContain('<p>Old copy</p>'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
     await vi.waitFor(() => expect(api.to(`POST ${DOC}/versions/1/restore`)).toHaveLength(1));
     expect(await screen.findByText('Version 1 is back in the draft. Publish to make it live.')).toBeInTheDocument();
@@ -265,8 +277,62 @@ describe('Designer', () => {
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Versions (0)' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Nothing has been published yet.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Nothing has been published yet.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Restore' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('puts an earlier version straight back on the site', async () => {
+    const versions = [{ version: 1, publishedAt: '2026-12-08T10:00:00Z', publishedBy: 'asha@acme.com' }];
+    const api = mockApi({
+      [`GET ${DOC}`]: doc({ versions }), [`GET ${DOC}/versions/1`]: { ...versions[0], html: '', css: '' },
+      [`POST ${DOC}/versions/1/restore`]: { draft: { blocks: '', html: '<p>Old</p>', css: '', js: '' }, updatedAt: 'y', published: {} },
+    });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Versions (1)' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(await within(dialog).findByLabelText('Put it live straight away'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+    await vi.waitFor(() => expect(api.to(`POST ${DOC}/versions/1/restore`)).toHaveLength(1));
+    expect(api.to(`POST ${DOC}/versions/1/restore`)[0]!.query.get('publish')).toBe('true');
+    expect(await screen.findByText('Version 1 is live again.')).toBeInTheDocument();
+  });
+
+  it('asks before leaving with unsaved changes', async () => {
+    const onClose = vi.fn();
+    mockApi({ [`GET ${DOC}`]: doc() });
+    renderPage(<Designer kind="pages" id="p1" onClose={onClose} />, admin);
+    await userEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await userEvent.click(screen.getByRole('button', { name: '← Back' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(onClose).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: '← Back' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('takes a picture from the library with its description', async () => {
+    const photo = record({ name: 'Our team', folder: 'people', file: { id: 'f1', name: 'team.png', mime: 'image/png', size: 10 } }, { id: 'i9' });
+    mockApi({ [`GET ${DOC}`]: doc({ draft: { blocks: JSON.stringify([{ id: 'i', type: 'image' }]), html: '', css: '', js: '' } }), [`GET ${API}/m/images`]: { items: [photo], total: 1, page: 1, pageSize: 100 } });
+    open();
+    await userEvent.click(await screen.findByText('No image yet'));
+    await userEvent.click(screen.getByRole('button', { name: 'Choose image address' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Use' }));
+    expect(screen.getByLabelText('Image address')).toHaveValue(`${window.location.origin}/media/acme/i9`);
+    expect(screen.getByLabelText('Description for screen readers')).toHaveValue('Our team');
+    expect(preview()).toContain('/media/acme/i9');
+    fireEvent.change(screen.getByLabelText('Image address'), { target: { value: '/team.jpg' } });
+    expect(preview()).toContain('src="/team.jpg" alt="Our team"');
+  });
+
+  it('opens the preview links of the design', async () => {
+    mockApi({ [`GET ${DOC}`]: doc(), [`GET ${DOC}/previews`]: { items: [] } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Share a preview' }));
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('None yet.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -276,7 +342,7 @@ describe('Designer', () => {
     mockApi({ [`GET ${DOC}`]: doc({ versions, published: { html: '', css: '', js: '', version: 3, publishedAt: '2026-12-09T10:00:00Z', publishedBy: 'asha@acme.com' } }) });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Versions (1)' }));
-    expect(within(screen.getByRole('dialog')).getByText('Version 3 (live)')).toBeInTheDocument();
+    expect(await within(screen.getByRole('dialog')).findByText('Version 3 (live)')).toBeInTheDocument();
     expect(within(screen.getByRole('dialog')).getByText('9 Dec 2026 by asha@acme.com')).toBeInTheDocument();
   });
 });

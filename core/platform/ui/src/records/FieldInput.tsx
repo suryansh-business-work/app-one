@@ -8,7 +8,7 @@ import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import { t } from '../i18n/texts.ts';
-import { fileList, LIMITS, type FormValue } from '../fields.ts';
+import { fileList, maxTextLength, type FormValue } from '../fields.ts';
 import { currencySymbol, optionLabel } from '../format.ts';
 import { offered } from '../setup.ts';
 import type { Field, FieldType, RefLink } from '../types.ts';
@@ -24,7 +24,8 @@ type Props = Readonly<{
 }>;
 
 const INPUT_TYPE: Partial<Record<FieldType, string>> = { email: 'email', url: 'url', phone: 'tel', date: 'date', datetime: 'datetime-local' };
-const MAX_LENGTH: Partial<Record<FieldType, number>> = { text: LIMITS.text, email: LIMITS.text, phone: 30, url: LIMITS.url, longtext: LIMITS.longtext };
+const maxLength = (field: Field): number | undefined =>
+  (field.type === 'phone' ? 30 : ['text', 'email', 'url', 'longtext'].includes(field.type) ? maxTextLength(field) : undefined);
 
 /** One form control for a field, chosen by its type. Dates use the browser's own date inputs. */
 export function FieldInput({ field, value, onChange, error, org, module, link }: Props) {
@@ -73,7 +74,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
       multiline={field.type === 'longtext'} minRows={field.type === 'longtext' ? 3 : undefined}
       required={field.required} error={!!error} helperText={help}
       slotProps={{
-        htmlInput: { inputMode: numeric ? 'decimal' : undefined, maxLength: MAX_LENGTH[field.type], 'aria-required': field.required || undefined },
+        htmlInput: { inputMode: numeric ? 'decimal' : undefined, maxLength: maxLength(field), 'aria-required': field.required || undefined },
         inputLabel: dateLike ? { shrink: true } : undefined,
         input: field.type === 'currency' ? { startAdornment: <InputAdornment position="start">{currencySymbol(field.currency)}</InputAdornment> } : undefined,
       }}

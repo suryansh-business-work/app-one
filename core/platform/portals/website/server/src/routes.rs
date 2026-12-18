@@ -1,12 +1,13 @@
 //! The Website staff API (under /api, behind the engine's write guard): careers with each job's standing and
-//! application counts, the designer's drafts, publishing and versions, each site's design system and code with
-//! revisions, duplicating pages and ordering navigation. Every route needs a member of the organization; a site's
-//! design and code (which put script and styles on a public domain) need an owner or admin.
+//! application counts, the designer's drafts, publishing and versions, preview links, each site's design system and
+//! code with revisions, what search engines get, duplicating pages and ordering navigation. Every route needs a member
+//! of the organization; a site's design and code and a page's head code (which put script and styles on a public
+//! domain) need an owner or admin. What the MCP tools (`tools.rs`) also do is a function without the request.
 
-use crate::Website;
 use crate::rules::{self, CareerSettings, Design, SiteCode, text};
 use crate::store::{self, Draft, Saved, SiteState};
-use axum::extract::{Path, State};
+use crate::{Website, preview, seo, usage};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -18,6 +19,7 @@ use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::tenancy::OrgAccess;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub fn router(_ext: Arc<Website>) -> Router<AppState> {
@@ -30,6 +32,13 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
         )
         .route("/o/{org}/documents/{kind}/{id}", get(document))
         .route("/o/{org}/documents/{kind}/{id}/draft", put(save_draft))
+        .route("/o/{org}/documents/pages/{id}/head", put(save_head))
+        .route(
+            "/o/{org}/documents/{kind}/{id}/previews",
+            get(preview::all).post(preview::make),
+        )
+        .route("/o/{org}/previews/{id}/revoke", post(preview::revoke))
+        .route("/o/{org}/documents/{kind}/{id}/versions/{n}", get(version))
         .route("/o/{org}/documents/{kind}/{id}/publish", post(publish))
         .route("/o/{org}/documents/{kind}/{id}/unpublish", post(unpublish))
         .route(
@@ -42,6 +51,12 @@ pub fn router(_ext: Arc<Website>) -> Router<AppState> {
             get(site_design).put(save_design),
         )
         .route("/o/{org}/sites/{id}/code", put(save_code))
+        .route("/o/{org}/sites-overview", get(sites_overview))
+        .route("/o/{org}/sites/{id}/component-uses", get(component_uses))
+        .route(
+            "/o/{org}/sites/{id}/search-engines",
+            get(seo::search_engines),
+        )
         .route(
             "/o/{org}/sites/{id}/revisions/{n}/restore",
             post(restore_revision),
@@ -61,7 +76,11 @@ fn view(r: &RecordView) -> Value {
     serde_json::to_value(r).unwrap_or(Value::Null)
 }
 
-async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<(User, OrgAccess)> {
+pub async fn member(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: &str,
+) -> ApiResult<(User, OrgAccess)> {
     state.org(headers, org).await
 }
 
@@ -340,7 +359,7 @@ async fn save_settings(
 // ---- Designer ----
 
 /// `pages` or `fragments`: the module a design belongs to.
-fn design_module(kind: &str) -> ApiResult<&'static str> {
+pub fn design_module(kind: &str) -> ApiResult<&'static str> {
     match kind {
         "pages" => Ok("pages"),
         "fragments" => Ok("fragments"),
@@ -371,21 +390,28 @@ async fn document(
 ) -> ApiResult<Json<Value>> {
     let (user, access) = member(&state, &headers, &org).await?;
     let module = design_module(&kind)?;
-    let records = &state.records;
-    let record = live(records, &org, module, &id, "Not found").await?;
+    let manages = can_manage(&user, &access);
+    Ok(Json(
+        design(&state.records, &org, module, &id, manages).await?,
+    ))
+}
+
+/// Everything the design screen of a page or component opens with.
+pub async fn design(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    manages: bool,
+) -> ApiResult<Value> {
+    let record = live(records, org, module, id, "Not found").await?;
     let db = &records.db;
-    let d = store::load_or_new(db, &org, module, &id)
-        .await
-        .map_err(|e| internal(&e))?;
-    let versions = store::versions(db, &org, module, &id)
-        .await
-        .map_err(|e| internal(&e))?;
+    let d = store::load_or_new(db, org, module, id).await?;
+    let versions = store::versions(db, org, module, id).await?;
     let site = text(&record.values, "site");
     let (css, fonts_href, font_urls) = match &site {
         Some(s) => {
-            let st = store::site_state(db, &org, s)
-                .await
-                .map_err(|e| internal(&e))?;
+            let st = store::site_state(db, org, s).await?;
             (
                 site_css(&st),
                 rules::google_fonts_href(&st.design.fonts),
@@ -396,7 +422,7 @@ async fn document(
     };
     // Sections of the same site that are live can be placed on this design (never the component itself).
     let sections: Vec<RecordView> = records
-        .all(&org, "fragments", &Map::new())
+        .all(org, "fragments", &Map::new())
         .await?
         .into_iter()
         .filter(|f| {
@@ -406,9 +432,7 @@ async fn document(
         })
         .collect();
     let ids: Vec<String> = sections.iter().map(|f| f.id.clone()).collect();
-    let parts = store::published_parts(db, &org, "fragments", &ids)
-        .await
-        .map_err(|e| internal(&e))?;
+    let parts = store::published_parts(db, org, "fragments", &ids).await?;
     let components: Vec<Value> = sections
         .iter()
         .filter_map(|f| {
@@ -416,32 +440,33 @@ async fn document(
             Some(json!({ "id": f.id, "key": text(&f.values, "key"), "name": text(&f.values, "name"), "html": p.html, "css": p.css }))
         })
         .collect();
-    Ok(Json(json!({
+    Ok(json!({
         "record": view(&record),
+        "headHtml": d.head_html,
         "draft": d.draft,
         "published": d.published,
         "updatedAt": if d.updated_at.is_empty() { Value::Null } else { Value::String(d.updated_at.clone()) },
         "versions": versions.iter().map(|v| json!({ "version": v.version, "publishedAt": v.published_at, "publishedBy": v.published_by })).collect::<Vec<_>>(),
         "site": { "css": css, "fontsHref": fonts_href, "fontUrls": font_urls },
         "components": components,
-        "canEditCode": can_manage(&user, &access),
-    })))
+        "canEditCode": manages,
+    }))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DraftBody {
+pub struct DraftBody {
     #[serde(default)]
-    blocks: String,
+    pub blocks: String,
     #[serde(default)]
-    html: String,
+    pub html: String,
     #[serde(default)]
-    css: String,
+    pub css: String,
     /// Left out keeps the saved script (only owners and admins may change it).
     #[serde(default)]
-    js: Option<String>,
+    pub js: Option<String>,
     #[serde(default)]
-    base_updated_at: Option<String>,
+    pub base_updated_at: Option<String>,
 }
 
 /// A save time that always moves forward, so two saves in the same millisecond still differ.
@@ -462,20 +487,42 @@ async fn save_draft(
 ) -> ApiResult<Json<Value>> {
     let (user, access) = member(&state, &headers, &org).await?;
     let module = design_module(&kind)?;
-    live(&state.records, &org, module, &id, "Not found").await?;
+    let manages = can_manage(&user, &access);
+    let saved = keep_draft(
+        &state.records,
+        &org,
+        module,
+        &id,
+        body,
+        manages,
+        &user.email,
+    )
+    .await?;
+    Ok(Json(saved))
+}
+
+/// Saves a design's draft; `manages` lets its script change.
+pub async fn keep_draft(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    body: DraftBody,
+    manages: bool,
+    by: &str,
+) -> ApiResult<Value> {
+    live(records, org, module, id, "Not found").await?;
     if body.html.len() > rules::MAX_HTML
         || body.css.len() > rules::MAX_CSS
         || body.blocks.len() > rules::MAX_HTML
     {
         return Err(refuse("This design is too large to save."));
     }
-    let db = &state.records.db;
-    let current = store::load_or_new(db, &org, module, &id)
-        .await
-        .map_err(|e| internal(&e))?;
+    let db = &records.db;
+    let current = store::load_or_new(db, org, module, id).await?;
     let js = match body.js {
         Some(js) if js != current.draft.js => {
-            if !can_manage(&user, &access) {
+            if !manages {
                 return Err(ApiError::forbidden(
                     "Only the organization's owners and admins can change a design's script.",
                 ));
@@ -493,21 +540,10 @@ async fn save_draft(
         css: body.css,
         js,
     };
-    let now = next_stamp(db, &org, module, &id).await?;
-    match store::save_draft(
-        db,
-        &org,
-        module,
-        &id,
-        draft,
-        body.base_updated_at.as_deref(),
-        &user.email,
-        now,
-    )
-    .await
-    .map_err(|e| internal(&e))?
-    {
-        Saved::Done(d) => Ok(Json(json!({ "updatedAt": d.updated_at }))),
+    let now = next_stamp(db, org, module, id).await?;
+    let base = body.base_updated_at.as_deref();
+    match store::save_draft(db, org, module, id, draft, base, by, now).await? {
+        Saved::Done(d) => Ok(json!({ "updatedAt": d.updated_at })),
         Saved::Stale(d) => Err(ApiError {
             extra: Some(("updatedAt", Value::String(d.updated_at))),
             ..ApiError::new(
@@ -518,6 +554,30 @@ async fn save_draft(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadBody {
+    head_html: String,
+}
+
+/// Saves a page's own code for `<head>`; like a site's code it is live at once.
+async fn save_head(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<HeadBody>,
+) -> ApiResult<Json<Value>> {
+    manager(&state, &headers, &org).await?;
+    let records = &state.records;
+    live(records, &org, "pages", &id, "Page not found").await?;
+    if body.head_html.len() > rules::MAX_CODE {
+        let message = "This code is too large.".to_owned();
+        return Err(ApiError::invalid([("headHtml".to_owned(), message)].into()));
+    }
+    store::save_head(&records.db, &org, "pages", &id, &body.head_html).await?;
+    Ok(Json(json!({ "headHtml": body.head_html })))
+}
+
 async fn publish(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -525,21 +585,29 @@ async fn publish(
 ) -> ApiResult<Json<Value>> {
     let (user, _) = member(&state, &headers, &org).await?;
     let module = design_module(&kind)?;
-    let records = &state.records;
-    live(records, &org, module, &id, "Not found").await?;
+    Ok(Json(
+        publish_design(&state.records, &org, module, &id, &user.email).await?,
+    ))
+}
+
+/// Puts a design's draft live.
+pub async fn publish_design(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    by: &str,
+) -> ApiResult<Value> {
+    live(records, org, module, id, "Not found").await?;
     let db = &records.db;
-    let now = next_stamp(db, &org, module, &id).await?;
-    let d = store::publish(db, &org, module, &id, &user.email, now.clone())
-        .await
-        .map_err(|e| internal(&e))?;
+    let now = next_stamp(db, org, module, id).await?;
+    let d = store::publish(db, org, module, id, by, now.clone()).await?;
     let mut set = Map::new();
     set.insert("status".into(), json!("published"));
     set.insert("publishedVersion".into(), json!(d.published.version));
     set.insert("publishedAt".into(), json!(now));
-    let record = merge(records, &org, module, &id, set, &user.email).await?;
-    Ok(Json(
-        json!({ "record": view(&record), "published": d.published, "updatedAt": d.updated_at }),
-    ))
+    let record = merge(records, org, module, id, set, by).await?;
+    Ok(json!({ "record": view(&record), "published": d.published, "updatedAt": d.updated_at }))
 }
 
 async fn unpublish(
@@ -549,57 +617,97 @@ async fn unpublish(
 ) -> ApiResult<Json<Value>> {
     let (user, _) = member(&state, &headers, &org).await?;
     let module = design_module(&kind)?;
-    let records = &state.records;
-    live(records, &org, module, &id, "Not found").await?;
-    let now = next_stamp(&records.db, &org, module, &id).await?;
-    store::unpublish(&records.db, &org, module, &id, &user.email, now)
-        .await
-        .map_err(|e| internal(&e))?;
+    Ok(Json(
+        unpublish_design(&state.records, &org, module, &id, &user.email).await?,
+    ))
+}
+
+/// Takes a design off the live site; its draft stays.
+pub async fn unpublish_design(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    by: &str,
+) -> ApiResult<Value> {
+    live(records, org, module, id, "Not found").await?;
+    let now = next_stamp(&records.db, org, module, id).await?;
+    store::unpublish(&records.db, org, module, id, by, now).await?;
     let mut set = Map::new();
     set.insert("status".into(), json!("draft"));
     set.insert("publishedAt".into(), Value::Null);
-    let record = merge(records, &org, module, &id, set, &user.email).await?;
-    Ok(Json(json!({ "record": view(&record) })))
+    let record = merge(records, org, module, id, set, by).await?;
+    Ok(json!({ "record": view(&record) }))
 }
 
-/// Brings a published version back into the draft; publishing it again makes it live.
-async fn restore_version(
+/// One published version, to look at before it is restored: drawn with the site's design of today.
+async fn version(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, kind, id, n)): Path<(String, String, String, i64)>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    member(&state, &headers, &org).await?;
     let module = design_module(&kind)?;
     live(&state.records, &org, module, &id, "Not found").await?;
-    let db = &state.records.db;
-    let v = store::version(db, &org, module, &id, n)
-        .await
-        .map_err(|e| internal(&e))?
-        .ok_or_else(|| ApiError::not_found("That version is no longer kept."))?;
-    let current = store::load_or_new(db, &org, module, &id)
-        .await
-        .map_err(|e| internal(&e))?;
-    let base = (!current.updated_at.is_empty()).then_some(current.updated_at.clone());
-    let now = next_stamp(db, &org, module, &id).await?;
-    match store::save_draft(
-        db,
-        &org,
-        module,
-        &id,
-        v.draft,
-        base.as_deref(),
-        &user.email,
-        now,
-    )
-    .await
-    .map_err(|e| internal(&e))?
-    {
-        Saved::Done(d) => Ok(Json(json!({ "draft": d.draft, "updatedAt": d.updated_at }))),
-        Saved::Stale(_) => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "The design changed while restoring. Try again.",
-        )),
+    let v = preview::kept_version(&state.records, &org, module, &id, n).await?;
+    Ok(Json(json!({
+        "version": v.version, "publishedAt": v.published_at, "publishedBy": v.published_by,
+        "html": v.draft.html, "css": v.draft.css,
+    })))
+}
+
+#[derive(Deserialize, Default)]
+struct RestoreQuery {
+    /// Put it live at once instead of only into the draft.
+    #[serde(default)]
+    publish: bool,
+}
+
+async fn restore_version(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, kind, id, n)): Path<(String, String, String, i64)>,
+    Query(q): Query<RestoreQuery>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = member(&state, &headers, &org).await?;
+    let module = design_module(&kind)?;
+    Ok(Json(
+        restore_design(&state.records, &org, module, &id, n, q.publish, &user.email).await?,
+    ))
+}
+
+/// Brings a published version back into the draft; `publish` makes it live as the next version too.
+pub async fn restore_design(
+    records: &Records,
+    org: &str,
+    module: &str,
+    id: &str,
+    n: i64,
+    publish: bool,
+    by: &str,
+) -> ApiResult<Value> {
+    live(records, org, module, id, "Not found").await?;
+    let db = &records.db;
+    let v = preview::kept_version(records, org, module, id, n).await?;
+    let current = store::load_or_new(db, org, module, id).await?;
+    let base = (!current.updated_at.is_empty()).then_some(current.updated_at.as_str());
+    let now = next_stamp(db, org, module, id).await?;
+    let d = match store::save_draft(db, org, module, id, v.draft, base, by, now).await? {
+        Saved::Done(d) => d,
+        Saved::Stale(_) => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "The design changed while restoring. Try again.",
+            ));
+        }
+    };
+    let mut out = json!({ "draft": d.draft, "updatedAt": d.updated_at });
+    if publish {
+        let live = publish_design(records, org, module, id, by).await?;
+        out["published"] = live["published"].clone();
+        out["updatedAt"] = live["updatedAt"].clone();
     }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -616,11 +724,31 @@ async fn duplicate_page(
     Json(body): Json<DuplicateBody>,
 ) -> ApiResult<Response> {
     let (user, _) = member(&state, &headers, &org).await?;
-    let records = &state.records;
-    let source = live(records, &org, "pages", &id, "Page not found").await?;
+    let made = copy_page(
+        &state.records,
+        &org,
+        &id,
+        &body.title,
+        &body.path,
+        &user.email,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(json!({ "page": view(&made) }))).into_response())
+}
+
+/// Makes the copy; a page already at `path` refuses it.
+pub async fn copy_page(
+    records: &Records,
+    org: &str,
+    id: &str,
+    title: &str,
+    path: &str,
+    by: &str,
+) -> ApiResult<RecordView> {
+    let source = live(records, org, "pages", id, "Page not found").await?;
     let mut errors = rules::Errors::new();
-    let title = body.title.trim();
-    let path = body.path.trim().to_lowercase();
+    let title = title.trim();
+    let path = path.trim().to_lowercase();
     if title.is_empty() {
         errors.insert("title".into(), "Give the page a title".into());
     }
@@ -640,23 +768,67 @@ async fn duplicate_page(
     values.insert("publishedVersion".into(), Value::Null);
     values.insert("publishedAt".into(), Value::Null);
     let made = records
-        .create(&org, "pages", &values, None, &Actor::person(&user.email))
+        .create(org, "pages", &values, None, &Actor::person(by))
         .await?;
-    store::copy_draft(
-        &records.db,
-        &org,
-        "pages",
-        &id,
-        &made.id,
-        &user.email,
-        rules::now_rfc3339(),
-    )
-    .await
-    .map_err(|e| internal(&e))?;
-    Ok((StatusCode::CREATED, Json(json!({ "page": view(&made) }))).into_response())
+    let now = rules::now_rfc3339();
+    store::copy_draft(&records.db, org, "pages", id, &made.id, by, now).await?;
+    Ok(made)
 }
 
 // ---- Sites ----
+
+/// What each site holds, for the list of sites.
+pub async fn overview(records: &Records, org: &str) -> ApiResult<Value> {
+    let mut rows: HashMap<String, Value> = HashMap::new();
+    for s in records.all(org, "sites", &Map::new()).await? {
+        rows.insert(
+            s.id,
+            json!({ "pages": 0, "published": 0, "components": 0, "entries": 0, "links": 0, "lastPublishedAt": null }),
+        );
+    }
+    for (module, counted) in [
+        ("pages", "pages"),
+        ("fragments", "components"),
+        ("entries", "entries"),
+        ("nav-items", "links"),
+    ] {
+        for r in records.all(org, module, &Map::new()).await? {
+            let Some(row) = text(&r.values, "site").and_then(|s| rows.get_mut(&s)) else {
+                continue;
+            };
+            row[counted] = json!(row[counted].as_i64().unwrap_or(0) + 1);
+            if module == "pages" && text(&r.values, "status").as_deref() == Some("published") {
+                row["published"] = json!(row["published"].as_i64().unwrap_or(0) + 1);
+                let at = text(&r.values, "publishedAt");
+                if at.as_deref() > row["lastPublishedAt"].as_str() {
+                    row["lastPublishedAt"] = json!(at);
+                }
+            }
+        }
+    }
+    Ok(json!({ "sites": rows }))
+}
+
+async fn sites_overview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    Ok(Json(overview(&state.records, &org).await?))
+}
+
+/// Where each component of the site is used.
+async fn component_uses(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    member(&state, &headers, &org).await?;
+    live(&state.records, &org, "sites", &id, "Site not found").await?;
+    let uses = usage::of_site(&state.records, &org, &id).await?;
+    Ok(Json(json!({ "uses": uses })))
+}
 
 async fn site_design(
     State(state): State<AppState>,
@@ -798,14 +970,24 @@ async fn reorder(
     Json(body): Json<Reorder>,
 ) -> ApiResult<Json<Value>> {
     let (user, _) = member(&state, &headers, &org).await?;
-    if body.ids.len() > 500 {
+    let changed = order_links(&state.records, &org, &body.ids, &user.email).await?;
+    Ok(Json(json!({ "changed": changed })))
+}
+
+pub async fn order_links(
+    records: &Records,
+    org: &str,
+    ids: &[String],
+    by: &str,
+) -> ApiResult<usize> {
+    if ids.len() > 500 {
         return Err(refuse("Reorder at most 500 links at once."));
     }
     let mut changed = 0;
-    for (i, id) in body.ids.iter().enumerate() {
+    for (i, id) in ids.iter().enumerate() {
         let current = live(
-            &state.records,
-            &org,
+            records,
+            org,
             "nav-items",
             id,
             "A link in the list no longer exists. Reload and try again.",
@@ -818,8 +1000,8 @@ async fn reorder(
         }
         let mut set = Map::new();
         set.insert("sortOrder".into(), json!(i));
-        merge(&state.records, &org, "nav-items", id, set, &user.email).await?;
+        merge(records, org, "nav-items", id, set, by).await?;
         changed += 1;
     }
-    Ok(Json(json!({ "changed": changed })))
+    Ok(changed)
 }

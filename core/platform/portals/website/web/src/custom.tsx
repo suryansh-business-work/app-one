@@ -4,6 +4,8 @@ import { Submissions } from './audience/Submissions.tsx';
 import { Applications } from './careers/Applications.tsx';
 import { Careers } from './careers/Careers.tsx';
 import { CareerSettings } from './careers/CareerSettings.tsx';
+import { Blog, Entries, Newsroom, Solutions } from './content/Content.tsx';
+import { Images } from './images/Images.tsx';
 import { ErrorPages } from './sites/ErrorPages.tsx';
 import { Navigation } from './sites/Navigation.tsx';
 import { Sites } from './sites/Sites.tsx';
@@ -11,8 +13,13 @@ import { Sites } from './sites/Sites.tsx';
 /** Pages for the `custom` sections in portal.json. */
 export const custom: CustomSections = {
   sites: Sites,
+  entries: Entries,
   'error-pages': ErrorPages,
   navigation: Navigation,
+  blog: Blog,
+  newsroom: Newsroom,
+  solutions: Solutions,
+  images: Images,
   careers: Careers,
   applications: Applications,
   'career-settings': CareerSettings,

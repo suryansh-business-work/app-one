@@ -150,6 +150,114 @@ fn is_email(s: &str) -> bool {
         && !domain.contains('@')
 }
 
+/// The collections a site can publish: its value, the field with its address and the address it has until set.
+pub const COLLECTIONS: [(&str, &str, &str); 5] = [
+    ("blog", "blogPath", "/blog"),
+    ("careers", "careersPath", "/careers"),
+    ("newsletter", "newsletterPath", "/newsletter"),
+    ("case-studies", "caseStudiesPath", "/case-studies"),
+    ("newsroom", "newsroomPath", "/newsroom"),
+];
+
+/// Does the site publish `collection`?
+pub fn publishes(site: &Map<String, Value>, collection: &str) -> bool {
+    site.get("collections")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|c| c.as_str() == Some(collection)))
+}
+
+/// What is wrong with the addresses of the site's collections: each has its own, and none is the home page.
+pub fn collection_paths(site: &Map<String, Value>) -> Errors {
+    let mut e = Errors::new();
+    let mut seen = HashSet::new();
+    for (collection, field, default) in COLLECTIONS {
+        if !publishes(site, collection) {
+            continue;
+        }
+        let path = text(site, field).unwrap_or_else(|| default.to_owned());
+        if path == "/" {
+            e.insert(field.into(), "The home page is at /. Use a path.".into());
+        } else if !seen.insert(path) {
+            e.insert(
+                field.into(),
+                "Another collection already uses this path.".into(),
+            );
+        }
+    }
+    e
+}
+
+static DOMAIN: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+        .expect("domain pattern")
+});
+
+/// "https://WWW.Example.com/about" → "www.example.com".
+pub fn clean_domain(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(&s);
+    s.split('/').next().unwrap_or_default().to_owned()
+}
+
+pub fn is_domain(s: &str) -> bool {
+    s.len() <= 253 && DOMAIN.is_match(s)
+}
+
+static OPEN_TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r#"(?s)<[a-zA-Z/!](?:[^>"']|"[^"]*"|'[^']*')*>?"#).expect("tag pattern")
+});
+static BAD_TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?i)<\s*/?\s*(?:script|iframe|frame|object|embed|applet|form|style|link|meta|base|svg|math)\b",
+    )
+    .expect("bad tag pattern")
+});
+static QUOTED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r#"(?s)"[^"]*"|'[^']*'"#).expect("quoted pattern"));
+static HANDLER: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)[\s/]on[a-z]+\s*=").expect("handler pattern"));
+static SCRIPT_URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)(?:javascript|vbscript)\s*:|data\s*:\s*text|&#").expect("url pattern")
+});
+
+/// Does rich text hold anything that could run or load a frame? The editor never writes it; an API caller might.
+pub fn is_active_html(html: &str) -> bool {
+    BAD_TAG.is_match(html)
+        || OPEN_TAG.find_iter(html).any(|t| {
+            SCRIPT_URL.is_match(t.as_str())
+                || HANDLER.is_match(&QUOTED.replace_all(t.as_str(), "\"\" "))
+        })
+}
+
+/// Text written before the editor, or through an API, as HTML: paragraphs and line breaks. HTML stays as it is.
+pub fn body_html(body: &str) -> String {
+    if OPEN_TAG.is_match(body) {
+        return body.to_owned();
+    }
+    body.replace("\r\n", "\n")
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            format!(
+                "<p>{}</p>",
+                portal_engine::mail::escape(p).replace('\n', "<br>")
+            )
+        })
+        .collect()
+}
+
+/// The keys of the components placed in `html`.
+pub fn components_in(html: &str) -> std::collections::BTreeSet<String> {
+    FRAGMENT_TAG
+        .captures_iter(html)
+        .map(|c| c[1].to_owned())
+        .collect()
+}
+
 /// `+919876543210`: digits with an optional + prefix, 6 to 15 of them.
 pub fn is_plain_phone(s: &str) -> bool {
     let digits = s.strip_prefix('+').unwrap_or(s);
@@ -1510,5 +1618,82 @@ mod unit {
         );
         assert_eq!(out.css, "body{margin:0}\n:root{--c:red;}\n.site{}\nh1{}");
         assert_eq!(out.js, "site();\npage();");
+    }
+
+    #[test]
+    fn domains_are_bare_hosts() {
+        assert_eq!(
+            clean_domain(" https://WWW.Example.com/about "),
+            "www.example.com"
+        );
+        assert_eq!(clean_domain("http://a.co"), "a.co");
+        for good in ["example.com", "a-b.example.co.in", "xn--bcher-kva.example"] {
+            assert!(is_domain(good), "{good}");
+        }
+        for bad in [
+            "",
+            "example",
+            "-a.com",
+            "a..com",
+            "exa mple.com",
+            "a.com:80",
+        ] {
+            assert!(!is_domain(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn collections_have_their_own_path() {
+        let site = |v: Value| v.as_object().unwrap().clone();
+        assert!(collection_paths(&site(json!({ "collections": ["blog", "careers"] }))).is_empty());
+        let e = collection_paths(&site(
+            json!({ "collections": ["blog", "careers", "newsroom"], "blogPath": "/", "careersPath": "/news", "newsroomPath": "/news" }),
+        ));
+        assert_eq!(e["blogPath"], "The home page is at /. Use a path.");
+        assert_eq!(
+            e["newsroomPath"],
+            "Another collection already uses this path."
+        );
+        // A path of a collection that is off does not count.
+        assert!(
+            collection_paths(&site(
+                json!({ "collections": ["blog"], "blogPath": "/news", "newsroomPath": "/news" })
+            ))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn rich_text_holds_nothing_active() {
+        for bad in [
+            "<p>Hi</p><script>alert(1)</script>",
+            "< iframe src=x>",
+            "<img src=x onerror=alert(1)>",
+            "<img/onerror=alert(1) src=x>",
+            "<a title=\">\" onclick=\"x()\">x</a>",
+            "<a href=\"JavaScript:alert(1)\">x</a>",
+            "<a href=\"java&#115;cript:alert(1)\">x</a>",
+            "<a href='data:text/html,x'>x</a>",
+        ] {
+            assert!(is_active_html(bad), "{bad}");
+        }
+        for good in [
+            "<p>Turn it on = now, javascript: is a language</p>",
+            "<a href=\"https://x.co/?one=1\" title=\"it is on = 1\">x</a>",
+            "a < b and c > d",
+            "<h2>Form a team</h2>",
+        ] {
+            assert!(!is_active_html(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn plain_bodies_become_paragraphs() {
+        assert_eq!(
+            body_html("One & two\nline\r\n\r\nThree <3"),
+            "<p>One &amp; two<br>line</p><p>Three &lt;3</p>"
+        );
+        assert_eq!(body_html("<p>Kept</p>"), "<p>Kept</p>");
+        assert_eq!(body_html(""), "");
     }
 }

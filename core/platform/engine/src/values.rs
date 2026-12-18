@@ -11,9 +11,9 @@ const MAX_ABS: f64 = 1e12;
 const MAX_ITEMS: usize = 30;
 const MAX_TAG: usize = 40;
 
-fn max_len(kind: FieldType) -> usize {
-    match kind {
-        FieldType::Longtext => 10_000,
+fn max_len(field: &Field) -> usize {
+    match field.kind {
+        FieldType::Longtext => field.max_length.unwrap_or(10_000),
         FieldType::Url => 2_000,
         _ => 500,
     }
@@ -167,7 +167,7 @@ fn text(raw: &Value) -> Result<String, String> {
 }
 
 fn check_text(field: &Field, s: &str) -> Result<(), String> {
-    let max = max_len(field.kind);
+    let max = max_len(field);
     if s.chars().count() > max {
         return Err(format!("Use at most {max} characters."));
     }
@@ -367,6 +367,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.len(), 3, "{err:?}");
         assert!(err["name"].contains("required"));
+    }
+
+    #[test]
+    fn a_long_text_takes_as_much_as_its_field_says() {
+        let long = json!("a".repeat(10_001));
+        assert_eq!(
+            normalize_value(&field("longtext", json!({})), long.clone()).unwrap_err(),
+            "Use at most 10000 characters."
+        );
+        let article = field("longtext", json!({ "maxLength": 20_000 }));
+        assert_eq!(normalize_value(&article, long.clone()).unwrap(), long);
     }
 
     #[test]

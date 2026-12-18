@@ -67,6 +67,9 @@ pub struct OptionList {
     pub options: Vec<FieldOption>,
 }
 
+/// The longest `longtext` a definition can ask for.
+pub const MAX_LENGTH: usize = 200_000;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Field {
@@ -85,6 +88,8 @@ pub struct Field {
     /// How many of `options` are the field's own.
     #[serde(skip)]
     pub own_options: usize,
+    /// `longtext`: the most characters it takes (default 10 000, up to `MAX_LENGTH`), for articles and the like.
+    pub max_length: Option<usize>,
     pub pattern: Option<String>,
     pub pattern_message: Option<String>,
     pub default_value: Option<Value>,
@@ -715,6 +720,13 @@ fn check_link_field(module: &str, f: &Field, p: &mut Vec<String>) {
             "{at}: module goes with ref fields (and they need one)"
         ));
     }
+    if let Some(n) = f.max_length
+        && (f.kind != FieldType::Longtext || !(1..=MAX_LENGTH).contains(&n))
+    {
+        p.push(format!(
+            "{at}: maxLength goes with longtext fields and is 1 to {MAX_LENGTH}"
+        ));
+    }
     if !is_file && (f.accept.is_some() || f.max_size_mb.is_some() || f.multiple) {
         p.push(format!(
             "{at}: accept, maxSizeMb and multiple go with file fields"
@@ -893,7 +905,7 @@ mod tests {
             .replace(r#""application/pdf", "image/*""#, r#""video/mp4""#)
             .replace(
                 r#""type": "email", "required": true"#,
-                r#""type": "email", "required": true, "module": "teams", "multiple": true"#,
+                r#""type": "email", "required": true, "module": "teams", "multiple": true, "maxLength": 20"#,
             );
         let err = PortalDef::parse(&broken).unwrap_err();
         for part in [
@@ -905,6 +917,7 @@ mod tests {
             "employees.documents: accept video/mp4 is not a supported file type",
             "employees.email: module goes with ref fields",
             "employees.email: accept, maxSizeMb and multiple go with file fields",
+            "employees.email: maxLength goes with longtext fields and is 1 to 200000",
         ] {
             assert!(err.contains(part), "{part} missing in {err}");
         }

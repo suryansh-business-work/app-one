@@ -48,7 +48,8 @@ export const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const SAFE_HREF = /^(\/\S*|#\S*|https?:\/\/\S+|mailto:\S+|tel:\S+)$/;
-const SAFE_SRC = /^(\/\S*|https:\/\/\S+|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+)$/;
+// The website's own pictures (`/media/<org>/<id>`) also without https, for a local server.
+const SAFE_SRC = /^(\/\S*|https:\/\/\S+|http:\/\/localhost(:\d+)?\/media\/\S+|data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+)$/;
 const COMPONENT_KEY = /^[a-z0-9-]+$/;
 
 export const safeHref = (s = '') => (SAFE_HREF.test(s.trim()) ? s.trim() : '#');

@@ -1,5 +1,5 @@
 /** Job posts: the list with each post's status, views and applications, and the editor for a new or saved post. */
-import { SectionHeader, StatusChip, useApi, type Tone } from '@dashapp/platform-ui';
+import { OpenRow, SectionHeader, StatusChip, useApi, type Tone } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -57,7 +57,7 @@ export function Careers({ title }: Readonly<{ title: string }>) {
                 {data.rows.map((r) => {
                   const [statusLabel, tone] = STATUS[r.status];
                   return (
-                    <TableRow key={r.job.id} hover onClick={() => setJob(r.job.id)} sx={{ cursor: 'pointer' }}>
+                    <OpenRow key={r.job.id} onOpen={() => setJob(r.job.id)}>
                       <TableCell>
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>{txt(r.job, 'title')}</Typography>
                         <Typography variant="caption" color="text.secondary">{txt(r.job, 'department')} · {txt(r.job, 'location')}</Typography>
@@ -67,7 +67,7 @@ export function Careers({ title }: Readonly<{ title: string }>) {
                       <TableCell align="right">{num(r.job, 'viewCount') ?? 0}{num(r.job, 'uniqueViewCount') !== null ? ` (${num(r.job, 'uniqueViewCount')} unique)` : ''}</TableCell>
                       <TableCell align="right">{r.applications}{r.newApplications ? ` · ${r.newApplications} new` : ''}</TableCell>
                       <TableCell>{r.hrEmail || '—'}</TableCell>
-                    </TableRow>
+                    </OpenRow>
                   );
                 })}
               </TableBody>

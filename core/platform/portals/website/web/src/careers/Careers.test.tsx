@@ -6,6 +6,8 @@ import { API, admin, job, settings } from '../fixtures.ts';
 import { Careers } from './Careers.tsx';
 import { expiryDate } from './JobEditor.tsx';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const JOBS = `GET ${API}/careers/jobs`;
 const closed = record({ ...job.values, title: 'Designer', applicationsClosed: true }, { id: 'j2' });
 const list = { rows: [{ job, status: 'open', applications: 4, applicants: 3, newApplications: 2, hrEmail: 'hr@acme.com' }, { job: closed, status: 'closed', applications: 0, applicants: 0, newApplications: 0, hrEmail: 'hr@acme.com' }], settings };

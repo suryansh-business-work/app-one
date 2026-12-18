@@ -11,9 +11,20 @@ export const siteApi = (org: string, path: string) => `${orgApi(org)}/${path}`;
 export const post = <T>(org: string, path: string, body?: unknown) => request<T>(siteApi(org, path), { method: 'POST', body: body ?? {} });
 export const put = <T>(org: string, path: string, body: unknown) => request<T>(siteApi(org, path), { method: 'PUT', body });
 
-/** A module's records (first 200), for lists the portal's pages draw themselves. */
-export const listPath = (org: string, module: string, filters: Record<string, string> = {}, q = '') =>
-  withQuery(moduleApi(org, module), listQuery({ q, filters, pageSize: 200, sort: { field: 'createdAt', dir: 'desc' } }));
+/** One page (100, the most the engine answers) of a module's records, newest first. */
+export const listPath = (org: string, module: string, filters: Record<string, string> = {}, page = 1) =>
+  withQuery(moduleApi(org, module), listQuery({ filters, page, pageSize: 100, sort: { field: 'createdAt', dir: 'desc' } }));
+/** Every record that matches, page after page, for lists the portal's pages draw themselves. */
+export async function loadAll(org: string, module: string, filters: Record<string, string>, signal: AbortSignal): Promise<Rec[]> {
+  const items: Rec[] = [];
+  let more = true;
+  for (let page = 1; more; page += 1) {
+    const next = await request<Page<Rec>>(listPath(org, module, filters, page), { signal });
+    items.push(...next.items);
+    more = next.items.length > 0 && items.length < next.total;
+  }
+  return items;
+}
 export const createRecord = (org: string, module: string, values: Record<string, unknown>) =>
   request<Rec>(moduleApi(org, module), { method: 'POST', body: { values } });
 export const updateRecord = (org: string, module: string, rec: Rec, values: Record<string, unknown>) =>
@@ -42,6 +53,8 @@ export type PlacedComponent = { id: string; key: string; name: string; html: str
 export type DesignDocument = {
   record: Rec;
   draft: Draft;
+  /** The page's own code for the document head; like a site's code it is live at once. */
+  headHtml: string;
   published: Published | null;
   updatedAt: string | null;
   versions: VersionInfo[];
@@ -51,7 +64,22 @@ export type DesignDocument = {
 };
 export const documentPath = (kind: DesignKind, id: string) => `documents/${kind}/${encodeURIComponent(id)}`;
 
+/** An earlier published design, to look at before bringing it back. */
+export type OldVersion = VersionInfo & { html: string; css: string };
+/** A link that shows a design to someone who cannot sign in; `url` is known only when it is made. */
+export type PreviewLink = { id: string; version: number | null; createdBy: string; createdAt: string; expiresAt: string; url?: string };
+
 // ---- Sites ----
+
+/** What a site holds, for its card. */
+export type SiteCounts = { pages: number; published: number; components: number; entries: number; links: number; lastPublishedAt: string | null };
+/** Where a component is used. */
+export type ComponentUse = { kind: 'header' | 'footer' | 'page' | 'component'; id: string; title: string; live: boolean };
+export type SearchEngines = {
+  origin: string | null; hidden: boolean; sitemapUrl: string; robotsUrl: string; robots: string;
+  addresses: Array<{ path: string; title: string; kind: string; updatedAt: string | null }>;
+  leftOut: Array<{ path: string; title: string; reason: string }>;
+};
 
 export type Token = { name: string; value: string; group: string };
 export type Font = { family: string; source: 'google' | 'custom'; weights: number[]; italic: boolean; role: string; fallback: string; url: string };

@@ -1,5 +1,5 @@
 /** Job applications: the list by role and status, and one application with its resume and a status to move it on. */
-import { fileUrl, FormDialog, KeyValues, SectionHeader, StatusChip, useApi, type FileValue, type Tone } from '@dashapp/platform-ui';
+import { fileUrl, FormDialog, KeyValues, OpenRow, SectionHeader, StatusChip, type FileValue, type Tone } from '@dashapp/platform-ui';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -10,18 +10,17 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { listPath, txt, updateRecord, type Page, type Rec } from '../api.ts';
-import { Choice, day, Loaded, useParam, useSite } from '../common.tsx';
+import { txt, updateRecord, type Rec } from '../api.ts';
+import { Choice, day, Loaded, useParam, useRecords, useSite } from '../common.tsx';
 
 export const APPLICATION_STATUS: ReadonlyArray<readonly [string, string]> = [['new', 'New'], ['shortlisted', 'Shortlisted'], ['rejected', 'Rejected'], ['hired', 'Hired']];
 const TONES: Record<string, Tone> = { new: 'info', shortlisted: 'warn', rejected: 'bad', hired: 'good' };
 const statusLabel = (s: string) => APPLICATION_STATUS.find(([k]) => k === s)?.[1] ?? s;
 
 export function Applications({ title }: Readonly<{ title: string }>) {
-  const { org } = useSite();
   const [status, setStatus] = useState('');
   const [open, setOpen] = useParam('application');
-  const state = useApi<Page<Rec>>(listPath(org, 'applications', status ? { status } : {}));
+  const state = useRecords('applications', status ? { status } : {});
 
   return (
     <Stack spacing={2}>
@@ -32,23 +31,23 @@ export function Applications({ title }: Readonly<{ title: string }>) {
       />
       <Loaded state={state}>
         {(data) => {
-          const current = open ? data.items.find((a) => a.id === open) : undefined;
+          const current = open ? data.find((a) => a.id === open) : undefined;
           return (
             <>
-              {data.items.length === 0 ? (
+              {data.length === 0 ? (
                 <Paper variant="outlined" sx={{ p: 3, textAlign: 'center' }}><Typography color="text.secondary">{status ? 'No applications with this status.' : 'No applications yet.'}</Typography></Paper>
               ) : (
                 <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
                   <Table size="small">
                     <TableHead><TableRow><TableCell>Applicant</TableCell><TableCell>Role</TableCell><TableCell>Received</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
                     <TableBody>
-                      {data.items.map((a) => (
-                        <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(a.id)}>
+                      {data.map((a) => (
+                        <OpenRow key={a.id} onOpen={() => setOpen(a.id)}>
                           <TableCell><Typography variant="body2" sx={{ fontWeight: 600 }}>{txt(a, 'name')}</Typography><Typography variant="caption" color="text.secondary">{txt(a, 'email')}</Typography></TableCell>
                           <TableCell>{a.refs?.job?.title ?? txt(a, 'role')}</TableCell>
                           <TableCell>{day(a.createdAt)}</TableCell>
                           <TableCell><StatusChip label={statusLabel(txt(a, 'status'))} tone={TONES[txt(a, 'status')] ?? 'neutral'} /></TableCell>
-                        </TableRow>
+                        </OpenRow>
                       ))}
                     </TableBody>
                   </Table>

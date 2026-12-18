@@ -37,6 +37,10 @@ export function fileAccepts(field: Field, mime: string): boolean {
 /** The largest file a file field takes, in bytes. */
 export const maxFileBytes = (field: Field): number => Math.min(field.maxSizeMb ?? LIMITS.fileMb, LIMITS.maxFileMb) * 1024 * 1024;
 
+/** The most characters a text field takes. */
+export const maxTextLength = (field: Field): number =>
+  (field.type === 'longtext' ? field.maxLength ?? LIMITS.longtext : field.type === 'url' ? LIMITS.url : LIMITS.text);
+
 /** A file field's value as a list. */
 export function fileList(value: unknown): FileValue[] {
   if (Array.isArray(value)) return value.filter(isFileValue);
@@ -91,7 +95,7 @@ function isHttpUrl(value: string): boolean {
 type Checked = { value: unknown; error?: string };
 
 function checkText(field: Field, text: string): Checked {
-  const max = field.type === 'longtext' ? LIMITS.longtext : field.type === 'url' ? LIMITS.url : LIMITS.text;
+  const max = maxTextLength(field);
   if (text.length > max) return { value: text, error: t('Use at most {{max}} characters', { max: numberText(max) }) };
   if (field.type === 'email' && !EMAIL.test(text)) return { value: text, error: t('Enter a valid email address') };
   if (field.type === 'phone' && !PHONE.test(text)) return { value: text, error: t('Enter a valid phone number, like +91 98765 43210') };
