@@ -117,6 +117,15 @@ MCP_TOKEN=$(rand 48)
 RUST_LOG=info
 ENV
 done
+# The portals' response cache: the Redis of core/infra, when it is set up on this server. Without it they read MongoDB.
+INFRA_ENV="${INFRA_ENV:-/opt/dashapp-infra/.env}"
+redis_password=$(sed -n 's/^REDIS_PASSWORD=//p' "$INFRA_ENV" 2>/dev/null || true)
+for id in $PORTALS; do
+  grep -v '^REDIS_URL=' "platform/$id.env" > "platform/$id.env.tmp" || true
+  [ -z "$redis_password" ] || printf 'REDIS_URL=redis://:%s@redis:6379/0\n' "$redis_password" >> "platform/$id.env.tmp"
+  install -m 600 "platform/$id.env.tmp" "platform/$id.env"
+  rm -f "platform/$id.env.tmp"
+done
 # Integrations seals provider keys with AES-256-GCM. Losing this key means reconnecting every provider.
 if ! grep -q '^INTEGRATIONS_KEY=' platform/integrations.env; then
   printf 'INTEGRATIONS_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/integrations.env
