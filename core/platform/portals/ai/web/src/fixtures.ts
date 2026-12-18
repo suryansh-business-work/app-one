@@ -1,10 +1,27 @@
 /** Sample answers of the AI API for the page tests. */
-import { sessionAs } from '@dashapp/platform-ui/testing';
-import type { Allowance, Day, FeatureRow, Group, Totals } from './api.ts';
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import { renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import type { ReactElement } from 'react';
+import { vi } from 'vitest';
+import portal from '../../portal.json';
+import type { Allowance, CallDetail, CallRow, Day, FeatureRow, Group, PromptDetail, PromptRow, Totals } from './api.ts';
 
 export const admin = sessionAs('ai', 'admin', 'dev@acme.com');
 export const member = sessionAs('ai', 'member', 'asha@acme.com');
 export const API = '/api/o/acme';
+/** A page of a list, as the module API and the portal's own lists answer it. */
+export const pageOf = <T,>(items: T[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+/** A clipboard (jsdom has none); answers the spy that hears what is copied. */
+export const clipboard = () => {
+  const writeText = vi.fn((_: string) => Promise.resolve());
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  return writeText;
+};
+export const FAILED = { status: 500, body: { error: 'Something went wrong on our side. Try again.' } };
+
+/** Shows a page of the AI portal, as an admin unless `session` says otherwise. `query` is the page's address (`?prompt=p1`). */
+export const show = (ui: ReactElement, { session = admin, query = '' } = {}) =>
+  renderPage(ui, { session, definition: portal as PortalDefinition, path: `/o/acme${query}` });
 
 export const totals = (over: Partial<Totals> = {}): Totals => ({
   calls: 120, successCalls: 110, failedCalls: 6, skippedCalls: 4, errorRate: 5, promptTokens: 90000, completionTokens: 30000,
@@ -31,3 +48,21 @@ export const allowance = (over: Partial<Allowance> = {}): Allowance => ({
   scope: 'person', key: 'asha@acme.com', limitUsd: 5, limitTokens: null, bonusUsd: 0, usedUsd: 4.2, usedTokens: 1000, calls: 12, blockedCalls: 0,
   percent: 84, state: 'near', custom: false, note: '', lastAt: '2026-12-02T10:00:00Z', ...over,
 });
+
+export const call = (over: Partial<CallRow> = {}): CallRow => ({
+  id: 'u1', at: '2026-12-02T10:00:00Z', status: 'success', task: 'support.reply', feature: 'f1', featureName: 'Support reply', model: 'gpt-4o-mini', provider: 'openai',
+  person: 'asha@acme.com', channel: 'web', app: 'support', tokens: 130, tokensIn: 100, tokensOut: 30, costUsd: 0.02, priced: true, durationMs: 900, error: '', ...over,
+});
+export const callDetail = (over: Partial<CallDetail> = {}): CallDetail => ({
+  ...call(), system: null, request: null, answer: null, device: 'iPhone', agent: null, httpStatus: null, prompt: null, reported: false, ...over,
+});
+
+export const prompt = (over: Partial<PromptRow> = {}): PromptRow => ({
+  id: 'p1', version: 3, title: 'Cold email', key: null, kind: 'library', role: 'user', category: 'sales', description: 'First mail to a lead.', model: 'gpt-4o-mini', status: 'approved',
+  owner: 'asha@acme.com', tags: ['mail'], prompt: 'Write to {{name}}', variables: ['name'], tokens: 5, edited: false, archived: false, updatedAt: '2026-12-01T10:00:00Z', updatedBy: 'asha@acme.com',
+  canEdit: true, hits: 12, score: 72, ...over,
+});
+export const promptDetail = (over: Partial<PromptDetail> = {}): PromptDetail => {
+  const { score: _, ...row } = prompt();
+  return { ...row, required: [], defaultPrompt: null, review: null, rangeDays: 30, features: [], totals: totals({ costUsd: 1.5, calls: 8 }), usage: days(), ...over };
+};

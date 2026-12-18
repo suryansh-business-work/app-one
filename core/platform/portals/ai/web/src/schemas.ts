@@ -82,8 +82,27 @@ export const settingsSchema = z.object({
     'Enter email addresses separated by commas.',
   ),
   utcOffsetMinutes: z.string().trim().refine((s) => /^-?\d+$/.test(s) && Number(s) >= -720 && Number(s) <= 840, 'Enter minutes from UTC between -720 and 840, e.g. 330 for India.'),
+  keepCallsDays: z.string().trim().refine((s) => /^\d+$/.test(s) && Number(s) >= 35 && Number(s) <= 730, 'Enter a whole number of days from 35 to 730.'),
+  keepTexts: z.boolean(),
 });
 export type SettingsForm = z.input<typeof settingsSchema>;
+
+/** A prompt of the library. */
+export const promptSchema = z.object({
+  title: z.string().trim().min(1, 'Give it a title.').max(200, 'Use 200 characters at most.'),
+  kind: z.enum(['feature', 'library']),
+  key: z.string().trim().refine((s) => !s || /^[a-z][a-z0-9_.-]{1,63}$/.test(s), 'Use lowercase letters, digits, dots, dashes or underscores.'),
+  role: z.enum(['system', 'user']),
+  category: z.string(),
+  description: z.string().trim().max(2000, 'Use 2000 characters at most.'),
+  model: z.string().trim().max(120, 'Use 120 characters at most.'),
+  status: z.enum(['draft', 'approved']),
+  tags: z.string(),
+  prompt: z.string().trim().min(1, 'Write the prompt.').max(20000, 'Use 20000 characters at most.'),
+});
+export type PromptForm = z.input<typeof promptSchema>;
+/** A new one: an AI feature finds its prompt by the key. */
+export const newPromptSchema = promptSchema.refine((p) => p.kind === 'library' || p.key, { path: ['key'], message: 'Give the key the AI feature reads it by.' });
 
 /** A rate card: USD per million tokens. */
 export const rateSchema = z.object({

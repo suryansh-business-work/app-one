@@ -25,8 +25,25 @@ describe('Limit settings', () => {
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect(api.to(`POST ${LIST}`)[0]?.body).toEqual({ values: {
       name: 'default', enabled: true, period: 'month', defaultPersonUsd: 5, defaultPersonTokens: null, defaultChannelUsd: 5,
-      exemptFeatures: [], emailAdmins: true, emailPeople: true, alertEmails: ['ops@acme.com', 'finance@acme.com'], utcOffsetMinutes: 330,
+      exemptFeatures: [], emailAdmins: true, emailPeople: true, alertEmails: ['ops@acme.com', 'finance@acme.com'], utcOffsetMinutes: 330, keepCallsDays: 180, keepTexts: false,
     } });
+  });
+
+  it('keeps calls and their texts for as long as the organization says', async () => {
+    const api = mockApi({ [`GET ${LIST}`]: { items: [saved], total: 1, page: 1, pageSize: 100 }, [`PUT ${LIST}/s1`]: saved });
+    renderPage(<LimitSettings title="Settings" />, { session: admin });
+    const days = await screen.findByLabelText('Keep the call log for (days)');
+    await userEvent.clear(days);
+    await userEvent.type(days, '12');
+    await userEvent.click(screen.getByRole('switch', { name: 'Keep prompts and answers' }));
+    expect(screen.getByText(/may hold personal data/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(screen.getByText('Enter a whole number of days from 35 to 730.')).toBeInTheDocument();
+    await userEvent.clear(days);
+    await userEvent.type(days, '365');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect((api.to(`PUT ${LIST}/s1`)[0]?.body as { values: Record<string, unknown> }).values).toMatchObject({ keepCallsDays: 365, keepTexts: true });
   });
 
   it('checks the fields before saving', async () => {

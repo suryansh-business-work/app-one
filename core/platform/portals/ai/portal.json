@@ -2,6 +2,10 @@
   "id": "ai",
   "name": "AI",
   "description": "Every AI feature with its prompts and switch, the prompt library, email and WhatsApp automation flows, usage limits, upload monitoring and the log of every model call.",
+  "optionLists": [
+    { "id": "ai-feature-areas", "name": "AI feature areas", "description": "The parts of your business AI features belong to.", "options": [{ "value": "support", "label": "Support" }, { "value": "sales", "label": "Sales" }, { "value": "marketing", "label": "Marketing" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "operations", "label": "Operations" }, { "value": "engineering", "label": "Engineering" }, { "value": "moderation", "label": "Moderation" }, { "value": "automation", "label": "Automation" }, { "value": "general", "label": "General" }] },
+    { "id": "ai-prompt-categories", "name": "Prompt categories", "description": "How the prompt library is sorted.", "options": [{ "value": "sales", "label": "Sales" }, { "value": "marketing", "label": "Marketing" }, { "value": "support", "label": "Support" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "engineering", "label": "Engineering" }, { "value": "moderation", "label": "Moderation" }, { "value": "automation", "label": "Automation" }, { "value": "general", "label": "General" }] }
+  ],
   "modules": [
     {
       "id": "features",
@@ -14,7 +18,7 @@
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
         { "key": "key", "label": "Key", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z][a-z0-9_.-]{1,63}$", "patternMessage": "Use lowercase letters, digits, dots, dashes or underscores, e.g. support.reply", "help": "What a call names when it reports its usage, e.g. support.reply." },
-        { "key": "area", "label": "Area", "type": "select", "required": true, "defaultValue": "general", "list": true, "filter": true, "options": [{ "value": "support", "label": "Support" }, { "value": "sales", "label": "Sales" }, { "value": "marketing", "label": "Marketing" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "operations", "label": "Operations" }, { "value": "engineering", "label": "Engineering" }, { "value": "moderation", "label": "Moderation" }, { "value": "automation", "label": "Automation" }, { "value": "general", "label": "General" }] },
+        { "key": "area", "label": "Area", "type": "select", "required": true, "defaultValue": "general", "list": true, "filter": true, "optionList": "ai-feature-areas" },
         { "key": "enabled", "label": "Switched on", "type": "boolean", "defaultValue": true, "list": true, "filter": true, "help": "Off: every call of this feature is refused before it costs anything." },
         { "key": "description", "label": "What it does", "type": "longtext", "search": true },
         { "key": "whenOff", "label": "When switched off", "type": "longtext", "help": "What people see or miss while it is off." },
@@ -25,7 +29,8 @@
         { "key": "maxTokens", "label": "Max output tokens", "type": "number" },
         { "key": "owner", "label": "Owner", "type": "email", "list": true, "search": true },
         { "key": "switchedBy", "label": "Last switched by", "type": "email" },
-        { "key": "switchedAt", "label": "Last switched at", "type": "datetime" }
+        { "key": "switchedAt", "label": "Last switched at", "type": "datetime" },
+        { "key": "origin", "label": "Portal", "type": "text", "list": true, "search": true, "help": "The portal whose first call added this feature; empty when somebody added it by hand." }
       ]
     },
     {
@@ -42,16 +47,14 @@
         { "key": "key", "label": "Key", "type": "text", "search": true, "pattern": "^[a-z][a-z0-9_.-]{1,63}$", "patternMessage": "Use lowercase letters, digits, dots, dashes or underscores", "help": "Set on prompts an AI feature reads by key, e.g. support.reply.system." },
         { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "library", "list": true, "filter": true, "options": [{ "value": "feature", "label": "Feature prompt" }, { "value": "library", "label": "Library prompt" }], "help": "A feature prompt is sent by an AI feature; a library prompt is for people to reuse." },
         { "key": "role", "label": "Turn", "type": "select", "required": true, "defaultValue": "system", "list": true, "filter": true, "options": [{ "value": "system", "label": "System" }, { "value": "user", "label": "User" }] },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "sales", "label": "Sales" }, { "value": "marketing", "label": "Marketing" }, { "value": "support", "label": "Support" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "legal", "label": "Legal" }, { "value": "engineering", "label": "Engineering" }, { "value": "moderation", "label": "Moderation" }, { "value": "automation", "label": "Automation" }, { "value": "general", "label": "General" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "ai-prompt-categories" },
         { "key": "description", "label": "Description", "type": "longtext", "search": true },
         { "key": "prompt", "label": "Prompt", "type": "longtext", "required": true, "search": true, "help": "Write {{placeholders}} for the parts filled in on each call." },
         { "key": "defaultPrompt", "label": "Default text", "type": "longtext", "help": "The text the prompt started with; the dashboard shows prompts that differ from it as edited." },
         { "key": "model", "label": "Best with", "type": "text", "list": true, "search": true, "help": "A model id, e.g. claude-sonnet-4-5." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "approved", "label": "Approved" }, { "value": "deprecated", "label": "Deprecated" }] },
         { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
-        { "key": "tags", "label": "Tags", "type": "tags" },
-        { "key": "qualityScore", "label": "Quality score", "type": "number", "help": "0 to 100, from the last review of this text." },
-        { "key": "qualityNotes", "label": "Review notes", "type": "longtext" }
+        { "key": "tags", "label": "Tags", "type": "tags" }
       ]
     },
     {
@@ -102,8 +105,8 @@
         { "key": "priced", "label": "Priced", "type": "boolean", "defaultValue": true, "filter": true, "help": "Off when the model had no rate: the cost is a minimum." },
         { "key": "durationMs", "label": "Took (ms)", "type": "number" },
         { "key": "httpStatus", "label": "HTTP status", "type": "number" },
-        { "key": "requestPreview", "label": "Prompt sent", "type": "longtext" },
-        { "key": "responsePreview", "label": "Answer returned", "type": "longtext" },
+        { "key": "requestPreview", "label": "Prompt sent", "type": "longtext", "private": true },
+        { "key": "responsePreview", "label": "Answer returned", "type": "longtext", "private": true },
         { "key": "error", "label": "Reason", "type": "longtext", "search": true, "help": "Why a failed or skipped call produced nothing." }
       ]
     },
@@ -236,7 +239,9 @@
         { "key": "emailAdmins", "label": "Email the admins", "type": "boolean", "defaultValue": true },
         { "key": "emailPeople", "label": "Email the person", "type": "boolean", "defaultValue": true },
         { "key": "alertEmails", "label": "Also email", "type": "tags" },
-        { "key": "utcOffsetMinutes", "label": "Time zone (minutes from UTC)", "type": "number", "defaultValue": 330, "help": "Periods and daily charts start at midnight here; 330 is India, 0 is UTC." }
+        { "key": "utcOffsetMinutes", "label": "Time zone (minutes from UTC)", "type": "number", "defaultValue": 330, "help": "Periods and daily charts start at midnight here; 330 is India, 0 is UTC." },
+        { "key": "keepCallsDays", "label": "Keep the call log (days)", "type": "number", "defaultValue": 180, "help": "Older calls are deleted every night; 35 to 730 days." },
+        { "key": "keepTexts", "label": "Keep prompts and answers", "type": "boolean", "defaultValue": false, "help": "On: admins can read what was asked and answered in the call log. They may hold personal data." }
       ]
     },
     {
@@ -264,7 +269,7 @@
         { "key": "checkedAt", "label": "Checked", "type": "datetime", "list": true }
       ]
     },
-    {"id":"limit-alerts","name":"Limit alerts","singular":"Limit alert","description":"Emails sent when an AI allowance is used up, queued for the Communications portal to send.","titleField":"subject","writes":"extension","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"recipient","label":"To","type":"email","required":true,"list":true,"search":true},{"key":"scope","label":"Scope","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"person","label":"Person"},{"value":"channel","label":"Channel"},{"value":"app","label":"App"}]},{"key":"target","label":"Target","type":"text","required":true,"list":true,"search":true},{"key":"period","label":"Period","type":"text","required":true,"help":"The allowance period the alert is for; one alert per target, recipient and period."},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"skipped","label":"Skipped"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
+    {"id":"limit-alerts","owner":"recipient","name":"Limit alerts","singular":"Limit alert","description":"Emails about AI limits: an allowance is used up, somebody asks for more, a request is answered. Sent by the Communications portal.","titleField":"subject","writes":"extension","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"about","label":"About","type":"select","defaultValue":"used-up","list":true,"filter":true,"options":[{"value":"used-up","label":"Limit used up"},{"value":"request","label":"New request"},{"value":"decision","label":"Request answered"}]},{"key":"recipient","label":"To","type":"email","required":true,"list":true,"search":true},{"key":"scope","label":"Scope","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"person","label":"Person"},{"value":"channel","label":"Channel"},{"value":"app","label":"App"}]},{"key":"target","label":"Target","type":"text","required":true,"list":true,"search":true},{"key":"period","label":"Period","type":"text","required":true,"help":"The allowance period the alert is for; one alert per target, recipient and period."},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"skipped","label":"Skipped"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
     {
       "id": "monitoring-settings",
       "name": "Monitoring settings",
@@ -313,7 +318,7 @@
     { "id": "features-dashboard", "label": "Dashboard", "kind": "custom", "group": "AI features" },
     { "id": "features", "label": "Features", "kind": "module", "module": "features", "group": "AI features" },
     { "id": "library-dashboard", "label": "Dashboard", "kind": "custom", "group": "Prompt library" },
-    { "id": "prompts", "label": "Library", "kind": "module", "module": "prompts", "group": "Prompt library" },
+    { "id": "prompts", "label": "Library", "kind": "custom", "module": "prompts", "group": "Prompt library" },
     { "id": "flows", "label": "Flows", "kind": "custom", "module": "flows", "group": "Automation" },
     { "id": "flow-runs", "label": "Run history", "kind": "module", "module": "flow-runs", "group": "Automation" },
     { "id": "limits", "label": "Usage and limits", "kind": "custom", "group": "Usage and limits" },
@@ -322,11 +327,12 @@
     { "id": "limit-rules", "label": "Limit rules", "kind": "module", "module": "limits", "group": "Usage and limits" },
     { "id": "limit-settings", "label": "Settings", "kind": "custom", "module": "limit-settings", "group": "Usage and limits" },
     { "id": "models", "label": "Spend and rates", "kind": "custom", "module": "rate-cards", "group": "Models" },
-    { "id": "usage", "label": "Call logs", "kind": "module", "module": "usage", "group": "Models" },
+    { "id": "usage", "label": "Call logs", "kind": "custom", "module": "usage", "group": "Models" },
     { "id": "checks", "label": "Upload checks", "kind": "module", "module": "checks", "group": "Monitoring" },
     { "id": "monitoring-settings", "label": "Settings", "kind": "custom", "module": "monitoring-settings", "group": "Monitoring" },
     { "id": "limit-alerts", "label": "Alerts", "kind": "module", "module": "limit-alerts", "group": "Usage and limits" },
-    { "id": "agents", "label": "Agents", "kind": "module", "module": "agents" }
+    { "id": "agents", "label": "Agents", "kind": "module", "module": "agents" },
+    { "id": "lists", "label": "Lists", "kind": "lists" }
   ],
   "reactions": [
     {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed","skipped"]}],"action":"update","module":"limit-alerts","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}},

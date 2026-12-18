@@ -2,6 +2,10 @@
 //! members see their own allowance and ask for more. No AI provider is called anywhere: calls are recorded as a
 //! service would report them, and flow test runs never send or call a model.
 
+mod library;
+mod log;
+mod people;
+
 use crate::Ai;
 use axum::http::{Method, StatusCode};
 use portal_engine::records::Actor;
@@ -53,7 +57,16 @@ impl World {
 
 /// Olu owns Acme, Dev is an admin, Asha a member. A $1 monthly allowance per person, one feature, one rate card.
 async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Ai))).await;
+    build(false).await
+}
+
+/// The same world with an event queue, which the portal's own AI calls need.
+async fn world_with_events() -> World {
+    build(true).await
+}
+
+async fn build(events: bool) -> World {
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(Ai))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [
         ("olu@acme.com", "owner"),

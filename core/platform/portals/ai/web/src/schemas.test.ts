@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  decisionSchema, extraSchema, limitSchema, monitoringSchema, rateSchema, requestSchema, settingsSchema, targetSchema, testSchema, toNumber,
+  decisionSchema, extraSchema, limitSchema, monitoringSchema, newPromptSchema, rateSchema, requestSchema, settingsSchema, targetSchema, testSchema, toNumber,
 } from './schemas.ts';
 
 /** The messages a schema gives for a value, by field. */
@@ -13,6 +13,7 @@ const limit = { limitUsd: '', limitTokens: '', unlimited: false, note: '' };
 const settings = {
   enabled: true, period: 'month', defaultPersonUsd: '5', defaultPersonTokens: '', defaultChannelUsd: '50', exemptFeatures: '',
   emailAdmins: true, emailPeople: false, alertEmails: '', utcOffsetMinutes: '330',
+  keepCallsDays: '180', keepTexts: false,
 };
 const rate = { model: 'gpt', provider: '', inputPer1m: '1', outputPer1m: '2' };
 const monitoring = {
@@ -71,6 +72,15 @@ describe('AI form checks', () => {
     expect(errors(settingsSchema, { ...settings, defaultPersonTokens: '0' })).toEqual({ defaultPersonTokens: 'Enter a whole number of 1 or more.' });
     expect(errors(settingsSchema, { ...settings, alertEmails: 'a@b.co, nope' })).toEqual({ alertEmails: 'Enter email addresses separated by commas.' });
     expect(errors(settingsSchema, { ...settings, utcOffsetMinutes: '900' })).toHaveProperty('utcOffsetMinutes');
+    for (const keepCallsDays of ['34', '731', '1.5']) expect(errors(settingsSchema, { ...settings, keepCallsDays })).toHaveProperty('keepCallsDays');
+  });
+
+  it('checks the key of a prompt', () => {
+    const prompt = { title: 'Reply', kind: 'feature', key: '', role: 'system', category: 'general', description: '', model: '', status: 'draft', tags: '', prompt: 'Be kind.' };
+    expect(errors(newPromptSchema, prompt)).toEqual({ key: 'Give the key the AI feature reads it by.' });
+    expect(errors(newPromptSchema, { ...prompt, key: 'Support Reply' })).toHaveProperty('key');
+    expect(errors(newPromptSchema, { ...prompt, key: 'support.reply' })).toEqual({});
+    expect(errors(newPromptSchema, { ...prompt, kind: 'library' })).toEqual({});
   });
 
   it('checks a rate card', () => {

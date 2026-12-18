@@ -1,21 +1,13 @@
-import { Card, check, FormDialog, SectionHeader, Stat, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, sectionPath, Stat, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
-import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { modelsPath, num, saveRecord, str, type Models as Data } from './api.ts';
-import { AdminsOnly, Columns, count, Empty, Figures, GroupTable, Loading, Problem, RangePicker, usd, useIsAdmin, when } from './common.tsx';
+import { Columns, count, DailyBars, Figures, GroupTable, Loaded, pct, PROVIDERS, RangePage, Rows, usd, when } from './common.tsx';
 import { rateSchema, type RateForm } from './schemas.ts';
-
-const PROVIDERS: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', mistral: 'Mistral', other: 'Other' };
 
 /** Add or change the price of one model, in USD per million tokens. */
 function RateDialog({ rate, model, onDone, onClose }: Readonly<{ rate: PortalRecord | null; model?: string; onDone: () => void; onClose: () => void }>) {
@@ -58,73 +50,60 @@ function RateDialog({ rate, model, onDone, onClose }: Readonly<{ rate: PortalRec
 /** Spend by task and by model, models with no price, and the price list every call is priced on. */
 export function Models({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
-  const admin = useIsAdmin();
-  const [days, setDays] = useState(30);
   const [editing, setEditing] = useState<{ rate: PortalRecord | null; model?: string } | null>(null);
-  const { data, error, reload } = useApi<Data>(admin ? modelsPath(org.slug, days) : null);
-
   return (
-    <Stack spacing={2}>
-      <SectionHeader
-        title={title}
-        description="What each task and model costs, and the prices calls are priced on."
-        actions={admin && (
-          <Stack direction="row" sx={{ gap: 1 }}>
-            <RangePicker value={days} onChange={setDays} />
-            <Button variant="contained" size="small" onClick={() => setEditing({ rate: null })}>Add a price</Button>
-          </Stack>
-        )}
-      />
-      {!admin ? <AdminsOnly what="model spend and prices" /> : error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : (
-        <>
-          {data.unpricedModels.length > 0 && (
-            <Alert severity="warning">
-              {'No price is set for '}
-              {data.unpricedModels.map((m, i) => (
-                <span key={m}>
-                  {i > 0 && ', '}
-                  <Button size="small" sx={{ p: 0, minWidth: 0, textTransform: 'none', verticalAlign: 'baseline' }} onClick={() => setEditing({ rate: null, model: m })}>{m}</Button>
-                </span>
-              ))}
-              {'. Their calls count as $0 until you add one.'}
-            </Alert>
+    <RangePage
+      title={title} description="What each task and model costs, and the prices calls are priced on." what="model spend and prices"
+      actions={<Button variant="contained" onClick={() => setEditing({ rate: null })}>Add a price</Button>}
+    >
+      {(days) => (
+        <Loaded<Data> path={modelsPath(org.slug, days)}>
+          {(data, reload) => (
+            <>
+              {data.unpricedModels.length > 0 && (
+                <Alert severity="warning">
+                  {'No price is set for '}
+                  {data.unpricedModels.map((m, i) => (
+                    <span key={m}>
+                      {i > 0 && ', '}
+                      <Button sx={{ p: 0, minWidth: 0, textTransform: 'none', verticalAlign: 'baseline' }} onClick={() => setEditing({ rate: null, model: m })}>{m}</Button>
+                    </span>
+                  ))}
+                  {'. Their calls count as $0 until you add one. '}
+                  <Link to={`${sectionPath(org.slug, 'usage')}?unpriced=true`}>See these calls</Link>
+                </Alert>
+              )}
+              <Figures>
+                <Stat label="Spent" value={usd(data.totals.costUsd)} />
+                <Stat label="Spent since the start" value={usd(data.allTime.costUsd)} hint={`${count(data.allTime.calls)} calls, ${count(data.allTime.totalTokens)} tokens in the log`} />
+                <Stat label="Calls" value={count(data.totals.calls)} />
+                <Stat label="Failed" value={pct(data.totals.errorRate)} hint={`${count(data.totals.failedCalls)} calls`} />
+                <Stat label="Tokens" value={count(data.totals.totalTokens)} />
+                <Stat label="Calls with no price" value={count(data.totals.unpricedCalls)} />
+              </Figures>
+              <Card title="Cost per day"><DailyBars days={data.daily} /></Card>
+              <Columns>
+                <Card title="By task"><GroupTable rows={data.byTask} label="Spend by task" first="Task" /></Card>
+                <Card title="By model"><GroupTable rows={data.byModel} label="Spend by model" first="Model" /></Card>
+              </Columns>
+              <Card title="Prices">
+                <Rows
+                  label="Prices" rows={data.rates} id={(r) => r.id} empty="No prices yet. Add the models your calls use."
+                  cols={[
+                    { head: 'Model', cell: (r) => str(r.values.model) },
+                    { head: 'Provider', cell: (r) => PROVIDERS[str(r.values.provider)] ?? '—' },
+                    { head: 'Input / 1M', num: true, cell: (r) => usd(num(r.values.inputPer1m)) },
+                    { head: 'Output / 1M', num: true, cell: (r) => usd(num(r.values.outputPer1m)) },
+                    { head: 'Updated', cell: (r) => when(r.updatedAt) },
+                    { head: '', num: true, cell: (r) => <Button color="inherit" aria-label={`Edit ${str(r.values.model)}`} onClick={() => setEditing({ rate: r })}>Edit</Button> },
+                  ]}
+                />
+              </Card>
+              {editing && <RateDialog rate={editing.rate} model={editing.model} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
+            </>
           )}
-          <Figures>
-            <Stat label="Spent" value={usd(data.totals.costUsd)} />
-            <Stat label="Calls" value={count(data.totals.calls)} />
-            <Stat label="Tokens" value={count(data.totals.totalTokens)} />
-            <Stat label="Calls with no price" value={count(data.totals.unpricedCalls)} />
-          </Figures>
-          <Columns>
-            <Card title="By task"><GroupTable rows={data.byTask} label="Spend by task" first="Task" /></Card>
-            <Card title="By model"><GroupTable rows={data.byModel} label="Spend by model" first="Model" /></Card>
-          </Columns>
-          <Card title="Prices">
-            {data.rates.length === 0 ? <Empty>No prices yet. Add the models your calls use.</Empty> : (
-              <Box sx={{ overflowX: 'auto' }}>
-                <Table size="small" aria-label="Prices">
-                  <TableHead>
-                    <TableRow><TableCell>Model</TableCell><TableCell>Provider</TableCell><TableCell align="right">Input / 1M</TableCell><TableCell align="right">Output / 1M</TableCell><TableCell>Updated</TableCell><TableCell /></TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {data.rates.map((r) => (
-                      <TableRow key={r.id}>
-                        <TableCell>{str(r.values.model)}</TableCell>
-                        <TableCell>{PROVIDERS[str(r.values.provider)] ?? '—'}</TableCell>
-                        <TableCell align="right">{usd(num(r.values.inputPer1m))}</TableCell>
-                        <TableCell align="right">{usd(num(r.values.outputPer1m))}</TableCell>
-                        <TableCell>{when(r.updatedAt)}</TableCell>
-                        <TableCell align="right"><Button size="small" color="inherit" onClick={() => setEditing({ rate: r })}>Edit</Button></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Box>
-            )}
-          </Card>
-        </>
+        </Loaded>
       )}
-      {editing && <RateDialog rate={editing.rate} model={editing.model} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
-    </Stack>
+    </RangePage>
   );
 }

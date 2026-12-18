@@ -33,25 +33,31 @@ describe('run chip', () => {
   });
 });
 
+/** How high the bar of one day is drawn; empty for a day without one. */
+const bar = (day: Element) => {
+  const drawn = day.querySelector('[aria-hidden]');
+  return drawn ? getComputedStyle(drawn).height : '';
+};
+
 describe('daily bars', () => {
   it('says when there were no calls', () => {
     render(<DailyBars days={days(2).map((d) => ({ ...d, calls: 0 }))} />);
     expect(screen.getByText('No calls in this period.')).toBeInTheDocument();
   });
 
-  it('draws calls without cost at half height and empty days as a sliver', () => {
+  it('draws the calls when nothing had a cost, and no bar for a day without calls', () => {
     render(<DailyBars label="Calls per day" days={days(2).map((d) => ({ ...d, costUsd: 0 }))} />);
-    const bars = screen.getByRole('img', { name: 'Calls per day' }).children;
+    const bars = screen.getByRole('list', { name: 'Calls per day' }).children;
     expect(bars).toHaveLength(2);
-    expect(getComputedStyle(bars[0]!).height).toBe('2px');
-    expect(getComputedStyle(bars[1]!).height).toBe('50%');
+    expect(bar(bars[0]!)).toBe('');
+    expect(bar(bars[1]!)).toBe('100%');
   });
 
   it('draws bars against the dearest day', () => {
     render(<DailyBars days={days(3)} />);
-    const bars = screen.getByRole('img', { name: 'Cost per day' }).children;
-    expect(getComputedStyle(bars[2]!).height).toBe('100%');
-    expect(getComputedStyle(bars[1]!).height).toBe('50%');
+    const bars = screen.getByRole('list', { name: 'Cost per day' }).children;
+    expect(bar(bars[2]!)).toBe('100%');
+    expect(bar(bars[1]!)).toBe('50%');
   });
 });
 

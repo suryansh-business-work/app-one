@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    setupFiles: ['@dashapp/platform-ui/test/setup'],
+    setupFiles: ['@dashapp/platform-ui/test/setup', './src/test/setup.ts'],
     css: false,
   },
 });

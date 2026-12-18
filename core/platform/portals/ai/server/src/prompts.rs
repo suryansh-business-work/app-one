@@ -6,14 +6,15 @@ use std::collections::{BTreeMap, HashSet};
 /// underscores; anything else between braces is ordinary text.
 pub fn extract_variables(prompt: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    placeholders(prompt)
+    placeholders(prompt, "")
         .into_iter()
         .filter_map(|(_, _, name)| seen.insert(name.clone()).then_some(name))
         .collect()
 }
 
-/// `(start, end, name)` of every well-formed placeholder.
-fn placeholders(prompt: &str) -> Vec<(usize, usize, String)> {
+/// `(start, end, name)` of every well-formed placeholder; `more` holds characters a name may have besides letters,
+/// digits and underscores.
+fn placeholders(prompt: &str, more: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(i) = prompt[from..].find("{{") {
@@ -23,7 +24,11 @@ fn placeholders(prompt: &str) -> Vec<(usize, usize, String)> {
         };
         let end = start + 2 + j + 2;
         let name = prompt[start + 2..end - 2].trim();
-        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || more.contains(c))
+        {
             out.push((start, end, name.to_owned()));
             from = end;
         } else {
@@ -36,11 +41,16 @@ fn placeholders(prompt: &str) -> Vec<(usize, usize, String)> {
 /// The prompt with every placeholder that has a value filled in. One without a value is left as written so a
 /// missing value is plain to see in the preview.
 pub fn render(prompt: &str, vars: &BTreeMap<String, String>) -> String {
+    fill(prompt, "", |name| vars.get(name))
+}
+
+/// The text with every placeholder filled in that `value` knows. A name may also hold the characters of `more`.
+pub fn fill<'a>(prompt: &str, more: &str, value: impl Fn(&str) -> Option<&'a String>) -> String {
     let mut out = String::with_capacity(prompt.len());
     let mut last = 0;
-    for (start, end, name) in placeholders(prompt) {
+    for (start, end, name) in placeholders(prompt, more) {
         out.push_str(&prompt[last..start]);
-        match vars.get(&name) {
+        match value(&name) {
             Some(v) => out.push_str(v),
             None => out.push_str(&prompt[start..end]),
         }

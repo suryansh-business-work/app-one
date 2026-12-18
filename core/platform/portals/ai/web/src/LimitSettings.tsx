@@ -26,6 +26,8 @@ function formOf(r: PortalRecord | null): SettingsForm {
     emailPeople: v.emailPeople !== false,
     alertEmails: list(v.alertEmails).join(', '),
     utcOffsetMinutes: String(num(v.utcOffsetMinutes) ?? 330),
+    keepCallsDays: String(num(v.keepCallsDays) ?? 180),
+    keepTexts: v.keepTexts === true,
   };
 }
 
@@ -63,6 +65,8 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
         emailPeople: c.value.emailPeople,
         alertEmails: split(c.value.alertEmails),
         utcOffsetMinutes: Number(c.value.utcOffsetMinutes),
+        keepCallsDays: Number(c.value.keepCallsDays),
+        keepTexts: c.value.keepTexts,
       }, current);
       setStatus({ ok: true, text: 'Settings saved.' });
       reload();
@@ -74,16 +78,16 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
     }
   };
 
-  const field = (form: SettingsForm, key: 'defaultPersonUsd' | 'defaultPersonTokens' | 'defaultChannelUsd' | 'exemptFeatures' | 'alertEmails' | 'utcOffsetMinutes', label: string, help?: string) => (
+  const field = (form: SettingsForm, key: 'defaultPersonUsd' | 'defaultPersonTokens' | 'defaultChannelUsd' | 'exemptFeatures' | 'alertEmails' | 'utcOffsetMinutes' | 'keepCallsDays', label: string, help?: string) => (
     <TextField label={label} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} error={!!errors[key]} helperText={errors[key] ?? help} />
   );
-  const toggle = (form: SettingsForm, key: 'enabled' | 'emailAdmins' | 'emailPeople', label: string) => (
+  const toggle = (form: SettingsForm, key: 'enabled' | 'emailAdmins' | 'emailPeople' | 'keepTexts', label: string) => (
     <FormControlLabel control={<Switch checked={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.checked })} />} label={label} />
   );
 
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="The defaults every person and channel gets, and how periods are counted." />
+      <SectionHeader title={title} description="The defaults every person and channel gets, how periods are counted, and how long calls are kept." />
       {!admin ? <AdminsOnly what="limit settings" /> : error ? <Problem error={error} retry={reload} /> : !form ? <Loading /> : (
         <Card>
           <Stack component="form" spacing={1.5} onSubmit={(e) => void save(e, form)} noValidate sx={{ maxWidth: 560 }}>
@@ -101,6 +105,9 @@ export function LimitSettings({ title }: Readonly<{ title: string }>) {
             {toggle(form, 'emailPeople', 'Email people when they are stopped')}
             {field(form, 'alertEmails', 'Also alert', 'Email addresses separated by commas.')}
             {field(form, 'utcOffsetMinutes', 'Minutes from UTC', 'When days start: 330 for India, 0 for UTC, -300 for New York in winter.')}
+            {field(form, 'keepCallsDays', 'Keep the call log for (days)', 'Older calls are deleted every night; 35 to 730 days.')}
+            {toggle(form, 'keepTexts', 'Keep prompts and answers')}
+            {form.keepTexts && <Alert severity="warning">Admins can read what people asked and what the AI answered. These texts may hold personal data.</Alert>}
             {status && <Alert severity={status.ok ? 'success' : 'error'}>{status.text}</Alert>}
             <Button type="submit" variant="contained" disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Saving…' : 'Save settings'}</Button>
           </Stack>

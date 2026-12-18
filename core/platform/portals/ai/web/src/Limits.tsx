@@ -1,19 +1,13 @@
-import { Card, check, FormDialog, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, SectionHeader, StaffPicker, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import LinearProgress from '@mui/material/LinearProgress';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -22,24 +16,11 @@ import {
   askForMore, blockLimit, giveExtra, limitsPath, myLimitPath, resetLimit, setLimit, str,
   type Allowance, type LimitsOverview, type MyLimit, type Scope,
 } from './api.ts';
-import { CHANNELS, count, Empty, Figures, Loading, Problem, StateChip, usd, useIsAdmin, when } from './common.tsx';
+import { CHANNELS, count, Figures, Loading, OpenName, Problem, Rows, StateChip, usd, useIsAdmin, useOpened, when } from './common.tsx';
+import { PersonDrawer, Usage } from './Person.tsx';
 import { extraSchema, limitSchema, requestSchema, targetSchema, toNumber, type ExtraForm, type LimitForm, type RequestForm } from './schemas.ts';
 
 const nameOf = (a: Pick<Allowance, 'scope' | 'key'>) => (a.scope === 'channel' ? CHANNELS[a.key] ?? a.key : a.key);
-const limitText = (a: Allowance) =>
-  a.limitUsd === null && a.limitTokens === null ? 'No limit'
-    : [a.limitUsd !== null ? usd(a.limitUsd) : null, a.limitTokens !== null ? `${count(a.limitTokens)} tokens` : null].filter(Boolean).join(' / ');
-
-/** How much of an allowance is used, as a bar and in words. */
-function Usage({ a }: Readonly<{ a: Allowance }>) {
-  return (
-    <Box sx={{ minWidth: 140 }}>
-      <Typography variant="body2">{`${usd(a.usedUsd)} of ${limitText(a)}`}</Typography>
-      {a.state !== 'unlimited' && <LinearProgress variant="determinate" value={Math.min(100, a.percent)} color={a.percent >= 100 ? 'error' : a.percent >= 80 ? 'warning' : 'primary'} aria-label={`${a.percent}% used`} />}
-    </Box>
-  );
-}
-
 /** Ask an admin for more AI usage: an amount and what it is for. */
 export function RequestDialog({ onDone, onClose }: Readonly<{ onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
@@ -170,8 +151,10 @@ function ActionDialog({ open, onDone, onClose }: Readonly<{ open: Open; onDone: 
             <TextField select label="Channel" value={target.target} onChange={(e) => setTarget({ ...target, target: e.target.value })} error={!!errors.target} helperText={errors.target} sx={{ flexGrow: 1 }}>
               {Object.entries(CHANNELS).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
             </TextField>
+          ) : target.scope === 'person' ? (
+            <Box sx={{ flexGrow: 1 }}><StaffPicker label="Person" value={target.target || null} onChange={(m) => setTarget({ ...target, target: m?.email ?? '' })} error={!!errors.target} helperText={errors.target} required /></Box>
           ) : (
-            <TextField label={target.scope === 'person' ? 'Email' : 'App or portal id'} value={target.target} onChange={(e) => setTarget({ ...target, target: e.target.value })} error={!!errors.target} helperText={errors.target} sx={{ flexGrow: 1 }} />
+            <TextField label="App or portal id" value={target.target} onChange={(e) => setTarget({ ...target, target: e.target.value })} error={!!errors.target} helperText={errors.target} sx={{ flexGrow: 1 }} />
           )}
         </Stack>
       )}
@@ -224,37 +207,22 @@ function RowActions({ row, own, onPick }: Readonly<{ row: Allowance; own: boolea
   );
 }
 
-function AllowanceTable({ rows, label, first, me, platformAdmin, onPick }: Readonly<{ rows: Allowance[]; label: string; first: string; me: string; platformAdmin: boolean; onPick: (row: Allowance, a: Action) => void }>) {
-  if (rows.length === 0) return <Empty>Nobody has used AI in this period yet.</Empty>;
+type TableProps = Readonly<{ rows: Allowance[]; label: string; first: string; ownRow: (row: Allowance) => boolean; onPick: (row: Allowance, a: Action) => void; onOpen: (row: Allowance) => void }>;
+
+function AllowanceTable({ rows, label, first, ownRow, onPick, onOpen }: TableProps) {
   return (
-    <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small" aria-label={label}>
-        <TableHead>
-          <TableRow>
-            <TableCell>{first}</TableCell><TableCell>Used</TableCell><TableCell>State</TableCell>
-            <TableCell align="right">Calls</TableCell><TableCell align="right">Stopped</TableCell><TableCell>Last call</TableCell><TableCell />
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((r) => (
-            <TableRow key={`${r.scope}:${r.key}`}>
-              <TableCell>
-                {nameOf(r)}
-                {r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}
-              </TableCell>
-              <TableCell><Usage a={r} /></TableCell>
-              <TableCell><StateChip state={r.state} /></TableCell>
-              <TableCell align="right">{count(r.calls)}</TableCell>
-              <TableCell align="right">{count(r.blockedCalls)}</TableCell>
-              <TableCell>{when(r.lastAt)}</TableCell>
-              <TableCell align="right">
-                <RowActions row={r} own={r.scope === 'person' && r.key === me.toLowerCase() && !platformAdmin} onPick={(a) => onPick(r, a)} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Box>
+    <Rows
+      label={label} rows={rows} id={(r) => `${r.scope}:${r.key}`} empty="Nobody has used AI in this period yet."
+      cols={[
+        { head: first, cell: (r) => (r.scope === 'person' ? <OpenName name={r.key} hint={r.note} onOpen={() => onOpen(r)} /> : <>{nameOf(r)}{r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}</>) },
+        { head: 'Used', cell: (r) => <Usage a={r} /> },
+        { head: 'State', cell: (r) => <StateChip state={r.state} /> },
+        { head: 'Calls', num: true, cell: (r) => count(r.calls) },
+        { head: 'Stopped', num: true, cell: (r) => count(r.blockedCalls) },
+        { head: 'Last call', cell: (r) => when(r.lastAt) },
+        { head: '', num: true, cell: (r) => <RowActions row={r} own={ownRow(r)} onPick={(a) => onPick(r, a)} /> },
+      ]}
+    />
   );
 }
 
@@ -265,7 +233,12 @@ export function Limits({ title }: Readonly<{ title: string }>) {
   const [tab, setTab] = useState(0);
   const [open, setOpen] = useState<Open | null>(null);
   const { data, error, reload } = useApi<LimitsOverview>(admin ? limitsPath(org.slug) : null);
+  const [person, setPerson] = useOpened('person');
   const pick = (row: Allowance | null, action: Action) => setOpen({ action, row });
+  // An admin cannot change their own limit; somebody who runs the platform can.
+  const ownRow = (r: Allowance) => r.scope === 'person' && r.key === session.user.email.toLowerCase() && !session.user.admin;
+  const table = { ownRow, onPick: pick, onOpen: (r: Allowance) => setPerson(r.key) };
+  const [changes, setChanges] = useState(0);
 
   return (
     <Stack spacing={2}>
@@ -294,14 +267,20 @@ export function Limits({ title }: Readonly<{ title: string }>) {
               <Tab label={`Apps (${data.apps.length})`} />
             </Tabs>
             <Box sx={{ pt: 1 }}>
-              {tab === 0 && <AllowanceTable rows={data.people} label="People" first="Person" me={session.user.email} platformAdmin={session.user.admin} onPick={pick} />}
-              {tab === 1 && <AllowanceTable rows={data.channels} label="Channels" first="Channel" me={session.user.email} platformAdmin={session.user.admin} onPick={pick} />}
-              {tab === 2 && <AllowanceTable rows={data.apps} label="Apps" first="App" me={session.user.email} platformAdmin={session.user.admin} onPick={pick} />}
+              {tab === 0 && (
+                <>
+                  <Box sx={{ maxWidth: 360, mb: 1 }}><StaffPicker label="Find a person" value={null} onChange={(m) => m && setPerson(m.email)} helperText="Anyone in the organization, also without any use yet." /></Box>
+                  <AllowanceTable rows={data.people} label="People" first="Person" {...table} />
+                </>
+              )}
+              {tab === 1 && <AllowanceTable rows={data.channels} label="Channels" first="Channel" {...table} />}
+              {tab === 2 && <AllowanceTable rows={data.apps} label="Apps" first="App" {...table} />}
             </Box>
           </Card>
         </>
       ))}
-      {open && <ActionDialog open={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); reload(); }} />}
+      {admin && person && <PersonDrawer key={`${person}-${changes}`} email={person} onClose={() => setPerson(null)} actions={(a) => <RowActions row={a} own={ownRow(a)} onPick={(action) => pick(a, action)} />} />}
+      {open && <ActionDialog open={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); setChanges(changes + 1); reload(); }} />}
     </Stack>
   );
 }

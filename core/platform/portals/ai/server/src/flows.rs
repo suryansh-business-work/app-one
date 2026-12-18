@@ -6,9 +6,11 @@
 //! step has named exits (`next`, `yes`/`no`, `reply`/`timeout`, `label:0`…, `route:0`…, `other`) and each exit leads
 //! to at most one step.
 
+use crate::prompts::fill;
+use crate::util::text_or as s;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 /// The most steps one run may take before it is stopped as a loop.
 pub const MAX_STEPS: usize = 100;
@@ -76,67 +78,68 @@ pub fn triggers_for(channel: &str) -> &'static [&'static str] {
     }
 }
 
+/// One step of a flow. Every part may be missing in what is sent: the checks say so.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Node {
-    #[serde(default)]
     pub id: String,
-    #[serde(default)]
     pub kind: String,
-    #[serde(default)]
     pub x: f64,
-    #[serde(default)]
     pub y: f64,
-    #[serde(default)]
     pub config: Map<String, Value>,
 }
 
+/// The line from one step's exit to another step.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Edge {
-    #[serde(default)]
     pub from: String,
-    #[serde(default)]
     pub exit: String,
-    #[serde(default)]
     pub to: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Graph {
-    #[serde(default)]
     pub nodes: Vec<Node>,
-    #[serde(default)]
     pub edges: Vec<Edge>,
 }
 
 impl Graph {
-    /// A graph from its stored JSON text; an empty graph for blank or broken text.
+    /// A graph from its stored JSON text; an empty graph for blank text.
     pub fn parse(text: &str) -> Result<Self, String> {
-        if text.trim().is_empty() {
-            return Ok(Self::default());
+        match text.trim() {
+            "" => Ok(Self::default()),
+            json => serde_json::from_str(json)
+                .map_err(|_| "The flow could not be read. Draw it again.".to_owned()),
         }
-        serde_json::from_str(text)
-            .map_err(|_| "The flow could not be read. Draw it again.".to_owned())
     }
 
     fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    fn next(&self, from: &str, exit: &str) -> Option<&Node> {
-        self.edges
-            .iter()
-            .find(|e| e.from == from && e.exit == exit)
-            .and_then(|e| self.node(&e.to))
+    /// The steps the lines from `id` lead to.
+    fn after<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Node> {
+        let lines = self.edges.iter().filter(move |e| e.from == id);
+        lines.filter_map(|e| self.node(&e.to))
     }
-}
 
-fn s(config: &Map<String, Value>, key: &str) -> String {
-    config
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_owned()
+    fn next(&self, from: &str, exit: &str) -> Option<&Node> {
+        let leads = |e: &&Edge| e.from == from && e.exit == exit;
+        self.node(&self.edges.iter().find(leads)?.to)
+    }
+
+    /// The ids of every step a run that starts at `start` can come to, `start` included.
+    fn reached_from<'a>(&'a self, start: &'a str) -> HashSet<&'a str> {
+        let mut reached = HashSet::from([start]);
+        let mut open = vec![start];
+        while let Some(id) = open.pop() {
+            let new = self.after(id).filter(|n| reached.insert(&n.id));
+            open.extend(new.map(|n| n.id.as_str()));
+        }
+        reached
+    }
 }
 
 fn n(config: &Map<String, Value>, key: &str) -> Option<f64> {
@@ -364,25 +367,13 @@ pub fn validate(channel: &str, trigger: &str, graph: &Graph) -> Vec<Issue> {
         }
     }
     if let [start] = triggers.as_slice() {
-        if !graph
-            .edges
-            .iter()
-            .any(|e| e.from == start.id && graph.node(&e.to).is_some())
-        {
+        if graph.after(&start.id).next().is_none() {
             out.push(issue(
                 Some(&start.id),
                 "Connect the trigger to a first step",
             ));
         }
-        let mut reached: HashSet<&str> = HashSet::from([start.id.as_str()]);
-        let mut queue = VecDeque::from([start.id.as_str()]);
-        while let Some(id) = queue.pop_front() {
-            for e in graph.edges.iter().filter(|e| e.from == id) {
-                if graph.node(&e.to).is_some() && reached.insert(e.to.as_str()) {
-                    queue.push_back(e.to.as_str());
-                }
-            }
-        }
+        let reached = graph.reached_from(&start.id);
         for node in &graph.nodes {
             if !reached.contains(node.id.as_str()) && !node.id.is_empty() {
                 out.push(issue(
@@ -398,48 +389,20 @@ pub fn validate(channel: &str, trigger: &str, graph: &Graph) -> Vec<Issue> {
 /// `{{ name }}` and `{{ contact.name }}` filled in from `vars`; a placeholder with no value is left as written, so a
 /// typo shows up in the test run instead of disappearing.
 pub fn render_vars(template: &str, vars: &HashMap<String, String>) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let name = after[..end].trim();
-        let valid = name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
-        match vars.get(name) {
-            Some(v) if valid => out.push_str(v),
-            _ => out.push_str(&rest[start..start + 2 + end + 2]),
-        }
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    out
+    fill(template, ".", |name| vars.get(name))
 }
 
 /// A condition step's test, without regard to letter case.
 pub fn condition(op: &str, value: &str, target: &str) -> bool {
-    let v = value.trim().to_lowercase();
-    let t = target.trim().to_lowercase();
+    let [value, target] = [value, target].map(|t| t.trim().to_lowercase());
+    let one_of = |list: &str| list.split(['|', ',']).any(|x| x.trim() == value);
     match op {
-        "contains" => v.contains(&t),
-        "equals" => v == t,
-        "starts_with" => v.starts_with(&t),
-        "matches" => t
-            .split(['|', ','])
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .any(|x| v == x),
-        "is_empty" => v.is_empty(),
-        "not_empty" => !v.is_empty(),
+        "is_empty" => value.is_empty(),
+        "not_empty" => !value.is_empty(),
+        "equals" => value == target,
+        "contains" => value.contains(&target),
+        "starts_with" => value.starts_with(&target),
+        "matches" => !value.is_empty() && one_of(&target),
         _ => false,
     }
 }

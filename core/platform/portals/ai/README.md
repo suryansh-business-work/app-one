@@ -21,29 +21,74 @@ built on it.
 
 Owners and admins only unless marked.
 
-- `GET overview?days=` — totals against the previous period, cost per day, by model, feature and person, latest failures, upload checks and automation runs.
+- `GET overview?days=` — totals against the previous period, cost per day, by model, feature, person, app, channel and provider, latest calls and failures, upload checks and automation runs.
 - `GET features/dashboard?days=`, `GET features/{id}?days=`, `POST features/{id}/switch {enabled}`.
-- `POST calls` — record a call; it is priced on the rate card (a model with no rate is marked unpriced).
+- `GET calls?days=&status=&feature=&model=&person=&channel=&app=&provider=&unpriced=&q=&sort=&dir=&page=&pageSize=` (pages count from 0), `GET calls/{id}` — the call log, and one call with its prompt and answer when they are kept.
+- `POST calls` — record a call by hand; it is priced on the rate card (a model with no rate is marked unpriced).
 - `POST limits/check {person, channel, app, feature}` — may this call run? A switched-off feature or a used-up allowance refuses it and logs a skipped call. Exempt features and a person's own AI apps are never stopped.
 - `GET limits`, `POST limits/set|extra|block|reset` — nobody changes their own allowance except a platform admin.
 - `GET limits/me` (any member), `POST limit-requests {amountUsd, reason}` (any member, one waiting at a time), `POST limit-requests/{id}/decide {approve, amountUsd, mode, note}`.
-- `GET limits/history?days=&person=&channel=&app=`, `GET limits/subscriptions?days=`, `GET models?days=`.
-- `GET prompts/dashboard?days=`, `POST prompts/{id}/preview {vars}` (any member).
+- `GET limits/person?email=&days=` — what one person used: allowance, spend, features, models, apps, requests and latest calls.
+- `GET limits/history?days=&person=&channel=&app=`, `GET limits/subscriptions?days=` (people's own AI apps and the tools they used), `GET models?days=`.
+- Prompts, any member unless marked: `GET prompts?tab=&category=&role=&q=&sort=&page=`, `GET prompts/{id}?days=` (costs for admins), `GET prompts/{id}/versions`, `GET prompts/{id}/analytics?days=`, `POST prompts/{id}/preview {vars}`, `POST prompts/{id}/duplicate`, `POST prompts/{id}/events {action, target}`; who may change the prompt: `POST prompts/{id}/restore {version}`, `archive {archived}`, `review {again}`; admins: `GET prompts/dashboard?days=`, `POST prompts/{id}/reset`, `POST prompts/{id}/share {days}`.
 - `POST flows/{id}/validate`, `POST flows/{id}/graph {graph, trigger}`, `POST flows/{id}/status {status}` (refused while the flow has problems), `POST flows/{id}/test {text, contactName, …, replies}`.
 - `GET|PUT monitoring/settings`, `POST checks/{id}/verdict {content | failed, error, model, durationMs}`.
+
+Public: `GET /api/t/{token}` is a shared library prompt (title, description, text; never who wrote it), `POST /api/t/{token}
+{target}` counts a copy. The page is `/s/{token}`. Links are listed and closed with the engine's `links` routes; archiving a
+prompt closes them.
 
 Allowances are counted per period (day, ISO week or month) in the organization's fixed UTC offset
 (`limit-settings.utcOffsetMinutes`, 330 by default). A call counts against its person, its channel and its app; the
 first one used up stops the next call.
 
-No AI provider is called by this portal. Test runs of flows walk the graph without sending anything: AI steps write a
+## Where the calls come from (`server/src/intake.rs`)
+
+Nobody has to report calls by hand. The portal listens to:
+
+| Event | What it does |
+| --- | --- |
+| `integrations.deliveries.created` | Every AI call the Integrations portal made for a portal becomes a `usage` record: priced, counted against the allowances, and its feature is added to `features` when it is new. |
+| `*.ai-requests.created`, `integrations.ai-answers.created` | The prompt and the answer, kept only while `limit-settings.keepTexts` is on. |
+| `*.mcp-calls.created` | Tool calls of the AI apps people bring themselves: counted, never limited, no cost here. |
+
+Calls are deleted after `limit-settings.keepCallsDays` (180 by default, 35 to 730), prompt events after 400 days: the
+daily schedule `ai.tidy-calls`.
+
+The switch of a feature and the allowances stop a call only in apps that ask `limits/check` first. A call that did not
+ask is still logged and counted afterwards.
+
+No AI provider is called by this portal, and no provider key lives here: a prompt review goes through the Integrations
+portal (`records.ai()`). Test runs of flows walk the graph without sending anything: AI steps write a
 marked placeholder, waits are skipped, web calls are only described.
+
+## MCP tools (`server/src/mcp.rs`)
+
+On top of the record tools every module has. Writes need a reason; those marked * also need a confirmation.
+
+| About | Tools |
+| --- | --- |
+| Reports (admins) | `get_ai_overview`, `list_ai_features`, `switch_ai_feature`*, `list_ai_calls`, `get_ai_call`, `get_ai_spend`, `get_own_ai_app_usage` |
+| Limits | `get_ai_limits`, `get_ai_person_usage`, `set_ai_limit`, `give_extra_ai_usage`, `block_ai_usage`*, `reset_ai_limit`*, `decide_ai_request`* (admins); `get_my_ai_usage`, `request_more_ai_usage` (any member) |
+| Prompts | `list_ai_prompts`, `get_ai_prompt`, `get_ai_prompt_versions`, `get_ai_prompt_analytics`, `preview_ai_prompt`, `review_ai_prompt`, `restore_ai_prompt`*, `archive_ai_prompt`* (any member, within their rights); `reset_ai_prompt`* (admins) |
+| Flows (admins) | `check_ai_flow`, `set_ai_flow_status`*, `test_ai_flow` |
 
 ## Pages (`web/src/`)
 
-Dashboard, AI features dashboard (with a feature's detail and its switch), prompt library dashboard, flows (list and
-builder on the shared `FlowEditor`), usage and limits, history and own subscriptions, requests, limit settings, model
-spend and prices, and monitoring settings. Each has a `*.test.tsx` beside it.
+| Page | File |
+| --- | --- |
+| Dashboard, arranged by each person | `Dashboard.tsx` |
+| AI features: ranking, list, one feature with its calls, the switch | `FeaturesDashboard.tsx` |
+| Prompt library dashboard | `LibraryDashboard.tsx` |
+| Prompts: the library, one prompt (text and try-out, quality, history, use, public links) | `Prompts.tsx`, `PromptDetail.tsx`, `promptTabs.tsx`, `promptForm.tsx` |
+| A shared prompt, without signing in | `PublicPrompt.tsx` |
+| The call log and one call | `calls.tsx` |
+| Usage and limits, one person | `Limits.tsx`, `Person.tsx` |
+| History and own AI apps, requests, limit settings, spend and prices, monitoring | `History.tsx`, `Requests.tsx`, `LimitSettings.tsx`, `Models.tsx`, `MonitoringSettings.tsx` |
+| Flows: list, builder on the shared `FlowEditor`, test and latest runs | `Flows.tsx`, `flowKinds.tsx` |
+
+Pieces they share are in `common.tsx`. Areas of features and categories of prompts are option lists the organization
+changes itself. Each page has a `*.test.tsx` beside it.
 
 ## Checks
 

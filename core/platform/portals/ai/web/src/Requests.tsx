@@ -1,35 +1,19 @@
-import { check, FormDialog, KeyValues, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
+import { check, FormDialog, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { useState } from 'react';
 import { decideRequest, listPath, num, str } from './api.ts';
-import { Empty, Loading, Problem, usd, useIsAdmin, when } from './common.tsx';
+import { Empty, Loading, Problem, Rows, usd, useIsAdmin, when, type Col } from './common.tsx';
 import { RequestDialog } from './Limits.tsx';
+import { RequestStatus } from './requestParts.tsx';
 import { decisionSchema, type DecisionForm } from './schemas.ts';
-
-const STATUS: Record<string, { label: string; tone: Tone }> = {
-  pending: { label: 'Waiting', tone: 'warn' },
-  approved: { label: 'Given', tone: 'good' },
-  rejected: { label: 'Declined', tone: 'bad' },
-};
-
-function Status({ value }: Readonly<{ value: unknown }>) {
-  const s = STATUS[str(value)];
-  return s ? <StatusChip label={s.label} tone={s.tone} /> : <StatusChip label={str(value) || '—'} />;
-}
 
 /** Give (for this period, or by raising the limit for good) or decline, with a note. */
 function AnswerDialog({ request, onDone, onClose }: Readonly<{ request: PortalRecord; onDone: (stillStopped: boolean) => void; onClose: () => void }>) {
@@ -94,6 +78,21 @@ export function Requests({ title }: Readonly<{ title: string }>) {
   const [notice, setNotice] = useState<string | null>(null);
   const { data, error, reload } = useApi<RecordPage>(listPath(org.slug, 'limit-requests'));
   const items = (data?.items ?? []).filter((r) => !admin || filter === 'all' || r.values.status === 'pending');
+  const answer = ({ values: v }: PortalRecord) => [
+    v.status === 'approved' && `${usd(num(v.grantedUsd))} ${v.grantMode === 'always' ? 'every period' : 'this period'}`,
+    str(v.decisionNote),
+  ].filter(Boolean).join(' ');
+  const cols: Col<PortalRecord>[] = [
+    { head: 'Asked for', num: true, cell: (r) => usd(num(r.values.requestedUsd)) },
+    { head: 'Why', maxWidth: 320, cell: (r) => str(r.values.reason) },
+    { head: 'Sent', cell: (r) => when(r.createdAt) },
+    { head: 'Status', cell: (r) => <RequestStatus value={r.values.status} /> },
+    { head: 'Answer', cell: answer },
+  ];
+  if (admin) {
+    cols.unshift({ head: 'From', cell: (r) => str(r.values.requestedBy) });
+    cols.push({ head: '', num: true, cell: (r) => r.values.status === 'pending' && <Button variant="outlined" color="inherit" onClick={() => setAnswering(r)}>Answer</Button> });
+  }
   const waiting = !admin && (data?.items ?? []).some((r) => r.values.status === 'pending');
 
   return (
@@ -113,37 +112,7 @@ export function Requests({ title }: Readonly<{ title: string }>) {
       {error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : items.length === 0 ? (
         <Empty>{admin ? (filter === 'pending' ? 'No requests are waiting.' : 'No requests yet.') : 'You have not asked for more yet.'}</Empty>
       ) : (
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label="Requests">
-            <TableHead>
-              <TableRow>
-                {admin && <TableCell>From</TableCell>}
-                <TableCell align="right">Asked for</TableCell><TableCell>Why</TableCell><TableCell>Sent</TableCell><TableCell>Status</TableCell><TableCell>Answer</TableCell>
-                {admin && <TableCell />}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id}>
-                  {admin && <TableCell>{str(r.values.requestedBy)}</TableCell>}
-                  <TableCell align="right">{usd(num(r.values.requestedUsd))}</TableCell>
-                  <TableCell sx={{ maxWidth: 320 }}>{str(r.values.reason)}</TableCell>
-                  <TableCell>{when(r.createdAt)}</TableCell>
-                  <TableCell><Status value={r.values.status} /></TableCell>
-                  <TableCell>
-                    {r.values.status === 'approved' && `${usd(num(r.values.grantedUsd))} ${r.values.grantMode === 'always' ? 'every period' : 'this period'}`}
-                    {str(r.values.decisionNote) && ` ${str(r.values.decisionNote)}`}
-                  </TableCell>
-                  {admin && (
-                    <TableCell align="right">
-                      {r.values.status === 'pending' && <Button size="small" variant="outlined" color="inherit" onClick={() => setAnswering(r)}>Answer</Button>}
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Box>
+        <Rows label="Requests" rows={items} cols={cols} id={(r) => r.id} empty="" />
       )}
       {answering && (
         <AnswerDialog

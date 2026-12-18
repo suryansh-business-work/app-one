@@ -1,9 +1,10 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
+import { mockApi } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { Library, PromptStat } from './api.ts';
-import { admin, API, member } from './fixtures.ts';
+import { API, FAILED, member, show } from './fixtures.ts';
 import { LibraryDashboard } from './LibraryDashboard.tsx';
 
 const prompt = (over: Partial<PromptStat>): PromptStat => ({
@@ -11,6 +12,11 @@ const prompt = (over: Partial<PromptStat>): PromptStat => ({
   status: 'approved', tokenCount: 120, edited: true, updatedAt: '2026-12-01T10:00:00Z', features: ['support.reply'], calls: 40, failedCalls: 1, totalTokens: 4000, costUsd: 1.5,
   ...over,
 });
+/** The address the page went to. */
+function Where() {
+  const at = useLocation();
+  return <output data-testid="where">{at.pathname + at.search}</output>;
+}
 const library: Library = {
   rangeDays: 30, featurePrompts: 2, systemPrompts: 1, userPrompts: 1, libraryPrompts: 1, approvedLibraryPrompts: 0, editedFeaturePrompts: 1,
   featuresTotal: 3, featuresWithPrompt: 2,
@@ -22,13 +28,13 @@ const library: Library = {
 describe('Prompt library dashboard', () => {
   it('is for owners and admins', () => {
     mockApi({});
-    renderPage(<LibraryDashboard title="Dashboard" />, { session: member });
+    show(<LibraryDashboard title="Dashboard" />, { session: member });
     expect(screen.getByText('Only owners and admins see the prompt library dashboard')).toBeInTheDocument();
   });
 
   it('summarises the library and the usage behind each prompt', async () => {
     mockApi({ [`GET ${API}/prompts/dashboard`]: library });
-    renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });
+    show(<LibraryDashboard title="Dashboard" />);
     expect(await screen.findByText('1 system, 1 user')).toBeInTheDocument();
     expect(screen.getByText('2 of 3')).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Prompts' });
@@ -37,9 +43,20 @@ describe('Prompt library dashboard', () => {
     expect(screen.getByRole('table', { name: 'Prompts by category' })).toHaveTextContent('Sales');
   });
 
+  it('ranks what is used most and opens a prompt in the library', async () => {
+    mockApi({ [`GET ${API}/prompts/dashboard`]: { ...library, prompts: [...library.prompts, prompt({ id: 'p9', title: 'Busiest', calls: 90, updatedAt: '2026-12-09T10:00:00Z' })] } });
+    show(<><LibraryDashboard title="Dashboard" /><Where /></>);
+    const most = within(await screen.findByRole('table', { name: 'Prompts used most' })).getAllByRole('row');
+    expect(most).toHaveLength(3);
+    expect(most[1]).toHaveTextContent('Busiest');
+    expect(within(screen.getByRole('table', { name: 'Prompts changed last' })).getAllByRole('row')[1]).toHaveTextContent('Busiest');
+    await userEvent.click(within(most[1]!).getByRole('button', { name: 'Busiest' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/o/acme/prompts?prompt=p9');
+  });
+
   it('filters by kind and says when nothing matches', async () => {
     mockApi({ [`GET ${API}/prompts/dashboard`]: { ...library, prompts: [prompt({})] } });
-    renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });
+    show(<LibraryDashboard title="Dashboard" />);
     await screen.findByRole('table', { name: 'Prompts' });
     await userEvent.click(screen.getByRole('button', { name: 'Library' }));
     expect(screen.getByText('No prompts here yet.')).toBeInTheDocument();
@@ -52,20 +69,21 @@ describe('Prompt library dashboard', () => {
       byModel: [],
       prompts: [prompt({ category: 'labs', status: 'retired' }), prompt({ id: 'p4', title: 'No status', status: '' })],
     } });
-    renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });
+    show(<LibraryDashboard title="Dashboard" />);
     const byCategory = await screen.findByRole('table', { name: 'Prompts by category' });
     expect(byCategory).toHaveTextContent('Not set');
     expect(byCategory).toHaveTextContent('labs');
     expect(screen.getByText('No prompts yet.')).toBeInTheDocument();
     const rows = within(screen.getByRole('table', { name: 'Prompts' })).getAllByRole('row');
-    expect(rows[1]).toHaveTextContent('labs');
-    expect(within(rows[1]!).getByText('retired')).toBeInTheDocument();
-    expect(within(rows[2]!).getAllByRole('cell')[2]).toHaveTextContent('—');
+    expect(rows.some((r) => r.textContent.includes('labs'))).toBe(true);
+    const cell = (title: string) => within(rows.find((r) => r.textContent.includes(title))!).getAllByRole('cell')[2];
+    expect(cell('Reply system')).toHaveTextContent('retired');
+    expect(cell('No status')).toHaveTextContent('—');
   });
 
   it('shows a failed load', async () => {
-    mockApi({ [`GET ${API}/prompts/dashboard`]: { status: 500, body: { error: 'Something went wrong on our side. Try again.' } } });
-    renderPage(<LibraryDashboard title="Dashboard" />, { session: admin });
+    mockApi({ [`GET ${API}/prompts/dashboard`]: FAILED });
+    show(<LibraryDashboard title="Dashboard" />);
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
