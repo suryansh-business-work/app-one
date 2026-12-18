@@ -2,6 +2,7 @@
 //! suggestion, and one-field changes to the dynamic fields (save, delete, reorder, switch on and off) for the MCP
 //! tools and the settings pages.
 
+use crate::data::options;
 use crate::leads::service::{self, MODULE};
 use crate::rules::{self, CustomField, text};
 use crate::stages::{self, Pipelines, Stage};
@@ -431,6 +432,48 @@ fn lead_types(records: &Records, org: &str) -> Vec<String> {
         .collect()
 }
 
+/// The dynamic fields as forms and lead pages use them: a field on an option list has the list's names as options.
+pub async fn fields(records: &Records, org: &str) -> ApiResult<(Vec<CustomField>, i64)> {
+    let (list, revision) = store::fields_of(&records.db, org).await?;
+    Ok((with_lists(records, org, list).await?, revision))
+}
+
+async fn with_lists(
+    records: &Records,
+    org: &str,
+    mut fields: Vec<CustomField>,
+) -> ApiResult<Vec<CustomField>> {
+    let mut lists: BTreeMap<String, Vec<rules::FieldOption>> = BTreeMap::new();
+    for f in &mut fields {
+        if f.option_list.is_empty() {
+            continue;
+        }
+        if !lists.contains_key(&f.option_list) {
+            let names = options::names(records, org, &f.option_list).await?;
+            let choices = names
+                .into_iter()
+                .map(|n| rules::FieldOption {
+                    value: n.clone(),
+                    label: n,
+                })
+                .collect();
+            lists.insert(f.option_list.clone(), choices);
+        }
+        f.options.clone_from(&lists[&f.option_list]);
+    }
+    Ok(fields)
+}
+
+/// The names of the fields that take their choices from this option list.
+pub async fn fields_on_list(records: &Records, org: &str, key: &str) -> ApiResult<Vec<String>> {
+    let (list, _) = store::fields_of(&records.db, org).await?;
+    Ok(list
+        .into_iter()
+        .filter(|f| f.option_list == key)
+        .map(|f| f.label)
+        .collect())
+}
+
 /// Saves the whole list (keys of old fields kept, new keys made from labels; a repeated key is refused).
 pub async fn save_fields(
     records: &Records,
@@ -446,11 +489,14 @@ pub async fn save_fields(
             f.key = String::new();
         }
     }
-    let clean =
-        rules::clean_fields(&fields, &lead_types(records, org)).map_err(service::invalid)?;
+    let lists = options::keys(records, org).await?;
+    // A type that was removed since stays on the fields that had it: without it they would show on every type.
+    let mut types = lead_types(records, org);
+    types.extend(old.iter().flat_map(|f| f.lead_types.clone()));
+    let clean = rules::clean_fields(&fields, &types, &lists).map_err(service::invalid)?;
     let revision =
         store::save_setting(&records.db, org, "fields", &json!(clean), revision, by).await?;
-    Ok((clean, revision))
+    Ok((with_lists(records, org, clean).await?, revision))
 }
 
 /// Adds a field (empty key) or changes the field with this key; answers the field as saved.

@@ -318,6 +318,10 @@ pub struct CustomField {
     pub kind: String,
     #[serde(default)]
     pub options: Vec<FieldOption>,
+    /// Select: the managed option list (Data › Option lists) the choices come from, instead of choices of its own.
+    /// `options` then holds the list's names as they are now (filled when read, never stored).
+    #[serde(default)]
+    pub option_list: String,
     #[serde(default)]
     pub multi: bool,
     #[serde(default)]
@@ -358,10 +362,12 @@ pub fn field_key(label: &str) -> String {
 }
 
 /// Checks and tidies the whole list: keys from labels for new fields (kept for old ones), options cleaned.
-/// Errors are keyed `<index>.<field>`, plus `_` for the list.
+/// `lists` are the keys of the option lists a field may take its choices from. Errors are keyed
+/// `<index>.<field>`, plus `_` for the list.
 pub fn clean_fields(
     fields: &[CustomField],
     lead_types: &[String],
+    lists: &[String],
 ) -> Result<Vec<CustomField>, BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
     if fields.len() > MAX_CUSTOM_FIELDS {
@@ -409,7 +415,16 @@ pub fn clean_fields(
                 format!("\"{bad}\" is not a lead type."),
             );
         }
-        if f.kind == "select" {
+        f.option_list = f.option_list.trim().to_owned();
+        if f.kind == "select" && !f.option_list.is_empty() {
+            f.options = Vec::new();
+            if !lists.contains(&f.option_list) {
+                errors.insert(
+                    format!("{i}.optionList"),
+                    "Pick one of your option lists.".into(),
+                );
+            }
+        } else if f.kind == "select" {
             f.options = f
                 .options
                 .iter()
@@ -431,6 +446,7 @@ pub fn clean_fields(
             }
         } else {
             f.options = Vec::new();
+            f.option_list = String::new();
             f.multi = false;
         }
         for (k, max) in [
@@ -460,11 +476,13 @@ pub fn custom_values(values: &Map<String, Value>) -> Map<String, Value> {
 }
 
 /// Checks custom values against the fields of the lead's type; returns them tidy (unknown keys kept as they were,
-/// so a field switched off or out of scope loses nothing). Errors are keyed by field key.
+/// so a field switched off or out of scope loses nothing). `saved` is what the lead already has: a choice that is no
+/// longer offered stays allowed there. Errors are keyed by field key.
 pub fn check_custom(
     fields: &[CustomField],
     lead_type: Option<&str>,
     input: &Map<String, Value>,
+    saved: &Map<String, Value>,
 ) -> Result<Map<String, Value>, BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
     let mut out = input.clone();
@@ -487,19 +505,20 @@ pub fn check_custom(
             }
             continue;
         }
+        let offered = |s: &str| {
+            f.options.iter().any(|o| o.value == s)
+                || saved.get(&f.key).is_some_and(|was| {
+                    was == s || was.as_array().is_some_and(|a| a.iter().any(|x| x == s))
+                })
+        };
         let ok = match f.kind.as_str() {
             "number" => v.as_f64().is_some_and(f64::is_finite),
             "boolean" => v.is_boolean(),
             "date" => v.as_str().is_some_and(portal_engine::values::is_date),
-            "select" if f.multi => v.as_array().is_some_and(|a| {
-                a.iter().all(|x| {
-                    x.as_str()
-                        .is_some_and(|s| f.options.iter().any(|o| o.value == s))
-                })
-            }),
-            "select" => v
-                .as_str()
-                .is_some_and(|s| f.options.iter().any(|o| o.value == s)),
+            "select" if f.multi => v
+                .as_array()
+                .is_some_and(|a| a.iter().all(|x| x.as_str().is_some_and(offered))),
+            "select" => v.as_str().is_some_and(offered),
             "textarea" => v.as_str().is_some_and(|s| s.chars().count() <= 5000),
             _ => v.as_str().is_some_and(|s| s.chars().count() <= 500),
         };
@@ -922,6 +941,7 @@ mod tests {
             label: label.into(),
             kind: kind.into(),
             options: vec![],
+            option_list: String::new(),
             multi: false,
             placeholder: String::new(),
             default_value: String::new(),
@@ -946,7 +966,7 @@ mod tests {
                 label: "x".into(),
             },
         ];
-        let out = clean_fields(&[sel, field("Size", "number")], &types).unwrap();
+        let out = clean_fields(&[sel, field("Size", "number")], &types, &[]).unwrap();
         assert_eq!(out[0].key, "budget_band");
         assert_eq!(
             out[0].options,
@@ -966,6 +986,7 @@ mod tests {
                 field("size", "colour"),
             ],
             &types,
+            &[],
         )
         .unwrap_err();
         assert_eq!(errs["0.label"], "Label is required");
@@ -977,6 +998,37 @@ mod tests {
         assert_eq!(errs["2.leadTypes"], "\"alien\" is not a lead type.");
         assert_eq!(errs["4.label"], "Field 4 already uses the key \"size\".");
         assert_eq!(errs["4.kind"], "Pick a field type");
+    }
+
+    #[test]
+    fn a_select_can_take_its_choices_from_an_option_list() {
+        let mut amenity = field("Amenity", "select");
+        amenity.option_list = " amenities ".into();
+        amenity.options = vec![FieldOption {
+            value: "Parking".into(),
+            label: "Parking".into(),
+        }];
+        let mut text = field("Note", "text");
+        text.option_list = "amenities".into();
+        let lists = ["amenities".to_owned()];
+        let out = clean_fields(&[amenity.clone(), text], &[], &lists).unwrap();
+        assert_eq!(out[0].option_list, "amenities");
+        assert!(out[0].options.is_empty());
+        assert_eq!(out[1].option_list, "");
+        let errs = clean_fields(&[amenity], &[], &[]).unwrap_err();
+        assert_eq!(errs["0.optionList"], "Pick one of your option lists.");
+        // Several choices: each must be offered, or be on the lead already.
+        let mut many = field("Amenities", "select");
+        many.key = "amenities".into();
+        many.multi = true;
+        many.options = vec![FieldOption {
+            value: "Parking".into(),
+            label: "Parking".into(),
+        }];
+        let input = vals(json!({ "amenities": ["Parking", "Stage"] }));
+        let was = vals(json!({ "amenities": ["Stage"] }));
+        assert!(check_custom(&[many.clone()], None, &input, &Map::new()).is_err());
+        assert!(check_custom(&[many], None, &input, &was).is_ok());
     }
 
     #[test]
@@ -992,8 +1044,13 @@ mod tests {
         }];
         tier.lead_types = vec!["partner".into()];
         let fields = [size, tier];
-        let errs =
-            check_custom(&fields, Some("partner"), &vals(json!({ "tier": "silver" }))).unwrap_err();
+        let errs = check_custom(
+            &fields,
+            Some("partner"),
+            &vals(json!({ "tier": "silver" })),
+            &Map::new(),
+        )
+        .unwrap_err();
         assert_eq!(errs["size"], "Size is required");
         assert_eq!(errs["tier"], "Pick one of the options for Tier");
         // Out of scope for a business lead: the tier is not checked and kept as it was.
@@ -1001,12 +1058,17 @@ mod tests {
             &fields,
             Some("business"),
             &vals(json!({ "size": 12, "tier": "silver", "old": "x" })),
+            &Map::new(),
         )
         .unwrap();
         assert_eq!(
             ok,
             vals(json!({ "size": 12, "tier": "silver", "old": "x" }))
         );
+        // A choice that went away stays on the lead that has it.
+        let saved = vals(json!({ "tier": "silver" }));
+        let input = vals(json!({ "size": 12, "tier": "silver" }));
+        assert!(check_custom(&fields, Some("partner"), &input, &saved).is_ok());
         assert_eq!(
             custom_values(&vals(json!({ "customFields": "not json" }))),
             Map::new()

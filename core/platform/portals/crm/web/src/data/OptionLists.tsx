@@ -63,7 +63,7 @@ export function OptionLists({ title }: Readonly<{ title: string }>) {
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography component="h1" variant="h1">{title}</Typography>
           <Typography variant="body2" color="text.secondary">
-            Picklists the lead forms offer as checkboxes and selects (e.g. amenities, event types). Order and switch entries off here; "Other" is always offered last.
+            The choices your lead form offers. A dynamic field can take its choices from any list here. Order entries or switch them off; "Other" is always offered last.
           </Typography>
         </Box>
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialog({ list: null })}>New list</Button>
@@ -86,7 +86,7 @@ export function OptionLists({ title }: Readonly<{ title: string }>) {
                     {list.description || `Key: ${list.key}`}
                   </Typography>
                   <Button size="small" startIcon={<EditOutlinedIcon />} onClick={() => setDialog({ list })}>Edit list</Button>
-                  <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} onClick={() => void remove(list)}>Delete list</Button>
+                  {!list.builtIn && <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} onClick={() => void remove(list)}>Delete list</Button>}
                 </Stack>
                 <ManagedOptionList key={list.key} list={list} onChanged={() => void reload()} />
               </Stack>

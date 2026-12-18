@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { CRM, definition, member, pick, stages } from '../fixtures.ts';
+import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadValues } from './api.ts';
 import { StoredPhone } from './LeadEditor.tsx';
 import { LeadsPage } from './LeadsPage.tsx';
@@ -12,12 +12,12 @@ import { LeadsPage } from './LeadsPage.tsx';
 vi.setConfig({ testTimeout: 30_000 });
 
 const BASE = '/o/acme/leads';
-const code: CustomField = { key: 'code', label: 'Code', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
+const code: CustomField = { key: 'code', label: 'Code', kind: 'text', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s) => ({ ...s, allowed: true })),
   stagesByType: {},
-  fields: [code],
+  groups: everyGroup, fields: [code],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
     sources: [{ value: 'website', label: 'Website' }], platforms: [{ value: 'instagram', label: 'Instagram' }], lostReasons: [{ value: 'price', label: 'Price' }],

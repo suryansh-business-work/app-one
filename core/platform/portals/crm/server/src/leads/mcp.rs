@@ -77,6 +77,16 @@ pub struct LocationsArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeadFormArgs {
+    /// The groups to change, by id (crm_get_lead_form): `{ "creator": { "every": false, "leadTypes": ["creator"] } }`.
+    /// Groups left out stay as they are.
+    pub groups: super::form::Groups,
+    /// The revision read with crm_get_lead_form; a stale one is refused.
+    pub revision: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TitlesArgs {
     /// The lead type (crm_get_lead options.leadTypes), or "" for any.
@@ -442,10 +452,24 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "crm_list_custom_fields",
-            "The dynamic lead fields in order (key, label, kind, options, required, lead types, active) and the revision.",
+            "The dynamic lead fields in order (key, label, kind, options, the option list they come from, required, lead types, active) and the revision.",
             |call: ToolCall, _a: NoArgs| async move {
-                let (fields, revision) = store::fields_of(&call.state.records.db, &call.org).await?;
+                let (fields, revision) = settings::fields(&call.state.records, &call.org).await?;
                 Ok(json!({ "fields": fields, "revision": revision }))
+            },
+        ),
+        McpTool::read(
+            "crm_get_lead_form",
+            "Which of the lead form's built-in details (platform and handle, reach and collaboration, community, services offered) show for which lead types, and the revision.",
+            |call: ToolCall, _a: NoArgs| async move {
+                super::form::read(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "crm_save_lead_form",
+            "Sets for which lead types groups of the lead form's built-in details show. A lead that already has something in a group keeps showing it.",
+            |call: ToolCall, a: LeadFormArgs| async move {
+                super::form::save(&call.state.records, &call.org, &a.groups, a.revision, &by(&call)).await
             },
         ),
         McpTool::write(
@@ -488,7 +512,7 @@ pub fn tools() -> Vec<McpTool> {
             "crm_list_locations",
             "Lists the location list leads are placed from (cities with their centre and areas), with its revision. A lead sits on its map-link pin, else its area's centre, else its city's.",
             |call: ToolCall, _a: NoArgs| async move {
-                let (cities, revision) = store::locations_of(&call.state.records.db, &call.org).await?;
+                let (cities, revision) = store::locations_of(&call.state.records, &call.org).await?;
                 Ok(json!({ "cities": cities, "revision": revision }))
             },
         ),

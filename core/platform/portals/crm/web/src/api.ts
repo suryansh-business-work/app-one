@@ -41,6 +41,8 @@ export type CustomField = {
   label: string;
   kind: FieldKind;
   options: Option[];
+  /** Select: the option list (Data › Option lists) the choices come from; '' for choices of its own. */
+  optionList: string;
   multi: boolean;
   placeholder: string;
   defaultValue: string;
@@ -49,6 +51,11 @@ export type CustomField = {
   required: boolean;
   active: boolean;
 };
+/** Where something of the lead form shows: on every lead type, or on these. */
+export type Shown = { every: boolean; leadTypes: string[] };
+export type GroupId = 'online' | 'creator' | 'community' | 'services';
+export type FormGroup = Shown & { id: GroupId; label: string; details: string[] };
+export type LeadFormAnswer = { groups: FormGroup[]; revision: number };
 export type FieldsAnswer = { fields: CustomField[]; revision: number; leadTypes: Option[]; canManage: boolean };
 
 // ---- Email settings ----
@@ -170,6 +177,9 @@ export const stagesPath = (org: string, leadType = '') => `${stageSettings(org)}
 /** Every stage of every pipeline once, for a filter over all lead types. */
 export const allStagesPath = (org: string) => `${stageSettings(org)}/all`;
 export const fieldsPath = (org: string) => `${crmPath(org)}/settings/fields`;
+export const leadFormPath = (org: string) => `${crmPath(org)}/settings/lead-form`;
+export const saveLeadForm = (org: string, groups: Partial<Record<GroupId, Shown>>, revision: number) =>
+  request<LeadFormAnswer>(leadFormPath(org), { method: 'PUT', body: { groups, revision } });
 export const emailPath = (org: string) => `${crmPath(org)}/settings/email`;
 
 /** `leadType` '' saves the shared pipeline; a type's first save gives it its own. */

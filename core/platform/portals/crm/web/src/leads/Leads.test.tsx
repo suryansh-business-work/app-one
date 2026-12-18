@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { CRM, definition, member, pick, stages } from '../fixtures.ts';
+import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { FormMeta, LeadPage, LeadRow } from './api.ts';
 import { DynamicFieldsRenderer, DynamicValuesView, shownValue, valueText } from './DynamicFields.tsx';
 import { LeadsPage, routeOf } from './LeadsPage.tsx';
@@ -23,12 +23,12 @@ const row = (over: Partial<LeadRow> & { values?: Record<string, unknown> } = {})
 const page = (items: LeadRow[], extra: Partial<LeadPage> = {}): LeadPage => ({ items, total: items.length, page: 1, pageSize: 25, unlocated: null, lowQuality: 50, ...extra });
 const stagesAnswer = { stages };
 
-const seats: CustomField = { key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '20', hint: 'Indoor seats', leadTypes: [], required: false, active: true };
+const seats: CustomField = { key: 'seats', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '20', hint: 'Indoor seats', leadTypes: [], required: false, active: true };
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s, i) => ({ ...s, allowed: i >= 0 })),
   stagesByType: {},
-  fields: [seats],
+  groups: everyGroup, fields: [seats],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }, { value: 'creator', label: 'Creator' }], priorities: [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
     sources: [{ value: 'website', label: 'Website' }], platforms: [{ value: 'instagram', label: 'Instagram' }], lostReasons: [], collaborationTypes: [{ value: 'Paid', label: 'Paid' }],

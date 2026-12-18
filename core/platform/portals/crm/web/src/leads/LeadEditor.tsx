@@ -1,6 +1,7 @@
 /**
- * The lead form (Duncit's lead editor, one form for every lead type): eight sections (Profile, Contacts, Reach and
- * details, Website, Social, Services offered, Photo / tags / dynamic fields, Tracking), checked as you type, with a
+ * The lead form (Duncit's lead editor, one form for every lead type): up to eight sections (Profile, Contacts, Reach
+ * and details, Website, Social, Services offered, Photo / tags / dynamic fields, Tracking; the groups of built-in
+ * details show for the lead types an admin picked), checked as you type, with a
  * live duplicate check, Cancel / Save & Continue / Save and an error summary after a failed save. The Category is
  * required and picked from the organization's "lead-categories" option list; the services are picked from the
  * Services Offered catalogue titles of the lead's type and category; the photo is cropped to a circle.
@@ -23,10 +24,10 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loading, Problem } from '../common.tsx';
 import { CirclePhotoField } from '../shared/CirclePhoto.tsx';
-import { stagesFor } from '../api.ts';
+import { stagesFor, type GroupId } from '../api.ts';
 import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
 import { DynamicFieldsRenderer } from './DynamicFields.tsx';
-import { blankContact, carryOver, errorLabel, leadErrors, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
+import { blankContact, carryOver, errorLabel, groupOn, leadErrors, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
 
 /** The Services Offered catalogue titles for a lead type and category (Duncit `ServicesOfferedPicker`). */
 export function useServiceTitles(leadType: string, category: string): { titles: string[]; loading: boolean } {
@@ -112,10 +113,25 @@ function TagsInput({ label, value, onChange, name, error }: Readonly<{ label: st
   );
 }
 
-function MultiPick({ label, options, value, onChange }: Readonly<{ label: string; options: Array<{ value: string; label: string }>; value: string[]; onChange: (v: string[]) => void }>) {
+type Choices = ReadonlyArray<{ value: string; label: string }>;
+
+/** The choices to show: the ones offered, and what the lead already has. */
+const withCurrent = (options: Choices, current: readonly string[]): Choices =>
+  [...options, ...current.filter((x) => x && !options.some((o) => o.value === x)).map((x) => ({ value: x, label: `${x} (no longer offered)` }))];
+
+function OnePick({ label, name, options, value, onChange }: Readonly<{ label: string; name: string; options: Choices; value: string; onChange: (v: string) => void }>) {
   return (
-    <TextField select size="small" fullWidth label={label} value={value} onChange={(e) => onChange(e.target.value as unknown as string[])} slotProps={{ select: { multiple: true } }}>
-      {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+    <TextField select size="small" fullWidth label={label} name={name} value={value} onChange={(e) => onChange(e.target.value)}>
+      <MenuItem value="">None</MenuItem>
+      {withCurrent(options, [value]).map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
+    </TextField>
+  );
+}
+
+function MultiPick({ label, options, value, onChange }: Readonly<{ label: string; options: Choices; value: string[]; onChange: (v: string[]) => void }>) {
+  return (
+    <TextField select size="small" fullWidth label={label} value={value} onChange={(e) => onChange(e.target.value as unknown as string[])} slotProps={{ select: { multiple: true, renderValue: (picked) => (picked as string[]).join(', ') } }}>
+      {withCurrent(options, value).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
 }
@@ -199,7 +215,8 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
   const [version, setVersion] = useState(meta.lead?.version);
   const [leadId, setLeadId] = useState(id);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const errors = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields) }), [v, meta.fields, serverErrors]);
+  const saved = useMemo(() => (meta.lead ? valuesOf(meta.lead) : null), [meta.lead]);
+  const errors = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields, saved?.customValues) }), [v, meta.fields, saved, serverErrors]);
   const set = (patch: Partial<LeadValues>) => {
     setServerErrors({});
     setV((old) => ({ ...old, ...patch }));
@@ -243,6 +260,8 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
     <TextField size="small" fullWidth type="number" name={`profile.${key}`} id={`profile.${key}`} label={label} value={v.profile[key] ?? ''} onChange={(e) => setProfile({ [key]: numberOrNull(e.target.value) })} error={Boolean(errors[`profile.${key}`])} helperText={errors[`profile.${key}`]} />
   );
   const categories = [...new Set([...(meta.categories ?? []), ...(v.category ? [v.category] : [])])];
+  /** A group shows for its lead types, and while the lead has (or was saved with) something in it. */
+  const on = (group: GroupId) => groupOn(meta.groups, group, v) || (saved !== null && groupOn(meta.groups, group, { ...saved, leadType: v.leadType }));
   const areas = meta.areas?.[meta.cities.find((c) => c.toLowerCase() === v.city.trim().toLowerCase()) ?? ''] ?? [];
 
   const sections: FormSection[] = [
@@ -263,17 +282,14 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
               <TextField
                 {...p} size="small" required label="Category" name="category" id="category"
                 error={Boolean(errors.category)}
-                helperText={errors.category ?? (categories.length <= 1 ? 'Add categories under Data › Option lists (list "lead-categories").' : undefined)}
+                helperText={errors.category ?? (categories.length <= 1 ? 'Add your categories under Data › Option lists › Lead categories.' : undefined)}
               />
             )}
           />
-          {select('platform', 'Primary platform', o.platforms, { none: true })}
-          {pText('handle', 'Handle')}
-          <TextField select size="small" fullWidth label="Community type" name="profile.communityType" value={v.profile.communityType} onChange={(e) => setProfile({ communityType: e.target.value })}>
-            <MenuItem value="">None</MenuItem>
-            {o.communityTypes.map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
-          </TextField>
-          {pText('communityLink', 'Community link')}
+          {on('online') && select('platform', 'Primary platform', o.platforms, { none: true })}
+          {on('online') && pText('handle', 'Handle')}
+          {on('community') && <OnePick label="Community type" name="profile.communityType" options={o.communityTypes} value={v.profile.communityType} onChange={(communityType) => setProfile({ communityType })} />}
+          {on('community') && pText('communityLink', 'Community link')}
           <Autocomplete freeSolo options={meta.cities} value={v.city} onInputChange={(_, city) => set({ city })} renderInput={(p) => <TextField {...p} size="small" label="City" name="city" />} />
           <Autocomplete freeSolo options={areas} value={v.area} onInputChange={(_, area) => set({ area })} renderInput={(p) => <TextField {...p} size="small" label="Area" name="area" helperText={areas.length ? 'An area from the location list puts the lead on the map more exactly.' : undefined} />} />
           {text('mapLink', 'Map link', { helper: 'A Google Maps link puts the lead on the map for Nearby.' })}
@@ -307,27 +323,31 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
         />
       ),
     },
-    {
-      id: 'reach', title: 'Reach and details', fields: ['profile.followers', 'profile.engagementRate', 'profile.rateCard', 'profile.members', 'value'],
+    ...(on('creator') || on('community') ? [{
+      id: 'reach', title: 'Reach and details', fields: ['profile.followers', 'profile.engagementRate', 'profile.profileLinks', 'profile.rateCard', 'profile.members'],
       content: (
         <Box sx={grid}>
-          {pNumber('followers', 'Followers')}
-          {pNumber('engagementRate', 'Engagement rate %')}
-          <TagsInput label="Niches" name="profile.niches" value={v.profile.niches} onChange={(niches) => setProfile({ niches })} />
-          <TagsInput label="Profile links" name="profile.profileLinks" value={v.profile.profileLinks} onChange={(profileLinks) => setProfile({ profileLinks })} />
-          <MultiPick label="Collaboration types" options={o.collaborationTypes} value={v.profile.collaborationTypes} onChange={(collaborationTypes) => setProfile({ collaborationTypes })} />
-          {pText('rateCard', 'Rate card', true)}
-          {pNumber('members', 'Members')}
-          <TextField select size="small" fullWidth label="Meetup frequency" name="profile.meetupFrequency" value={v.profile.meetupFrequency} onChange={(e) => setProfile({ meetupFrequency: e.target.value })}>
-            <MenuItem value="">None</MenuItem>
-            {o.meetupFrequencies.map((x) => <MenuItem key={x.value} value={x.value}>{x.label}</MenuItem>)}
-          </TextField>
-          <TagsInput label="Interests" name="profile.interests" value={v.profile.interests} onChange={(interests) => setProfile({ interests })} />
-          <TagsInput label="Partnership interests" name="profile.partnershipInterests" value={v.profile.partnershipInterests} onChange={(partnershipInterests) => setProfile({ partnershipInterests })} />
-          <TextField size="small" fullWidth type="number" label="Value" name="value" value={v.value ?? ''} onChange={(e) => set({ value: numberOrNull(e.target.value) })} error={Boolean(errors.value)} helperText={errors.value} />
+          {on('creator') && (
+            <>
+              {pNumber('followers', 'Followers')}
+              {pNumber('engagementRate', 'Engagement rate %')}
+              <TagsInput label="Niches" name="profile.niches" value={v.profile.niches} onChange={(niches) => setProfile({ niches })} />
+              <TagsInput label="Profile links" name="profile.profileLinks" value={v.profile.profileLinks} onChange={(profileLinks) => setProfile({ profileLinks })} />
+              <MultiPick label="Collaboration types" options={o.collaborationTypes} value={v.profile.collaborationTypes} onChange={(collaborationTypes) => setProfile({ collaborationTypes })} />
+              {pText('rateCard', 'Rate card', true)}
+            </>
+          )}
+          {on('community') && (
+            <>
+              {pNumber('members', 'Members')}
+              <OnePick label="Meetup frequency" name="profile.meetupFrequency" options={o.meetupFrequencies} value={v.profile.meetupFrequency} onChange={(meetupFrequency) => setProfile({ meetupFrequency })} />
+              <TagsInput label="Interests" name="profile.interests" value={v.profile.interests} onChange={(interests) => setProfile({ interests })} />
+              <TagsInput label="Partnership interests" name="profile.partnershipInterests" value={v.profile.partnershipInterests} onChange={(partnershipInterests) => setProfile({ partnershipInterests })} />
+            </>
+          )}
         </Box>
       ),
-    },
+    }] : []),
     { id: 'website', title: 'Website', fields: ['website'], content: text('website', 'Website', { helper: 'https://… or www.…' }) },
     {
       id: 'social', title: 'Social', fields: ['socialProfile', 'profile.socialLinks'],
@@ -354,7 +374,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
         </Stack>
       ),
     },
-    {
+    ...(on('services') ? [{
       id: 'services', title: 'Services offered', fields: ['profile.services'],
       content: (
         <Stack spacing={2}>
@@ -378,7 +398,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
         />
         </Stack>
       ),
-    },
+    }] : []),
     {
       id: 'extras', title: 'Photo, tags and dynamic fields', fields: ['photo', 'tags', 'custom'],
       content: (
@@ -390,7 +410,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       ),
     },
     {
-      id: 'tracking', title: 'Tracking', fields: ['leadSource', 'assignee', 'pipelineStage', 'priority', 'nextFollowUp', 'notes', 'lostReason', 'doNotContact'],
+      id: 'tracking', title: 'Tracking', fields: ['leadSource', 'assignee', 'pipelineStage', 'priority', 'nextFollowUp', 'value', 'notes', 'lostReason', 'doNotContact'],
       content: (
         <Box sx={grid}>
           {select('leadSource', 'Lead source', o.sources, { none: true })}
@@ -406,6 +426,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
           {select('pipelineStage', 'Status', stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed })), { required: true })}
           {select('priority', 'Priority', o.priorities, { required: true })}
           <TextField size="small" fullWidth type="date" label="Next follow-up" name="nextFollowUp" value={v.nextFollowUp} onChange={(e) => set({ nextFollowUp: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
+          <TextField size="small" fullWidth type="number" label="Value" name="value" value={v.value ?? ''} onChange={(e) => set({ value: numberOrNull(e.target.value) })} error={Boolean(errors.value)} helperText={errors.value} />
           {stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && select('lostReason', 'Lost reason', o.lostReasons, { none: true })}
           <FormControlLabel label="Do not contact" control={<Checkbox name="doNotContact" checked={v.doNotContact} onChange={(e) => set({ doNotContact: e.target.checked })} />} />
           <Box sx={{ gridColumn: '1 / -1' }}>{text('notes', 'Notes', { multiline: true })}</Box>

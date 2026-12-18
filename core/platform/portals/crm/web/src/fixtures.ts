@@ -4,7 +4,7 @@ import { sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import portal from '../../portal.json';
-import type { QualityConfig, Score, Stage, StagesAnswer } from './api.ts';
+import type { GroupId, QualityConfig, Score, Shown, Stage, StagesAnswer } from './api.ts';
 
 export const definition = portal as PortalDefinition;
 export const owner = sessionAs('crm', 'owner', 'owner@acme.com');
@@ -30,6 +30,14 @@ export const stages: Stage[] = [
   stage('converted', 'Won', 'won'),
   stage('lost', 'Lost', 'lost'),
 ];
+
+/** Every group of the lead form's built-in details on every lead type; and where they show until an admin changes it. */
+const every: Shown = { every: true, leadTypes: [] };
+export const everyGroup: Record<GroupId, Shown> = { online: every, creator: every, community: every, services: every };
+export const usualGroups: Record<GroupId, Shown> = {
+  online: { every: false, leadTypes: ['creator', 'community'] }, creator: { every: false, leadTypes: ['creator'] },
+  community: { every: false, leadTypes: ['community'] }, services: every,
+};
 
 /** The shared pipeline as the stages settings answer it. */
 export const stagesAnswer = (over: Partial<StagesAnswer> = {}): StagesAnswer => ({

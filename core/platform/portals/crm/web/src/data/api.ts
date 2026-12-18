@@ -120,22 +120,21 @@ export function targetLabels(appliesTo: readonly string[], types: readonly LeadT
 // ---- Managed option lists ----
 
 export type OptionList = {
-  id: string; version: number; key: string; name: string; itemName: string; description: string; count?: number; activeCount?: number;
+  id: string; version: number; key: string; name: string; itemName: string; description: string; builtIn?: boolean; count?: number; activeCount?: number;
   createdAt: string; updatedAt: string;
 };
 export type ManagedOption = { id: string; version: number; list: string; name: string; sortOrder: number; active: boolean; createdAt: string; updatedAt: string };
 export type NewOptionList = { name: string; key?: string; itemName: string; description: string; starter: string[] };
 
-const lists = (org: string) => `${crm(org)}/option-lists`;
-const listPath = (org: string, key: string) => `${lists(org)}/${enc(key)}`;
+export const optionListsPath = (org: string) => `${crm(org)}/option-lists`;
+const listPath = (org: string, key: string) => `${optionListsPath(org)}/${enc(key)}`;
 
-export const listOptionLists = (org: string) => request<{ items: OptionList[] }>(lists(org));
-export const createOptionList = (org: string, l: NewOptionList) => request<OptionList>(lists(org), { method: 'POST', body: l });
+export const listOptionLists = (org: string) => request<{ items: OptionList[] }>(optionListsPath(org));
+export const createOptionList = (org: string, l: NewOptionList) => request<OptionList>(optionListsPath(org), { method: 'POST', body: l });
 export const updateOptionList = (org: string, key: string, change: Partial<Pick<OptionList, 'name' | 'itemName' | 'description'>>) =>
   request<OptionList>(listPath(org, key), { method: 'PUT', body: change });
 export const deleteOptionList = (org: string, key: string) => request<null>(listPath(org, key), { method: 'DELETE' });
 export const listOptions = (org: string, key: string) => request<{ items: ManagedOption[] }>(`${listPath(org, key)}/values?inactive=1`);
-export const optionNames = (org: string, key: string) => request<{ names: string[] }>(`${listPath(org, key)}/names`);
 export const createOption = (org: string, key: string, v: { name: string; sortOrder: number; active: boolean }) =>
   request<ManagedOption>(`${listPath(org, key)}/values`, { method: 'POST', body: v });
 export const updateOption = (org: string, key: string, id: string, v: Partial<{ name: string; sortOrder: number; active: boolean }>) =>

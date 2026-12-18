@@ -1103,3 +1103,260 @@ async fn the_lead_form_needs_a_category_and_offers_its_catalogue_services() {
     assert_eq!(body["titles"], json!([]));
     w.h.drop().await;
 }
+
+#[tokio::test]
+async fn a_field_on_an_option_list_follows_the_list() {
+    let w = world().await;
+    let lists = "/option-lists";
+    let (s, made) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            lists,
+            Some(json!({ "name": "Amenities", "starter": ["Parking", "Stage"] })),
+        )
+        .await;
+    assert!(s.is_success(), "{made}");
+    let field = |list: &str| json!({ "label": "Amenity", "kind": "select", "optionList": list, "leadTypes": ["business"] });
+    let path = "/settings/fields/new";
+    let (s, e) = w
+        .call(&w.owner, Method::PUT, path, Some(field("nothing")))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        e["fields"]["0.optionList"],
+        "Pick one of your option lists."
+    );
+    let (s, saved) = w
+        .call(&w.owner, Method::PUT, path, Some(field("amenities")))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    let key = saved["field"]["key"].as_str().unwrap().to_owned();
+    let offered = |v: &Value| -> Vec<String> {
+        v["fields"][0]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert_eq!(offered(&meta), ["Parking", "Stage", "Other"]);
+
+    let mut v = cafe("Blue Cafe", "+91 98765 43210");
+    v["customValues"] = json!({ key.clone(): "Stage" });
+    let lead = w.created(v.clone()).await;
+    let id = lead["id"].as_str().unwrap();
+
+    // The entry is switched off: new leads lose it, this lead keeps it and can still be saved.
+    let (_, rows) = w
+        .call(
+            &w.owner,
+            Method::GET,
+            "/option-lists/amenities/values",
+            None,
+        )
+        .await;
+    let stage = rows["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Stage")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            &format!("/option-lists/amenities/values/{stage}"),
+            Some(json!({ "active": false })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert_eq!(offered(&meta), ["Parking", "Other"]);
+    v["company"] = json!("Blue Foods");
+    let (s, body) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{id}/form"),
+            Some(json!({ "values": v, "version": lead["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let mut other = cafe("Red Cafe", "+91 98765 43211");
+    other["customValues"] = json!({ key.clone(): "Stage" });
+    let (s, e) = w.create(other).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        e["fields"][format!("custom.{key}")],
+        "Pick one of the options for Amenity"
+    );
+
+    // The assistant reads the stage, the source and the dynamic values by their names.
+    let (text, _) = crate::leads::ai::context(&w.h.records, ORG, id)
+        .await
+        .unwrap();
+    for line in ["Type: Business", "Stage: New", "Amenity: Stage"] {
+        assert!(text.contains(line), "{line} is not in {text}");
+    }
+
+    // A list in use stays, and so does one the lead form reads.
+    let (s, e) = w
+        .call(&w.owner, Method::DELETE, "/option-lists/amenities", None)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(e["error"].as_str().unwrap().contains(": Amenity."), "{e}");
+    let (s, _) = w
+        .call(
+            &w.owner,
+            Method::DELETE,
+            "/option-lists/community-types",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_community_and_collaboration_lists_are_the_organizations_own() {
+    let w = world().await;
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert_eq!(
+        meta["options"]["meetupFrequencies"],
+        json!([
+            { "value": "One-time", "label": "One-time" }, { "value": "Weekly", "label": "Weekly" },
+            { "value": "Monthly", "label": "Monthly" }, { "value": "Frequently", "label": "Frequently" },
+            { "value": "Other", "label": "Other" },
+        ])
+    );
+    // Adding an entry makes the list the organization's own, with the entries it started from.
+    let (s, body) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            "/option-lists/meetup-frequencies/values",
+            Some(json!({ "name": "Daily" })),
+        )
+        .await;
+    assert!(s.is_success(), "{body}");
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    let names: Vec<&str> = meta["options"]["meetupFrequencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "One-time",
+            "Weekly",
+            "Monthly",
+            "Frequently",
+            "Daily",
+            "Other"
+        ]
+    );
+    // Two calls at once make each built-in list once.
+    let get = || w.call(&w.owner, Method::GET, "/option-lists", None);
+    let _ = tokio::join!(get(), get());
+    let (_, all) = get().await;
+    let keys: Vec<&str> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "collaboration-types",
+            "community-types",
+            "lead-categories",
+            "meetup-frequencies"
+        ]
+    );
+    assert!(
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["builtIn"] == true)
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_lead_form_shows_its_details_for_the_types_an_admin_picks() {
+    let w = world().await;
+    let path = "/settings/lead-form";
+    let (_, now) = w.call(&w.member, Method::GET, path, None).await;
+    assert_eq!(now["revision"], 0);
+    assert_eq!(now["groups"][1]["id"], "creator");
+    assert_eq!(now["groups"][1]["leadTypes"], json!(["creator"]));
+    let change = json!({ "groups": { "creator": { "every": false, "leadTypes": ["partner"] }, "services": { "every": false, "leadTypes": [] } }, "revision": 0 });
+    let (s, _) = w
+        .call(&w.member, Method::PUT, path, Some(change.clone()))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, saved) = w
+        .call(&w.owner, Method::PUT, path, Some(change.clone()))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["revision"], 1);
+    let (s, _) = w.call(&w.owner, Method::PUT, path, Some(change)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "a stale revision");
+    let (_, meta) = w.call(&w.member, Method::GET, "/leads/meta", None).await;
+    assert_eq!(
+        meta["groups"]["creator"],
+        json!({ "every": false, "leadTypes": ["partner"] })
+    );
+    assert_eq!(
+        meta["groups"]["services"],
+        json!({ "every": false, "leadTypes": [] })
+    );
+    assert_eq!(
+        meta["groups"]["community"]["leadTypes"],
+        json!(["community"])
+    );
+
+    let mut mcp = w.h.mcp().await;
+    let read = mcp
+        .call("crm_get_lead_form", json!({ "org": ORG }))
+        .await
+        .unwrap();
+    assert_eq!(read["revision"], 1);
+    let out = mcp
+        .call("crm_save_lead_form", json!({ "org": ORG, "reason": "Everyone has a handle", "groups": { "online": { "every": true } }, "revision": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(out["groups"][0]["every"], true);
+    assert_eq!(out["groups"][1]["leadTypes"], json!(["partner"]));
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_city_list_starts_empty_outside_india() {
+    let w = world().await;
+    let cities = || w.call(&w.member, Method::GET, "/settings/locations", None);
+    let (_, india) = cities().await;
+    assert!(india["cities"].as_array().unwrap().len() > 30);
+    let euros = json!({ "id": "1", "title": "App settings", "values": { "currency": "EUR" }, "changed": ["currency"] });
+    w.h.send(portal_engine::events::Envelope::new(
+        "admin.app-settings.updated",
+        "admin",
+        ORG,
+        "owner@acme.com",
+        0,
+        euros,
+    ))
+    .await;
+    let (_, abroad) = cities().await;
+    assert_eq!(abroad["cities"], json!([]));
+    w.h.drop().await;
+}

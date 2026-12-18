@@ -10,7 +10,7 @@ import { locate, NearbyDialog } from './Nearby.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const base: CustomField = { key: 'k', label: 'K', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
+const base: CustomField = { key: 'k', label: 'K', kind: 'text', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
 const opts = [{ value: 'calm', label: 'Calm' }, { value: 'loud', label: 'Loud' }];
 
 afterEach(() => {

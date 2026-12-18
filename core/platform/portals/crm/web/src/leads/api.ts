@@ -1,6 +1,6 @@
 /** The Leads section's calls (`/api/o/:org/crm/leads…`) and the shapes they answer with. */
 import { request, type ColumnFilter, type EmailStatus, type Job, type PortalRecord } from '@dashapp/platform-ui';
-import { crmPath, type CustomField, type Option, type Stage, type StageSets } from '../api.ts';
+import { crmPath, type CustomField, type GroupId, type Shown, type Option, type Stage, type StageSets } from '../api.ts';
 
 export type Contact = { name: string; role: string; phone: string; whatsapp: string; email: string };
 export type SocialLink = { name: string; url: string };
@@ -84,6 +84,8 @@ export type FormStage = Stage & { allowed: boolean };
 export type FormMeta = StageSets<FormStage> & {
   lead: PortalRecord | null;
   fields: CustomField[];
+  /** Where the form's built-in details show. */
+  groups: Record<GroupId, Shown>;
   options: {
     leadTypes: Option[];
     priorities: Option[];

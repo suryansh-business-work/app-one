@@ -3,7 +3,7 @@
  * so the form shows a mistake as it is typed and the server refuses only what changed meanwhile (duplicates).
  */
 import { duplicateRowErrors, phoneKey, type PortalRecord } from '@dashapp/platform-ui';
-import { stagesFor, type CustomField, type Option } from '../api.ts';
+import { stagesFor, type CustomField, type Option, type GroupId, type Shown } from '../api.ts';
 import type { Contact, FormMeta, LeadValues, Profile, Service, SocialLink } from './api.ts';
 
 export const LIMITS = {
@@ -141,8 +141,33 @@ function serviceErrors(services: readonly Service[]): Record<string, string> {
   return out;
 }
 
-/** Required dynamic fields of this lead type, numbers and options. */
-export function customErrors(fields: readonly CustomField[], leadType: string, values: Record<string, unknown>): Record<string, string> {
+const filled = (...xs: ReadonlyArray<string | number | null | readonly unknown[]>) => xs.some((x) => x !== null && x !== '' && !(Array.isArray(x) && x.length === 0));
+
+/** Does the lead have something in a group of the form's built-in details? */
+function hasDetails(id: GroupId, v: Pick<LeadValues, 'platform' | 'profile'>): boolean {
+  const p = v.profile;
+  switch (id) {
+    case 'online': return filled(v.platform, p.handle);
+    case 'creator': return filled(p.followers, p.engagementRate, p.niches, p.profileLinks, p.collaborationTypes, p.rateCard);
+    case 'community': return filled(p.communityType, p.communityLink, p.members, p.meetupFrequency, p.interests, p.partnershipInterests);
+    case 'services': return filled(p.services);
+  }
+}
+
+/** Whether a group shows on this lead: for its type (Settings › Dynamic fields), or because it has something in it. */
+export function groupOn(groups: Record<GroupId, Shown>, id: GroupId, v: Pick<LeadValues, 'leadType' | 'platform' | 'profile'>): boolean {
+  const s = groups[id];
+  return s.every || s.leadTypes.includes(v.leadType) || hasDetails(id, v);
+}
+
+/** The choices a lead holds in a select field (one value, or several). */
+const picks = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : typeof v === 'string' && v ? [v] : []);
+
+/**
+ * Required dynamic fields of this lead type, numbers and options. `saved` is what the lead already has: a choice that
+ * is no longer offered may stay there.
+ */
+export function customErrors(fields: readonly CustomField[], leadType: string, values: Record<string, unknown>, saved: Record<string, unknown> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of fields) {
     if (!f.active || (f.leadTypes.length > 0 && !f.leadTypes.includes(leadType))) continue;
@@ -155,14 +180,14 @@ export function customErrors(fields: readonly CustomField[], leadType: string, v
     if (f.kind === 'number' && !(typeof v === 'number' || (typeof v === 'string' && Number.isFinite(Number(v))))) out[`custom.${f.key}`] = 'Enter a number';
     if (f.kind === 'select') {
       const picked = Array.isArray(v) ? (v as string[]) : [String(v)];
-      if (picked.some((p) => !f.options.some((o) => o.value === p))) out[`custom.${f.key}`] = 'Pick one of the options';
+      if (picked.some((p) => !f.options.some((o) => o.value === p) && !picks(saved[f.key]).includes(p))) out[`custom.${f.key}`] = 'Pick one of the options';
     }
   }
   return out;
 }
 
 /** Every error of the form, keyed by field path (`contacts.1.phone`, `profile.socialLinks.0.url`, `custom.seats`). */
-export function leadErrors(v: LeadValues, fields: readonly CustomField[] = []): Record<string, string> {
+export function leadErrors(v: LeadValues, fields: readonly CustomField[] = [], saved: Record<string, unknown> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   const name = v.name.trim();
   if (!name) out.name = 'Lead name is required';
@@ -187,7 +212,7 @@ export function leadErrors(v: LeadValues, fields: readonly CustomField[] = []): 
   if (!v.priority) out.priority = 'Priority is required';
   if (v.value !== null && v.value < 0) out.value = 'Value cannot be negative';
   if (v.notes.length > LIMITS.notes) out.notes = 'Notes are too long';
-  Object.assign(out, customErrors(fields, v.leadType, v.customValues));
+  Object.assign(out, customErrors(fields, v.leadType, v.customValues, saved));
   return out;
 }
 

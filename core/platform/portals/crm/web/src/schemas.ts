@@ -38,10 +38,11 @@ export const fieldSchema = z
     label: z.string().trim().min(1, 'Label is required').max(80, tooLong('label', 80)).refine((v) => /[\p{L}\p{N}]/u.test(v), 'Label must contain letters or numbers.'),
     kind: z.enum(['text', 'textarea', 'number', 'boolean', 'date', 'select']),
     options: z.array(z.object({ value: z.string(), label: z.string() })),
+    optionList: z.string(),
     hint: z.string().max(200, tooLong('hint', 200)),
     placeholder: z.string().max(200, tooLong('placeholder', 200)),
   })
-  .refine((f) => f.kind !== 'select' || f.options.some((o) => o.label.trim()), { message: 'Add at least one option for a Select field.', path: ['options'] });
+  .refine((f) => f.kind !== 'select' || f.optionList !== '' || f.options.some((o) => o.label.trim()), { message: 'Add at least one option for a Select field.', path: ['options'] });
 
 export const emailSettingsSchema = z.object({
   fromName: z.string().trim().max(80, 'Keep the sender name under 80 characters'),

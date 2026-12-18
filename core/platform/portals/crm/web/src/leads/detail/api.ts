@@ -1,6 +1,6 @@
 /** The lead page's calls (`/api/o/:org/crm/leads/:id/view`, notes, comms, compose, calls) and their shapes. */
 import { request, type EmailStatus, type PortalRecord } from '@dashapp/platform-ui';
-import { crmPath, type CustomField, type Stage } from '../../api.ts';
+import { crmPath, type CustomField, type GroupId, type Shown, type Stage } from '../../api.ts';
 import type { Contact, Profile, QualitySummary } from '../api.ts';
 
 const enc = encodeURIComponent;
@@ -13,6 +13,8 @@ export type LeadView = {
   profile: Profile;
   customValues: Record<string, unknown>;
   fields: CustomField[];
+  /** Where the form's built-in details show. */
+  groups: Record<GroupId, Shown>;
   stages: Array<Stage & { allowed: boolean }>;
   assignee: { email: string; name: string };
   labels: { leadType: string; priority: string; leadSource: string; platform: string; lostReason: string };

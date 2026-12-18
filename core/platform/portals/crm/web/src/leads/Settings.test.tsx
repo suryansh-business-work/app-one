@@ -174,7 +174,7 @@ describe('Lead stages page', () => {
 describe('Dynamic fields page', () => {
   const leadTypes = [{ value: 'business', label: 'Business' }, { value: 'creator', label: 'Creator' }];
   const field = (over: Partial<CustomField>): CustomField => ({
-    key: 'x', label: 'X', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
+    key: 'x', label: 'X', kind: 'text', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
   });
   const fields = [
     field({ key: 'seats', label: 'Seats', kind: 'number', required: true, hint: 'Indoor seats', leadTypes: ['business', 'gone'], active: false }),
@@ -252,7 +252,7 @@ describe('Dynamic fields page', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Field added')).toBeInTheDocument();
     expect(api.to(`PUT ${CRM}/settings/fields/new`)[0]?.body).toEqual({
-      key: '', label: 'Vibe', kind: 'select', options: [{ value: 'loud-music', label: 'Loud Music' }], multi: true, placeholder: '', defaultValue: 'loud-music', hint: '',
+      key: '', label: 'Vibe', kind: 'select', options: [{ value: 'loud-music', label: 'Loud Music' }], optionList: '', multi: true, placeholder: '', defaultValue: 'loud-music', hint: '',
       leadTypes: [], required: true, active: true,
     });
   });

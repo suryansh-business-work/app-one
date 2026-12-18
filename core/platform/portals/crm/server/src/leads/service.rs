@@ -3,9 +3,10 @@
 //! and duplicates across every lead, keeps the primary contact copied, resets the map point when the location
 //! changes, records stage moves in the history and refreshes the quality score.
 
+use crate::data::options;
 use crate::leads::model::{self, Choices, Errors, LeadInput};
-use crate::leads::places;
 use crate::leads::table::{self, Query, Row};
+use crate::leads::{form, places, settings};
 use crate::rules::{self, text};
 use crate::stages::{self, Pipelines, Stage};
 use crate::store;
@@ -95,11 +96,12 @@ async fn prepare(
 ) -> ApiResult<(LeadInput, Map<String, Value>)> {
     let mut errors = Errors::new();
     let checked = model::check(input, &choices(records, org, stage_list));
-    let (fields, _) = store::fields_of(&records.db, org).await?;
+    let (fields, _) = settings::fields(records, org).await?;
     let custom = match rules::check_custom(
         &fields,
         Some(input.lead_type.trim()).filter(|t| !t.is_empty()),
         &input.custom_values,
+        &current.map_or_else(Map::new, |c| rules::custom_values(&c.values)),
     ) {
         Ok(c) => c,
         Err(e) => {
@@ -176,7 +178,7 @@ async fn refuse_duplicates(
 
 /// Puts the lead on the map from its map link, else its city; removes the point when neither is known.
 pub async fn place(records: &Records, org: &str, l: &RecordView) -> ApiResult<()> {
-    let (list, revision) = store::locations_of(&records.db, org).await?;
+    let (list, revision) = store::locations_of(records, org).await?;
     place_with(records, org, l, &list, revision).await?;
     Ok(())
 }
@@ -221,7 +223,7 @@ pub async fn place_with(
 /// location list) changed since. A lead that cannot be placed is still marked, so it is not retried on every
 /// search. Answers how many leads were looked at.
 pub async fn place_unplaced(records: &Records, org: &str, limit: usize) -> ApiResult<usize> {
-    let (list, revision) = store::locations_of(&records.db, org).await?;
+    let (list, revision) = store::locations_of(records, org).await?;
     let marks: HashMap<String, String> = store::coll(&records.db, store::GEO_CHECKED)
         .find(doc! { "org": org })
         .await?
@@ -709,13 +711,12 @@ pub async fn email_statuses(
     Ok(out)
 }
 
-/// The form's options: stages (with `allowed` for a lead), dynamic fields of every type, select options, cities.
-/// The managed option list (Data › Option lists) the lead form's required Category is picked from.
-pub const CATEGORY_LIST: &str = "lead-categories";
-
+/// The form's options: stages (with `allowed` for a lead), dynamic fields of every type, where the built-in details
+/// show, select options, cities.
 pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiResult<Value> {
     let pipelines = store::pipelines_of(&records.db, org).await?;
-    let (fields, _) = store::fields_of(&records.db, org).await?;
+    let (fields, _) = settings::fields(records, org).await?;
+    let (groups, _) = form::groups(records, org).await?;
     let (lead_view, from) = match id {
         Some(id) => {
             let l = lead(records, org, id).await?;
@@ -740,8 +741,17 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
         .iter()
         .map(|(t, p)| (t, choices(&p.stages)))
         .collect();
-    let (locations, _) = store::locations_of(&records.db, org).await?;
-    let categories = crate::data::options::names(records, org, CATEGORY_LIST).await?;
+    let (locations, _) = store::locations_of(records, org).await?;
+    let categories = options::names(records, org, options::CATEGORIES).await?;
+    let listed = |names: Vec<String>| {
+        names
+            .iter()
+            .map(|n| json!({ "value": n, "label": n }))
+            .collect::<Vec<_>>()
+    };
+    let collaborations = listed(options::names(records, org, options::COLLABORATIONS).await?);
+    let community_types = listed(options::names(records, org, options::COMMUNITY_TYPES).await?);
+    let frequencies = listed(options::names(records, org, options::FREQUENCIES).await?);
     let opts = |f: &str| {
         // The ones it offers, and what the lead already has.
         let has = lead_view
@@ -755,56 +765,25 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
             .map(|(value, label)| json!({ "value": value, "label": label }))
             .collect::<Vec<_>>()
     };
-    let profile_opts = |labels: &[&str]| {
-        labels
-            .iter()
-            .map(|l| json!({ "value": l, "label": l }))
-            .collect::<Vec<_>>()
-    };
     Ok(json!({
         "lead": lead_view,
         "stages": choices(&pipelines.shared.stages),
         // Lead types with stages of their own; every other type uses `stages`.
         "stagesByType": stages_by_type,
         "fields": fields.into_iter().filter(|f| f.active).collect::<Vec<_>>(),
+        "groups": groups,
         "options": {
             "leadTypes": opts("leadType"),
             "priorities": opts("priority"),
             "sources": opts("leadSource"),
             "platforms": opts("platform"),
             "lostReasons": opts("lostReason"),
-            "collaborationTypes": profile_opts(&COLLABORATION_TYPES),
-            "communityTypes": profile_opts(&COMMUNITY_TYPES),
-            "meetupFrequencies": profile_opts(&FREQUENCIES),
+            "collaborationTypes": collaborations,
+            "communityTypes": community_types,
+            "meetupFrequencies": frequencies,
         },
         "cities": locations.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
         "areas": locations.iter().map(|c| (c.name.clone(), c.areas.iter().map(|a| a.name.clone()).collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
         "categories": categories,
     }))
 }
-
-/// Duncit's creator and community dropdowns (`crm.constants.ts`), kept in `profile`.
-pub const COLLABORATION_TYPES: [&str; 8] = [
-    "Paid Post",
-    "Barter",
-    "Event Appearance",
-    "Affiliate",
-    "Ambassador",
-    "Content Creation",
-    "Hosting",
-    "Open to Discuss",
-];
-pub const COMMUNITY_TYPES: [&str; 11] = [
-    "Sports / Fitness",
-    "Running Club",
-    "Book Club",
-    "Hobby Group",
-    "Professional / Networking",
-    "Parents",
-    "Pet Owners",
-    "Students / Alumni",
-    "Residents / Society",
-    "Faith / Culture",
-    "Other",
-];
-pub const FREQUENCIES: [&str; 4] = ["One-time", "Weekly", "Monthly", "Frequently"];

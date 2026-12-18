@@ -4,7 +4,7 @@ import type { CustomField } from '../api.ts';
 import { blankContact, blankLead, carryOver, cleanTags, contactsOf, customErrors, distanceText, errorLabel, isWebUrl, leadErrors, newLead, profileOf, toPayload, valuesOf } from './model.ts';
 
 const field = (over: Partial<CustomField>): CustomField => ({
-  key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
+  key: 'seats', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
 });
 
 describe('Lead form rules', () => {

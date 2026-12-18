@@ -4,7 +4,7 @@
 
 use crate::leads::comms::{self, NewLog};
 use crate::leads::model::{contacts_of, profile_of};
-use crate::leads::{notes, service, table};
+use crate::leads::{form, notes, service, settings, table};
 use crate::rules::{self, text};
 use crate::stages;
 use crate::store;
@@ -76,7 +76,8 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let l = service::lead(records, org, id).await?;
     let pipelines = store::pipelines_of(&records.db, org).await?;
     let stage_list = service::stages_for(&pipelines, &l);
-    let (fields, _) = store::fields_of(&records.db, org).await?;
+    let (fields, _) = settings::fields(records, org).await?;
+    let (groups, _) = form::groups(records, org).await?;
     let kind = text(&l.values, "leadType").unwrap_or_else(|| "business".into());
     let from = text(&l.values, "pipelineStage").unwrap_or_default();
     let allowed = stages::allowed(stage_list, &from);
@@ -124,6 +125,8 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
         "profile": profile,
         "customValues": custom,
         "fields": fields.iter().filter(|f| f.active && (f.lead_types.is_empty() || f.lead_types.contains(&kind))).collect::<Vec<_>>(),
+        // Where the form's built-in details show (Settings › Dynamic fields).
+        "groups": groups,
         "stages": stage_list.iter().zip(allowed).map(|(s, ok)| {
             let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
             if let Some(o) = v.as_object_mut() { o.insert("allowed".into(), json!(ok)); }

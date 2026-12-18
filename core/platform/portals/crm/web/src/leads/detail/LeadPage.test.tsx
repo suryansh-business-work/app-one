@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CRM, definition, member, stages } from '../../fixtures.ts';
+import { CRM, definition, member, stages, usualGroups } from '../../fixtures.ts';
 import type { Contact, Profile } from '../api.ts';
 import type { LeadView as View } from './api.ts';
 import { CallProvider } from './CallWindow.tsx';
@@ -26,7 +26,7 @@ function view(values: Record<string, unknown>, over: Partial<View> = {}, profile
     contacts: [],
     profile: { ...blank, ...profile },
     customValues: {},
-    fields: [],
+    groups: usualGroups, fields: [],
     stages: stages.map((s) => ({ ...s, allowed: true })),
     assignee: { email: '', name: '' },
     labels: { leadType: '', priority: 'Medium', leadSource: '', platform: '', lostReason: '' },

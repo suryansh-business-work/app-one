@@ -44,6 +44,10 @@ pub fn router() -> Router<AppState> {
             "/o/{org}/crm/settings/locations",
             get(locations).put(save_locations),
         )
+        .route(
+            "/o/{org}/crm/settings/lead-form",
+            get(lead_form).put(save_lead_form),
+        )
         .route("/o/{org}/crm/settings/stages/suggest", post(suggest))
         .route("/o/{org}/crm/settings/fields/reorder", post(reorder_fields))
         .route(
@@ -133,7 +137,7 @@ pub async fn near_centre(
     let Some(city) = city.map(str::trim).filter(|c| !c.is_empty()) else {
         return Ok(None);
     };
-    let (list, _) = crate::store::locations_of(&records.db, org).await?;
+    let (list, _) = crate::store::locations_of(records, org).await?;
     match places::city_area_point(&list, city, area) {
         Some((lat, lng)) => Ok(Some(Near {
             lat,
@@ -364,7 +368,7 @@ async fn email_statuses(
 /// The cities (with their areas) a nearby search can start from: the organization's location list.
 async fn places(State(state): State<AppState>, headers: HeaderMap, Path(org): Path<String>) -> Res {
     who(&state, &headers, &org).await?;
-    let (items, _) = crate::store::locations_of(&state.records.db, &org).await?;
+    let (items, _) = crate::store::locations_of(&state.records, &org).await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -374,7 +378,7 @@ async fn locations(
     Path(org): Path<String>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    let (cities, revision) = crate::store::locations_of(&state.records.db, &org).await?;
+    let (cities, revision) = crate::store::locations_of(&state.records, &org).await?;
     Ok(Json(json!({ "cities": cities, "revision": revision })))
 }
 
@@ -459,6 +463,34 @@ async fn suggest(
     let w = manager(&state, &headers, &org).await?;
     Ok(Json(
         settings::suggest_stages(&state.records, &org, &b.lead_type, &b.goal, &w.email).await?,
+    ))
+}
+
+async fn lead_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    who(&state, &headers, &org).await?;
+    Ok(Json(super::form::read(&state.records, &org).await?))
+}
+
+#[derive(Deserialize)]
+struct LeadFormBody {
+    groups: super::form::Groups,
+    #[serde(default)]
+    revision: i64,
+}
+
+async fn save_lead_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(b): Json<LeadFormBody>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    Ok(Json(
+        super::form::save(&state.records, &org, &b.groups, b.revision, &w.email).await?,
     ))
 }
 

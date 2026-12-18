@@ -13,7 +13,7 @@ const offline = () => { throw 'offline'; };
 const F = `${CRM}/settings/fields`;
 const leadTypes = [{ value: 'business', label: 'Business' }, { value: 'creator', label: 'Creator' }];
 const field = (over: Partial<CustomField>): CustomField => ({
-  key: 'x', label: 'X', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
+  key: 'x', label: 'X', kind: 'text', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
 });
 const seats = field({ key: 'seats', label: 'Seats', kind: 'number', leadTypes: ['business'], active: false });
 const vibe = field({ key: 'vibe', label: 'Vibe', kind: 'select', multi: true, options: [{ value: 'calm', label: 'Calm' }] });
@@ -77,8 +77,7 @@ describe('Dynamic fields, more', () => {
     renderPage(<CustomFields title="Dynamic fields" />, { session: owner, definition });
     await userEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[1]!);
     const dialog = screen.getByRole('dialog', { name: 'Edit Vibe' });
-    // One Leads set: a field shows on every lead type, so there is nothing to pick.
-    expect(within(dialog).queryByRole('checkbox', { name: 'Business' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('combobox', { name: 'Shown for' })).toHaveTextContent('Every lead type');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Single choice' }));
     // A value typed by hand stays when the label changes.
     fireEvent.change(within(dialog).getByLabelText('Option 1 value'), { target: { value: 'chill' } });
@@ -94,7 +93,7 @@ describe('Dynamic fields, more', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Field saved')).toBeInTheDocument();
     expect(api.to(`PUT ${F}/vibe`)[0]!.body).toEqual({
-      key: 'vibe', label: 'Vibe', kind: 'select', multi: false, options: [{ value: 'chill', label: 'Calm & cosy' }, { value: 'loud', label: 'Loud' }],
+      key: 'vibe', label: 'Vibe', kind: 'select', multi: false, optionList: '', options: [{ value: 'chill', label: 'Calm & cosy' }, { value: 'loud', label: 'Loud' }],
       placeholder: 'Pick one', defaultValue: '', hint: 'How it feels', leadTypes: [], required: false, active: false,
     });
   });

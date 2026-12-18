@@ -13,6 +13,7 @@ mod detail_mcp;
 mod detail_routes;
 #[cfg(test)]
 mod detail_tests;
+pub mod form;
 pub mod import;
 pub mod insights;
 pub mod mcp;
@@ -172,7 +173,7 @@ async fn locate_step(ctx: JobCtx) -> Result<Step, String> {
         .map_err(|e| e.message)?;
     all.sort_by(|a, b| a.id.cmp(&b.id));
     let total = all.len();
-    let (list, revision) = crate::store::locations_of(&ctx.records.db, &ctx.org)
+    let (list, revision) = crate::store::locations_of(&ctx.records, &ctx.org)
         .await
         .map_err(|e| e.message)?;
     let mut ok = 0u64;

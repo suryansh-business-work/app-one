@@ -28,7 +28,7 @@ import { useSearchParams } from 'react-router-dom';
 import { LeadQualityTab } from '../../quality/LeadQualityTab.tsx';
 import { emailStatuses, verifyEmail, type Contact } from '../api.ts';
 import { DynamicValuesView } from '../DynamicFields.tsx';
-import { valuesOf } from '../model.ts';
+import { groupOn, valuesOf } from '../model.ts';
 import { StageDialog } from '../StageDialog.tsx';
 import { CampaignsTab, RemindersTab } from './ActivityTabs.tsx';
 import { AskAiPanel, NewConversation } from './AskAi.tsx';
@@ -50,7 +50,7 @@ export function leadTabs(view: View): TabItem[] {
     { value: 'quality', label: 'Quality' },
     { value: 'contacts', label: 'Contacts', count: view.counts.contacts },
     { value: 'social', label: 'Social', count: view.counts.social },
-    { value: 'services', label: 'Services', count: view.counts.services },
+    ...(groupOn(view.groups, 'services', valuesOf(view.lead)) ? [{ value: 'services', label: 'Services', count: view.counts.services }] : []),
     { value: 'custom-fields', label: 'Custom Fields' },
     { value: 'media', label: 'Logos & Images', count: view.counts.media },
     { value: 'reminders', label: 'Reminders' },
@@ -178,22 +178,22 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
       )}
       stats={(
         <>
-          {values.leadType === 'creator' && (
+          {groupOn(view.groups, 'creator', values) && (
             <>
               <StatTile label="Followers" value={view.profile.followers === null ? '—' : view.profile.followers.toLocaleString()} hint={view.labels.platform || 'Platform not set'} />
               <StatTile label="Collaboration types" value={view.profile.collaborationTypes.length} hint={view.profile.collaborationTypes.slice(0, 2).join(', ') || 'None selected'} />
             </>
           )}
-          {values.leadType === 'community' && (
+          {groupOn(view.groups, 'community', values) && (
             <>
               <StatTile label="Members" value={view.profile.members === null ? '—' : view.profile.members.toLocaleString()} hint={view.profile.communityType || undefined} />
               <StatTile label="Meetup frequency" value={view.profile.meetupFrequency || '—'} hint={view.profile.interests.slice(0, 2).join(', ') || 'No interests added'} />
             </>
           )}
-          {values.leadType !== 'creator' && values.leadType !== 'community' && (
+          {!groupOn(view.groups, 'creator', values) && !groupOn(view.groups, 'community', values) && (
             <>
               <StatTile label="Contacts" value={view.counts.contacts} hint={phone?.phone || email?.email || 'No contact details'} />
-              <StatTile label="Services" value={view.counts.services} hint={view.profile.services.slice(0, 2).map((s) => s.customName || s.service).join(', ') || 'None added'} />
+              {groupOn(view.groups, 'services', values) && <StatTile label="Services" value={view.counts.services} hint={view.profile.services.slice(0, 2).map((s) => s.customName || s.service).join(', ') || 'None added'} />}
             </>
           )}
           <StatTile label="Next follow-up" value={values.nextFollowUp ? formatDate(values.nextFollowUp) : '—'} hint={view.assignee.email ? `Assigned to ${view.assignee.name || view.assignee.email}` : 'Unassigned'} />
@@ -213,7 +213,7 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
       case 'custom-fields':
         return (
           <Stack spacing={1}>
-            <Typography variant="body2" color="text.secondary">Admin-defined fields from Settings → Dynamic Fields.</Typography>
+            <Typography variant="body2" color="text.secondary">Your own fields, from Settings › Dynamic fields.</Typography>
             <DynamicValuesView fields={v.fields} values={v.customValues} />
           </Stack>
         );

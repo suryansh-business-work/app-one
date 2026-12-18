@@ -277,7 +277,7 @@ async fn seed(
     Json(body): Json<SeedBody>,
 ) -> Res {
     let by = who(&state, &headers, &org).await?;
-    let added = options::seed(&state.records, &org, &key, &body.names, &by).await?;
+    let added = options::seed_list(&state.records, &org, &key, &body.names, &by).await?;
     Ok(Json(json!({ "added": added })))
 }
 

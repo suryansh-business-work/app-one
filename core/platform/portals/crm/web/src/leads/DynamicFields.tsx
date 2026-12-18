@@ -27,6 +27,10 @@ export function shownValue(f: CustomField, values: Record<string, unknown>): unk
   return f.defaultValue;
 }
 
+/** The choices a lead holds that its field no longer offers. */
+const goneChoices = (f: CustomField, v: unknown): string[] =>
+  (Array.isArray(v) ? (v as string[]) : typeof v === 'string' && v ? [v] : []).filter((x) => !f.options.some((o) => o.value === x));
+
 export function DynamicFieldsRenderer({ fields, leadType, values, onChange, errors = {} }: Readonly<{
   fields: readonly CustomField[];
   leadType: string;
@@ -63,6 +67,7 @@ export function DynamicFieldsRenderer({ fields, leadType, values, onChange, erro
               >
                 {!f.multi && !f.required && <MenuItem value="">None</MenuItem>}
                 {f.options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+                {goneChoices(f, v).map((x) => <MenuItem key={x} value={x}>{`${x} (no longer offered)`}</MenuItem>)}
               </TextField>
             );
           case 'number':

@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { definition, member, pick } from '../fixtures.ts';
-import { optionNames, serviceTitlesFor, type CallPrompt, type ManagedOption, type OptionList, type ServiceRow } from './api.ts';
+import { serviceTitlesFor, type CallPrompt, type ManagedOption, type OptionList, type ServiceRow } from './api.ts';
 import { CallPrompts } from './CallPrompts.tsx';
 import { OptionLists } from './OptionLists.tsx';
 import { ServicesOffered } from './ServicesOffered.tsx';
@@ -54,14 +54,12 @@ function captureDownload(): () => Promise<string> {
 }
 
 describe('data API calls', () => {
-  it('reads the service titles of a lead type, with or without a group, and the names of a list', async () => {
+  it('reads the service titles of a lead type, with or without a group', async () => {
     const api = mockApi({
       [`GET ${C}/services-offered/titles/business`]: { titles: ['Catering'] },
-      [`GET ${L}/amenities/names`]: { names: ['Parking'] },
     });
     await expect(serviceTitlesFor('acme', 'business')).resolves.toEqual({ titles: ['Catering'] });
     await serviceTitlesFor('acme', 'business', 'Food & drink');
-    await expect(optionNames('acme', 'amenities')).resolves.toEqual({ names: ['Parking'] });
     expect(api.calls[0]!.query.toString()).toBe('');
     expect(api.calls[1]!.query.get('group')).toBe('Food & drink');
   });

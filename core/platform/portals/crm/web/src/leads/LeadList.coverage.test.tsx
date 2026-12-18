@@ -3,7 +3,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CRM, definition, member, pick, stages } from '../fixtures.ts';
+import { CRM, definition, member, pick, stages, everyGroup } from '../fixtures.ts';
 import type { LeadPage, LeadRow } from './api.ts';
 import { LeadsPage } from './LeadsPage.tsx';
 import { PriorityChip } from './LeadList.tsx';
@@ -211,7 +211,7 @@ describe('Leads section routes, more', () => {
 
   it('cancels a new lead back to the list, and saves and continues into the edit form', async () => {
     const meta = {
-      lead: null, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
+      lead: null, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, groups: everyGroup, fields: [],
       options: { leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }], sources: [], platforms: [], lostReasons: [], collaborationTypes: [], communityTypes: [], meetupFrequencies: [] },
       cities: [], canManage: false,
     };
@@ -246,13 +246,13 @@ describe('Leads section routes, more', () => {
   it('saves an edited lead and opens its page, and the page edits again', async () => {
     const lead = record({ name: 'Blue Cafe', category: 'Cafe', pipelineStage: 'new', priority: 'medium' }, { id: 'l1', version: 3 });
     const meta = {
-      lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
+      lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, groups: everyGroup, fields: [],
       options: { leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }], sources: [], platforms: [], lostReasons: [], collaborationTypes: [], communityTypes: [], meetupFrequencies: [] },
       cities: [], canManage: false,
     };
     const view = {
       lead, contacts: [], profile: { handle: '', followers: null, engagementRate: null, niches: [], profileLinks: [], collaborationTypes: [], rateCard: '', communityType: '', members: null, meetupFrequency: '', communityLink: '', interests: [], partnershipInterests: [], socialLinks: [], services: [] },
-      customValues: {}, fields: [], stages: stages.map((s) => ({ ...s, allowed: true })), assignee: { email: 'sam@acme.com', name: 'Sam' },
+      customValues: {}, groups: everyGroup, fields: [], stages: stages.map((s) => ({ ...s, allowed: true })), assignee: { email: 'sam@acme.com', name: 'Sam' },
       labels: { leadType: 'Business', priority: 'Medium', leadSource: '', platform: '', lostReason: '' }, photoUrl: null, quality: null, emailStatuses: {},
       history: [], variables: {}, counts: { contacts: 0, social: 0, services: 0, notes: 0, communications: 0 },
     };

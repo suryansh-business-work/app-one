@@ -688,7 +688,17 @@ async fn option_lists_keep_order_names_and_other_last() {
     assert_eq!(s, StatusCode::NOT_FOUND, "an entry of another list");
 
     let (_, lists) = w.call(Method::GET, "/crm/option-lists", None).await;
-    assert_eq!(names(&lists["items"], "name"), ["Amenities", "Event types"]);
+    assert_eq!(
+        names(&lists["items"], "name"),
+        [
+            "Amenities",
+            "Collaboration types",
+            "Community types",
+            "Event types",
+            "Lead categories",
+            "Meetup frequencies"
+        ]
+    );
     assert_eq!(lists["items"][0]["count"], 5);
     assert_eq!(lists["items"][0]["activeCount"], 4);
 
@@ -709,7 +719,7 @@ async fn option_lists_keep_order_names_and_other_last() {
         .call("list_option_lists", json!({ "org": ORG }))
         .await
         .unwrap();
-    assert_eq!(ls["items"].as_array().unwrap().len(), 2);
+    assert_eq!(ls["items"].as_array().unwrap().len(), 6);
     let saved = mcp
         .call(
             "save_option_list_value",

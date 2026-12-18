@@ -92,6 +92,18 @@
         { "value": "vendor", "label": "Vendor" },
         { "value": "other", "label": "Other" }
       ]
+    },
+    {
+      "id": "call-languages", "name": "Call languages",
+      "description": "The languages your call prompts and calls are in.",
+      "options": [
+        { "value": "hi-in", "label": "Hindi" },
+        { "value": "en-in", "label": "English (India)" },
+        { "value": "bn-in", "label": "Bengali" },
+        { "value": "ta-in", "label": "Tamil" },
+        { "value": "te-in", "label": "Telugu" },
+        { "value": "mr-in", "label": "Marathi" }
+      ]
     }
   ],
   "modules": [
@@ -884,36 +896,7 @@
           "defaultValue": "auto",
           "list": true,
           "filter": true,
-          "options": [
-            {
-              "value": "auto",
-              "label": "Auto-detect"
-            },
-            {
-              "value": "hi-in",
-              "label": "Hindi"
-            },
-            {
-              "value": "en-in",
-              "label": "English (India)"
-            },
-            {
-              "value": "bn-in",
-              "label": "Bengali"
-            },
-            {
-              "value": "ta-in",
-              "label": "Tamil"
-            },
-            {
-              "value": "te-in",
-              "label": "Telugu"
-            },
-            {
-              "value": "mr-in",
-              "label": "Marathi"
-            }
-          ]
+          "optionList": "call-languages", "options": [{ "value": "auto", "label": "Auto-detect" }]
         },
         {
           "key": "audience",

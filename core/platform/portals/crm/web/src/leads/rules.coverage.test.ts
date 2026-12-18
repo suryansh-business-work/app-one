@@ -66,7 +66,7 @@ describe('Lead form limits', () => {
 });
 
 describe('Leads API calls', () => {
-  const field: CustomField = { key: '', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
+  const field: CustomField = { key: '', label: 'Seats', kind: 'number', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true };
 
   it('builds the table query with search and filters', () => {
     const q = new URLSearchParams(tableQuery({ search: ' blue ', page: 2, pageSize: 25, sort: null, filters: [{ field: 'city', op: 'eq', value: 'Pune' } as never] }, null).slice(1));

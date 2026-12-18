@@ -5,6 +5,8 @@
 
 use super::table::{self, Allow, TableQuery};
 use super::{clash, flag, int, invalid_one, live, s, slugify};
+use crate::store;
+use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, RecordView, Records};
 use serde::Deserialize;
@@ -22,6 +24,122 @@ pub const ORDER_INVALID: &str = "Use a whole number from 0 up.";
 pub const OTHER: &str = "Other";
 pub const NAME_MAX: usize = 120;
 pub const KEY_MAX: usize = 40;
+
+/// Lists the lead form itself reads. They are there from the start, hold these entries until someone changes them, and
+/// cannot be deleted.
+struct BuiltIn {
+    key: &'static str,
+    name: &'static str,
+    item_name: &'static str,
+    description: &'static str,
+    starter: &'static [&'static str],
+}
+
+pub const CATEGORIES: &str = "lead-categories";
+pub const COLLABORATIONS: &str = "collaboration-types";
+pub const COMMUNITY_TYPES: &str = "community-types";
+pub const FREQUENCIES: &str = "meetup-frequencies";
+
+const BUILT_IN: [BuiltIn; 4] = [
+    BuiltIn {
+        key: CATEGORIES,
+        name: "Lead categories",
+        item_name: "category",
+        description: "The Category every lead is put in.",
+        starter: &[],
+    },
+    BuiltIn {
+        key: COLLABORATIONS,
+        name: "Collaboration types",
+        item_name: "collaboration type",
+        description: "How a creator works with you (Reach and collaboration on the lead form).",
+        starter: &[
+            "Paid Post",
+            "Barter",
+            "Event Appearance",
+            "Affiliate",
+            "Ambassador",
+            "Content Creation",
+            "Hosting",
+            "Open to Discuss",
+        ],
+    },
+    BuiltIn {
+        key: COMMUNITY_TYPES,
+        name: "Community types",
+        item_name: "community type",
+        description: "What kind of community a lead is (Community on the lead form).",
+        starter: &[
+            "Sports / Fitness",
+            "Running Club",
+            "Book Club",
+            "Hobby Group",
+            "Professional / Networking",
+            "Parents",
+            "Pet Owners",
+            "Students / Alumni",
+            "Residents / Society",
+            "Faith / Culture",
+        ],
+    },
+    BuiltIn {
+        key: FREQUENCIES,
+        name: "Meetup frequencies",
+        item_name: "frequency",
+        description: "How often a community meets (Community on the lead form).",
+        starter: &["One-time", "Weekly", "Monthly", "Frequently"],
+    },
+];
+
+fn built_in(key: &str) -> Option<&'static BuiltIn> {
+    BUILT_IN.iter().find(|b| b.key == key)
+}
+
+/// Makes the built-in lists the organization does not have yet. The mark makes one of two calls at once do it.
+async fn ensure_built_in(records: &Records, org: &str, have: &[RecordView]) -> ApiResult<bool> {
+    let mut made = false;
+    for b in &BUILT_IN {
+        if have.iter().any(|r| s(&r.values, "key") == b.key) {
+            continue;
+        }
+        let mark = format!("{org}:option-list:{}", b.key);
+        let first = store::coll(&records.db, store::SETTINGS)
+            .insert_one(
+                doc! { "_id": mark, "org": org, "kind": "option-list", "at": store::now_ms() },
+            )
+            .await
+            .is_ok();
+        if !first {
+            continue;
+        }
+        let input = NewList {
+            name: b.name.into(),
+            key: b.key.into(),
+            item_name: b.item_name.into(),
+            description: b.description.into(),
+            starter: b.starter.iter().map(|n| (*n).to_owned()).collect(),
+        };
+        create_list(records, org, &input, "system").await?;
+        made = true;
+    }
+    Ok(made)
+}
+
+/// The keys of the lists there are, the built-in ones included.
+pub async fn keys(records: &Records, org: &str) -> ApiResult<Vec<String>> {
+    let mut out: Vec<String> = records
+        .all(org, LISTS, &Map::new())
+        .await?
+        .iter()
+        .map(|r| s(&r.values, "key"))
+        .collect();
+    for b in &BUILT_IN {
+        if !out.iter().any(|k| k == b.key) {
+            out.push(b.key.to_owned());
+        }
+    }
+    Ok(out)
+}
 
 /// A new list.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -66,6 +184,7 @@ pub fn list_row(r: &RecordView) -> Value {
         "name": s(v, "name"),
         "itemName": if item.is_empty() { "option".into() } else { item },
         "description": s(v, "description"),
+        "builtIn": built_in(&s(v, "key")).is_some(),
         "createdAt": r.created_at,
         "updatedAt": r.updated_at,
     })
@@ -138,10 +257,12 @@ fn text(value: &str, field: &str, max: usize) -> ApiResult<String> {
 
 /// Every list with how many entries it has (and how many are active), by name.
 pub async fn lists(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
+    let mut all = records.all(org, LISTS, &Map::new()).await?;
+    if ensure_built_in(records, org, &all).await? {
+        all = records.all(org, LISTS, &Map::new()).await?;
+    }
     let values = records.all(org, VALUES, &Map::new()).await?;
-    let mut out: Vec<Value> = records
-        .all(org, LISTS, &Map::new())
-        .await?
+    let mut out: Vec<Value> = all
         .iter()
         .map(|r| {
             let mut row = list_row(r);
@@ -163,16 +284,21 @@ pub async fn lists(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
     Ok(out)
 }
 
-/// The list with this key, or 404.
-pub async fn list(records: &Records, org: &str, key: &str) -> ApiResult<RecordView> {
+async fn find(records: &Records, org: &str, key: &str) -> ApiResult<Option<RecordView>> {
     let mut m = Map::new();
     m.insert("key".into(), json!(key));
-    records
-        .all(org, LISTS, &m)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| ApiError::not_found(LIST_NOT_FOUND))
+    Ok(records.all(org, LISTS, &m).await?.into_iter().next())
+}
+
+/// The list with this key, or 404. A built-in one is made when it is first asked for.
+pub async fn list(records: &Records, org: &str, key: &str) -> ApiResult<RecordView> {
+    let mut found = find(records, org, key).await?;
+    if found.is_none() && built_in(key).is_some() {
+        let all = records.all(org, LISTS, &Map::new()).await?;
+        ensure_built_in(records, org, &all).await?;
+        found = find(records, org, key).await?;
+    }
+    found.ok_or_else(|| ApiError::not_found(LIST_NOT_FOUND))
 }
 
 pub async fn create_list(
@@ -206,7 +332,7 @@ pub async fn create_list(
             "Use lowercase letters, digits and dashes for the key.",
         ));
     }
-    if list(records, org, &key).await.is_ok() {
+    if find(records, org, &key).await?.is_some() {
         return Err(clash(LIST_DUPLICATE));
     }
     let item = text(&input.item_name, "itemName", 60)?;
@@ -262,9 +388,22 @@ pub async fn update_list(
     Ok(list_row(&r))
 }
 
-/// Deletes a list and its entries. Leads keep the values they hold.
+/// Deletes a list and its entries. Leads keep the values they hold. A list the lead form or a dynamic field reads
+/// stays.
 pub async fn delete_list(records: &Records, org: &str, key: &str, by: &str) -> ApiResult<usize> {
     let current = list(records, org, key).await?;
+    if built_in(key).is_some() {
+        return Err(clash(
+            "The lead form reads this list. Switch off the entries you do not need instead.",
+        ));
+    }
+    let used = crate::leads::settings::fields_on_list(records, org, key).await?;
+    if !used.is_empty() {
+        return Err(clash(&format!(
+            "These dynamic fields take their choices from this list: {}. Change them first.",
+            used.join(", ")
+        )));
+    }
     let entries = entries(records, org, key).await?;
     for e in &entries {
         super::remove(records, org, VALUES, &e.id, by, NOT_FOUND).await?;
@@ -318,8 +457,15 @@ pub async fn table(records: &Records, org: &str, key: &str, q: &TableQuery) -> A
     Ok(table::run(rows, q, &ALLOW))
 }
 
-/// `activeNames`: what a lead form offers ("Other" last). An unknown list offers just "Other".
+/// `activeNames`: what a lead form offers ("Other" last). A built-in list nobody opened yet offers its starter
+/// entries, an unknown one just "Other".
 pub async fn names(records: &Records, org: &str, key: &str) -> ApiResult<Vec<String>> {
+    if let Some(b) = built_in(key)
+        && find(records, org, key).await?.is_none()
+    {
+        let starter = b.starter.iter().map(|n| (*n).to_owned());
+        return Ok(starter.chain([OTHER.to_owned()]).collect());
+    }
     let rows: Vec<Value> = entries(records, org, key)
         .await?
         .iter()
@@ -429,7 +575,7 @@ pub async fn delete_value(
 }
 
 /// `seedDefaults`: fills a list from a starter list only while it is empty. Answers how many were added.
-pub async fn seed(
+pub async fn seed_list(
     records: &Records,
     org: &str,
     key: &str,
@@ -437,6 +583,16 @@ pub async fn seed(
     by: &str,
 ) -> ApiResult<usize> {
     list(records, org, key).await?;
+    seed(records, org, key, names, by).await
+}
+
+async fn seed(
+    records: &Records,
+    org: &str,
+    key: &str,
+    names: &[String],
+    by: &str,
+) -> ApiResult<usize> {
     if !entries(records, org, key).await?.is_empty() {
         return Ok(0);
     }

@@ -220,7 +220,7 @@ pub fn tools() -> Vec<McpTool> {
             "seed_option_list",
             "Fills an empty option list from starter names (does nothing when it has entries).",
             |call: ToolCall, a: SeedArgs| async move {
-                let added = options::seed(&call.state.records, &call.org, &a.list, &a.names, &call.actor.email).await?;
+                let added = options::seed_list(&call.state.records, &call.org, &a.list, &a.names, &call.actor.email).await?;
                 Ok(json!({ "added": added }))
             },
         ),

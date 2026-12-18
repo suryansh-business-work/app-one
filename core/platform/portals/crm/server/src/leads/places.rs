@@ -1,6 +1,6 @@
 //! Where leads sit on the map (Duncit `leadGeo.place`): a lead's own map-link pin, else its area's centre, else its
 //! city's, read from the organization's location list (Duncit's admin Location list: cities, each with its areas).
-//! Until an admin edits the list it holds the main Indian cities (no areas). Also the centre of a "Nearby leads"
+//! Until an admin edits the list, one that works in rupees has the main Indian cities (no areas). Also the centre of a "Nearby leads"
 //! search around a picked city and area.
 
 use portal_engine::geo::{self, GeoPoint, Precision};

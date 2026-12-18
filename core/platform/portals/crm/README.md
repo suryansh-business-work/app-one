@@ -61,6 +61,18 @@ map point is the engine's `geo` (`Extension::geo_modules` = `leads`). Write lead
 forward-only, reset the map point and refresh the score; Rust code uses `leads::service` (`create`, `update`,
 `delete`, `set_status`).
 
+## Lead form
+
+- **Dynamic fields** (Settings → Dynamic fields, `rules::CustomField`): shown for every lead type (`leadTypes` empty)
+  or the picked ones. A select takes its choices from its own `options` or from one of the organization's option lists
+  (`optionList`, the list's key); `settings::fields` fills the choices in when the fields are read. A choice that is no
+  longer offered stays valid on the lead that has it. A list a field uses cannot be deleted.
+- **Built-in details** (same page, `leads/form.rs`): the groups `online` (platform, handle), `creator`, `community` and
+  `services` each show for every lead type, some, or none. A lead that already has something in a group keeps showing it.
+- **Built-in option lists**: `lead-categories`, `collaboration-types`, `community-types` and `meetup-frequencies` feed the
+  form. They are made with starter entries on first use, are edited like any list and cannot be deleted.
+- Cities offered before the organization has any of its own: the Indian ones when its currency is INR, else none.
+
 ## Pipelines
 
 Every lead type uses the shared pipeline until it is given its own (Settings → Lead stages, "Stages for"). A type starts
@@ -82,7 +94,8 @@ from a copy of the shared stages, and can go back to them.
 | --- | --- |
 | `GET/PUT settings/stages` | The shared pipeline, or a lead type's (`?type=`; `leadType` in the body: a type's first save gives it its own). PUT takes `reassign` (removed stage → stage) for removed stages that still hold leads. Owners and admins. |
 | `GET settings/stages/all`, `POST settings/stages/share` | Every stage of every pipeline once, for filters; remove a lead type's own pipeline (`leadType`, `revision`, `reassign`), owners and admins. |
-| `GET/PUT settings/fields` | Custom lead fields. Owners and admins. |
+| `GET/PUT settings/fields` | Dynamic lead fields, each with its lead types and own options or option list. Owners and admins. |
+| `GET/PUT settings/lead-form` | For which lead types each built-in group shows (`groups: { <id>: { every, leadTypes } }`, `revision`). Saving: owners and admins. |
 | `GET/PUT settings/email` | Sender name, reply-to, signature, footer. Owners and admins. |
 | `GET quality/:type`, `PUT/DELETE quality/:type/draft`, `POST quality/:type/publish`, `POST quality/validate` | Scoring models. |
 | `GET quality/analytics` | Scores by type and band, top leads, cities, the weekly trend, missing evidence. |
@@ -120,10 +133,10 @@ mail. It does not open an SMTP connection.
 
 ## Lead MCP tools
 
-Read: `crm_search_leads`, `crm_get_lead`, `crm_lead_status`, `crm_list_staff`, `crm_check_duplicates`, `crm_email_statuses`, `crm_job_status`, `crm_list_stages`, `crm_suggest_stages`, `crm_list_custom_fields`.
+Read: `crm_search_leads`, `crm_get_lead`, `crm_lead_status`, `crm_list_staff`, `crm_check_duplicates`, `crm_email_statuses`, `crm_job_status`, `crm_list_stages`, `crm_suggest_stages`, `crm_list_custom_fields`, `crm_get_lead_form`.
 Lead page read: `crm_get_lead_detail`, `crm_lead_campaigns`, `crm_list_lead_notes`, `crm_list_communications`, `crm_get_communication`, `crm_lead_email_options`, `crm_render_template`, `crm_call_setup`, `crm_call_status`, `crm_active_call` (`crm_get_lead` also answers the page under `detail`).
 Lead page write: `crm_add_lead_note`, `crm_update_lead_note`, `crm_request_transcript`, `crm_save_call_transcript`, `crm_summarize_communication`, `crm_control_call`; also `confirm: true`: `crm_delete_lead_note`, `crm_send_lead_email`, `crm_start_call`.
-Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_share_stages`, `crm_delete_lead`, `crm_delete_custom_field`.
+Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`, `crm_save_lead_form`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_share_stages`, `crm_delete_lead`, `crm_delete_custom_field`.
 Lead tabs read: `crm_calendar`, `crm_list_reminders`, `crm_list_lead_media`, `crm_lead_context`, `crm_lead_ai_thread`, `crm_lead_social_threads`, `crm_lead_social_thread`, `crm_lead_form_responses`, `crm_list_surveys`, `crm_list_lead_surveys`, `crm_list_website_pages`.
 Lead tabs write (with a reason): `crm_create_reminder`, `crm_update_reminder`, `crm_toggle_reminder`, `crm_add_lead_media`, `crm_update_lead_media`, `crm_ask_lead_ai`, `crm_set_lead_ai_action_status`, `crm_save_survey`, `crm_save_survey_response`, `crm_revoke_survey_link`, `crm_scrape_website`, `crm_fetch_page_content`; also `confirm: true`: `crm_delete_reminder`, `crm_delete_lead_media`, `crm_clear_lead_ai`, `crm_create_survey_link`, `crm_delete_survey_entry`, `crm_delete_website_page`.
 Reports and audience read: `crm_home_summary`, `crm_leads_dashboard`, `crm_lead_funnel`, `crm_lead_funnel_insights`, `crm_audience_stats`, `crm_audience_fields`, `crm_count_audience`, `crm_list_audience`, `crm_list_lists`, `crm_ai_filter`, `crm_ai_suggest_lists`, `crm_get_broadcast`, `crm_preview_broadcast`, `crm_broadcast_recipients`, `crm_get_safety`, `crm_write_broadcast_message`, `crm_lead_import_fields`, `crm_export_leads`, `crm_parse_leads_from_text`.
@@ -138,7 +151,7 @@ Duncit's CRM › AI Call Prompts and CRM › Data (`server/src/data`, `web/src/d
 | `POST call-prompts/table`, `GET call-prompts/:id/context` | The "Static Content" list (search name, description and content; active first, then name); the content and language of an active prompt (404 otherwise). Prompts are `call-scripts` records written through the module API, whose patterns hold the lengths (name 2-80, description ≤200, content 10-5000). |
 | `POST services-offered/table`, `GET services-offered?group=&subGroup=&active=&leadType=&search=`, `GET services-offered/groups`, `GET services-offered/titles/:leadType?group=` | The catalogue list (search title or slug; one `for_<type>` flag per lead type), the filtered list, the groups and sub-groups in use with the lead types, and the active titles a lead form of a type offers. |
 | `POST services-offered`, `PUT/DELETE services-offered/:id` | Add many titles under one group (and optional sub-group) for the lead types picked: titles slugged, repeats and titles already in the slot skipped (`{ created, skipped }`); edit title (409 on a duplicate slug in the slot), active, sort order, lead types (at least one); delete. |
-| `GET/POST option-lists`, `GET/PUT/DELETE option-lists/:key` | The managed picklists with their counts; create one (key from the name, starter entries saved only while empty); rename; delete with its entries. |
+| `GET/POST option-lists`, `GET/PUT/DELETE option-lists/:key` | The managed picklists with their counts; create one (key from the name, starter entries saved only while empty); rename; delete with its entries (not a built-in list, nor one a dynamic field uses). |
 | `GET option-lists/:key/values?inactive=1`, `POST option-lists/:key/values/table`, `GET option-lists/:key/names`, `POST option-lists/:key/seed` | A list's entries by place then name; its table (scoped to the list); the names a lead form offers ("Other" last); fill an empty list. |
 | `POST option-lists/:key/values`, `PUT/DELETE option-lists/:key/values/:id` | Add (a blank place goes after the last), rename (409 on a name the list has), move, switch on or off, delete an entry. |
 

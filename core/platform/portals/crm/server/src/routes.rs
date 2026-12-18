@@ -194,7 +194,7 @@ async fn get_fields(
     Path(org): Path<String>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
-    let (fields, revision) = store::fields_of(&state.records.db, &org).await?;
+    let (fields, revision) = crate::leads::settings::fields(&state.records, &org).await?;
     let types: Vec<Value> = lead_types(&state.records, &org)
         .into_iter()
         .map(|(v, l)| json!({ "value": v, "label": l }))
@@ -218,29 +218,15 @@ async fn put_fields(
     Json(body): Json<FieldsBody>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    let types: Vec<String> = lead_types(&state.records, &org)
-        .into_iter()
-        .map(|(v, _)| v)
-        .collect();
-    let (old, _) = store::fields_of(&state.records.db, &org).await?;
-    // A field's key never changes once made: values on leads are stored under it.
-    let mut fields = body.fields;
-    for f in &mut fields {
-        if !f.key.is_empty() && !old.iter().any(|o| o.key == f.key) {
-            f.key = String::new();
-        }
-    }
-    let clean = rules::clean_fields(&fields, &types).map_err(invalid)?;
-    let revision = store::save_setting(
-        &state.records.db,
+    let (fields, revision) = crate::leads::settings::save_fields(
+        &state.records,
         &org,
-        "fields",
-        &json!(clean),
+        body.fields,
         body.revision,
         &w.email,
     )
     .await?;
-    Ok(Json(json!({ "fields": clean, "revision": revision })))
+    Ok(Json(json!({ "fields": fields, "revision": revision })))
 }
 
 // ---- Settings: email ----

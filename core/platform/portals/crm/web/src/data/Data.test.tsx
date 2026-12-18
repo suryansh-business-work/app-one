@@ -354,6 +354,13 @@ describe('Option lists', () => {
     expect(await screen.findByText('No option lists yet. Click "New list" to create your first one.')).toBeInTheDocument();
   });
 
+  it('never offers to delete a list the lead form uses', async () => {
+    mockApi({ [`GET ${L}`]: { items: [list({ builtIn: true })] }, [`GET ${L}/amenities/values`]: { items: [] } });
+    renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });
+    expect(await screen.findByRole('button', { name: 'Edit list' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete list' })).not.toBeInTheDocument();
+  });
+
   it('shows a load problem', async () => {
     mockApi({ [`GET ${L}`]: { status: 500, body: { error: 'Database down' } } });
     renderPage(<OptionLists title="Option lists" />, { session: member, definition, path: '/o/acme/option-lists' });

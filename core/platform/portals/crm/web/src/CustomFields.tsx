@@ -1,8 +1,9 @@
 /**
- * Dynamic fields: extra fields on every lead (one Leads set: a field shows on every lead type; saving a field that
- * was scoped to some types makes it show on all of them). A field's key is made from its label once
- * and never changes, so values already on leads stay with it. Drag rows (or use the arrows) to reorder; the switch
- * turns a field on or off at once; a switched-off field keeps its saved values but leaves the form.
+ * Dynamic fields: extra fields on the lead form, for every lead type or for the ones picked. A select has choices of
+ * its own or takes them from an option list (Data › Option lists) and follows it. A field's key is made from its label
+ * once and never changes, so values already on leads stay with it. Drag rows (or use the arrows) to reorder; the switch
+ * turns a field on or off at once; a switched-off field keeps its saved values but leaves the form. Below them,
+ * where the form's built-in details show (`LeadForm`).
  */
 import { Card, check, FormDialog, notifyError, notifySuccess, SectionHeader, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -25,14 +26,16 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { fieldsPath, type CustomField, type FieldKind, type FieldsAnswer, type Option } from './api.ts';
+import { fieldsPath, type CustomField, type FieldKind, type FieldsAnswer, type Option, type Shown } from './api.ts';
 import { Empty, Loading, Problem } from './common.tsx';
+import { optionListsPath, type OptionList } from './data/api.ts';
+import { LeadFormGroups, shownFor, TypesPicker } from './LeadForm.tsx';
 import { deleteField, reorderFields, saveField } from './leads/api.ts';
 import { fieldSchema } from './schemas.ts';
 
 export const KINDS: Record<FieldKind, string> = { text: 'Text', textarea: 'Long text', number: 'Number', boolean: 'Yes / no', date: 'Date', select: 'Select' };
 
-const blank = (): CustomField => ({ key: '', label: '', kind: 'text', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true });
+const blank = (): CustomField => ({ key: '', label: '', kind: 'text', options: [], optionList: '', multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true });
 
 /** A value made from a label, as the server makes keys ("Loud Music" → "loud-music"). */
 export const slug = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
@@ -100,6 +103,7 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
                 {manage && <TableCell sx={{ width: 96 }}>Order</TableCell>}
                 <TableCell>Label</TableCell>
                 <TableCell>Kind</TableCell>
+                <TableCell>Shown for</TableCell>
                 <TableCell>Active</TableCell>
                 <TableCell />
               </TableRow>
@@ -135,6 +139,7 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
                     {f.hint && <Typography variant="caption" color="text.secondary" component="div">{f.hint}</Typography>}
                   </TableCell>
                   <TableCell>{KINDS[f.kind]}</TableCell>
+                  <TableCell>{shownFor(shownOf(f), a.leadTypes)}</TableCell>
                   <TableCell>
                     <Switch
                       checked={f.active}
@@ -157,9 +162,11 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
           </Table>
         )}
       </Card>
+      <LeadFormGroups types={a.leadTypes} canManage={manage} />
       {editing && (
         <FieldDialog
           field={editing}
+          types={a.leadTypes}
           onClose={() => setEditing(null)}
           onSave={async (f) => {
             await saveField(org.slug, f);
@@ -191,8 +198,32 @@ function OptionsEditor({ options, onChange, error }: Readonly<{ options: Option[
   );
 }
 
-export function FieldDialog({ field, onClose, onSave }: Readonly<{ field: CustomField; onClose: () => void; onSave: (f: CustomField) => Promise<void> }>) {
-  const [draft, setDraft] = useState<CustomField>(() => ({ ...field, leadTypes: [] }));
+const OWN = '';
+
+/** Where the choices of a select come from: its own, or one of the option lists. */
+function ListPicker({ value, onChange, error }: Readonly<{ value: string; onChange: (key: string) => void; error?: string }>) {
+  const { org } = usePortal();
+  const lists = useApi<{ items: OptionList[] }>(optionListsPath(org.slug));
+  const items = lists.data?.items ?? [];
+  const problem = error ?? lists.error?.message;
+  return (
+    <TextField
+      select size="small" label="Choices from" value={value} onChange={(e) => onChange(e.target.value)} error={Boolean(problem)}
+      helperText={problem ?? (value ? 'The field follows the list: change the list and every form has it.' : undefined)}
+      slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+    >
+      <MenuItem value={OWN}>Options of its own</MenuItem>
+      {value && !items.some((l) => l.key === value) && <MenuItem value={value}>{value}</MenuItem>}
+      {items.map((l) => <MenuItem key={l.key} value={l.key}>{`List: ${l.name}`}</MenuItem>)}
+    </TextField>
+  );
+}
+
+const shownOf = (f: CustomField): Shown => ({ every: f.leadTypes.length === 0, leadTypes: f.leadTypes });
+
+export function FieldDialog({ field, types, onClose, onSave }: Readonly<{ field: CustomField; types: readonly Option[]; onClose: () => void; onSave: (f: CustomField) => Promise<void> }>) {
+  const [draft, setDraft] = useState<CustomField>(field);
+  const [shown, setShown] = useState<Shown>(() => shownOf(field));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (patch: Partial<CustomField>) => setDraft((d) => ({ ...d, ...patch }));
   return (
@@ -201,9 +232,11 @@ export function FieldDialog({ field, onClose, onSave }: Readonly<{ field: Custom
       onClose={onClose}
       onFieldErrors={(fields) => setErrors(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k.replace(/^\d+\./, ''), v])))}
       onSubmit={async () => {
-        const next = { ...draft, label: draft.label.trim(), options: draft.kind === 'select' ? draft.options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), value: o.value.trim() || slug(o.label) })) : [], multi: draft.kind === 'select' && draft.multi };
+        const listed = draft.kind === 'select' && draft.optionList !== OWN;
+        const next = { ...draft, label: draft.label.trim(), leadTypes: shown.leadTypes, optionList: listed ? draft.optionList : OWN, options: draft.kind === 'select' && !listed ? draft.options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), value: o.value.trim() || slug(o.label) })) : [], multi: draft.kind === 'select' && draft.multi };
         const c = check(fieldSchema, next);
         const found: Record<string, string> = c.ok ? {} : { ...c.errors };
+        if (!shown.every && shown.leadTypes.length === 0) found.leadTypes = 'Pick at least one lead type, or switch the field off.';
         if (Object.keys(found).length) return { fields: found };
         setErrors({});
         await onSave(next);
@@ -219,9 +252,11 @@ export function FieldDialog({ field, onClose, onSave }: Readonly<{ field: Custom
             <ToggleButton value="single">Single choice</ToggleButton>
             <ToggleButton value="multi">Multiple choices</ToggleButton>
           </ToggleButtonGroup>
-          <OptionsEditor options={draft.options} onChange={(options) => set({ options })} error={errors.options} />
+          <ListPicker value={draft.optionList} onChange={(optionList) => set({ optionList })} error={errors.optionList} />
+          {!draft.optionList && <OptionsEditor options={draft.options} onChange={(options) => set({ options })} error={errors.options} />}
         </>
       )}
+      <TypesPicker label="Shown for" value={shown} types={types} onChange={setShown} helperText={errors.leadTypes} />
       <TextField size="small" label="Placeholder (optional)" value={draft.placeholder} onChange={(e) => set({ placeholder: e.target.value })} error={Boolean(errors.placeholder)} helperText={errors.placeholder} />
       <TextField size="small" label="Default value (optional)" value={draft.defaultValue} onChange={(e) => set({ defaultValue: e.target.value })} helperText={draft.kind === 'select' && draft.multi ? 'Option values, separated by commas' : undefined} />
       <TextField size="small" label="Hint (optional)" value={draft.hint} onChange={(e) => set({ hint: e.target.value })} error={Boolean(errors.hint)} helperText={errors.hint} />

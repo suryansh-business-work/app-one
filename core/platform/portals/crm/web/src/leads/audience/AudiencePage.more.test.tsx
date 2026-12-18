@@ -2,7 +2,7 @@ import { mockApi, record, renderPage, type ApiCall } from '@dashapp/platform-ui/
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { CRM, definition, member, owner, pick, stages } from '../../fixtures.ts';
+import { CRM, definition, member, owner, pick, stages, everyGroup } from '../../fixtures.ts';
 import type { FormMeta } from '../api.ts';
 import { AudiencePage } from './AudiencePage.tsx';
 import type { AudienceRow } from './api.ts';
@@ -221,7 +221,7 @@ describe('Audience › Leads, the filter drawer', () => {
 
 const lead = record({ name: 'Blue Cafe', leadType: 'business', category: 'Cafe', pipelineStage: 'new', priority: 'high', contacts: JSON.stringify([{ name: 'Asha', role: '', phone: '+91 98765 43210', whatsapp: '', email: '' }]) }, { id: 'a', version: 4 });
 const meta: FormMeta = {
-  lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
+  lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, groups: everyGroup, fields: [],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'high', label: 'High' }], sources: [], platforms: [], lostReasons: [],
     collaborationTypes: [], communityTypes: [], meetupFrequencies: [],

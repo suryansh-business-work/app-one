@@ -9,6 +9,7 @@ use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::records::Records;
 use serde_json::{Map, Value};
 
 pub const SETTINGS: &str = "crm_settings";
@@ -122,15 +123,22 @@ pub async fn save_setting(
     Ok(revision + 1)
 }
 
-/// The organization's location list (the main Indian cities until an admin saves theirs) and its revision.
+/// The organization's location list and its revision. Until an admin saves theirs, one that works in rupees starts
+/// with the main Indian cities and any other with an empty list.
 pub async fn locations_of(
-    db: &Database,
+    records: &Records,
     org: &str,
 ) -> ApiResult<(Vec<crate::leads::places::Location>, i64)> {
-    let (data, revision) = setting(db, org, "locations").await?;
+    let (data, revision) = setting(&records.db, org, "locations").await?;
+    let list = data.and_then(|d| serde_json::from_value(d).ok());
     Ok((
-        data.and_then(|d| serde_json::from_value(d).ok())
-            .unwrap_or_else(crate::leads::places::defaults),
+        list.unwrap_or_else(|| {
+            if records.currency(org) == "INR" {
+                crate::leads::places::defaults()
+            } else {
+                Vec::new()
+            }
+        }),
         revision,
     ))
 }
