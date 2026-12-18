@@ -1,40 +1,114 @@
 name: dashapp deploy
-# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud), the super-admin (app.dashapp.cloud) and the organization portals (core/platform, <id>.dashapp.cloud) on every push to main that changes it (pushes to staging are tested, not deployed).
+# Tests, builds and deploys core/dashapp (dashapp.cloud, mail.dashapp.cloud), the super-admin (app.dashapp.cloud) and the organization portals (core/platform, <id>.dashapp.cloud).
 # Nothing is deployed by hand: the VPS accepts only this workflow's key, and that key can run nothing but
-# core/dashapp/deploy/ci-deploy.sh. Order: tests -> images (tagged with the commit) -> e2e and stress on those exact
-# images -> deploy (production environment) -> production sanity -> retag :latest.
+# core/dashapp/deploy/ci-deploy.sh.
+#
+# Only what changed runs: `plan` compares the commit with the newest one in its history that passed completely
+# (core/ci/affected.mjs). What did not change keeps that commit's images under the new tag, so merging a commit that
+# passed on staging into main builds and tests nothing twice and goes straight to the deployment.
+# Order: plan -> checks and tests -> images -> e2e and stress on those exact images -> result -> deploy (main only) ->
+# production sanity. Pull requests get one short comment with the results (core/ci/report.mjs).
 # Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DASHAPP_MCP_TOKEN,
-# PORTAL_ALLOWED_EMAILS (comma-separated emails that may sign up on the portal).
+# PORTAL_ALLOWED_EMAILS (comma-separated emails that may sign up on the portal), SONAR_HOST_URL, SONAR_TOKEN.
 on:
   push:
     # staging runs everything up to e2e and stress; only main deploys. Changes go to staging first, then main.
     branches: [staging, main]
-    paths:
+    paths: &paths
       - core/dashapp/**
       - core/portal/**
       - core/platform/**
+      - core/infra/**
+      - core/ci/**
       - .github/workflows/dashapp-deploy.yml
-  # Pull requests run the same checks.
+  # For branches other than staging, whose pushes are already checked above.
   pull_request:
-    paths:
-      - core/dashapp/**
-      - core/portal/**
-      - core/platform/**
-      - .github/workflows/dashapp-deploy.yml
+    paths: *paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: dashapp-deploy-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer commit replaces a run that only tests; a deployment is never cut off.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   API_REPO: suryanshbusiness/dashapp-api
   WEBSITE_REPO: suryanshbusiness/dashapp-website
   PORTAL_REPO: suryanshbusiness/dashapp-portal
+  REPORT_DIR: ${{ github.workspace }}/ci-report
 
 jobs:
+  plan:
+    name: What changed
+    if: github.event_name != 'pull_request' || github.head_ref != 'staging'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      api: ${{ steps.plan.outputs.api }}
+      website: ${{ steps.plan.outputs.website }}
+      sso: ${{ steps.plan.outputs.sso }}
+      client_app: ${{ steps.plan.outputs.client_app }}
+      infra: ${{ steps.plan.outputs.infra }}
+      has_rust: ${{ steps.plan.outputs.has_rust }}
+      rust: ${{ steps.plan.outputs.rust }}
+      rust_shards: ${{ steps.plan.outputs.rust_shards }}
+      has_web: ${{ steps.plan.outputs.has_web }}
+      web_shards: ${{ steps.plan.outputs.web_shards }}
+      image_api: ${{ steps.plan.outputs.image_api }}
+      image_website: ${{ steps.plan.outputs.image_website }}
+      image_sso: ${{ steps.plan.outputs.image_sso }}
+      image_portals: ${{ steps.plan.outputs.image_portals }}
+      all_portals: ${{ steps.plan.outputs.all_portals }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node core/ci/affected.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+  gates:
+    name: Duplicate code, security and definitions
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: mkdir -p "$REPORT_DIR"
+      - name: The pipeline's own scripts
+        run: node --test "core/ci/test/*.test.mjs"
+      - name: Portal definitions
+        run: node core/platform/scripts/check-portals.mjs
+      - name: Duplicate code may shrink, never grow
+        if: always()
+        run: node core/ci/duplication.mjs
+      - uses: taiki-e/install-action@v2
+        if: always()
+        with:
+          tool: cargo-audit
+      - name: Secrets in the history, and known vulnerabilities in every lock file
+        if: always()
+        run: |
+          docker run --rm -v "$PWD:/repo" -v "$RUNNER_TEMP:/out" zricethezav/gitleaks:v8.28.0 \
+            git /repo --no-banner --redact --exit-code 0 --report-format json --report-path /out/gitleaks.json
+          node core/ci/security.mjs "$RUNNER_TEMP/gitleaks.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-gates
+          path: ci-report/
+          retention-days: 3
+
   server:
-    name: Server (fmt, clippy, tests, coverage)
+    name: Website API (fmt, clippy, tests, coverage)
+    needs: plan
+    if: needs.plan.outputs.api == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,14 +117,7 @@ jobs:
       TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
     steps:
       - uses: actions/checkout@v4
-      - name: Start MongoDB replica set
-        run: |
-          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
-          for _ in $(seq 1 30); do
-            docker exec mongo mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }" 2>/dev/null | grep -q 1 && exit 0
-            sleep 2
-          done
-          exit 1
+      - run: bash ../../ci/mongo.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, llvm-tools-preview
@@ -65,6 +132,8 @@ jobs:
 
   website:
     name: Website (build, unit and regression tests, coverage)
+    needs: plan
+    if: needs.plan.outputs.website == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -81,7 +150,9 @@ jobs:
       - run: npm test
 
   portal:
-    name: Portal (typecheck, tests, build)
+    name: Sign-in portal (typecheck, tests, build)
+    needs: plan
+    if: needs.plan.outputs.sso == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -98,9 +169,35 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  platform:
-    name: Organization portals (fmt, clippy, tests with MongoDB and RabbitMQ, web build)
+  lint:
+    name: Portal servers (fmt, clippy)
+    needs: plan
+    if: needs.plan.outputs.has_rust == 'true'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core/platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/platform
+          shared-key: platform-clippy
+      - run: cargo fmt --all --check
+      - name: Clippy on what changed
+        run: cargo clippy --locked --all-targets $(printf -- '-p %s ' ${{ needs.plan.outputs.rust }}) -- -D warnings
+
+  rust:
+    name: Portal servers ${{ matrix.name }} (tests, coverage)
+    needs: plan
+    if: needs.plan.outputs.has_rust == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.rust_shards) }}
     defaults:
       run:
         working-directory: core/platform
@@ -110,45 +207,89 @@ jobs:
         ports: ["5672:5672"]
         options: >-
           --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
-          --health-interval 10s --health-timeout 10s --health-retries 15
+          --health-interval 5s --health-timeout 10s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
     env:
       TEST_MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
       TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
+      TEST_REDIS_URL: redis://localhost:6379
+      UNITS: ${{ matrix.units }}
     steps:
       - uses: actions/checkout@v4
-      - name: Start MongoDB replica set
-        run: |
-          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
-          for _ in $(seq 1 30); do
-            docker exec mongo mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }" 2>/dev/null | grep -q 1 && exit 0
-            sleep 2
-          done
-          exit 1
+      - run: bash ../ci/mongo.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core/platform
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Engine unit and integration tests (MongoDB, RabbitMQ, SSO, reactions)
-        run: cargo test --workspace --locked --no-fail-fast
+          shared-key: platform-tests
+          cache-all-crates: true
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: "Tests of: ${{ matrix.units }}"
+        run: |
+          set -o pipefail
+          mkdir -p "$REPORT_DIR"
+          crates=(); for unit in $UNITS; do crates+=(-p "portal-$unit"); done
+          cargo llvm-cov --no-report --locked --no-fail-fast "${crates[@]}" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Coverage never falls
+        run: |
+          cargo llvm-cov report --json --summary-only --output-path "$RUNNER_TEMP/coverage.json"
+          node ../ci/rust-coverage.mjs "$RUNNER_TEMP/coverage.json" "$RUNNER_TEMP/tests.log" $UNITS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-rust-${{ matrix.name }}
+          path: ci-report/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  web:
+    name: Portal web apps ${{ matrix.name }} (typecheck, tests, 100% coverage)
+    needs: plan
+    if: needs.plan.outputs.has_web == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.web_shards) }}
+    defaults:
+      run:
+        working-directory: core/platform
+    env:
+      UNITS: ${{ matrix.units }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: core/platform/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - name: Web tests with 100% coverage gate (lines, statements, functions, branches)
-        run: npm run coverage
-      - run: npm test --workspace sdui/web --workspace portals/client/web --if-present
-      - run: npm run typecheck
-      - run: npm run build
+      - run: npm ci --no-audit --no-fund
+      - name: Types
+        run: |
+          for unit in $UNITS; do
+            dir="portals/$unit/web"; [ "$unit" = ui ] && dir=ui
+            echo "== $dir"; npm run typecheck --workspace "$dir"
+          done
+      - name: Tests with 100% coverage (lines, statements, functions, branches)
+        run: mkdir -p "$REPORT_DIR" && node scripts/coverage.mjs $UNITS
+      - name: Client portal and server-driven UI
+        if: contains(format(' {0} ', matrix.units), ' client ')
+        run: npm test --workspace sdui/web --workspace portals/client/web --if-present
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-web-${{ matrix.name }}
+          path: ci-report/
+          if-no-files-found: ignore
+          retention-days: 3
 
   client-app:
     name: Client app and shared SDUI in Kotlin (tests, coverage gates, Android build)
+    needs: plan
+    if: needs.plan.outputs.client_app == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -169,15 +310,51 @@ jobs:
 
   infra:
     name: Deployment regression checks
+    needs: plan
+    if: needs.plan.outputs.infra == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: bash core/dashapp/deploy/tests/regression.sh
 
-  images:
-    name: Build and push images
-    needs: [server, website, portal, platform, client-app, infra]
+  sonar:
+    name: SonarQube
+    needs: plan
+    # Advisory: the server shares a small machine with production, so it never holds back a merge.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.sonar-cache
+          key: sonar-${{ runner.os }}
+      - name: Scan
+        run: |
+          mkdir -p "$REPORT_DIR" ~/.sonar-cache && chmod 777 ~/.sonar-cache
+          docker run --rm -u "$(id -u):$(id -g)" -e SONAR_HOST_URL -e SONAR_TOKEN -e SONAR_USER_HOME=/cache -v ~/.sonar-cache:/cache -v "$PWD:/usr/src" \
+            sonarsource/sonar-scanner-cli:11 -Dsonar.projectVersion="${GITHUB_SHA::12}"
+      - name: Quality gate and counts
+        run: node core/ci/sonar.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-sonar
+          path: ci-report/
+          retention-days: 3
+
+  images:
+    name: Build what changed, reuse the rest
+    needs: [plan, gates, server, website, portal, lint, rust, web, client-app, infra]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') }}
+    # glibc of this runner must not be newer than the one in Dockerfile.ci's image (Debian 13: 2.41).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -185,7 +362,31 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Reuse the images of what did not change
+        id: todo
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          API: ${{ needs.plan.outputs.image_api }}
+          WEBSITE: ${{ needs.plan.outputs.image_website }}
+          SSO: ${{ needs.plan.outputs.image_sso }}
+          CHANGED: ${{ needs.plan.outputs.image_portals }}
+          ALL: ${{ needs.plan.outputs.all_portals }}
+        run: |
+          reuse=()
+          [ "$API" = true ] || reuse+=("$API_REPO")
+          [ "$WEBSITE" = true ] || reuse+=("$WEBSITE_REPO")
+          [ "$SSO" = true ] || reuse+=("$PORTAL_REPO")
+          for id in $(jq -rn 'env.ALL | fromjson - (env.CHANGED | fromjson) | .[]'); do reuse+=("$PORTAL_REPO-$id"); done
+          build=$(bash core/ci/reuse-images.sh "$BASE" "$GITHUB_SHA" "${reuse[@]}")
+          has() { grep -qx "$1" <<<"$build" && echo true || echo false; }
+          [ "$API" = true ] || API=$(has "$API_REPO")
+          [ "$WEBSITE" = true ] || WEBSITE=$(has "$WEBSITE_REPO")
+          [ "$SSO" = true ] || SSO=$(has "$PORTAL_REPO")
+          missing=$(sed -n "s#^$PORTAL_REPO-##p" <<<"$build" | jq -Rnc '[inputs]')
+          portals=$(jq -nc --argjson missing "$missing" 'env.CHANGED | fromjson + $missing | unique')
+          { echo "api=$API"; echo "website=$WEBSITE"; echo "sso=$SSO"; echo "portals=$portals"; echo "ids=$(jq -r 'join(" ")' <<<"$portals")"; } | tee -a "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
+        if: steps.todo.outputs.api == 'true'
         with:
           context: core/dashapp/server
           push: true
@@ -193,6 +394,7 @@ jobs:
           cache-from: type=gha,scope=dashapp-api
           cache-to: type=gha,scope=dashapp-api,mode=max
       - uses: docker/build-push-action@v6
+        if: steps.todo.outputs.website == 'true'
         with:
           context: core/dashapp/website
           push: true
@@ -200,6 +402,7 @@ jobs:
           cache-from: type=gha,scope=dashapp-website
           cache-to: type=gha,scope=dashapp-website,mode=max
       - uses: docker/build-push-action@v6
+        if: steps.todo.outputs.sso == 'true'
         with:
           context: core/portal
           build-contexts: catalog=core/platform/catalog
@@ -207,22 +410,44 @@ jobs:
           tags: ${{ env.PORTAL_REPO }}:${{ github.sha }}
           cache-from: type=gha,scope=dashapp-portal
           cache-to: type=gha,scope=dashapp-portal,mode=max
-      - name: Organization portal images (one per portal, built from one Rust workspace build)
-        uses: docker/bake-action@v6
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.todo.outputs.ids != ''
+      - uses: Swatinem/rust-cache@v2
+        if: steps.todo.outputs.ids != ''
         with:
-          source: .
-          workdir: core/platform
-          files: docker-bake.hcl
-          push: true
-          set: |
-            *.cache-from=type=gha,scope=dashapp-platform
-            *.cache-to=type=gha,scope=dashapp-platform,mode=max
+          workspaces: core/platform
+          shared-key: platform-release
+      - uses: actions/setup-node@v4
+        if: steps.todo.outputs.ids != ''
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: core/platform/package-lock.json
+      - name: "Servers and web apps of: ${{ steps.todo.outputs.ids }}"
+        if: steps.todo.outputs.ids != ''
+        working-directory: core/platform
+        env:
+          IDS: ${{ steps.todo.outputs.ids }}
+        run: |
+          crates=(); webs=()
+          for id in $IDS; do crates+=(-p "portal-$id"); webs+=(--workspace "portals/$id/web"); done
+          cargo build --release --locked "${crates[@]}"
+          npm ci --no-audit --no-fund
+          npm run build "${webs[@]}"
+          for id in $IDS; do mkdir -p "out/$id"; cp "target/release/portal-$id" "out/$id/portal"; cp -r "portals/$id/web/dist" "out/$id/web"; done
+      - name: Portal images
+        if: steps.todo.outputs.ids != ''
+        working-directory: core/platform
         env:
           TAG: ${{ github.sha }}
+          PORTALS: ${{ steps.todo.outputs.portals }}
+          DOCKERFILE: Dockerfile.ci
+        run: docker buildx bake -f docker-bake.hcl --push
 
   e2e:
     name: E2E and stress on the built images
-    needs: images
+    needs: [plan, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' && needs.plan.outputs.e2e == 'true' }}
     runs-on: ubuntu-latest
     env:
       API_IMAGE: suryanshbusiness/dashapp-api:${{ github.sha }}
@@ -238,10 +463,47 @@ jobs:
           path: core/dashapp/test-results/
           retention-days: 14
 
+  report:
+    name: Comment on the pull request
+    needs: [plan, gates, server, website, portal, lint, rust, web, client-app, infra, sonar, images, e2e]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: report-*
+          path: ci-report
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          JOBS: ${{ toJSON(needs) }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: node core/ci/report.mjs
+
+  # The one check a merge needs: green only when everything that had to run passed.
+  result:
+    name: DashApp result
+    needs: [plan, gates, server, website, portal, lint, rust, web, client-app, infra, images, e2e]
+    if: ${{ always() && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -rn 'env.JOBS | fromjson | to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"')
+          [ -z "$failed" ] && [ "$(jq -rn 'env.JOBS | fromjson | .images.result')" = success ] || { echo "::error::Not ready: ${failed:-images were not built}"; exit 1; }
+          echo "Everything that changed passed."
+
   deploy:
     name: Deploy to production
-    needs: e2e
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: result
+    if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -272,6 +534,7 @@ jobs:
   sanity:
     name: Production sanity
     needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -286,9 +549,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Mark the deployed images as latest
         run: |
-          docker buildx imagetools create -t "$API_REPO:latest" "$API_REPO:$GITHUB_SHA"
-          docker buildx imagetools create -t "$WEBSITE_REPO:latest" "$WEBSITE_REPO:$GITHUB_SHA"
-          docker buildx imagetools create -t "$PORTAL_REPO:latest" "$PORTAL_REPO:$GITHUB_SHA"
-          for id in $(jq -r '.apps[].id' core/platform/catalog/apps.json); do
-            docker buildx imagetools create -t "$PORTAL_REPO-$id:latest" "$PORTAL_REPO-$id:$GITHUB_SHA"
-          done
+          images=("$API_REPO" "$WEBSITE_REPO" "$PORTAL_REPO")
+          for id in $(jq -r '.apps[].id' core/platform/catalog/apps.json); do images+=("$PORTAL_REPO-$id"); done
+          missing=$(bash core/ci/reuse-images.sh "$GITHUB_SHA" latest "${images[@]}")
+          [ -z "$missing" ] || { echo "::error::Not tagged: $missing"; exit 1; }

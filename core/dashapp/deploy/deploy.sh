@@ -190,31 +190,29 @@ if [ ! -f /etc/letsencrypt/live/app.dashapp.cloud/fullchain.pem ]; then
 fi
 
 # One certificate for every portal host (platform.dashapp.cloud). It is requested (or expanded, when a portal is added)
-# only once all of them resolve to this server, so a missing DNS record never uses up Let's Encrypt's
-# failed-validation limit; until then the portals run but Nginx does not serve them (or not the new host). Add the DNS
-# records, then run the deploy workflow again.
+# for the hosts that resolve to this server, so a missing DNS record never uses up Let's Encrypt's failed-validation
+# limit and never holds back the other portals. Add the missing DNS record, then run the deploy workflow again.
 PLATFORM_CERT=/etc/letsencrypt/live/platform.dashapp.cloud/fullchain.pem
 server_ip=$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || getent ahostsv4 dashapp.cloud | awk 'NR==1{print $1}')
+# Does the certificate name every host in "$@"?
 platform_cert_covers() {
   [ -f "$PLATFORM_CERT" ] || return 1
   local sans
   sans=$(openssl x509 -in "$PLATFORM_CERT" -noout -ext subjectAltName 2>/dev/null) || return 1
-  for id in $PORTALS; do
-    printf '%s\n' "$sans" | grep -qE "DNS:$id\.dashapp\.cloud(,|\$)" || return 1
+  local host
+  for host in "$@"; do
+    printf '%s\n' "$sans" | grep -qE "DNS:${host//./\\.}(,|\$)" || return 1
   done
 }
-if ! platform_cert_covers; then
-  domains=(); missing=()
-  for id in $PORTALS; do
-    domains+=(-d "$id.dashapp.cloud")
-    getent ahostsv4 "$id.dashapp.cloud" | awk '{print $1}' | grep -qx "$server_ip" || missing+=("$id.dashapp.cloud")
-  done
-  if [ ${#missing[@]} -eq 0 ]; then
-    certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
-      --expand --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
-  else
-    echo "platform certificate: waiting for DNS (A record to $server_ip) for: ${missing[*]}" >&2
-  fi
+hosts=(); missing=()
+for id in $PORTALS; do
+  if getent ahostsv4 "$id.dashapp.cloud" | awk '{print $1}' | grep -qx "$server_ip"; then hosts+=("$id.dashapp.cloud"); else missing+=("$id.dashapp.cloud"); fi
+done
+[ ${#missing[@]} -eq 0 ] || echo "platform certificate: no DNS yet (A record to $server_ip) for: ${missing[*]}" >&2
+if [ ${#hosts[@]} -gt 0 ] && ! platform_cert_covers "${hosts[@]}"; then
+  domains=(); for host in "${hosts[@]}"; do domains+=(-d "$host"); done
+  certbot certonly --webroot -w /var/www/certbot --key-type ecdsa --non-interactive --agree-tos -m "$CERT_EMAIL" \
+    --expand --cert-name platform.dashapp.cloud "${domains[@]}" ${CERTBOT_EXTRA:-} || echo "platform certificate: certbot failed; retried on the next deploy" >&2
 fi
 rm -f /etc/nginx/sites-enabled/default
 cp nginx/tls.conf /etc/nginx/snippets/dashapp-tls.conf

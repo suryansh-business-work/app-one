@@ -2,7 +2,7 @@
 # The only command the GitHub Actions deploy key may run on the VPS. In /root/.ssh/authorized_keys:
 #   restrict,command="/opt/dashapp/ci-deploy.sh" ssh-ed25519 AAAA... github-actions-dashapp-deploy
 # The workflow runs `ssh root@<host> deploy <commit sha> < bundle.tgz`, where the bundle holds this folder's
-# deployment files. Only the files listed below are installed: the secrets on the server (*.env, mongo/keyfile)
+# deployment files, or `renew-certificates` without any. Only the files listed below are installed: the secrets on the server (*.env, mongo/keyfile)
 # are never replaced. Images are pinned to the commit; if the API is not healthy afterwards the previous tag
 # is restored and the command fails.
 set -euo pipefail
@@ -10,6 +10,12 @@ DIR=/opt/dashapp
 FILES=(docker-compose.yml deploy.sh ci-deploy.sh mail-tls.sh nginx/bootstrap.conf nginx/dashapp.conf nginx/tls.conf nginx/platform.conf mongo/init.js)
 
 read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-}" || true
+if [ "${verb:-}" = renew-certificates ] && [ -z "${sha:-}" ]; then
+  # certbot.timer does this twice a day; the certificates workflow asks for it when a certificate is about to end.
+  certbot renew --non-interactive
+  nginx -t && systemctl reload nginx
+  exit 0
+fi
 if [ "${verb:-}" != deploy ] || [[ ! "${sha:-}" =~ ^[0-9a-f]{40}$ ]] || [ -n "${extra:-}" ]; then
   echo "usage: deploy <40-character commit sha> < bundle.tgz" >&2
   exit 2

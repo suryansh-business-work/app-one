@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+# One organization portal from files that are already built (the images job of dashapp-deploy.yml): out/<PORTAL>/portal is
+# the server, out/<PORTAL>/web its web app. To build everything inside Docker, use Dockerfile.
+FROM gcr.io/distroless/cc-debian13:nonroot
+ARG PORTAL
+WORKDIR /app
+COPY out/${PORTAL}/portal /app/portal
+COPY out/${PORTAL}/web /app/web
+ENV PORT=8080 STATIC_DIR=/app/web RUST_LOG=info
+EXPOSE 8080
+USER nonroot
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=4 CMD ["/app/portal", "healthcheck"]
+ENTRYPOINT ["/app/portal"]

@@ -1,14 +1,21 @@
-# Builds every organization portal image: docker buildx bake -f core/platform/docker-bake.hcl --push
-# TAG is the commit (set by the workflow). Images: suryanshbusiness/dashapp-portal-<id>.
+# Builds organization portal images (suryanshbusiness/dashapp-portal-<id>).
+#   docker buildx bake -f core/platform/docker-bake.hcl                          everything inside Docker
+#   PORTALS='["crm"]' DOCKERFILE=Dockerfile.ci docker buildx bake ... --push     only some, from files in out/ (CI)
+# TAG is the commit (set by the workflow).
 variable "TAG" { default = "latest" }
 variable "REPO" { default = "suryanshbusiness/dashapp-portal" }
+variable "DOCKERFILE" { default = "Dockerfile" }
+variable "PORTALS" {
+  default = "[\"admin\", \"analytics\", \"logs\", \"ai\", \"crm\", \"marketing\", \"website\", \"communications\", \"finance\", \"legal\", \"support\", \"tech\", \"developers\", \"employee\", \"hr\", \"integrations\", \"client\", \"ecomm\", \"uploads\", \"workflows\", \"agents\", \"intel\", \"localization\", \"mcp\", \"tests\"]"
+}
 
 group "default" { targets = ["portal"] }
 
 target "portal" {
-  name     = "portal-${id}"
-  matrix   = { id = ["admin", "analytics", "logs", "ai", "crm", "marketing", "website", "communications", "finance", "legal", "support", "tech", "developers", "employee", "hr", "integrations", "client", "ecomm", "uploads", "workflows", "agents", "intel", "localization", "mcp", "tests"] }
-  context  = "."
-  args     = { PORTAL = id }
-  tags     = ["${REPO}-${id}:${TAG}"]
+  name       = "portal-${id}"
+  matrix     = { id = jsondecode(PORTALS) }
+  context    = "."
+  dockerfile = DOCKERFILE
+  args       = { PORTAL = id }
+  tags       = ["${REPO}-${id}:${TAG}"]
 }
