@@ -2,8 +2,8 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { FailedPayments } from './FailedPayments.tsx';
-import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
+import { FailedPayments, storyOf } from './FailedPayments.tsx';
+import { admin, byStatus, definition, FIN, M, member, toast } from './fixtures.ts';
 
 const open = record({ customer: 'Kiran', amount: 499, verification: 'captured', mode: 'refundable', status: 'open' }, { id: 'f1' });
 const closedOut = record({ customer: 'Lata', amount: 99, verification: 'not-captured', mode: 'not-refundable', status: 'open' }, { id: 'f2' });
@@ -20,6 +20,57 @@ describe('FailedPayments', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }));
     await screen.findByRole('table', { name: 'To review' });
     expect(api.to(`POST ${FIN}/failed-payments/f1/review`)[0]?.body).toEqual({ decision: 'approved', note: '' });
+  });
+
+  it('opens a case with the proof, the payment and what happened', async () => {
+    const proof = [{ id: 'f1', name: 'statement.pdf', mime: 'application/pdf', size: 10 }];
+    const rich = record({ customer: 'Uma', amount: 80, mode: 'refundable', status: 'open', payment: 'p9', evidence: proof, verification: 'captured' }, { id: 'f9' });
+    const payment = { record: record({ reference: 'PAY-9', status: 'success', total: 80, customerEmail: 'uma@example.com' }, { id: 'p9' }), free: 0, invoices: [], refunds: [], cases: [], story: [] };
+    const api = mockApi(routes({
+      [`GET ${M('failed-payments')}`]: byStatus({ open: [rich], approved: [approved] }), [`GET ${FIN}/payments/p9`]: payment, [`POST ${FIN}/failed-payments/f9/review`]: { record: rich }, [`POST ${FIN}/payments/p9/receipt`]: { sent: true },
+    }));
+    page();
+    const details = async (table: string) => userEvent.click(within(await screen.findByRole('table', { name: table })).getByRole('button', { name: 'Details' }));
+    await details('To review');
+    const drawer = await screen.findByRole('dialog', { name: 'Uma' });
+    expect(within(drawer).getByRole('link', { name: 'statement.pdf' })).toHaveAttribute('href', '/api/o/acme/files/f1');
+    expect(within(drawer).getByText('Money captured')).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Open the payment' }));
+    const paid = await screen.findByRole('dialog', { name: 'PAY-9' });
+    const before = api.to(`GET ${M('failed-payments')}`).length;
+    await userEvent.click(await within(paid).findByRole('button', { name: 'Email receipt' }));
+    await toast('The receipt is on its way.');
+    expect(api.to(`GET ${M('failed-payments')}`).length).toBeGreaterThan(before);
+    await userEvent.click(within(paid).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'PAY-9' })).not.toBeInTheDocument());
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Review' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Review the claim of Uma' })).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${FIN}/failed-payments/f9/review`)).toHaveLength(1);
+    await details('Approved, to refund');
+    const other = await screen.findByRole('dialog', { name: 'Om' });
+    expect(within(other).getByText('The customer sent no file.')).toBeInTheDocument();
+    expect(within(other).getByRole('button', { name: 'Refund' })).toBeInTheDocument();
+    await userEvent.click(within(other).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  }, 30_000);
+
+  it('tells the story of a decided case', () => {
+    const of = (values: Record<string, unknown>) => storyOf(record(values, { id: 'f0' })).map((s) => s.what);
+    expect(of({ status: 'open' })).toEqual(['Claim received']);
+    expect(of({ status: 'rejected', decidedAt: '2026-12-02T10:00:00Z', decidedBy: 'priya@acme.com', decisionNote: 'No debit' })).toEqual(['Claim received', 'Rejected: No debit']);
+    expect(of({ status: 'refunded', decidedAt: '2026-12-02T10:00:00Z', refundReference: 'RF-1', statusAt: '2026-12-03T10:00:00Z' })).toEqual(['Claim received', 'Approved', 'Refunded RF-1']);
+    expect(of({ status: 'refunded' })).toEqual(['Claim received', 'Refunded']);
+  });
+
+  it('shows a case nobody checked with nothing to refund', async () => {
+    const odd = record({ customer: 'Vik', amount: 5, mode: 'not-refundable', status: 'open' }, { id: 'f8' });
+    mockApi(routes({ [`GET ${M('failed-payments')}`]: byStatus({ open: [odd] }) }));
+    page(member);
+    await userEvent.click(await screen.findByRole('button', { name: 'Details' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Vik' });
+    expect(within(drawer).getByText('Not checked')).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
 
   it('needs a note for a case with nothing to refund', async () => {

@@ -1,9 +1,9 @@
 /**
  * Expense settings: the lists the ledger picks from (categories, payment methods, ways of paying people back, what
  * spend relates to). Built-in options can be renamed or switched off; new ones can be added. Keys are stored as
- * FOOD_AND_BEVERAGE whatever is typed.
+ * FOOD_AND_BEVERAGE whatever is typed. An added option no expense uses can be deleted.
  */
-import { Card, check, FormDialog, recordApi, request, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, notifyError, recordApi, request, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -16,10 +16,9 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { createRecord, optionsPath, updateRecord, type Option, type Options } from './api.ts';
+import { createRecord, deleteRecord, optionsPath, updateRecord, type Option, type Options } from './api.ts';
 import { Loading, Problem, ReadOnlyNote, useManager } from './common.tsx';
 import { optionSchema } from './schemas.ts';
-
 
 export const KINDS: Array<{ kind: string; title: string }> = [
   { kind: 'category', title: 'Categories' },
@@ -33,6 +32,17 @@ export function ExpenseSettings({ title }: Readonly<{ title: string }>) {
   const manager = useManager();
   const options = useApi<Options>(optionsPath(org.slug));
   const [editing, setEditing] = useState<{ kind: string; option: Option | null } | null>(null);
+  const confirm = useConfirm();
+  const remove = async (o: Option) => {
+    if (!(await confirm({ title: `Delete “${o.label}”?`, confirmLabel: 'Delete', destructive: true }))) return;
+    try {
+      const current = await request<PortalRecord>(recordApi(org.slug, 'expense-options', o.id!));
+      await deleteRecord(org.slug, 'expense-options', current.id, current.version);
+      options.reload();
+    } catch (error) {
+      notifyError(errorMessage(error));
+    }
+  };
   if (options.loading && !options.data) return <Loading />;
   if (options.error && !options.data) return <Problem error={options.error} retry={options.reload} />;
   return (
@@ -48,7 +58,8 @@ export function ExpenseSettings({ title }: Readonly<{ title: string }>) {
                   <TableRow>
                     <TableCell>Label</TableCell>
                     <TableCell>Key</TableCell>
-                    <TableCell />
+                    <TableCell align="right">Expenses</TableCell>
+                    <TableCell>Offered</TableCell>
                     <TableCell />
                   </TableRow>
                 </TableHead>
@@ -57,8 +68,12 @@ export function ExpenseSettings({ title }: Readonly<{ title: string }>) {
                     <TableRow key={o.key}>
                       <TableCell>{o.label}</TableCell>
                       <TableCell>{o.key}</TableCell>
+                      <TableCell align="right">{o.used ?? 0}</TableCell>
                       <TableCell>{o.active ? <StatusChip label="On" tone="good" /> : <StatusChip label="Off" />}</TableCell>
-                      <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing({ kind, option: o })}>Edit</Button>}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        {manager && <Button size="small" aria-label={`Edit ${o.label}`} onClick={() => setEditing({ kind, option: o })}>Edit</Button>}
+                        {manager && o.id && !o.builtIn && !o.used && <Button size="small" color="error" aria-label={`Delete ${o.label}`} onClick={() => void remove(o)}>Delete</Button>}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

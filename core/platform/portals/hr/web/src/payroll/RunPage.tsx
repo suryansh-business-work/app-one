@@ -71,7 +71,7 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
         <StatusChip label={label(RUN_STATUS, status)} tone={RUN_TONE[status]} />
       </Stack>
       {status === 'approved' && <Alert severity="info">Approved. Release it to pay the salaries and publish the payslips, or send it back to draft to change anything.</Alert>}
-      {status === 'released' && <Alert severity="success">Released: the payslips are on the Employee portal. This run is read-only.</Alert>}
+      {status === 'released' && <Alert severity="success">Released: the payslips are on the Employee portal. {text(run, 'paidAt') ? 'Finance paid every salary.' : 'This run is read-only.'}</Alert>}
       {status === 'draft' && blocking.length > 0 && (
         <Alert severity="warning">{blocking.length} {blocking.length === 1 ? 'salary has' : 'salaries have'} an issue that blocks payment. Fix or hold {blocking.length === 1 ? 'it' : 'them'} before approving.</Alert>
       )}
@@ -96,6 +96,7 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
           ['Deductions', formatMoney(num(run, 'deductions'))], ['Net pay', formatMoney(num(run, 'net'))], ['Employer cost', formatMoney(num(run, 'employer'))],
           ['Pay date', text(run, 'payOn') && formatDate(text(run, 'payOn'))], ['Approved by', text(run, 'approvedBy')],
           ['Returned with', text(run, 'returnNote')],
+          ['All paid', [text(run, 'paidAt') && formatDateTime(text(run, 'paidAt')), text(run, 'payReference')].filter(Boolean).join(' · ')],
         ]} />
       </Card>
       <Card title="Salaries">
@@ -111,7 +112,7 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
           <Paper variant="outlined">
             <ScrollBox label="Salaries">
               <Table size="small" aria-label="Salaries">
-                <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Status'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
                 <TableBody>
                   {shown.map((l) => (
                     <OpenRow key={l.id} onOpen={() => setOpen(l.id)}>

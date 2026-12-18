@@ -5,8 +5,7 @@ import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import TablePagination from '@mui/material/TablePagination';
 import TextField from '@mui/material/TextField';
-import { useCallback, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import type { ReactNode } from 'react';
 
 import { Loading } from '@dashapp/platform-ui';
 
@@ -37,20 +36,7 @@ export function Loaded<T>({ state, children }: Readonly<{ state: ApiState<T>; ch
   return <Loading />;
 }
 
-/** One query parameter of the section's address, as state (`?employee=<id>`, `?run=<id>`). */
-export function useParam(name: string): [string | null, (value: string | null) => void] {
-  const [params, setParams] = useSearchParams();
-  const value = params.get(name);
-  const set = useCallback((next: string | null) => {
-    setParams((current) => {
-      const copy = new URLSearchParams(current);
-      if (next === null) copy.delete(name);
-      else copy.set(name, next);
-      return copy;
-    });
-  }, [name, setParams]);
-  return [value, set];
-}
+export { useParam } from '@dashapp/platform-ui';
 
 type FieldProps = Readonly<{
   label: string;

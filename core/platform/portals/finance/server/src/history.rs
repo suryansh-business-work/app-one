@@ -27,7 +27,14 @@ const AREAS: &[(&str, &[&str])] = &[
     ),
     (
         "out",
-        &["payouts", "withdrawals", "transfers", "payroll", "rentals"],
+        &[
+            "payouts",
+            "withdrawals",
+            "transfers",
+            "payroll",
+            "salaries",
+            "rentals",
+        ],
     ),
     (
         "expenses",
@@ -107,6 +114,8 @@ fn changes_of(fields: &[Field], before: &Map<String, Value>, data: &Value) -> Ve
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        // It only says when the status changed, which the line itself says.
+        .filter(|key| *key != "statusAt")
         .filter_map(|key| fields.iter().find(|f| f.key == key))
         .map(|f| {
             let money = f.kind == FieldType::Currency;

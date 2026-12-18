@@ -15,6 +15,7 @@ import { ProfitCalculator } from './ProfitCalculator.tsx';
 import { Refunds } from './Refunds.tsx';
 import { Rentals } from './Rentals.tsx';
 import { RoundOffs } from './RoundOffs.tsx';
+import { Salaries } from './Salaries.tsx';
 import { SendMoney } from './SendMoney.tsx';
 import { Startup } from './Startup.tsx';
 import { Trace } from './Trace.tsx';
@@ -36,6 +37,7 @@ export const custom: CustomSections = {
   withdrawals: Withdrawals,
   'send-money': SendMoney,
   payroll: Payroll,
+  salaries: Salaries,
   rentals: Rentals,
   ledger: Ledger,
   expenses: Expenses,

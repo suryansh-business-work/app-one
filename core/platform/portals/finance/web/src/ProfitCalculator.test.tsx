@@ -1,7 +1,7 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { admin, definition, FIN, M, settingsAnswer } from './fixtures.ts';
 import { newEntry, ProfitCalculator } from './ProfitCalculator.tsx';
 
@@ -43,7 +43,7 @@ describe('ProfitCalculator', () => {
   });
 
   it('needs a name to save a scenario', async () => {
-    const api = mockApi(routes({ [`POST ${FIN}/profit-scenarios`]: { record: {}, totals } }));
+    const api = mockApi(routes({ [`POST ${FIN}/profit-scenarios`]: { record: record({ name: 'Workshop' }, { id: 's1' }), totals } }));
     renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
     await userEvent.click(await screen.findByRole('button', { name: 'Save scenario' }));
     expect(await screen.findByText('Name the scenario to save it.')).toBeInTheDocument();
@@ -51,6 +51,46 @@ describe('ProfitCalculator', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save scenario' }));
     expect(await screen.findByText('Scenario saved.')).toBeInTheDocument();
     expect(api.to(`POST ${FIN}/profit-scenarios`)[0]?.body).toMatchObject({ name: 'Workshop', notes: '' });
+  });
+
+  it('opens a saved scenario, saves over it and saves it as a new one', async () => {
+    const kept = record({ name: 'Expo', businessNet: 500, notes: 'For the fair', entries: JSON.stringify([{ label: 'Stall', unitPrice: 250 }, {}]) }, { id: 's7', version: 5 });
+    const newer = { ...kept, version: 6 };
+    const api = mockApi(routes({
+      [`GET ${M('profit-scenarios')}`]: { items: [kept], total: 1, page: 1, pageSize: 100 },
+      [`PUT ${FIN}/profit-scenarios/s7`]: { record: newer, totals }, [`POST ${FIN}/profit-scenarios`]: { record: { ...kept, id: 's8' }, totals },
+    }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Expo' }));
+    expect(screen.getAllByLabelText('Name').map((x) => (x as HTMLInputElement).value)).toEqual(['Stall', 'Offering 2']);
+    expect(screen.getByLabelText('Scenario name')).toHaveValue('Expo');
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Scenario saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${FIN}/profit-scenarios/s7`)[0]?.body).toMatchObject({ name: 'Expo', notes: 'For the fair', version: 5, entries: [{ label: 'Stall', unitPrice: 250, units: 30 }, { label: 'Offering 2' }] });
+    await userEvent.click(screen.getByRole('button', { name: 'Save as new' }));
+    await waitFor(() => expect(api.to(`POST ${FIN}/profit-scenarios`)).toHaveLength(1));
+  }, 20_000);
+
+  it('shows when the saved scenarios do not load', async () => {
+    mockApi(routes({ [`GET ${M('profit-scenarios')}`]: { status: 500, body: { error: 'Scenarios are down.' } } }));
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    expect((await screen.findAllByText('Scenarios are down.')).length).toBeGreaterThan(0);
+  });
+
+  it('says the saved scenarios are loading', async () => {
+    mockApi(routes());
+    const answer = fetch;
+    let arrive = () => {};
+    const late = new Promise<void>((done) => { arrive = done; });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.includes('profit-scenarios')) await late;
+      return answer(url, init);
+    });
+    renderPage(<ProfitCalculator title="Profit calculator" />, { session: admin, definition });
+    expect(await screen.findByRole('button', { name: 'Calculate' })).toBeInTheDocument();
+    expect(screen.queryByText('No scenario saved yet.')).not.toBeInTheDocument();
+    arrive();
+    expect(await screen.findByText('No scenario saved yet.')).toBeInTheDocument();
   });
 
   it('shows a server error', async () => {

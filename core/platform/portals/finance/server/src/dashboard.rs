@@ -16,6 +16,8 @@ pub struct Entry {
     pub status: String,
     pub category: String,
     pub related_type: String,
+    pub related_to: String,
+    pub paid_by: String,
     pub method: String,
 }
 
@@ -29,6 +31,8 @@ impl Entry {
             status: text(v, "compensationStatus").unwrap_or_else(|| "pending".into()),
             category: text(v, "category").unwrap_or_default(),
             related_type: text(v, "relatedType").unwrap_or_default(),
+            related_to: text(v, "relatedTo").unwrap_or_default(),
+            paid_by: text(v, "paidBy").unwrap_or_default(),
             method: text(v, "compensationMethod").unwrap_or_default(),
         }
     }
@@ -66,6 +70,18 @@ fn breakdown(entries: &[&Entry], key: impl Fn(&Entry) -> String) -> Vec<Value> {
             .partial_cmp(&a["total"].as_f64())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    rows
+}
+
+/// The ten largest of a breakdown by a name people typed; expenses without one are left out.
+fn named(entries: &[&Entry], key: impl Fn(&Entry) -> String) -> Vec<Value> {
+    let some: Vec<&Entry> = entries
+        .iter()
+        .copied()
+        .filter(|e| !key(e).is_empty())
+        .collect();
+    let mut rows = breakdown(&some, key);
+    rows.truncate(10);
     rows
 }
 
@@ -136,6 +152,8 @@ pub fn dashboard(entries: &[Entry], from: Option<&str>, to: Option<&str>, today:
         "previousMonth": month_total(&last_month),
         "byCategory": breakdown(&picked, |e| e.category.clone()),
         "byRelatedType": breakdown(&picked, |e| e.related_type.clone()),
+        "byRelatedTo": named(&picked, |e| e.related_to.clone()),
+        "byPerson": named(&picked, |e| e.paid_by.clone()),
         "byCompensationMethod": breakdown(&picked, |e| e.method.clone()),
     })
 }

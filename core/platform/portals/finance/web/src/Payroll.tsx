@@ -1,15 +1,15 @@
 /**
  * Payroll: runs HR approved arrive here to be released for payment on a date (today up to 60 days ahead), or sent
- * back to HR with what to fix.
+ * back to HR with what to fix. A run opens with its salaries, which are then marked paid one by one or together.
  */
-import { check, formatMoney, FormDialog, SectionHeader, dates, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, SectionHeader, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { num, releasePayroll, returnPayroll, str } from './api.ts';
+import { num, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
-import { payrollReleaseSchema, requiredNote } from './schemas.ts';
+import { PayrollDialog } from './PayrollDialog.tsx';
+import { PayrollRunDrawer } from './PayrollRun.tsx';
 
 const COLUMNS: Column[] = [
   { label: 'Month', value: (r) => str(r.values.month) },
@@ -23,7 +23,9 @@ const COLUMNS: Column[] = [
 export function Payroll({ title }: Readonly<{ title: string }>) {
   const manager = useManager();
   const [acting, setActing] = useState<{ run: PortalRecord; kind: 'release' | 'return' } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const details = (run: PortalRecord) => <Button size="small" color="inherit" onClick={() => setOpen(run.id)}>Salaries</Button>;
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Payroll runs HR approved, to release for payment or send back." />
@@ -35,14 +37,26 @@ export function Payroll({ title }: Readonly<{ title: string }>) {
         columns={COLUMNS}
         empty="No payroll run is waiting. Runs appear here when HR approves them."
         tick={tick}
-        action={(run) => manager && (
+        action={(run) => (
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            <Button size="small" onClick={() => setActing({ run, kind: 'return' })}>Send back</Button>
-            <Button size="small" variant="contained" color="inherit" onClick={() => setActing({ run, kind: 'release' })}>Release</Button>
+            {details(run)}
+            {manager && <Button size="small" onClick={() => setActing({ run, kind: 'return' })}>Send back</Button>}
+            {manager && <Button size="small" variant="contained" color="inherit" onClick={() => setActing({ run, kind: 'release' })}>Release</Button>}
           </Stack>
         )}
       />
+      <Queue
+        title="Released, to pay"
+        module="payroll"
+        status="released"
+        columns={[COLUMNS[0]!, { label: 'Pay on', value: (r) => formatDate(str(r.values.payOn)) }, COLUMNS[1]!, COLUMNS[4]!]}
+        empty="No released run is waiting to be paid."
+        tick={tick}
+        action={details}
+      />
+      <Queue title="Paid" module="payroll" status="completed" columns={[COLUMNS[0]!, COLUMNS[1]!, COLUMNS[4]!]} empty="No run is paid yet." tick={tick} action={details} />
       <Log module="payroll" title="All payroll runs" />
+      {open && !acting && <PayrollRunDrawer id={open} onClose={() => setOpen(null)} onAct={(run, kind) => setActing({ run, kind })} onChange={() => setTick((t) => t + 1)} />}
       {acting && (
         <PayrollDialog
           run={acting.run}
@@ -55,46 +69,5 @@ export function Payroll({ title }: Readonly<{ title: string }>) {
         />
       )}
     </Stack>
-  );
-}
-
-export function PayrollDialog({ run, kind, onClose, onDone }: Readonly<{ run: PortalRecord; kind: 'release' | 'return'; onClose: () => void; onDone: () => void }>) {
-  const { org } = usePortal();
-  const today = dates.todayKey();
-  const [draft, setDraft] = useState({ payOn: str(run.values.payOn) >= today ? str(run.values.payOn) : today, note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const release = kind === 'release';
-  return (
-    <FormDialog
-      title={release ? `Release payroll for ${str(run.values.month)}` : `Send ${str(run.values.month)} back to HR`}
-      description={`Net pay ${formatMoney(num(run.values.net))} for ${num(run.values.employees) ?? 0} people.`}
-      submitLabel={release ? 'Release' : 'Send back'}
-      danger={!release}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = release ? check(payrollReleaseSchema(today), draft) : check(requiredNote(500, 'Tell HR what to fix.'), draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (release) await releasePayroll(org.slug, run.id, { payOn: draft.payOn, note: draft.note.trim(), today });
-        else await returnPayroll(org.slug, run.id, { note: draft.note.trim() });
-        onDone();
-      }}
-    >
-      {release && (
-        <TextField label="Pay on" type="date" value={draft.payOn} onChange={(e) => setDraft((d) => ({ ...d, payOn: e.target.value }))} error={Boolean(errors.payOn)} helperText={errors.payOn} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-      )}
-      <TextField
-        label={release ? 'Note (optional)' : 'What HR should fix'}
-        value={draft.note}
-        onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))}
-        error={Boolean(errors.note)}
-        helperText={errors.note}
-        multiline
-        minRows={2}
-        size="small"
-        fullWidth
-      />
-    </FormDialog>
   );
 }

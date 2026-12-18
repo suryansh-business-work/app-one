@@ -1,5 +1,5 @@
-import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen } from '@testing-library/react';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ExpenseDashboard } from './ExpenseDashboard.tsx';
@@ -64,13 +64,15 @@ describe('ExpenseDashboard', () => {
         dashboard: {
           count: 2, total: 1500, byStatus: { pending: { count: 1, total: 1000 }, partial: { count: 1, total: 500 } }, totalCompensation: 200,
           pendingCompensation: 1300, currentMonth: 1500, previousMonth: 800, byCategory: [{ key: 'TRANSPORT', total: 1000, count: 1 }],
-          byRelatedType: [{ key: 'UNSPECIFIED', total: 1500, count: 2 }], byCompensationMethod: [],
+          byRelatedType: [{ key: 'UNSPECIFIED', total: 1500, count: 2 }], byCompensationMethod: [], byRelatedTo: [{ key: 'Kiln Co', total: 900, count: 1 }], byPerson: [{ key: 'Dev', total: 1500, count: 2 }],
         },
       },
       [`GET ${FIN}/expense-options`]: { category: [{ kind: 'category', key: 'TRANSPORT', label: 'Transport', active: true, sortOrder: 1, id: null, builtIn: true }] },
     });
     renderPage(<ExpenseDashboard title="Expense dashboard" />, { session: admin, definition });
     expect(await screen.findByText('Transport')).toBeInTheDocument();
+    expect(screen.getByText('Kiln Co')).toBeInTheDocument();
+    expect(screen.getByText('Dev')).toBeInTheDocument();
     expect(screen.getByText('Not set')).toBeInTheDocument();
     expect(screen.getByText('Still owed back')).toBeInTheDocument();
     expect(screen.getAllByText('Nothing in this period.')).toHaveLength(1);
@@ -79,7 +81,7 @@ describe('ExpenseDashboard', () => {
   it('shows a key no option names as it is, and follows the range', async () => {
     const dashboard = {
       count: 1, total: 10, byStatus: {}, totalCompensation: 0, pendingCompensation: 0, currentMonth: 0, previousMonth: 0,
-      byCategory: [{ key: 'GADGETS', total: 10, count: 1 }], byRelatedType: [], byCompensationMethod: [],
+      byCategory: [{ key: 'GADGETS', total: 10, count: 1 }], byRelatedType: [], byCompensationMethod: [], byRelatedTo: [], byPerson: [],
     };
     const api = mockApi({ [`GET ${FIN}/ledger/dashboard`]: { summary: { count: 1, gross: 10, refunds: 0, net: 10, byCategory: [] }, dashboard }, [`GET ${FIN}/expense-options`]: {} });
     renderPage(<ExpenseDashboard title="Expense dashboard" />, { session: admin, definition });
@@ -87,6 +89,8 @@ describe('ExpenseDashboard', () => {
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-31' } });
     await screen.findByText('GADGETS');
     expect(api.to(`GET ${FIN}/ledger/dashboard`).at(-1)?.query.get('to')).toBe('2026-12-31');
+    await userEvent.click(screen.getByRole('button', { name: 'All time' }));
+    await waitFor(() => expect([...api.to(`GET ${FIN}/ledger/dashboard`).at(-1)!.query.keys()]).toEqual(['today']));
   });
 
   it('shows a failed load', async () => {
@@ -98,11 +102,31 @@ describe('ExpenseDashboard', () => {
 
 describe('RoundOffs', () => {
   it('lists the round-offs and their total', async () => {
-    mockApi({ [`GET ${FIN}/round-offs`]: { count: 1, total: 0.4, rows: [{ id: 'p1', day: '2026-12-02', reference: 'PAY-1', customer: 'Kiran', total: 1180, roundOff: 0.4 }] } });
+    mockApi({ [`GET ${FIN}/round-offs`]: { count: 1, total: 0.4, rows: [{ id: 'p1', day: '2026-12-02', reference: 'PAY-1', customer: 'Kiran', total: 1180, roundOff: 0.4, status: 'success', method: 'upi' }] } });
     renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
     expect(await screen.findByText('PAY-1')).toBeInTheDocument();
     expect(screen.getByText('Payments rounded')).toBeInTheDocument();
   });
+
+  it('filters by words, status and method, and opens the payment', async () => {
+    const row = { id: 'p1', day: '2026-12-02', reference: 'PAY-1', customer: 'Kiran', total: 1180, roundOff: 0.4, status: 'success', method: 'upi' };
+    const api = mockApi({
+      [`GET ${FIN}/round-offs`]: { count: 1, total: 0.4, rows: [row] },
+      [`GET ${FIN}/payments/p1`]: { record: record({ reference: 'PAY-1', status: 'success', total: 1180 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [] },
+    });
+    renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
+    await screen.findByText('PAY-1');
+    await userEvent.type(screen.getByLabelText('Payment or customer'), 'kiran');
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Refunded' }));
+    await userEvent.click(screen.getByLabelText('Method'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Card' }));
+    await waitFor(() => expect(Object.fromEntries(api.to(`GET ${FIN}/round-offs`).at(-1)!.query)).toMatchObject({ q: 'kiran', status: 'refunded', method: 'card' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open PAY-1' }));
+    const drawer = await screen.findByRole('dialog', { name: 'PAY-1' });
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  }, 20_000);
 
   it('says when nothing was rounded', async () => {
     mockApi({ [`GET ${FIN}/round-offs`]: { count: 0, total: 0, rows: [] } });
@@ -111,9 +135,10 @@ describe('RoundOffs', () => {
   });
 
   it('shows a dash for a payment with no reference or customer, and follows the range', async () => {
-    const api = mockApi({ [`GET ${FIN}/round-offs`]: { count: 1, total: 0.2, rows: [{ id: 'p2', day: '2026-12-03', reference: null, customer: null, total: 99.8, roundOff: 0.2 }] } });
+    const api = mockApi({ [`GET ${FIN}/round-offs`]: { count: 1, total: 0.2, rows: [{ id: 'p2', day: '2026-12-03', reference: null, customer: null, total: 99.8, roundOff: 0.2, status: '', method: '' }] } });
     renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
-    expect(await screen.findAllByText('—')).toHaveLength(2);
+    expect(await screen.findAllByText('—')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Open the payment' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
     await screen.findAllByText('—');
     expect(api.to(`GET ${FIN}/round-offs`).at(-1)?.query.get('from')).toBe('2026-11-01');

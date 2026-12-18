@@ -2,15 +2,24 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
+import { admin, byStatus, definition, FIN, M, member, settingsAnswer, toast } from './fixtures.ts';
 import { Payouts } from './Payouts.tsx';
 
 const pending = record({ payee: 'Studio Nine', kind: 'partner', collected: 4000, amountRequested: 5000, status: 'pending' }, { id: 'p1' });
 const approved = record({ payee: 'Kiln Co', kind: 'supplier', amountRequested: 900, approvedAmount: 900, status: 'approved' }, { id: 'p2' });
+const due = {
+  today: { count: 1, total: 900 }, later: { count: 2, total: 300 },
+  rows: [
+    { module: 'payouts', id: 'p2', payee: 'Kiln Co', kind: 'supplier', amount: 900, dueOn: '2026-12-01', late: true, due: true },
+    { module: 'withdrawals', id: 'w5', payee: null, kind: null, amount: 300, dueOn: '2030-01-04', late: false, due: false },
+  ],
+};
+const failed = record({ payee: 'Om', amountRequested: 70, approvedAmount: 70, status: 'failed', notes: 'IFSC rejected', attempts: 2 }, { id: 'p3' });
 const page = (session = admin) => renderPage(<Payouts title="Payouts" />, { session, definition });
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${M('payouts')}`]: byStatus({ pending: [pending], approved: [approved] }),
   [`GET ${FIN}/settings`]: settingsAnswer(),
+  [`GET ${FIN}/due`]: due,
   ...over,
 });
 
@@ -24,6 +33,48 @@ describe('Payouts', () => {
     const toPay = await screen.findByRole('table', { name: 'Approved, to pay' });
     expect(within(toPay).getByText('Kiln Co')).toBeInTheDocument();
   });
+
+  it('says what is due when, and shows when that does not load', async () => {
+    const api = mockApi(routes());
+    const first = page();
+    const table = await screen.findByRole('table', { name: 'Due to pay' });
+    expect(within(table).getByText('Late')).toBeInTheDocument();
+    expect(within(table).getByText('Withdrawal')).toBeInTheDocument();
+    expect(screen.getByText('1 payment')).toBeInTheDocument();
+    expect(screen.getByText('2 payments')).toBeInTheDocument();
+    first.unmount();
+    api.set(`GET ${FIN}/due`, { today: { count: 0, total: 0 }, later: { count: 0, total: 0 }, rows: [] });
+    const second = page();
+    expect(await screen.findByText('No payment is due.')).toBeInTheDocument();
+    second.unmount();
+    api.set(`GET ${FIN}/due`, { status: 500, body: { error: 'Payments are down.' } });
+    page();
+    expect(await screen.findByText('Payments are down.')).toBeInTheDocument();
+  });
+
+  it('pays a failed release again after a question, and shows a refusal', async () => {
+    const paid = `POST ${FIN}/payouts/p3/paid`;
+    const odd = record({ payee: 'Uma', approvedAmount: 5, status: 'failed' }, { id: 'p4' });
+    const api = mockApi(routes({ [`GET ${M('payouts')}`]: byStatus({ failed: [failed, odd] }), [paid]: { status: 409, body: { error: 'Only a failed release can be paid again.' } } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Failed' });
+    expect(within(table).getByText('IFSC rejected')).toBeInTheDocument();
+    expect(within(table).getByText('—')).toBeInTheDocument();
+    const again = async (answer: string) => {
+      await userEvent.click(within(screen.getByRole('table', { name: 'Failed' })).getAllByRole('button', { name: 'Pay again' })[0]!);
+      await userEvent.click(within(await screen.findByRole('dialog', { name: 'Pay again: Om?' })).getByRole('button', { name: answer }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    await again('Cancel');
+    expect(api.to(paid)).toHaveLength(0);
+    await again('Pay again');
+    await toast('Only a failed release can be paid again.');
+    api.set(paid, { record: failed });
+    await again('Pay again');
+    await toast('Om will be paid again.');
+    expect(api.to(paid)[1]?.body).toEqual({ outcome: 'retry', reference: '', note: '' });
+    expect(api.to(`GET ${FIN}/due`)).toHaveLength(2);
+  }, 30_000);
 
   it('lets members see but not decide', async () => {
     mockApi(routes());

@@ -31,6 +31,9 @@ export const HALF_DAY: Labels = { 'first-half': 'First half', 'second-half': 'Se
 
 export const RUN_STATUS: Labels = { draft: 'Draft', approved: 'Approved by HR', released: 'Released' };
 export const RUN_TONE: Record<string, Tone> = { draft: 'warn', approved: 'info', released: 'good' };
+/** What Finance says about paying a salary. */
+export const PAYMENT: Labels = { waiting: 'To pay', held: 'Held by Finance', processing: 'Being paid', paid: 'Paid', failed: 'Payment failed' };
+export const PAYMENT_TONE: Record<string, Tone> = { held: 'warn', processing: 'info', paid: 'good', failed: 'bad' };
 export const ISSUE: Labels = {
   'no-compensation': 'No pay revision',
   'no-bank': 'No bank account',

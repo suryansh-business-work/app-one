@@ -589,7 +589,7 @@ pub async fn record_payment(
             ("payments", "reference"),
             |n| format!("PAY-{n:04}"),
             |reference| async move {
-                let mut values = values;
+                let mut values = crate::rules::stamped("payments", values, None);
                 values.insert("reference".into(), json!(reference));
                 records
                     .create(org, "payments", &values, Some(source), &Actor::person(by))

@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { admin, byStatus, definition, FIN, M, member, settingsAnswer } from './fixtures.ts';
+import { admin, byStatus, definition, FIN, M, member, settingsAnswer, toast } from './fixtures.ts';
 import { accountText, Withdrawals } from './Withdrawals.tsx';
 
 const log = JSON.stringify([{ at: '2026-12-01T10:00:00Z', by: 'priya@acme.com', action: 'approved', note: null }]);
@@ -12,6 +12,7 @@ const page = (session = admin) => renderPage(<Withdrawals title="Withdrawals" />
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${M('withdrawals')}`]: byStatus({ pending: [pending], approved: [approved] }),
   [`GET ${FIN}/settings`]: settingsAnswer(),
+  [`GET ${FIN}/due`]: { today: { count: 0, total: 0 }, later: { count: 0, total: 0 }, rows: [] },
   ...over,
 });
 
@@ -78,6 +79,19 @@ describe('Withdrawals', () => {
     await screen.findByRole('table', { name: 'Approved, to pay' });
     expect(api.to(`POST ${FIN}/withdrawals/w2/settle`)[0]?.body).toEqual({ outcome: 'failed', reference: '', note: 'Account closed' });
   });
+
+  it('sends a failed one again', async () => {
+    const back = record({ payee: 'Tara', approvedAmount: 90, status: 'failed', failureReason: 'Account closed', method: 'upi', upiId: 'tara@okbank' }, { id: 'w7' });
+    const settle = `POST ${FIN}/withdrawals/w7/settle`;
+    const api = mockApi(routes({ [`GET ${M('withdrawals')}`]: byStatus({ failed: [back] }), [settle]: { record: back } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Failed' });
+    expect(within(table).getByText('Account closed')).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole('button', { name: 'Send again' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Send again: Tara?' })).getByRole('button', { name: 'Send again' }));
+    await toast('Tara will be paid again.');
+    expect(api.to(settle)[0]?.body).toEqual({ outcome: 'processing', reference: '', note: '' });
+  }, 20_000);
 
   it('keeps members to reading', async () => {
     mockApi(routes());

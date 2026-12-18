@@ -1,5 +1,5 @@
 /** One salary of a run: days paid, the breakdown, one-off adjustments, holds and the payslip preview. */
-import { FormDialog, check, errorMessage, formatMoney } from '@dashapp/platform-ui';
+import { FormDialog, check, errorMessage, formatDateTime, formatMoney } from '@dashapp/platform-ui';
 import Close from '@mui/icons-material/Close';
 import Delete from '@mui/icons-material/DeleteOutlined';
 import Alert from '@mui/material/Alert';
@@ -46,6 +46,8 @@ export function LineDrawer({ org, run, line, onClose, onChanged }: Props) {
         </Stack>
         <IssueChips line={line} />
         {line.values.held === true && <Alert severity="warning">On hold: {text(line, 'holdReason')}</Alert>}
+        {line.values.payStatus === 'failed' && <Alert severity="error">Finance could not pay it: {text(line, 'payNote') || 'no reason given.'}</Alert>}
+        {text(line, 'paidAt') && <Typography variant="body2">Paid {[formatDateTime(text(line, 'paidAt')), text(line, 'payReference')].filter(Boolean).join(' · ')}</Typography>}
         <Typography variant="body2" color="text.secondary">
           {num(line, 'payableDays') ?? 0} of {num(line, 'daysInMonth') ?? 0} days paid, {num(line, 'lopDays') ?? 0} unpaid
         </Typography>

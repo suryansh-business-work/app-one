@@ -1,9 +1,10 @@
 /**
  * The profit calculator: for one offering or several, what the customers pay, the tax inside it, the business's fee,
  * the channel's cut, the supplier's and the partner's shares, the expenses each side bears, and what each is left
- * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved.
+ * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved, opened again
+ * and changed.
  */
-import { Card, formatMoney, SectionHeader, useApi, usePortal, moneyLabel, ScrollBox } from '@dashapp/platform-ui';
+import { Card, formatDateTime, formatMoney, SectionHeader, useApi, usePortal, moneyLabel, ScrollBox, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -17,8 +18,8 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { calculateProfit, num, saveScenario, settingsPath, type ProfitEntry, type ProfitResult, type ProfitTotals, type SettingsAnswer } from './api.ts';
-import { Log } from './common.tsx';
+import { calculateProfit, jsonList, listPath, num, saveScenario, settingsPath, str, updateScenario, type ProfitEntry, type ProfitResult, type ProfitTotals, type RecordPage, type SettingsAnswer } from './api.ts';
+import { Empty, Loading, Log, Problem } from './common.tsx';
 
 type NumberKey = Exclude<keyof ProfitEntry, 'label' | 'expenses'>;
 const NUMBERS: Array<[NumberKey, string]> = [
@@ -36,12 +37,17 @@ export function newEntry(settings: Record<string, unknown> | null, n = 1): Profi
   };
 }
 
+/** A saved scenario's offerings; a part an older one lacks is filled from a new offering. */
+export const entriesOf = (r: PortalRecord): ProfitEntry[] => jsonList<Partial<ProfitEntry>>(r.values.entries).map((e, i) => ({ ...newEntry(null, i + 1), ...e }));
+
 export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const settings = useApi<SettingsAnswer>(settingsPath(org.slug));
   const [entries, setEntries] = useState<ProfitEntry[] | null>(null);
   const [answer, setAnswer] = useState<{ results: ProfitResult[]; totals: ProfitTotals } | null>(null);
   const [name, setName] = useState('');
+  const [opened, setOpened] = useState<PortalRecord | null>(null);
+  const saved = useApi<RecordPage>(listPath(org.slug, 'profit-scenarios', {}, 'updatedAt'));
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -53,7 +59,14 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
     setEntries((list) => list!.map((e, j) => (j === i ? { ...e, ...patch } : e)));
     setAnswer(null);
   };
-  const run = async (save: boolean) => {
+  const open = (r: PortalRecord) => {
+    setOpened(r);
+    setName(str(r.values.name));
+    setEntries(entriesOf(r));
+    setAnswer(null);
+    setMessage(null);
+  };
+  const run = async (save: 'new' | 'changes' | null) => {
     setMessage(null);
     try {
       if (save) {
@@ -61,7 +74,10 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
           setMessage({ tone: 'error', text: 'Name the scenario to save it.' });
           return;
         }
-        await saveScenario(org.slug, { name: name.trim(), entries, notes: '' });
+        const body = { name: name.trim(), entries, notes: str(opened?.values.notes) };
+        const { record } = save === 'changes' ? await updateScenario(org.slug, opened!, body) : await saveScenario(org.slug, body);
+        setOpened(record);
+        saved.reload();
         setMessage({ tone: 'success', text: 'Scenario saved.' });
       }
       setAnswer(await calculateProfit(org.slug, entries));
@@ -99,14 +115,37 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
           </Stack>
         </Card>
       ))}
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+      <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
         <Button onClick={() => { setEntries([...entries, newEntry(settings.data?.settings ?? null, entries.length + 1)]); setAnswer(null); }}>Add offering</Button>
-        <Button variant="contained" color="inherit" onClick={() => void run(false)}>Calculate</Button>
+        <Button variant="contained" color="inherit" onClick={() => void run(null)}>Calculate</Button>
         <TextField label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} size="small" />
-        <Button onClick={() => void run(true)}>Save scenario</Button>
+        {opened && <Button onClick={() => void run('changes')}>Save changes</Button>}
+        <Button onClick={() => void run('new')}>{opened ? 'Save as new' : 'Save scenario'}</Button>
       </Stack>
       {message && <Alert severity={message.tone}>{message.text}</Alert>}
       {answer && <Results entries={entries} answer={answer} />}
+      <Card title="Open a scenario">
+        {saved.error ? <Problem error={saved.error} retry={saved.reload} /> : !saved.data ? <Loading /> : saved.data.items.length === 0 ? <Empty>No scenario saved yet.</Empty> : (
+          <ScrollBox label="Scenarios to open">
+            <Table size="small" aria-label="Scenarios to open">
+              <TableHead>
+                <TableRow><TableCell>Name</TableCell><TableCell>Saved</TableCell><TableCell align="right">Offerings</TableCell><TableCell align="right">Business keeps</TableCell><TableCell /></TableRow>
+              </TableHead>
+              <TableBody>
+                {saved.data.items.map((r) => (
+                  <TableRow key={r.id} selected={r.id === opened?.id}>
+                    <TableCell>{str(r.values.name)}</TableCell>
+                    <TableCell>{formatDateTime(r.updatedAt)}</TableCell>
+                    <TableCell align="right">{entriesOf(r).length}</TableCell>
+                    <TableCell align="right">{formatMoney(num(r.values.businessNet))}</TableCell>
+                    <TableCell align="right"><Button size="small" color="inherit" aria-label={`Open ${str(r.values.name)}`} onClick={() => open(r)}>Open</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
+        )}
+      </Card>
       <Log module="profit-scenarios" title="Saved scenarios" />
     </Stack>
   );

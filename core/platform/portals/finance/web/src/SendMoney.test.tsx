@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
+import { admin, byStatus, definition, FIN, M, member, toast } from './fixtures.ts';
 import { SendMoney } from './SendMoney.tsx';
 
 const queued = record({ recipient: 'Studio Nine', category: 'adjustment', reason: 'Overcharged', amount: 2500, method: 'neft', accountHolder: 'Studio Nine LLP', accountNumber: '•••• 7766', ifsc: 'SBIN0000001', status: 'queued' }, { id: 't1' });
@@ -22,6 +22,19 @@ describe('SendMoney', () => {
     expect(within(table).getByText('Overcharged')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send money' })).not.toBeInTheDocument();
   });
+
+  it('sends a failed one again', async () => {
+    const back = record({ recipient: 'Tara', amount: 90, status: 'failed', failureReason: 'Account closed', attempts: 1 }, { id: 't7' });
+    const settle = `POST ${FIN}/transfers/t7/settle`;
+    const api = mockApi(routes({ [`GET ${M('transfers')}`]: byStatus({ failed: [back] }), [settle]: { record: back } }));
+    page();
+    const table = await screen.findByRole('table', { name: 'Failed' });
+    expect(within(table).getByText('Account closed')).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole('button', { name: 'Send again' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Send again: Tara?' })).getByRole('button', { name: 'Send again' }));
+    await toast('Tara will be paid again.');
+    expect(api.to(settle)[0]?.body).toEqual({ outcome: 'processing', reference: '', note: '' });
+  }, 20_000);
 
   it('checks a typed account twice and needs the acknowledgement', async () => {
     const api = mockApi(routes({ [`POST ${FIN}/transfers`]: { record: queued, repeated: false } }));

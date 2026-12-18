@@ -146,5 +146,6 @@ Every page has a Vitest file next to it.
 - Some reference features are not part of dashapp: pods, clubs, venues, hosts, coins, accounts that were never recorded, and public share links.
 - HR "release" publishes payslips. Finance's own release or return of the payroll it got from an approved run comes back
   through reactions on `finance.payroll.updated` (released: status and `releasedAt`; returned: back to draft with
-  the note).
+  the note; completed: when every salary was paid, and the reference). `finance.salaries.updated` brings back each salary's
+  payment (to pay, held, being paid, paid, failed with the reason).
 - "Today" is the UTC date.

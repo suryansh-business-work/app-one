@@ -1,7 +1,8 @@
 /**
  * Send money: pay someone directly (a salary correction, a refund, a reimbursement). The money goes to a verified
  * account, or to one typed in here twice that Finance confirms they checked. A form sent twice (a double click, a
- * retry) makes one transfer. Every transfer is logged; Finance records what the bank did with it.
+ * retry) makes one transfer. Every transfer is logged; Finance records what the bank did with it and
+ * sends a failed one again.
  */
 import { check, formatMoney, FormDialog, SectionHeader, useApi, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -15,6 +16,7 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { accountsPath, num, sendMoney, settleTransfer, str, type Account } from './api.ts';
 import { Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { FailedList } from './FailedList.tsx';
 import { PaidList } from './PaidList.tsx';
 import { TRANSFER_CATEGORIES, transferSchema } from './schemas.ts';
 
@@ -27,6 +29,7 @@ const COLUMNS: Column[] = [
 ];
 
 export function SendMoney({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
   const manager = useManager();
   const [sending, setSending] = useState(false);
   const [settling, setSettling] = useState<PortalRecord | null>(null);
@@ -44,6 +47,7 @@ export function SendMoney({ title }: Readonly<{ title: string }>) {
       {notice && <Alert severity="success" onClose={() => setNotice(null)}>{notice}</Alert>}
       <Queue title="Queued" module="transfers" status="queued" columns={COLUMNS} empty="No transfer is queued." tick={tick} action={action} />
       <Queue title="At the bank" module="transfers" status="processing" columns={COLUMNS} empty="No transfer is at the bank." tick={tick} action={action} />
+      <FailedList module="transfers" tick={tick} retryLabel="Send again" retry={(r) => settleTransfer(org.slug, r.id, { outcome: 'processing', reference: '', note: '' })} onDone={() => setTick((t) => t + 1)} />
       <PaidList module="transfers" tick={tick} />
       <Log module="transfers" title="Send money log" />
       {sending && (

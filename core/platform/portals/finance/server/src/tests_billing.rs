@@ -12,29 +12,35 @@ const OK: StatusCode = StatusCode::OK;
 const BAD: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 
 impl World {
-    async fn ask(&self, who: &str, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn ask(
+        &self,
+        who: &str,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
         let body = (method != Method::GET).then_some(body);
         self.call(who, method, &format!("/finance{path}"), body)
             .await
     }
 
-    async fn post(&self, path: &str, body: Value) -> Value {
+    pub(crate) async fn post(&self, path: &str, body: Value) -> Value {
         let (s, v) = self.ask(&self.priya, Method::POST, path, body).await;
         assert!(s.is_success(), "{path}: {s} {v}");
         v
     }
 
-    async fn no(&self, path: &str, body: Value) -> Value {
+    pub(crate) async fn no(&self, path: &str, body: Value) -> Value {
         let (s, v) = self.ask(&self.priya, Method::POST, path, body).await;
         assert_eq!(s, BAD, "{path}: {v}");
         v
     }
 
-    async fn put(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn put(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.ask(&self.priya, Method::PUT, path, body).await
     }
 
-    async fn read(&self, path: &str) -> Value {
+    pub(crate) async fn read(&self, path: &str) -> Value {
         let (s, v) = self.ask(&self.dev, Method::GET, path, Value::Null).await;
         assert_eq!(s, OK, "{path}: {v}");
         v
@@ -57,7 +63,7 @@ impl World {
         assert_eq!(s, OK, "{v}");
     }
 
-    async fn messages(&self, event: &str) -> Vec<Map<String, Value>> {
+    pub(crate) async fn messages(&self, event: &str) -> Vec<Map<String, Value>> {
         let key = Map::from_iter([("event".to_owned(), json!(event))]);
         let all = self.h.records.all(ORG, "alert-messages", &key).await;
         all.unwrap().into_iter().map(|r| r.values).collect()

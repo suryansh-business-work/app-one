@@ -11,7 +11,9 @@ mod billing;
 mod dashboard;
 mod documents;
 mod history;
+mod intake;
 mod invoices;
+mod ledger;
 mod locks;
 mod money;
 mod notices;
@@ -19,16 +21,19 @@ mod payments;
 mod pdf;
 mod routes;
 mod rules;
+mod salaries;
 mod startup;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_billing;
+#[cfg(test)]
+mod tests_money;
 mod tools;
 
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
 use portal_engine::links::PublicPage;
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
@@ -64,8 +69,12 @@ impl Extension for Finance {
     }
 
     /// Finance's own record events: each is kept in the change history, and some raise an alert (`alerts::EVENTS`).
+    /// Also the money customers pay in other portals (`intake.rs`) and HR's salary lines (`salaries.rs`).
     fn bindings(&self) -> Vec<String> {
-        history::bindings().collect()
+        history::bindings()
+            .chain(intake::EVENTS.iter().map(|e| (*e).to_owned()))
+            .chain([salaries::EVENTS.to_owned()])
+            .collect()
     }
 
     fn before_write<'a>(
@@ -75,10 +84,25 @@ impl Extension for Finance {
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             match draft.module.as_str() {
-                "invoices" => invoices::before_write(records, draft).await,
-                "payments" => payments::before_write(records, draft).await,
-                _ => Ok(()),
+                "invoices" => invoices::before_write(records, draft).await?,
+                "payments" => payments::before_write(records, draft).await?,
+                "expense-options" if draft.kind == WriteKind::Delete => {
+                    let (kind, key) = (draft.was("kind"), draft.was("key"));
+                    let used = ledger::used(records, &draft.org, kind, key).await?;
+                    if used > 0 {
+                        return Err(routes::refuse(format!(
+                            "Used by {used} expense{}. Switch it off instead of deleting it.",
+                            if used == 1 { "" } else { "s" }
+                        )));
+                    }
+                }
+                _ => {}
             }
+            if matches!(draft.kind, WriteKind::Create | WriteKind::Update) {
+                let before = draft.current.as_ref().map(|c| &c.values);
+                draft.values = rules::stamped(&draft.module, draft.values.clone(), before);
+            }
+            Ok(())
         })
     }
 
@@ -91,6 +115,9 @@ impl Extension for Finance {
                     // One organization's trouble does not hold up the others.
                     if let Err(e) = invoices::sweep(&records, &org).await {
                         tracing::warn!(org, error = %e.message, "invoice round failed");
+                    }
+                    if let Err(e) = alerts::stuck_refunds(&records, &org).await {
+                        tracing::warn!(org, error = %e.message, "refund round failed");
                     }
                 }
                 Ok(())
@@ -112,7 +139,14 @@ impl Extension for Finance {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.source == "hr" {
+                return salaries::take(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.source != records.def.id {
+                return intake::take(records, ev).await.map_err(|e| e.message);
+            }
             history::keep(records, ev).await.map_err(|e| e.message)?;
+            salaries::on_run(records, ev).await.map_err(|e| e.message)?;
             alerts::raise(records, ev)
                 .await
                 .map(|_| ())

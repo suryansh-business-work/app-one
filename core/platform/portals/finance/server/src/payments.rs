@@ -22,6 +22,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+/// What a refund of a failed-payment case is made from: `finance.failed-payments:<case id>`.
+pub const CASE: &str = "finance.failed-payments:";
 /// The public page of a payment's receipt.
 pub const RECEIPT: &str = "receipt";
 /// The most payments one PDF lists.
@@ -520,7 +522,7 @@ pub async fn refund(
         let reference = text(&payment.values, "reference").unwrap_or_default();
         let values = obj(json!({
             "reference": format!("{reference}-R{}", fresh_id()),
-            "payment": payment.id,
+            "payment": payment.id, "paymentReference": reference,
             "customer": payment.values.get("customer"),
             "customerEmail": payment.values.get("customerEmail"),
             "kind": kind, "orderTotal": total, "amount": amount, "mode": mode, "status": "requested", "attempts": 0,
@@ -528,7 +530,13 @@ pub async fn refund(
             "log": json!([{ "at": rules::now_rfc3339(), "by": by, "action": "asked", "note": r.note.trim() }]).to_string(),
         }));
         let refund = records
-            .create(org, "refunds", &values, source.clone(), &Actor::person(by))
+            .create(
+                org,
+                "refunds",
+                &rules::stamped("refunds", values, None),
+                source.clone(),
+                &Actor::person(by),
+            )
             .await?;
         let saved = save(
             records,
@@ -544,7 +552,7 @@ pub async fn refund(
     .await
 }
 
-fn refunded_values(total: f64, refunded: f64) -> Map<String, Value> {
+pub(crate) fn refunded_values(total: f64, refunded: f64) -> Map<String, Value> {
     let status = if refunded <= 0.0 {
         "success"
     } else if refunded >= total {
@@ -617,10 +625,64 @@ pub async fn refund_step(
         Ok(saved)
     })
     .await?;
+    if matches!(s.outcome.as_str(), "refunded" | "dropped")
+        && let Some(case) = saved.source.as_deref().and_then(|s| s.strip_prefix(CASE))
+    {
+        let case = one(records, org, "failed-payments", case).await?;
+        if status_of(&case) == "approved" {
+            let to = if s.outcome == "refunded" {
+                "refunded"
+            } else {
+                "closed"
+            };
+            let set = obj(json!({ "status": to }));
+            save(records, org, "failed-payments", &case, set, by).await?;
+        }
+    }
     if s.outcome == "refunded" {
         tell_refunded(records, org, by, &saved).await;
     }
     Ok(saved)
+}
+
+/// Tells the customer what was decided about a failed payment they asked about. The decision is saved already, so a
+/// notice that cannot be queued is logged, never an error.
+pub async fn tell_decided(records: &Records, org: &str, by: &str, case: &RecordView) {
+    let told = async {
+        let Some(to) = text(&case.values, "customerEmail") else {
+            return Ok(false);
+        };
+        let desk = invoices::desk(records, org).await?;
+        let amount = number(&case.values, "amount");
+        let cash = money(amount, &desk.currency);
+        let (subject, what) = match status_of(case).as_str() {
+            "approved" => (
+                format!("We are refunding {cash}"),
+                format!(
+                    "We checked your payment of {cash}. The money is on its way back to you, and we will write again when it is sent."
+                ),
+            ),
+            _ => (
+                format!("About your payment of {cash}"),
+                format!("We checked your payment of {cash}. There is nothing to refund."),
+            ),
+        };
+        let mut lines = vec![what];
+        lines.extend(text(&case.values, "decisionNote").map(|n| format!("Note: {n}")));
+        let name = text(&case.values, "customer").unwrap_or_default();
+        let n = Notice {
+            event: "claim-decided",
+            record: format!("failed-payments:{}", case.id),
+            to: &to,
+            subject,
+            body: letter(&name, "", &lines, &desk),
+            amount: Some(amount),
+        };
+        notices::queue(records, org, by, n, None).await
+    };
+    if let Err(e) = told.await {
+        tracing::warn!(org, case = %case.id, error = %e.message, "customer not told");
+    }
 }
 
 /// The refund is saved already, so a notice that cannot be queued is logged, never an error.

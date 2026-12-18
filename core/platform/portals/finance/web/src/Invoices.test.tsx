@@ -77,7 +77,7 @@ describe('Invoices', () => {
     await userEvent.click(within(form).getByLabelText('Prices include tax'));
     await press(form, 'Add line');
     await waitFor(() => expect((api.to(`POST ${I}/preview`).at(-1)?.body as { lines: unknown[] }).lines).toEqual([expect.objectContaining({ description: 'Consulting', unitPrice: 400, tax: 'r1' })]));
-    expect(within(form).getByText('₹1,180.00')).toBeInTheDocument();
+    expect(await within(form).findByText('₹1,180.00')).toBeInTheDocument();
     api.set(`POST ${I}`, { status: 201, body: { record: invoice({ status: 'draft' }) } });
     await press(form, 'Save draft');
     expect(await screen.findByRole('dialog', { name: 'Draft invoice' })).toBeInTheDocument();

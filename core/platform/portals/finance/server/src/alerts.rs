@@ -20,6 +20,7 @@ pub const EVENTS: &[&str] = &[
     "finance.refunds.updated",
     "finance.failed-payments.created",
     "finance.expenses.created",
+    "finance.salaries.updated",
 ];
 
 /// One alert event, read off a record event.
@@ -126,6 +127,12 @@ pub fn alert_of(kind: &str, data: &Value, currency: &str) -> Option<Alert> {
                 num(data, "amount"),
                 text(data, "error"),
             ),
+            ("salaries", "updated") if changed_to(data, "status", "failed") => (
+                "payroll-payout-failed",
+                "A salary payout failed",
+                None,
+                text(data, "error"),
+            ),
             ("expenses", "created") => (
                 "expense-claim",
                 "An expense was submitted",
@@ -177,7 +184,60 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
     let Some(alert) = alert_of(&ev.kind, &ev.data, &records.currency(&ev.org_id)) else {
         return Ok(0);
     };
-    let org = &ev.org_id;
+    let by = if ev.actor.is_empty() {
+        "finance@events"
+    } else {
+        &ev.actor
+    };
+    queue(records, &ev.org_id, by, &alert).await
+}
+
+/// A refund that was asked for or sent this many days ago and is still not finished is stuck.
+const STUCK_DAYS: i64 = 3;
+
+/// Alerts about refunds that do not move on. Each refund alerts once per rule.
+pub async fn stuck_refunds(records: &Records, org: &str) -> ApiResult<usize> {
+    let before = portal_engine::calendar::add_days(&crate::rules::today(), -STUCK_DAYS);
+    let currency = records.currency(org);
+    let mut queued = 0;
+    for status in ["requested", "processing"] {
+        let waiting = Map::from_iter([("status".to_owned(), json!(status))]);
+        for r in records.all(org, "refunds", &waiting).await? {
+            let since = r
+                .values
+                .get("statusAt")
+                .and_then(Value::as_str)
+                .unwrap_or(&r.created_at);
+            if since.get(..10).unwrap_or_default() > before.as_str() {
+                continue;
+            }
+            let get = |k: &str| r.values.get(k).and_then(Value::as_str).unwrap_or_default();
+            let amount = r.values.get("amount").and_then(Value::as_f64);
+            let alert = Alert {
+                event: "refund-stuck",
+                amount,
+                subject: format!("A refund is stuck: {}", get("reference")),
+                body: format!(
+                    "The refund {} to {} has been {status} since {}.\nAmount: {}",
+                    get("reference"),
+                    if get("customer").is_empty() {
+                        "the customer"
+                    } else {
+                        get("customer")
+                    },
+                    since.get(..10).unwrap_or_default(),
+                    money(amount.unwrap_or(0.0), &currency)
+                ),
+                record: format!("refunds:{}", r.id),
+            };
+            queued += queue(records, org, "finance@events", &alert).await?;
+        }
+    }
+    Ok(queued)
+}
+
+/// One message per enabled rule that takes the alert; a rule alerts once per record and event.
+async fn queue(records: &Records, org: &str, by: &str, alert: &Alert) -> ApiResult<usize> {
     let rules = records
         .all(
             org,
@@ -185,13 +245,9 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
             &Map::from_iter([("event".to_owned(), json!(alert.event))]),
         )
         .await?;
-    let actor = Actor::person(if ev.actor.is_empty() {
-        "finance@events"
-    } else {
-        &ev.actor
-    });
+    let actor = Actor::person(by);
     let mut queued = 0;
-    for rule in rules.iter().filter(|r| rule_takes(&r.values, &alert)) {
+    for rule in rules.iter().filter(|r| rule_takes(&r.values, alert)) {
         let channel = rule
             .values
             .get("channel")

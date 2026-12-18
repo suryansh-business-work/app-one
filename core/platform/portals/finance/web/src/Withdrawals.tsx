@@ -1,7 +1,7 @@
 /**
  * Withdrawals: payees take out what they have earned. Finance approves, approves part or rejects each request (an
- * unverified account needs an acknowledgement), then records what the bank did. Every step lands in the request's
- * log. The minimum a payee may withdraw is set here too.
+ * unverified account needs an acknowledgement), then records what the bank did; one the bank sent back can be sent
+ * again. Every step lands in the request's log. The minimum a payee may withdraw is set here too.
  */
 import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -22,6 +22,8 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { decideWithdrawal, jsonList, num, settleWithdrawal, str } from './api.ts';
 import { Empty, Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { DueCard } from './DueCard.tsx';
+import { FailedList } from './FailedList.tsx';
 import { PaidList } from './PaidList.tsx';
 import { minimumsSchema, withdrawalSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
@@ -46,6 +48,7 @@ const COLUMNS: Column[] = [
 type LogLine = { at: string; by: string; action: string; note: string | null };
 
 export function Withdrawals({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
   const manager = useManager();
   const [deciding, setDeciding] = useState<PortalRecord | null>(null);
   const [settling, setSettling] = useState<PortalRecord | null>(null);
@@ -67,11 +70,13 @@ export function Withdrawals({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="Requests to withdraw earnings, their decisions and payouts, and the minimum per payee type." />
       {!manager && <ReadOnlyNote />}
+      <DueCard tick={tick} />
       <Queue title="Waiting for a decision" module="withdrawals" status="pending" columns={COLUMNS} empty="No withdrawal is waiting." tick={tick}
         action={(r) => manager && <Button size="small" onClick={() => setDeciding(r)}>Decide</Button>} />
       <Queue title="Approved, to pay" module="withdrawals" status="approved" columns={approvedColumns} empty="Nothing approved is waiting to be paid." tick={tick} action={settleAction} />
       <Queue title="Approved in part, to pay" module="withdrawals" status="partially-approved" columns={approvedColumns} empty="Nothing approved in part is waiting." tick={tick} action={settleAction} />
       <Queue title="At the bank" module="withdrawals" status="processing" columns={approvedColumns} empty="No payout is at the bank." tick={tick} action={settleAction} />
+      <FailedList module="withdrawals" tick={tick} retryLabel="Send again" retry={(r) => settleWithdrawal(org.slug, r.id, { outcome: 'processing', reference: '', note: '' })} onDone={done} />
       <SettingsForm title="Minimum withdrawal" fields={MINIMUMS} schema={minimumsSchema} />
       <PaidList module="withdrawals" tick={tick} />
       <Log module="withdrawals" title="All withdrawals" />

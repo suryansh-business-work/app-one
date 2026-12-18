@@ -32,6 +32,7 @@ pub async fn create(
     if let Some(n) = &plain {
         values.insert(FIELD.into(), json!(mask(n)));
     }
+    let values = crate::rules::stamped(module, values, None);
     let saved = records.create(org, module, &values, None, actor).await?;
     if let Some(n) = &plain {
         vault::put(&records.db, sealer, org, module, &saved.id, n).await?;

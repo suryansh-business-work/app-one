@@ -347,6 +347,8 @@
         { "key": "approvedBy", "label": "Approved by", "type": "text" },
         { "key": "approvedAt", "label": "Approved at", "type": "datetime" },
         { "key": "releasedAt", "label": "Released at", "type": "datetime" },
+        { "key": "paidAt", "label": "All paid at", "type": "datetime" },
+        { "key": "payReference", "label": "Payment reference", "type": "text" },
         { "key": "returnNote", "label": "Returned with", "type": "longtext", "help": "Why an approved run was sent back to draft." },
         { "key": "history", "label": "History", "type": "longtext" }
       ]
@@ -379,7 +381,13 @@
         { "key": "issues", "label": "Issues", "type": "multiselect", "list": true, "filter": true, "options": [{ "value": "no-compensation", "label": "No salary set" }, { "value": "no-bank", "label": "No bank account" }, { "value": "negative-net", "label": "Net pay below zero" }, { "value": "unsupported-currency", "label": "Currency not supported" }, { "value": "pending-leave", "label": "Leave not decided" }, { "value": "target-not-reviewed", "label": "Target not reviewed" }] },
         { "key": "breakdown", "label": "Breakdown", "type": "longtext", "help": "Each salary line with the amount for the days paid.", "private": true },
         { "key": "adjustments", "label": "Adjustments", "type": "longtext", "help": "One-off additions and deductions.", "private": true },
-        { "key": "published", "label": "Payslip published", "type": "boolean", "defaultValue": false, "filter": true }
+        { "key": "published", "label": "Payslip published", "type": "boolean", "defaultValue": false, "filter": true },
+        { "key": "payStatus", "label": "Payment", "type": "select", "filter": true, "help": "What Finance says about paying this salary.", "options": [
+          { "value": "waiting", "label": "To pay" }, { "value": "held", "label": "Held by Finance" }, { "value": "processing", "label": "Being paid" },
+          { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Payment failed" }] },
+        { "key": "paidAt", "label": "Paid at", "type": "datetime" },
+        { "key": "payReference", "label": "Payment reference", "type": "text" },
+        { "key": "payNote", "label": "Why it is not paid", "type": "text" }
       ]
     },
     {
@@ -477,6 +485,20 @@
     {"on":"website.applications.created","action":"create","module":"candidates","set":{"name":"$title","email":"$values.email","phone":"$values.phone","role":"$values.role","stage":"applied","sourcedFrom":"careers-page","resumeUrl":"$values.resumeUrl"}},
     {"on":"finance.payroll.updated","when":[{"field":"status","op":"changed"},{"field":"status","op":"eq","value":"released"}],"action":"update","module":"payroll-runs","set":{"status":"released","releasedAt":"$values.releasedAt"}},
     {"on":"finance.payroll.updated","when":[{"field":"status","op":"changed"},{"field":"status","op":"eq","value":"returned"}],"action":"update","module":"payroll-runs","set":{"status":"draft","returnNote":"$values.returnNote","approvedBy":null,"approvedAt":null}},
+    {
+      "on": "finance.payroll.updated",
+      "when": [{ "field": "status", "op": "changed" }, { "field": "status", "op": "eq", "value": "completed" }],
+      "action": "update",
+      "module": "payroll-runs",
+      "set": { "paidAt": "$values.completedAt", "payReference": "$values.paymentReference" }
+    },
+    {
+      "on": "finance.salaries.updated",
+      "when": [{ "field": "status", "op": "changed" }],
+      "action": "update",
+      "module": "payroll-lines",
+      "set": { "payStatus": "$values.status", "paidAt": "$values.paidAt", "payReference": "$values.reference", "payNote": "$values.error" }
+    },
     {
       "on": "employee.leave-requests.created",
       "action": "create",

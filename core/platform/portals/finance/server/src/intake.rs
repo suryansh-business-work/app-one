@@ -1,0 +1,323 @@
+//! Money customers pay in other portals, kept in the payment log without typing it in: payments on the Client portal's
+//! invoices, and what the shop writes into its own money log (payments and refunds of orders). Every event carries the
+//! other portal's record, so the same event again changes nothing, and a payment Finance already refunded or matched
+//! to an invoice is never moved back.
+
+use crate::billing::{major, minor};
+use crate::invoices::{MONEY_LOCK, matches_of};
+use crate::locks::hold;
+use crate::payments::refunded_values;
+use crate::routes::{obj, save, status_of};
+use crate::rules::{number, text};
+use mongodb::Collection;
+use mongodb::bson::{Document, doc};
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::records::{Actor, RecordView, Records};
+use serde_json::{Map, Value, json};
+
+/// What other portals say about money customers paid.
+pub const EVENTS: [&str; 7] = [
+    "client.invoices.created",
+    "client.invoices.updated",
+    "client.payments.created",
+    "client.payments.updated",
+    "ecomm.orders.created",
+    "ecomm.orders.updated",
+    "ecomm.payments.created",
+];
+/// Who a payment belongs to, as its invoice or order says: a payment's own event carries only the id of it.
+const ABOUT: &str = "_intake_about";
+/// Who wrote a payment that came by event.
+pub const BY: &str = "finance@events";
+const SHOP: &str = "Shop";
+const ONLINE: &str = "Razorpay";
+
+pub async fn take(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    if !EVENTS.contains(&ev.kind.as_str()) {
+        return Ok(());
+    }
+    let Some(v) = ev.data["values"].as_object() else {
+        return Ok(());
+    };
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    match ev.kind.as_str() {
+        "client.payments.created" | "client.payments.updated" => client(records, ev, id, v).await,
+        "ecomm.payments.created" if text(v, "kind").as_deref() == Some("refund") => {
+            shop_refund(records, ev, id, v).await
+        }
+        "ecomm.payments.created" => shop_payment(records, ev, id, v).await,
+        _ => remember(records, ev, id, v).await,
+    }
+}
+
+/// Keeps an invoice's or order's number and customer for the payments that come for it.
+async fn remember(
+    records: &Records,
+    ev: &Envelope,
+    id: &str,
+    v: &Map<String, Value>,
+) -> ApiResult<()> {
+    let org = &ev.org_id;
+    let number = text(v, "number").unwrap_or_default();
+    let email = text(v, "email").unwrap_or_default();
+    let what = text(v, "title").unwrap_or_default();
+    let about: Collection<Document> = records.db.collection(ABOUT);
+    about
+        .update_one(
+            doc! { "_id": format!("{org}|{}|{id}", ev.source) },
+            doc! { "$set": { "orgId": org, "number": &number, "email": &email, "what": &what } },
+        )
+        .upsert(true)
+        .await?;
+    if ev.source != "ecomm" || number.is_empty() || email.is_empty() {
+        return Ok(());
+    }
+    // The order may arrive after its payment.
+    let mine = obj(json!({ "gateway": SHOP, "gatewayOrderId": number, "customerEmail": null }));
+    for p in records.all(org, "payments", &mine).await? {
+        let set = obj(json!({ "customerEmail": email }));
+        save(records, org, "payments", &p, set, BY).await?;
+    }
+    Ok(())
+}
+
+async fn about_of(records: &Records, org: &str, portal: &str, id: &str) -> ApiResult<Document> {
+    let about: Collection<Document> = records.db.collection(ABOUT);
+    Ok(about
+        .find_one(doc! { "_id": format!("{org}|{portal}|{id}") })
+        .await?
+        .unwrap_or_default())
+}
+
+/// The id of the record a `ref` field links to (an event carries the id itself).
+fn linked(v: &Map<String, Value>, key: &str) -> String {
+    text(v, key).unwrap_or_default()
+}
+
+/// A short, unique payment number for money that came from another portal.
+fn numbered(prefix: &str, id: &str) -> String {
+    let tail: String = id.chars().filter(char::is_ascii_alphanumeric).collect();
+    let from = tail.len().saturating_sub(12);
+    format!("{prefix}-{}", tail[from..].to_uppercase())
+}
+
+/// Saves a payment, or moves the one this source made on. Once Finance used the money its record stays as it is.
+async fn put(
+    records: &Records,
+    org: &str,
+    source: &str,
+    values: Map<String, Value>,
+) -> ApiResult<()> {
+    hold(records, org, MONEY_LOCK, async {
+        let Some(now) = records.find_by_source(org, "payments", source).await? else {
+            records
+                .create(
+                    org,
+                    "payments",
+                    &crate::rules::stamped("payments", values, None),
+                    Some(source.to_owned()),
+                    &Actor::person(BY),
+                )
+                .await?;
+            return Ok(());
+        };
+        let used = number(&now.values, "refundedAmount") > 0.0
+            || !matches_of(records, org, "payment", &now.id)
+                .await?
+                .is_empty();
+        let back =
+            text(&values, "status").as_deref() == Some("pending") && status_of(&now) != "pending";
+        let mut set = values;
+        set.remove("reference");
+        let same = set.iter().all(|(k, v)| {
+            now.values.get(k) == Some(v)
+                || (v.is_null() && now.values.get(k).is_none_or(Value::is_null))
+        });
+        if !used && !back && !same {
+            save(records, org, "payments", &now, set, BY).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// A payment on a Client portal invoice: waiting while the team checks it, received once confirmed, failed when the
+/// team turned it down.
+async fn client(
+    records: &Records,
+    ev: &Envelope,
+    id: &str,
+    v: &Map<String, Value>,
+) -> ApiResult<()> {
+    let org = &ev.org_id;
+    let status = match text(v, "status").as_deref() {
+        Some("submitted") => "pending",
+        Some("confirmed") => "success",
+        Some("rejected") => "failed",
+        _ => return Ok(()),
+    };
+    let about = about_of(records, org, "client", &linked(v, "invoice")).await?;
+    let word = |k: &str| about.get_str(k).unwrap_or_default().trim().to_owned();
+    let method = text(v, "method").unwrap_or_default();
+    let online = method == "razorpay";
+    let reference = text(v, "reference");
+    let by = text(v, "submittedBy").filter(|_| !online);
+    let invoice = match (word("number"), word("what")) {
+        (n, w) if n.is_empty() => w,
+        (n, w) if w.is_empty() => format!("Invoice {n}"),
+        (n, w) => format!("Invoice {n}: {w}"),
+    };
+    let day = text(v, "paidOn").map(|d| format!("{d}T00:00:00Z"));
+    let values = obj(json!({
+        "reference": numbered("CLIENT", id),
+        "customer": by.clone().unwrap_or_else(|| "Client".into()),
+        "customerEmail": by,
+        "description": if invoice.is_empty() { "Client invoice".into() } else { invoice },
+        "method": known_method(&method),
+        "gateway": if online { json!(ONLINE) } else { Value::Null },
+        "gatewayPaymentId": if online { json!(reference) } else { Value::Null },
+        "bankReference": if online { Value::Null } else { json!(reference) },
+        "total": major(minor(number(v, "amount"))),
+        "status": status,
+        "paidAt": if status == "success" { json!(day) } else { Value::Null },
+        "error": if status == "failed" {
+            json!(text(v, "decisionNote").unwrap_or_else(|| "The payment was not found.".into()))
+        } else {
+            Value::Null
+        },
+    }));
+    put(records, org, &format!("client.payments:{id}"), values).await
+}
+
+/// A payment method of another portal as one of Finance's own.
+fn known_method(given: &str) -> &'static str {
+    match given {
+        "upi" => "upi",
+        "card" => "card",
+        "cash" => "cash",
+        "bank-transfer" => "bank-transfer",
+        "wallet" => "wallet",
+        "netbanking" => "netbanking",
+        _ => "other",
+    }
+}
+
+async fn shop_payment(
+    records: &Records,
+    ev: &Envelope,
+    id: &str,
+    v: &Map<String, Value>,
+) -> ApiResult<()> {
+    let org = &ev.org_id;
+    let order = text(v, "orderNumber").unwrap_or_default();
+    let about = about_of(records, org, "ecomm", &linked(v, "order")).await?;
+    let email = about.get_str("email").ok().filter(|e| !e.is_empty());
+    let values = obj(json!({
+        "reference": numbered("SHOP", id),
+        "customer": text(v, "customerName").unwrap_or_else(|| "Customer".into()),
+        "customerEmail": email,
+        "description": format!("Order {order}").trim(),
+        "method": known_method(&text(v, "method").unwrap_or_default()),
+        "gateway": SHOP, "gatewayOrderId": order, "bankReference": text(v, "reference"),
+        "total": major(minor(number(v, "amount"))),
+        "status": "success", "paidAt": ev.occurred_at, "notes": text(v, "note"),
+    }));
+    put(records, org, &format!("ecomm.payments:{id}"), values).await
+}
+
+/// Money the shop gave back: a finished refund here, taken off the order's payments, the latest first.
+async fn shop_refund(
+    records: &Records,
+    ev: &Envelope,
+    id: &str,
+    v: &Map<String, Value>,
+) -> ApiResult<()> {
+    let org = &ev.org_id;
+    let source = format!("ecomm.payments:{id}");
+    let order = text(v, "orderNumber").unwrap_or_default();
+    hold(records, org, MONEY_LOCK, async {
+        if records
+            .find_by_source(org, "refunds", &source)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let mine = obj(json!({ "gateway": SHOP, "gatewayOrderId": order }));
+        let mut paid: Vec<RecordView> = records
+            .all(org, "payments", &mine)
+            .await?
+            .into_iter()
+            .filter(|p| matches!(status_of(p).as_str(), "success" | "partially-refunded"))
+            .collect();
+        paid.reverse();
+        let first = paid.first();
+        let amount = minor(number(v, "amount"));
+        let note = text(v, "note").unwrap_or_else(|| format!("Refund of order {order}"));
+        let mode = match known_method(&text(v, "method").unwrap_or_default()) {
+            "cash" => "cash",
+            "bank-transfer" => "bank-transfer",
+            "upi" => "upi",
+            _ => "to-source",
+        };
+        let values = obj(json!({
+            "reference": numbered("SHOP", id),
+            "payment": first.map(|p| p.id.clone()),
+            "paymentReference": first.and_then(|p| text(&p.values, "reference")),
+            "customer": text(v, "customerName"),
+            "customerEmail": first.and_then(|p| text(&p.values, "customerEmail")),
+            "kind": "order", "amount": major(amount), "mode": mode, "status": "refunded", "attempts": 1,
+            "orderTotal": first.map(|p| number(&p.values, "total")),
+            "reason": note, "gatewayRefundId": text(v, "reference"), "initiatedBy": ev.actor, "refundedAt": ev.occurred_at,
+            "log": json!([{ "at": ev.occurred_at, "by": ev.actor, "action": "refunded in the shop", "note": null }]).to_string(),
+        }));
+        records
+            .create(
+                org,
+                "refunds",
+                &crate::rules::stamped("refunds", values, None),
+                Some(source.clone()),
+                &Actor::person(BY),
+            )
+            .await?;
+        let mut left = amount;
+        for p in &paid {
+            let (total, back) = (number(&p.values, "total"), number(&p.values, "refundedAmount"));
+            let part = left.min(minor(total) - minor(back));
+            if part <= 0 {
+                continue;
+            }
+            left -= part;
+            let set = refunded_values(total, major(minor(back) + part));
+            save(records, org, "payments", p, set, BY).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_methods_of_other_portals() {
+        assert_eq!(
+            numbered("SHOP", "0192f0c1-aaaa-bbbb-cccc-1234567890ab"),
+            "SHOP-1234567890AB"
+        );
+        assert_eq!(numbered("CLIENT", "p1"), "CLIENT-P1");
+        for m in [
+            "upi",
+            "card",
+            "cash",
+            "bank-transfer",
+            "wallet",
+            "netbanking",
+        ] {
+            assert_eq!(known_method(m), m);
+        }
+        assert_eq!(known_method("cheque"), "other");
+    }
+}

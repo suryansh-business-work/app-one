@@ -611,6 +611,42 @@ async fn finance_releasing_or_returning_a_run_does_what_hrs_own_button_does() {
     );
     w.h.send(finance_says("gone", "released", Value::Null))
         .await;
+
+    // Each salary says how its payment went, and the run when all of them are paid.
+    let asha = done["lines"][0]["id"].as_str().unwrap().to_owned();
+    let salary = |values: Value| {
+        Envelope::new(
+            "finance.salaries.updated",
+            "finance",
+            ORG,
+            "fin@acme.com",
+            0,
+            json!({ "id": "s1", "title": "Asha Rao", "changed": ["status"], "source": format!("hr.payroll-lines:{asha}"), "values": values }),
+        )
+    };
+    w.h.send(salary(
+        json!({ "status": "failed", "error": "Account closed" }),
+    ))
+    .await;
+    let line = w.get(&path).await["lines"][0]["values"].clone();
+    assert_eq!(
+        (&line["payStatus"], &line["payNote"]),
+        (&json!("failed"), &json!("Account closed"))
+    );
+    let paid = json!({ "status": "paid", "paidAt": "2024-03-31T10:00:00Z", "reference": "UTR-7", "error": null });
+    w.h.send(salary(paid)).await;
+    let mut completed = finance_says(&run, "completed", Value::Null);
+    completed.data["values"]["completedAt"] = json!("2024-03-31T10:00:00Z");
+    completed.data["values"]["paymentReference"] = json!("BATCH-7");
+    w.h.send(completed).await;
+    let after = w.get(&path).await;
+    let line = &after["lines"][0]["values"];
+    assert_eq!(
+        (&line["payStatus"], &line["payReference"], &line["payNote"]),
+        (&json!("paid"), &json!("UTR-7"), &Value::Null)
+    );
+    assert_eq!(after["run"]["values"]["payReference"], "BATCH-7");
+    assert_eq!(after["run"]["values"]["status"], "released");
     w.h.drop().await;
 }
 

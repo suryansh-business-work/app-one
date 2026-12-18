@@ -2,7 +2,7 @@
 //! are the decisions that move money. Each check answers the cleaned input, or the messages by field.
 
 use crate::money::{compensation_status, round2};
-use portal_engine::calendar::{add_days, day_number};
+use portal_engine::calendar::{add_days, day_number, last_day_of, weekday};
 use portal_engine::values::FieldErrors;
 use regex::Regex;
 use schemars::JsonSchema;
@@ -106,6 +106,71 @@ pub fn is_day(s: &str) -> bool {
 /// Whether `day` is a day key at most one day from `today`.
 pub fn within_a_day(day: &str, today: &str) -> bool {
     matches!((day_number(day), day_number(today)), (Some(d), Some(t)) if (d - t).abs() <= 1)
+}
+
+/// The modules whose records say since when they have their status (`statusAt`), for the portals that follow money by
+/// Finance's events.
+const STAMPED: [&str; 9] = [
+    "payments",
+    "refunds",
+    "failed-payments",
+    "payouts",
+    "withdrawals",
+    "transfers",
+    "payroll",
+    "salaries",
+    "rentals",
+];
+
+/// Values about to be saved, with the time their status became what it is (and, for a payment, the time it was paid
+/// when nobody said).
+pub fn stamped(
+    module: &str,
+    mut values: Map<String, Value>,
+    before: Option<&Map<String, Value>>,
+) -> Map<String, Value> {
+    if !STAMPED.contains(&module) {
+        return values;
+    }
+    let status = text(&values, "status");
+    let kept = before
+        .filter(|b| text(b, "status") == status)
+        .and_then(|b| b.get("statusAt").cloned());
+    values.insert(
+        "statusAt".into(),
+        kept.unwrap_or_else(|| json!(now_rfc3339())),
+    );
+    if module == "payments"
+        && status.as_deref() == Some("success")
+        && text(&values, "paidAt").is_none()
+    {
+        values.insert("paidAt".into(), json!(now_rfc3339()));
+    }
+    values
+}
+
+/// The day an approved payee is paid: partners and suppliers follow their payout cycle (at once, on a day of the
+/// week, or at the end of the month); everyone else is paid at once.
+pub fn payout_day(settings: &Map<String, Value>, payee_type: &str, today: &str) -> String {
+    let mode = match payee_type {
+        "partner" => text(settings, "partnerPayoutMode"),
+        "supplier" => text(settings, "supplierPayoutMode"),
+        _ => None,
+    };
+    match mode.as_deref() {
+        Some("weekly") => {
+            let name = text(settings, "payoutDay").unwrap_or_else(|| "mon".into());
+            let wanted = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                .iter()
+                .position(|d| *d == name);
+            (0..7)
+                .map(|n| add_days(today, n))
+                .find(|d| weekday(d).map(|w| w as usize) == wanted)
+                .unwrap_or_else(|| today.to_owned())
+        }
+        Some("month-end") => last_day_of(today.get(..7).unwrap_or_default()),
+        _ => today.to_owned(),
+    }
 }
 
 /// The shape every option key is stored in: FOOD_AND_BEVERAGE.
@@ -598,7 +663,7 @@ pub fn check_refund_note(note: &str) -> FieldErrors {
 
 // ---- Ledger ----
 
-#[derive(Debug, Deserialize, Default, Clone)]
+#[derive(Debug, Deserialize, Default, Clone, JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LedgerInput {
     pub description: String,
@@ -1032,6 +1097,37 @@ mod tests {
             reason: reason.into(),
             acknowledge_unverified_account: ack,
         }
+    }
+
+    #[test]
+    fn a_status_keeps_its_time_until_it_changes() {
+        let v = |s: Value| s.as_object().unwrap().clone();
+        let old = v(json!({ "status": "queued", "statusAt": "2026-01-01T00:00:00Z" }));
+        let same = stamped("transfers", v(json!({ "status": "queued" })), Some(&old));
+        assert_eq!(same["statusAt"], "2026-01-01T00:00:00Z");
+        let moved = stamped("transfers", v(json!({ "status": "paid" })), Some(&old));
+        assert_ne!(moved["statusAt"], "2026-01-01T00:00:00Z");
+        assert!(moved.get("paidAt").is_none());
+        let paid = stamped("payments", v(json!({ "status": "success" })), None);
+        assert!(paid["paidAt"].is_string());
+        let other = stamped("ledger", v(json!({ "status": "paid" })), None);
+        assert!(other.get("statusAt").is_none());
+    }
+
+    #[test]
+    fn payouts_follow_the_payee_cycle() {
+        let s = json!({ "partnerPayoutMode": "weekly", "supplierPayoutMode": "month-end", "payoutDay": "fri" });
+        let s = s.as_object().unwrap();
+        // 2026-12-19 is a Saturday.
+        assert_eq!(payout_day(s, "partner", "2026-12-19"), "2026-12-25");
+        assert_eq!(payout_day(s, "partner", "2026-12-25"), "2026-12-25");
+        assert_eq!(payout_day(s, "supplier", "2026-12-19"), "2026-12-31");
+        assert_eq!(payout_day(s, "contractor", "2026-12-19"), "2026-12-19");
+        let odd = json!({ "partnerPayoutMode": "weekly", "payoutDay": "someday" });
+        assert_eq!(
+            payout_day(odd.as_object().unwrap(), "partner", "2026-12-19"),
+            "2026-12-19"
+        );
     }
 
     #[test]

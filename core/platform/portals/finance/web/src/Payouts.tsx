@@ -1,7 +1,8 @@
 /**
  * Payment releases: what partners, suppliers and others ask to be paid for a period. Finance approves in full or in
  * part, or rejects; paying out more than was collected needs a note on who funds the gap. Approved releases are then
- * marked paid with the bank reference. The payout schedule sits alongside.
+ * marked paid with the bank reference; one the bank sent back can be paid again. The payout schedule sits alongside
+ * and gives each approved release the day it is due.
  */
 import { check, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -12,6 +13,8 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { num, payRelease, reviewRelease, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
+import { DueCard } from './DueCard.tsx';
+import { FailedList } from './FailedList.tsx';
 import { PaidList } from './PaidList.tsx';
 import { releaseSchema, scheduleSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
@@ -33,6 +36,7 @@ const COLUMNS: Column[] = [
 ];
 
 export function Payouts({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
   const manager = useManager();
   const [reviewing, setReviewing] = useState<PortalRecord | null>(null);
   const [paying, setPaying] = useState<PortalRecord | null>(null);
@@ -46,6 +50,7 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader title={title} description="Release requests from partners, suppliers and contractors, and when payouts go out." />
       {!manager && <ReadOnlyNote />}
+      <DueCard tick={tick} />
       <Queue
         title="Waiting for review"
         module="payouts"
@@ -59,11 +64,12 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
         title="Approved, to pay"
         module="payouts"
         status="approved"
-        columns={[...COLUMNS.slice(0, 1), { label: 'Approved', value: (r) => formatMoney(num(r.values.approvedAmount)), align: 'right' }]}
+        columns={[...COLUMNS.slice(0, 1), { label: 'Pay on', value: (r) => formatDate(str(r.values.dueOn)) }, { label: 'Approved', value: (r) => formatMoney(num(r.values.approvedAmount)), align: 'right' }]}
         empty="Nothing approved is waiting to be paid."
         tick={tick}
         action={(r) => manager && <Button size="small" onClick={() => setPaying(r)}>Record payout</Button>}
       />
+      <FailedList module="payouts" tick={tick} retryLabel="Pay again" retry={(r) => payRelease(org.slug, r.id, { outcome: 'retry', reference: '', note: '' })} onDone={done} />
       <SettingsForm title="Payout schedule" fields={SCHEDULE} schema={scheduleSchema} />
       <PaidList module="payouts" tick={tick} />
       <Log module="payouts" title="All payment releases" />

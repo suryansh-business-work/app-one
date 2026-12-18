@@ -147,7 +147,9 @@ pub fn settle_rental(
 // ---- Profit calculator ----
 
 /// Who pays an expense out of what they were already paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Bearer {
     #[default]
@@ -156,7 +158,7 @@ pub enum Bearer {
     Supplier,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfitExpense {
     pub key: String,
@@ -169,7 +171,7 @@ pub struct ProfitExpense {
 /// One offering: `units` sold at `unit_price` (tax included), of which `free_units` are given away. The collection
 /// pays tax, the platform fee and the channel's cut; the supplier is paid its fixed `supplier_amount`, the partner
 /// keeps the rest; the business takes a commission from each. `batches` repeats the whole thing.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfitInputs {
     pub unit_price: f64,

@@ -184,7 +184,8 @@
         { "key": "refundedAmount", "label": "Refunded", "type": "currency", "currency": "INR" },
         { "key": "attempts", "label": "Attempts", "type": "number" },
         { "key": "error", "label": "Gateway error", "type": "text" },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        { "key": "notes", "label": "Notes", "type": "longtext" },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -210,7 +211,8 @@
         { "key": "decidedAt", "label": "Decided at", "type": "datetime" },
         { "key": "refundReference", "label": "Refund reference", "type": "text" },
         { "key": "ticketNo", "label": "Ticket", "type": "text", "search": true },
-        { "key": "evidence", "label": "Proof from the customer", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 }
+        { "key": "evidence", "label": "Proof from the customer", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -237,7 +239,9 @@
         { "key": "gatewayRefundId", "label": "Gateway refund ID", "type": "text", "search": true },
         { "key": "initiatedBy", "label": "Initiated by", "type": "text", "list": true },
         { "key": "error", "label": "Error", "type": "text" },
-        { "key": "refundedAt", "label": "Refunded at", "type": "datetime", "list": true }
+        { "key": "refundedAt", "label": "Refunded at", "type": "datetime", "list": true },
+        { "key": "paymentReference", "label": "Payment ID", "type": "text", "search": true, "help": "The payment the money came in with." },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -268,7 +272,11 @@
         { "key": "evidence", "label": "Bills and proof", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 },
         { "key": "paidAt", "label": "Paid at", "type": "datetime" },
         { "key": "payoutReference", "label": "Payout reference", "type": "text", "search": true },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        { "key": "notes", "label": "Notes", "type": "longtext" },
+        { "key": "dueOn", "label": "Pay on", "type": "date", "list": true, "help": "The next payout day of the payee's payout cycle, set when the request is approved." },
+        { "key": "attempts", "label": "Attempts", "type": "number" },
+        { "key": "log", "label": "History", "type": "longtext", "help": "One line per step, kept as JSON." },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -298,7 +306,11 @@
         { "key": "acknowledgedUnverified", "label": "Unverified account acknowledged", "type": "boolean" },
         { "key": "utr", "label": "Bank reference (UTR)", "type": "text", "search": true },
         { "key": "failureReason", "label": "Failure reason", "type": "text" },
-        { "key": "log", "label": "History", "type": "longtext", "help": "Kept by the Withdrawals page: one line per step." }
+        { "key": "log", "label": "History", "type": "longtext", "help": "Kept by the Withdrawals page: one line per step." },
+        { "key": "dueOn", "label": "Pay on", "type": "date", "list": true, "help": "The next payout day of the payee's payout cycle, set when the request is approved." },
+        { "key": "attempts", "label": "Attempts", "type": "number" },
+        { "key": "paidAt", "label": "Paid at", "type": "datetime" },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -329,7 +341,11 @@
         { "key": "utr", "label": "Bank reference (UTR)", "type": "text", "search": true },
         { "key": "failureReason", "label": "Failure reason", "type": "text" },
         { "key": "initiatedBy", "label": "Initiated by", "type": "text", "list": true },
-        { "key": "requestId", "label": "Request ID", "type": "text", "help": "One per form, so sending twice cannot pay twice." }
+        { "key": "requestId", "label": "Request ID", "type": "text", "help": "One per form, so sending twice cannot pay twice." },
+        { "key": "attempts", "label": "Attempts", "type": "number" },
+        { "key": "paidAt", "label": "Paid at", "type": "datetime" },
+        { "key": "log", "label": "History", "type": "longtext", "help": "One line per step, kept as JSON." },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -342,7 +358,7 @@
       "defaultSort": { "field": "month", "dir": "desc" },
       "fields": [
         { "key": "month", "label": "Month", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "awaiting-release", "list": true, "filter": true, "options": [{ "value": "awaiting-release", "label": "Waiting for release" }, { "value": "released", "label": "Released" }, { "value": "returned", "label": "Sent back to HR" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "awaiting-release", "list": true, "filter": true, "options": [{ "value": "awaiting-release", "label": "Waiting for release" }, { "value": "released", "label": "Released" }, { "value": "completed", "label": "Paid" }, { "value": "returned", "label": "Sent back to HR" }] },
         { "key": "payOn", "label": "Pay date", "type": "date", "list": true },
         { "key": "employees", "label": "Salaries", "type": "number", "list": true },
         { "key": "held", "label": "Held", "type": "number" },
@@ -354,7 +370,37 @@
         { "key": "releasedBy", "label": "Released by", "type": "text" },
         { "key": "releasedAt", "label": "Released at", "type": "datetime" },
         { "key": "returnNote", "label": "Why it was sent back", "type": "longtext" },
-        { "key": "returnedBy", "label": "Sent back by", "type": "text" }
+        { "key": "returnedBy", "label": "Sent back by", "type": "text" },
+        { "key": "approvedBy", "label": "Approved by (HR)", "type": "text" },
+        { "key": "completedAt", "label": "Paid at", "type": "datetime" },
+        { "key": "completedBy", "label": "Marked paid by", "type": "text" },
+        { "key": "paymentReference", "label": "Bank reference", "type": "text", "search": true, "help": "For a run paid in one go." },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
+      ]
+    },
+    {
+      "id": "salaries",
+      "name": "Salaries",
+      "singular": "Salary",
+      "description": "The salaries of a payroll run and what the bank did with each. The amounts are shown only to owners and admins, on the payroll page.",
+      "titleField": "employee", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "employee", "dir": "asc" },
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employeeEmail", "label": "Employee email", "type": "email", "search": true },
+        { "key": "employeeCode", "label": "Employee code", "type": "text", "search": true },
+        { "key": "department", "label": "Department", "type": "text", "list": true },
+        { "key": "run", "label": "Payroll run", "type": "ref", "module": "payroll", "filter": true },
+        { "key": "month", "label": "Month", "type": "text", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "waiting", "list": true, "filter": true, "options": [{ "value": "waiting", "label": "To pay" }, { "value": "held", "label": "Held" }, { "value": "processing", "label": "Processing" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "holdReason", "label": "Why it is held", "type": "text" },
+        { "key": "reference", "label": "Bank reference", "type": "text", "search": true },
+        { "key": "attempts", "label": "Attempts", "type": "number" },
+        { "key": "error", "label": "Failure reason", "type": "text" },
+        { "key": "paidAt", "label": "Paid at", "type": "datetime", "list": true },
+        { "key": "log", "label": "History", "type": "longtext", "help": "One line per step, kept as JSON." },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -384,7 +430,8 @@
         { "key": "refundReference", "label": "Refund reference", "type": "text" },
         { "key": "closedAt", "label": "Closed at", "type": "datetime" },
         { "key": "proof", "label": "Photos and proof", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 },
-        { "key": "notes", "label": "Notes", "type": "longtext" }
+        { "key": "notes", "label": "Notes", "type": "longtext" },
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
     },
     {
@@ -445,7 +492,7 @@
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
-    {"id":"alert-messages","name":"Messages","singular":"Message","description":"Every alert an alert rule raised and every email Finance sent to a customer or payee, queued for the Communications portal to send.","titleField":"subject", "writes": "extension","boardField":"status","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"event","label":"Event","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"withdrawal-requested","label":"A withdrawal is requested"},{"value":"withdrawal-failed","label":"A withdrawal payout fails"},{"value":"transfer-failed","label":"A transfer fails"},{"value":"payout-reversed","label":"The bank reverses a payout"},{"value":"release-submitted","label":"A payment release is submitted"},{"value":"payroll-approved","label":"HR approves a payroll run"},{"value":"payroll-payout-failed","label":"A salary payout fails"},{"value":"refund-stuck","label":"A refund is stuck"},{"value":"refund-refused","label":"The gateway refuses a refund"},{"value":"payment-claim","label":"A customer claims a failed payment"},{"value":"order-failed","label":"A paid order fails"},{"value":"cancellation-refund-due","label":"A cancellation refund is due"},{"value":"expense-claim","label":"An employee submits an expense"},{"value":"invoice-sent","label":"An invoice for a customer"},{"value":"invoice-reminder","label":"An invoice reminder"},{"value":"receipt","label":"A payment receipt"},{"value":"refund-done","label":"A refund for a customer"},{"value":"payee-approved","label":"A payee: request approved"},{"value":"payee-rejected","label":"A payee: request turned down"},{"value":"payee-paid","label":"A payee: money sent"},{"value":"payee-failed","label":"A payee: payment failed"}]},{"key":"channel","label":"Channel","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"email","label":"Email"},{"value":"slack","label":"Slack"},{"value":"whatsapp","label":"WhatsApp"}]},{"key":"to","label":"To","type":"text","required":true,"list":true,"search":true},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"amount","label":"Amount","type":"currency","currency":"INR"},{"key":"rule","label":"Alert rule","type":"text"},{"key":"record","label":"About","type":"text","help":"The record the alert is about (module:id)."},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
+    {"id":"alert-messages","name":"Messages","singular":"Message","description":"Every alert an alert rule raised and every email Finance sent to a customer or payee, queued for the Communications portal to send.","titleField":"subject", "writes": "extension","boardField":"status","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"event","label":"Event","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"withdrawal-requested","label":"A withdrawal is requested"},{"value":"withdrawal-failed","label":"A withdrawal payout fails"},{"value":"transfer-failed","label":"A transfer fails"},{"value":"payout-reversed","label":"The bank reverses a payout"},{"value":"release-submitted","label":"A payment release is submitted"},{"value":"payroll-approved","label":"HR approves a payroll run"},{"value":"payroll-payout-failed","label":"A salary payout fails"},{"value":"refund-stuck","label":"A refund is stuck"},{"value":"refund-refused","label":"The gateway refuses a refund"},{"value":"payment-claim","label":"A customer claims a failed payment"},{"value":"order-failed","label":"A paid order fails"},{"value":"cancellation-refund-due","label":"A cancellation refund is due"},{"value":"expense-claim","label":"An employee submits an expense"},{"value":"invoice-sent","label":"An invoice for a customer"},{"value":"invoice-reminder","label":"An invoice reminder"},{"value":"receipt","label":"A payment receipt"},{"value":"claim-decided","label":"A failed-payment claim is decided"},{"value":"refund-done","label":"A refund for a customer"},{"value":"payee-approved","label":"A payee: request approved"},{"value":"payee-rejected","label":"A payee: request turned down"},{"value":"payee-paid","label":"A payee: money sent"},{"value":"payee-failed","label":"A payee: payment failed"}]},{"key":"channel","label":"Channel","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"email","label":"Email"},{"value":"slack","label":"Slack"},{"value":"whatsapp","label":"WhatsApp"}]},{"key":"to","label":"To","type":"text","required":true,"list":true,"search":true},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"amount","label":"Amount","type":"currency","currency":"INR"},{"key":"rule","label":"Alert rule","type":"text"},{"key":"record","label":"About","type":"text","help":"The record the alert is about (module:id)."},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
     {
       "id": "profit-scenarios",
       "name": "Profit scenarios",
@@ -500,6 +547,7 @@
     { "id": "withdrawals", "label": "Withdrawals", "kind": "custom", "module": "withdrawals", "group": "Money out" },
     { "id": "send-money", "label": "Send money", "kind": "custom", "module": "transfers", "group": "Money out" },
     { "id": "payroll", "label": "Payroll", "kind": "custom", "module": "payroll", "group": "Money out" },
+    { "id": "salaries", "label": "Salary payments", "kind": "custom", "module": "salaries", "group": "Money out" },
     { "id": "rentals", "label": "Rented items", "kind": "custom", "module": "rentals", "group": "Money out" },
     { "id": "ledger", "label": "Ledger", "kind": "custom", "module": "ledger", "group": "Expenses" },
     { "id": "expenses", "label": "Employee expenses", "kind": "custom", "module": "expenses", "group": "Expenses" },
@@ -568,7 +616,8 @@
         "gross": "$values.gross",
         "deductions": "$values.deductions",
         "net": "$values.net",
-        "employer": "$values.employer"
+        "employer": "$values.employer",
+        "approvedBy": "$values.approvedBy"
       }
     }
   ]
