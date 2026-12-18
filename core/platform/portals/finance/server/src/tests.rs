@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub(crate) const ORG: &str = "acme";
 
 /// The extension with a fixed sealing key.
 fn test_finance() -> Finance {
@@ -22,14 +22,14 @@ fn test_finance() -> Finance {
     }
 }
 
-struct World {
-    h: Harness,
-    priya: String,
-    dev: String,
+pub(crate) struct World {
+    pub h: Harness,
+    pub priya: String,
+    pub dev: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -41,7 +41,7 @@ impl World {
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -51,7 +51,7 @@ impl World {
             .id
     }
 
-    async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
+    pub async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
         self.h
             .records
             .get(ORG, module, id)
@@ -62,7 +62,7 @@ impl World {
     }
 }
 
-async fn world() -> World {
+pub(crate) async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_finance()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(

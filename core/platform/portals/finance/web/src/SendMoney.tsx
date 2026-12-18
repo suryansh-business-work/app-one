@@ -15,6 +15,7 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { accountsPath, num, sendMoney, settleTransfer, str, type Account } from './api.ts';
 import { Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { PaidList } from './PaidList.tsx';
 import { TRANSFER_CATEGORIES, transferSchema } from './schemas.ts';
 
 const COLUMNS: Column[] = [
@@ -43,6 +44,7 @@ export function SendMoney({ title }: Readonly<{ title: string }>) {
       {notice && <Alert severity="success" onClose={() => setNotice(null)}>{notice}</Alert>}
       <Queue title="Queued" module="transfers" status="queued" columns={COLUMNS} empty="No transfer is queued." tick={tick} action={action} />
       <Queue title="At the bank" module="transfers" status="processing" columns={COLUMNS} empty="No transfer is at the bank." tick={tick} action={action} />
+      <PaidList module="transfers" tick={tick} />
       <Log module="transfers" title="Send money log" />
       {sending && (
         <SendDialog

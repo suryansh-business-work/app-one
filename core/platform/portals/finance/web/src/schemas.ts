@@ -178,11 +178,19 @@ export const optionSchema = z.object({
 const pct = (max: number) => z.coerce.number({ message: `Enter a percentage from 0 to ${max}.` }).min(0, `Enter a percentage from 0 to ${max}.`).max(max, `Enter a percentage from 0 to ${max}.`);
 const whole = (min: number, max: number) => z.coerce.number().int(`Enter a whole number from ${min} to ${max}.`).min(min, `Enter a whole number from ${min} to ${max}.`).max(max, `Enter a whole number from ${min} to ${max}.`);
 
-export const gstSchema = z
-  .object({ gstRegistered: z.boolean(), gstin: z.string().trim().transform((s) => s.toUpperCase()), gstPct: pct(50) })
+/** The tax registration: any tax's name and number; Indian GST has its own number format. */
+export const taxSchema = (currency: string) => z
+  .object({
+    taxName: z.string().trim().min(1, 'Name the tax, like GST or VAT.').max(30, 'At most 30 characters.'),
+    gstRegistered: z.boolean(), gstin: z.string().trim().transform((s) => s.toUpperCase()), gstPct: pct(50),
+  })
   .superRefine((v, ctx) => {
-    if (v.gstRegistered && !v.gstin) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'Enter the GSTIN to turn GST on.' });
-    else if (v.gstin && !GSTIN.test(v.gstin)) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'A GSTIN is 15 characters, like 27AAAAA0000A1Z5.' });
+    const wrong = (message: string) => ctx.addIssue({ code: 'custom', path: ['gstin'], message });
+    const indian = currency === 'INR' && v.taxName.toUpperCase() === 'GST';
+    if (!v.gstin) {
+      if (v.gstRegistered) wrong(`Enter the ${v.taxName} number to turn ${v.taxName} on.`);
+    } else if (indian && !GSTIN.test(v.gstin)) wrong('A GSTIN is 15 characters, like 27AAAAA0000A1Z5.');
+    else if (!/^[A-Z0-9][A-Z0-9 .\/-]{3,29}$/.test(v.gstin)) wrong('Use 4 to 30 letters and digits (spaces, dots, dashes and slashes are fine).');
   });
 
 export const deductionsSchema = z.object({

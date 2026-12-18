@@ -1,6 +1,6 @@
 import { check, dates } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
-import { gstSchema, ledgerSchema, optionSchema, payrollReleaseSchema, releaseSchema, startupSettingsSchema, toOptionKey, transferSchema, withdrawalSchema } from './schemas.ts';
+import { taxSchema, ledgerSchema, optionSchema, payrollReleaseSchema, releaseSchema, startupSettingsSchema, toOptionKey, transferSchema, withdrawalSchema } from './schemas.ts';
 
 const transfer = {
   recipient: 'Ravi', recipientEmail: '', accountId: '', method: 'upi' as const, accountHolder: '', accountNumber: '', accountNumberConfirm: '', ifsc: '',
@@ -87,11 +87,16 @@ describe('schemas', () => {
     expect(check(ledgerSchema, { ...entry, compensationDate: '2026-12-02' }).ok).toBe(true);
   });
 
-  it('checks the GSTIN', () => {
-    expect(check(gstSchema, { gstRegistered: true, gstin: '', gstPct: 18 }).errors.gstin).toBe('Enter the GSTIN to turn GST on.');
-    expect(check(gstSchema, { gstRegistered: false, gstin: 'abc', gstPct: 18 }).errors.gstin).toBe('A GSTIN is 15 characters, like 27AAAAA0000A1Z5.');
-    expect(check(gstSchema, { gstRegistered: true, gstin: '27aaaaa0000a1z5', gstPct: 18 }).ok).toBe(true);
-    expect(check(gstSchema, { gstRegistered: false, gstin: '', gstPct: 18 }).ok).toBe(true);
+  it('checks the tax number by the tax and the currency', () => {
+    const tax = (taxName: string, gstRegistered: boolean, gstin: string, currency = 'INR') => check(taxSchema(currency), { taxName, gstRegistered, gstin, gstPct: 18 });
+    expect(tax('GST', true, '').errors.gstin).toBe('Enter the GST number to turn GST on.');
+    expect(tax('GST', false, 'abc').errors.gstin).toBe('A GSTIN is 15 characters, like 27AAAAA0000A1Z5.');
+    expect(tax('GST', true, '27aaaaa0000a1z5').ok).toBe(true);
+    expect(tax('GST', false, '').ok).toBe(true);
+    expect(tax('GST', true, '12-345-678', 'AUD').ok).toBe(true);
+    expect(tax('VAT', true, 'GB123456789', 'GBP').ok).toBe(true);
+    expect(tax('VAT', true, 'G*', 'GBP').errors.gstin).toContain('Use 4 to 30 letters');
+    expect(tax('', false, '').errors.taxName).toBe('Name the tax, like GST or VAT.');
   });
 
   it('takes only a JSON object of numbers as manual metrics', () => {

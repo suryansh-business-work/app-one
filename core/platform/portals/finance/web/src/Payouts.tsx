@@ -12,6 +12,7 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { num, payRelease, reviewRelease, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
+import { PaidList } from './PaidList.tsx';
 import { releaseSchema, scheduleSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
@@ -64,6 +65,7 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
         action={(r) => manager && <Button size="small" onClick={() => setPaying(r)}>Record payout</Button>}
       />
       <SettingsForm title="Payout schedule" fields={SCHEDULE} schema={scheduleSchema} />
+      <PaidList module="payouts" tick={tick} />
       <Log module="payouts" title="All payment releases" />
       {reviewing && <ReviewDialog release={reviewing} onClose={() => setReviewing(null)} onDone={done} />}
       {paying && <PaidDialog release={paying} onClose={() => setPaying(null)} onDone={done} />}

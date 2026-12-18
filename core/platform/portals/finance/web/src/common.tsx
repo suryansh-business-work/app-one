@@ -25,7 +25,8 @@ const STATUS: Record<string, [string, Tone]> = {
   queued: ['Queued', 'warn'], reversed: ['Reversed', 'bad'], open: ['Open', 'warn'], closed: ['Closed', 'neutral'],
   requested: ['Requested', 'warn'], 'awaiting-release': ['Awaiting release', 'warn'], released: ['Released', 'good'], returned: ['Sent back', 'bad'],
   booked: ['Booked', 'info'], damaged: ['Damaged', 'bad'], cancelled: ['Cancelled', 'neutral'],
-  partial: ['Partly paid back', 'info'], full: ['Paid back', 'good'],
+  partial: ['Partly paid back', 'info'], full: ['Paid back', 'good'], draft: ['Draft', 'neutral'], sent: ['Sent', 'info'],
+  'partially-paid': ['Part paid', 'info'], overdue: ['Overdue', 'bad'], dropped: ['Dropped', 'neutral'],
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {

@@ -74,7 +74,7 @@ pub fn compensation_status(amount: f64, compensated: f64, rejected: bool) -> &'s
 
 // ---- Rentals ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RentalOutcome {
     Returned,

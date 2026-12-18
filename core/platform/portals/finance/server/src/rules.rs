@@ -5,6 +5,7 @@ use crate::money::{compensation_status, round2};
 use portal_engine::calendar::{add_days, day_number};
 use portal_engine::values::FieldErrors;
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
@@ -18,6 +19,9 @@ static UPI_ID: LazyLock<Regex> = LazyLock::new(|| {
 static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{6,18}$").expect("account"));
 static GSTIN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$").expect("gstin"));
+/// Any other country's tax number.
+static TAX_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z0-9][A-Z0-9 ./-]{3,29}$").expect("tax number"));
 static TIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([01]\d|2[0-3]):[0-5]\d$").expect("time"));
 
@@ -124,7 +128,7 @@ pub fn option_key(raw: &str) -> String {
 
 // ---- Withdrawals ----
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WithdrawalDecision {
     pub decision: String,
@@ -214,7 +218,7 @@ pub fn check_withdrawal(
 
 // ---- Payment releases ----
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseReview {
     pub status: String,
@@ -845,7 +849,8 @@ pub const MAX_MIN_WITHDRAWAL: i64 = 1_000_000;
 
 /// The keys each settings page may save, and their bounds. Unknown keys are refused.
 pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
-    const ALLOWED: [&str; 28] = [
+    const ALLOWED: [&str; 29] = [
+        "taxName",
         "gstRegistered",
         "gstin",
         "gstPct",
@@ -939,17 +944,39 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
     {
         e.insert("rentalTerms".into(), "The terms are too long.".into());
     }
-    let gstin = v
-        .get("gstin")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().to_uppercase())
-        .unwrap_or_default();
-    if v.get("gstRegistered").and_then(Value::as_bool) == Some(true) && gstin.is_empty() {
-        e.insert("gstin".into(), "Enter the GSTIN to turn GST on.".into());
-    } else if !gstin.is_empty() && !GSTIN.is_match(&gstin) {
+    e
+}
+
+/// Checks the tax registration as it will be saved (`s`: the settings with the change in them). Every country names
+/// its tax and writes its numbers its own way; only India's goods tax number has a shape that is checked.
+pub fn check_tax(s: &Map<String, Value>, currency: &str) -> FieldErrors {
+    let mut e = FieldErrors::new();
+    let name = text(s, "taxName").unwrap_or_default();
+    if name.is_empty() || chars(&name) > 30 {
+        e.insert(
+            "taxName".into(),
+            "Name the tax, like GST or VAT (up to 30 characters).".into(),
+        );
+    }
+    let number = text(s, "gstin").unwrap_or_default().to_uppercase();
+    if number.is_empty() {
+        if flag(s, "gstRegistered") == Some(true) {
+            e.insert(
+                "gstin".into(),
+                format!("Enter the {name} number to turn {name} on."),
+            );
+        }
+    } else if name.eq_ignore_ascii_case("GST") && currency == "INR" {
+        if !GSTIN.is_match(&number) {
+            e.insert(
+                "gstin".into(),
+                "A GSTIN is 15 characters, like 27AAAAA0000A1Z5.".into(),
+            );
+        }
+    } else if !TAX_NUMBER.is_match(&number) {
         e.insert(
             "gstin".into(),
-            "A GSTIN is 15 characters, like 27AAAAA0000A1Z5.".into(),
+            "Use 4 to 30 letters and digits (spaces, dots, dashes and slashes are fine).".into(),
         );
     }
     e
@@ -1437,15 +1464,6 @@ mod tests {
                 && e.contains_key("channelCutPct")
                 && e.contains_key("bogus")
         );
-        let e = check_settings(&map(json!({ "gstRegistered": true, "gstin": "" })));
-        assert_eq!(e["gstin"], "Enter the GSTIN to turn GST on.");
-        assert!(
-            check_settings(&map(
-                json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z5" })
-            ))
-            .is_empty()
-        );
-        assert!(check_settings(&map(json!({ "gstin": "27AAAAA0000A1Y5" }))).contains_key("gstin"));
         let e = check_settings(&map(
             json!({ "minWithdrawalPartner": 10.5, "rentalCutoffHours": 169, "rentalAutoReleaseDays": 0, "payoutTime": "25:00", "payoutDay": "funday" }),
         ));
@@ -1454,6 +1472,28 @@ mod tests {
             check_settings(&map(json!({ "minWithdrawalPartner": 1_000_001 })))
                 .contains_key("minWithdrawalPartner")
         );
+    }
+
+    #[test]
+    fn a_tax_registration_fits_its_country() {
+        let check = |name: &str, number: &str, currency: &str| {
+            check_tax(
+                &map(json!({ "taxName": name, "gstRegistered": true, "gstin": number })),
+                currency,
+            )
+        };
+        assert_eq!(
+            check("GST", "", "INR")["gstin"],
+            "Enter the GST number to turn GST on."
+        );
+        assert!(check("GST", "27aaaaa0000a1z5", "INR").is_empty());
+        assert!(check("GST", "27AAAAA0000A1Y5", "INR")["gstin"].contains("15 characters"));
+        // Australia's goods tax has another number; Europe has VAT.
+        assert!(check("GST", "51 824 753 556", "AUD").is_empty());
+        assert!(check("VAT", "GB123456789", "GBP").is_empty());
+        assert!(check("VAT", "?", "GBP").contains_key("gstin"));
+        assert!(check("", "GB123456789", "GBP").contains_key("taxName"));
+        assert!(check_tax(&map(json!({ "taxName": "VAT" })), "EUR").is_empty());
     }
 
     #[test]

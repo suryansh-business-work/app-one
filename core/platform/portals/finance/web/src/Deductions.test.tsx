@@ -8,17 +8,17 @@ import { admin, definition, FIN, member, settingsAnswer } from './fixtures.ts';
 const cardOf = async (title: string) => (await screen.findByText(title)).closest('.MuiPaper-root') as HTMLElement;
 
 describe('Deductions', () => {
-  it('needs a GSTIN to turn GST on, and saves it in capitals', async () => {
+  it('needs a tax number to turn the tax on, and saves it in capitals', async () => {
     const api = mockApi({ [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: settingsAnswer() });
     renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
-    const gst = await cardOf('GST');
-    await userEvent.click(await within(gst).findByLabelText('Registered for GST'));
+    const gst = await cardOf('Tax registration');
+    await userEvent.click(await within(gst).findByLabelText('Registered for this tax'));
     await userEvent.click(within(gst).getByRole('button', { name: 'Save' }));
-    expect(await within(gst).findByText('Enter the GSTIN to turn GST on.')).toBeInTheDocument();
-    await userEvent.type(within(gst).getByLabelText('GSTIN'), '27aaaaa0000a1z5');
+    expect(await within(gst).findByText('Enter the GST number to turn GST on.')).toBeInTheDocument();
+    await userEvent.type(within(gst).getByLabelText('Tax number'), '27aaaaa0000a1z5');
     await userEvent.click(within(gst).getByRole('button', { name: 'Save' }));
     expect(await within(gst).findByText('Saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ gstRegistered: true, gstin: '27AAAAA0000A1Z5', gstPct: 18 });
+    expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ taxName: 'GST', gstRegistered: true, gstin: '27AAAAA0000A1Z5', gstPct: 18 });
   });
 
   it('keeps each percentage within its limit', async () => {
@@ -36,18 +36,18 @@ describe('Deductions', () => {
   it('shows members the values without saving', async () => {
     mockApi({ [`GET ${FIN}/settings`]: settingsAnswer({ gstPct: 12 }) });
     renderPage(<Deductions title="Default deductions" />, { session: member, definition });
-    expect(await screen.findByLabelText('GST rate (%)')).toHaveValue(12);
-    expect(screen.getByLabelText('GST rate (%)')).toBeDisabled();
+    expect(await screen.findByLabelText('Tax rate (%)')).toHaveValue(12);
+    expect(screen.getByLabelText('Tax rate (%)')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('saves an empty GSTIN as none, and shows the server refusing a field', async () => {
     const api = mockApi({ [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: settingsAnswer() });
     renderPage(<Deductions title="Default deductions" />, { session: admin, definition });
-    const gst = await cardOf('GST');
+    const gst = await cardOf('Tax registration');
     await userEvent.click(await within(gst).findByRole('button', { name: 'Save' }));
     expect(await within(gst).findByText('Saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ gstRegistered: false, gstin: null, gstPct: 18 });
+    expect(api.to(`PUT ${FIN}/settings`)[0]?.body).toEqual({ taxName: 'GST', gstRegistered: false, gstin: null, gstPct: 18 });
     api.set(`PUT ${FIN}/settings`, { status: 422, body: { error: 'Check the highlighted fields.', fields: { gstPct: 'GST is 5, 12, 18 or 28.' } } });
     await userEvent.click(within(gst).getByRole('button', { name: 'Save' }));
     expect(await within(gst).findByText('Check the highlighted fields.')).toBeInTheDocument();

@@ -22,6 +22,7 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { decideWithdrawal, jsonList, num, settleWithdrawal, str } from './api.ts';
 import { Empty, Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { PaidList } from './PaidList.tsx';
 import { minimumsSchema, withdrawalSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
@@ -72,6 +73,7 @@ export function Withdrawals({ title }: Readonly<{ title: string }>) {
       <Queue title="Approved in part, to pay" module="withdrawals" status="partially-approved" columns={approvedColumns} empty="Nothing approved in part is waiting." tick={tick} action={settleAction} />
       <Queue title="At the bank" module="withdrawals" status="processing" columns={approvedColumns} empty="No payout is at the bank." tick={tick} action={settleAction} />
       <SettingsForm title="Minimum withdrawal" fields={MINIMUMS} schema={minimumsSchema} />
+      <PaidList module="withdrawals" tick={tick} />
       <Log module="withdrawals" title="All withdrawals" />
       {deciding && <DecideDialog withdrawal={deciding} onClose={() => setDeciding(null)} onDone={done} />}
       {settling && <SettleDialog withdrawal={settling} onClose={() => setSettling(null)} onDone={done} />}
