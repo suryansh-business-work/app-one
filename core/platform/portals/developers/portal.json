@@ -1,13 +1,13 @@
 {
   "id": "developers",
   "name": "Developers",
-  "description": "API keys, API docs and request logs, webhooks and integrations for the people who build on the organization data.",
+  "description": "API keys, API docs, webhooks, connection health and logs for the people who build on the organization data.",
   "modules": [
     {
       "id": "api-clients",
       "name": "API clients",
       "singular": "API client",
-      "description": "Apps and partners that call the organization's API, and what they may do.",
+      "description": "Apps and partners that call the API, what they may do and how often.",
       "titleField": "name",
       "boardField": "status",
       "unique": [
@@ -63,7 +63,7 @@
         },
         {
           "key": "scopes",
-          "label": "Scopes",
+          "label": "Allowed scopes",
           "type": "multiselect",
           "list": true,
           "filter": true,
@@ -74,21 +74,26 @@
             },
             {
               "value": "write",
-              "label": "Write"
+              "label": "Send events"
             },
             {
-              "value": "delete",
-              "label": "Delete"
+              "value": "events",
+              "label": "Event feed"
             },
             {
               "value": "webhooks",
               "label": "Webhooks"
             },
             {
+              "value": "delete",
+              "label": "Delete (no longer used)"
+            },
+            {
               "value": "admin",
-              "label": "Admin"
+              "label": "Admin (no longer used)"
             }
-          ]
+          ],
+          "help": "Keys of this client never get more than these. Empty: whatever the key itself allows."
         },
         {
           "key": "status",
@@ -117,28 +122,42 @@
           "key": "rateLimit",
           "label": "Requests per minute",
           "type": "number",
-          "defaultValue": 60
+          "defaultValue": 60,
+          "help": "Counted for all keys of the client together."
         },
         {
-          "key": "keyPrefix",
-          "label": "Key prefix",
-          "type": "text",
-          "help": "First characters of the key, to recognise it. Never store the full key here."
-        },
-        {
-          "key": "expiresOn",
-          "label": "Key expires",
-          "type": "date",
+          "key": "lastSuccessAt",
+          "label": "Last success",
+          "type": "datetime",
           "list": true
+        },
+        {
+          "key": "lastFailureAt",
+          "label": "Last failure",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "lastError",
+          "label": "Last error",
+          "type": "text",
+          "private": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
         }
-      ]
+      ],
+      "writes": "extension"
     },
     {
       "id": "api-keys",
       "name": "API keys",
       "singular": "API key",
-      "description": "Secret keys that call the organization API. The key is shown once; only its first characters are kept.",
-      "titleField": "name", "writes": "extension",
+      "description": "Secret keys that call the API. A key is shown once; only its first characters are kept.",
+      "titleField": "name",
+      "writes": "extension",
       "boardField": "status",
       "defaultSort": {
         "field": "createdAt",
@@ -179,31 +198,31 @@
           "options": [
             {
               "value": "read",
-              "label": "Read records"
+              "label": "Read"
             },
             {
               "value": "write",
-              "label": "Write records"
-            },
-            {
-              "value": "delete",
-              "label": "Delete records"
-            },
-            {
-              "value": "files",
-              "label": "Files"
+              "label": "Send events"
             },
             {
               "value": "events",
-              "label": "Events"
+              "label": "Event feed"
             },
             {
               "value": "webhooks",
               "label": "Webhooks"
             },
             {
+              "value": "delete",
+              "label": "Delete (no longer used)"
+            },
+            {
+              "value": "files",
+              "label": "Files (no longer used)"
+            },
+            {
               "value": "admin",
-              "label": "Admin"
+              "label": "Admin (no longer used)"
             }
           ]
         },
@@ -253,7 +272,8 @@
         {
           "key": "notes",
           "label": "Notes",
-          "type": "longtext"
+          "type": "longtext",
+          "private": true
         }
       ]
     },
@@ -262,7 +282,8 @@
       "name": "API requests",
       "singular": "API request",
       "description": "Every call made with an API key: who called, what, how it went and how long it took.",
-      "titleField": "summary", "writes": "extension",
+      "titleField": "summary",
+      "writes": "extension",
       "boardField": "outcome",
       "defaultSort": {
         "field": "createdAt",
@@ -315,6 +336,13 @@
           "search": true
         },
         {
+          "key": "correlationId",
+          "label": "Correlation id",
+          "type": "text",
+          "search": true,
+          "help": "The same id as in the x-correlation-id header of the answer."
+        },
+        {
           "key": "statusCode",
           "label": "Status code",
           "type": "number",
@@ -362,6 +390,14 @@
           "filter": true
         },
         {
+          "key": "client",
+          "label": "API client",
+          "type": "ref",
+          "module": "api-clients",
+          "list": true,
+          "filter": true
+        },
+        {
           "key": "keyPrefix",
           "label": "Key",
           "type": "text",
@@ -384,6 +420,20 @@
           "type": "text"
         },
         {
+          "key": "request",
+          "label": "Request",
+          "type": "longtext",
+          "private": true,
+          "help": "What was sent, with secrets and contact details masked."
+        },
+        {
+          "key": "response",
+          "label": "Response",
+          "type": "longtext",
+          "private": true,
+          "help": "What was answered, masked the same way."
+        },
+        {
           "key": "occurredAt",
           "label": "When",
           "type": "datetime",
@@ -395,7 +445,7 @@
       "id": "webhooks",
       "name": "Webhooks",
       "singular": "Webhook",
-      "description": "URLs that receive events from the organization's portals.",
+      "description": "Addresses that get the events of the portals as they happen, each one signed.",
       "titleField": "name",
       "boardField": "status",
       "defaultSort": {
@@ -426,7 +476,7 @@
           "label": "Events",
           "type": "tags",
           "list": true,
-          "help": "Event patterns such as crm.deals.* or support.tickets.created."
+          "help": "Names from the event list, such as crm.deals.created, or crm.deals.* for all of them."
         },
         {
           "key": "status",
@@ -453,7 +503,7 @@
         },
         {
           "key": "failures",
-          "label": "Failed deliveries",
+          "label": "Failures in a row",
           "type": "number",
           "list": true
         },
@@ -464,11 +514,235 @@
           "list": true
         },
         {
+          "key": "lastSuccessAt",
+          "label": "Last success",
+          "type": "datetime"
+        },
+        {
+          "key": "lastFailureAt",
+          "label": "Last failure",
+          "type": "datetime"
+        },
+        {
+          "key": "lastError",
+          "label": "Last error",
+          "type": "text",
+          "private": true
+        },
+        {
+          "key": "secretHint",
+          "label": "Signing secret",
+          "type": "text",
+          "private": true,
+          "help": "The last characters of the signing secret. Without one nothing is sent."
+        },
+        {
           "key": "owner",
           "label": "Owner",
           "type": "text",
           "list": true,
           "search": true
+        }
+      ],
+      "writes": "extension"
+    },
+    {
+      "id": "webhook-deliveries",
+      "name": "Webhook deliveries",
+      "singular": "Webhook delivery",
+      "description": "Every event sent to a webhook: how often it was tried, what the address answered and when it is tried again.",
+      "titleField": "summary",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "summary",
+          "label": "Delivery",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "webhook",
+          "label": "Webhook",
+          "type": "ref",
+          "module": "webhooks",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "event",
+          "label": "Event",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "eventId",
+          "label": "Event id",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "pending",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "retrying",
+              "label": "Retrying"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "dead",
+              "label": "Gave up"
+            }
+          ]
+        },
+        {
+          "key": "test",
+          "label": "Test",
+          "type": "boolean",
+          "filter": true
+        },
+        {
+          "key": "attempts",
+          "label": "Attempts",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "statusCode",
+          "label": "Status code",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "durationMs",
+          "label": "Duration (ms)",
+          "type": "number"
+        },
+        {
+          "key": "lastAttemptAt",
+          "label": "Last attempt",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "nextAttemptAt",
+          "label": "Next attempt",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "deliveredAt",
+          "label": "Delivered at",
+          "type": "datetime"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        },
+        {
+          "key": "request",
+          "label": "Sent",
+          "type": "longtext",
+          "private": true,
+          "help": "What was sent, with secrets and contact details masked."
+        },
+        {
+          "key": "response",
+          "label": "Answer",
+          "type": "longtext",
+          "private": true
+        }
+      ]
+    },
+    {
+      "id": "incoming-events",
+      "name": "Incoming events",
+      "singular": "Incoming event",
+      "description": "Events other apps sent in with an API key. A workflow can start on them.",
+      "titleField": "name",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "type",
+          "label": "Type",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Chosen by the sender, such as order.paid."
+        },
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "The sender's own id. The same type and reference is kept once per client."
+        },
+        {
+          "key": "client",
+          "label": "API client",
+          "type": "ref",
+          "module": "api-clients",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "apiKey",
+          "label": "API key",
+          "type": "ref",
+          "module": "api-keys",
+          "filter": true
+        },
+        {
+          "key": "data",
+          "label": "Data",
+          "type": "longtext"
+        },
+        {
+          "key": "correlationId",
+          "label": "Correlation id",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "occurredAt",
+          "label": "When",
+          "type": "datetime",
+          "list": true
         }
       ]
     },
@@ -476,7 +750,7 @@
       "id": "integrations",
       "name": "Integrations",
       "singular": "Integration",
-      "description": "Third-party services connected to the organization.",
+      "description": "A list you keep of the services you use. The services that send for you are set up in the Integrations portal; Health shows how they do.",
       "titleField": "name",
       "boardField": "status",
       "defaultSort": {
@@ -639,7 +913,7 @@
       "id": "integration-logs",
       "name": "Integration logs",
       "singular": "Integration log",
-      "description": "The onboarding API log: API requests, callbacks, messages, meetings and MCP calls, with what was sent and answered.",
+      "description": "What went in and out: API tests, webhook deliveries, messages and calls of AI apps, with what was sent and answered.",
       "titleField": "summary",
       "boardField": "status",
       "defaultSort": {
@@ -685,6 +959,10 @@
               "label": "WhatsApp out"
             },
             {
+              "value": "message",
+              "label": "Message"
+            },
+            {
               "value": "email",
               "label": "Email"
             },
@@ -703,6 +981,10 @@
             {
               "value": "delivery-receipt",
               "label": "Delivery receipt"
+            },
+            {
+              "value": "website-form",
+              "label": "Website form"
             }
           ]
         },
@@ -811,12 +1093,15 @@
           "key": "request",
           "label": "Request",
           "type": "longtext",
-          "help": "What was sent, with secrets and contact details masked."
+          "help": "What was sent, with secrets and contact details masked.",
+          "private": true
         },
         {
           "key": "response",
           "label": "Response",
-          "type": "longtext"
+          "type": "longtext",
+          "private": true,
+          "help": "What came back, masked the same way."
         },
         {
           "key": "occurredAt",
@@ -824,7 +1109,8 @@
           "type": "datetime",
           "list": true
         }
-      ]
+      ],
+      "writes": "extension"
     }
   ],
   "kpis": [
@@ -926,7 +1212,23 @@
         }
       ],
       "format": "number",
-      "hint": "Webhooks whose deliveries fail",
+      "hint": "Webhooks whose last deliveries failed",
+      "featured": true
+    },
+    {
+      "id": "dead-deliveries",
+      "label": "Deliveries given up",
+      "module": "webhook-deliveries",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "dead"
+        }
+      ],
+      "format": "number",
+      "hint": "Webhook deliveries that failed every time: retry them",
       "featured": true
     },
     {
@@ -957,7 +1259,7 @@
         }
       ],
       "format": "number",
-      "hint": "Onboarding API calls and callbacks that failed"
+      "hint": "Calls, deliveries and messages that failed"
     }
   ],
   "widgets": [
@@ -1019,6 +1321,16 @@
       "description": "Healthy, paused and failing webhooks."
     },
     {
+      "id": "deliveries-by-status",
+      "title": "Webhook deliveries by status",
+      "module": "webhook-deliveries",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Delivered, waiting and given up.",
+      "featured": true
+    },
+    {
       "id": "clients-added",
       "title": "API clients added",
       "module": "api-clients",
@@ -1034,7 +1346,7 @@
       "kind": "group",
       "field": "kind",
       "chart": "bar",
-      "description": "Requests, callbacks and messages of the onboarding API."
+      "description": "Calls, deliveries and messages by kind."
     }
   ],
   "sections": [
@@ -1044,6 +1356,11 @@
       "kind": "overview"
     },
     {
+      "id": "health",
+      "label": "Health",
+      "kind": "custom"
+    },
+    {
       "id": "api-keys",
       "label": "API keys",
       "kind": "custom",
@@ -1051,10 +1368,10 @@
       "group": "API"
     },
     {
-      "id": "api-requests",
-      "label": "Request logs",
+      "id": "api-clients",
+      "label": "API clients",
       "kind": "custom",
-      "module": "api-requests",
+      "module": "api-clients",
       "group": "API"
     },
     {
@@ -1064,17 +1381,24 @@
       "group": "API"
     },
     {
-      "id": "api-clients",
-      "label": "API clients",
+      "id": "incoming-events",
+      "label": "Incoming events",
       "kind": "module",
-      "module": "api-clients",
+      "module": "incoming-events",
       "group": "API"
     },
     {
       "id": "webhooks",
       "label": "Webhooks",
-      "kind": "module",
+      "kind": "custom",
       "module": "webhooks",
+      "group": "Connections"
+    },
+    {
+      "id": "webhook-deliveries",
+      "label": "Webhook deliveries",
+      "kind": "custom",
+      "module": "webhook-deliveries",
       "group": "Connections"
     },
     {
@@ -1085,11 +1409,18 @@
       "group": "Connections"
     },
     {
+      "id": "api-requests",
+      "label": "Request logs",
+      "kind": "custom",
+      "module": "api-requests",
+      "group": "Logs"
+    },
+    {
       "id": "integration-logs",
       "label": "Integration logs",
       "kind": "custom",
       "module": "integration-logs",
-      "group": "Connections"
+      "group": "Logs"
     }
   ]
 }

@@ -1,7 +1,15 @@
 //! The request log's figures: how many calls, how many failed, and how long they took (mean and 95th percentile).
 
+use crate::common::REQUESTS;
+use futures::TryStreamExt;
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::calendar::add_days;
+use portal_engine::error::ApiResult;
+use portal_engine::records::Records;
 use serde::Serialize;
+
+/// The most request-log rows the figures read.
+const ROWS: i64 = 50_000;
 
 /// One logged request: its day (`YYYY-MM-DD`), outcome and duration.
 #[derive(Debug, Clone)]
@@ -113,6 +121,47 @@ pub fn summarize(rows: &[Row], today: &str, days: i64) -> Stats {
         by_outcome,
         per_day,
     }
+}
+
+fn number(v: Option<&Bson>) -> Option<f64> {
+    match v {
+        Some(Bson::Double(d)) => Some(*d),
+        Some(Bson::Int32(i)) => Some(f64::from(*i)),
+        #[allow(clippy::cast_precision_loss)]
+        Some(Bson::Int64(i)) => Some(*i as f64),
+        _ => None,
+    }
+}
+
+/// The figures of an organization's request log.
+pub async fn of(records: &Records, org: &str, today: &str, days: i64) -> ApiResult<Stats> {
+    let days = days.clamp(1, 90);
+    let from = add_days(today, -days);
+    let since = DateTime::parse_rfc3339_str(format!("{from}T00:00:00Z"))
+        .unwrap_or_else(|_| DateTime::now());
+    let docs: Vec<Document> = records
+        .coll(REQUESTS)
+        .find(doc! { "orgId": org, "deletedAt": Bson::Null, "createdAt": { "$gte": since } })
+        .projection(doc! { "values.outcome": 1, "values.durationMs": 1, "values.occurredAt": 1 })
+        .limit(ROWS)
+        .await?
+        .try_collect()
+        .await?;
+    let rows: Vec<Row> = docs
+        .iter()
+        .filter_map(|d| d.get_document("values").ok())
+        .map(|v| Row {
+            day: v
+                .get_str("occurredAt")
+                .unwrap_or_default()
+                .chars()
+                .take(10)
+                .collect(),
+            outcome: v.get_str("outcome").unwrap_or("success").to_owned(),
+            ms: number(v.get("durationMs")),
+        })
+        .collect();
+    Ok(summarize(&rows, today, days))
 }
 
 #[cfg(test)]

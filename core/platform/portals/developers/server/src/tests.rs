@@ -2,10 +2,11 @@
 //! answers `GET /api/v1/whoami` until it is revoked, expires or its client is suspended; every call is logged.
 
 use crate::Developers;
+use crate::common::{HASHES, today};
 use crate::keys;
-use crate::routes::{HASHES, today};
+use crate::net::Net;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use mongodb::bson::{Document, doc};
 use portal_engine::records::Actor;
@@ -15,16 +16,18 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    member: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub member: String,
+    /// The owner of another organization.
+    pub other: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -36,29 +39,39 @@ impl World {
             .await
     }
 
-    async fn whoami(&self, key: Option<&str>) -> (StatusCode, Value) {
+    /// A call of the key API, as another app makes it: no cookie, no portal header.
+    pub async fn api(
+        &self,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Value) {
         let mut req = Request::builder()
-            .uri("/api/v1/whoami")
+            .method(method)
+            .uri(format!("/api/v1{path}"))
             .header("x-forwarded-for", "203.0.113.7");
         if let Some(k) = key {
             req = req.header("x-api-key", k);
         }
-        let res = self
-            .h
-            .app
-            .clone()
-            .oneshot(req.body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        let status = res.status();
+        let body = body.map_or_else(Body::empty, |b| match b {
+            Value::String(raw) => Body::from(raw),
+            json => Body::from(json.to_string()),
+        });
+        let res = self.h.app.clone().oneshot(req.body(body).unwrap()).await;
+        let res = res.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, headers, body)
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    async fn whoami(&self, key: Option<&str>) -> (StatusCode, Value) {
+        let (status, _, body) = self.api("GET", "/whoami", key, None).await;
+        (status, body)
+    }
+
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -68,7 +81,7 @@ impl World {
             .id
     }
 
-    async fn requests(&self) -> Vec<Value> {
+    pub async fn requests(&self) -> Vec<Value> {
         let (_, page) = self
             .call(
                 &self.owner,
@@ -80,7 +93,7 @@ impl World {
         page["items"].as_array().unwrap().clone()
     }
 
-    async fn make_key(&self, body: Value) -> (String, String) {
+    pub async fn make_key(&self, body: Value) -> (String, String) {
         let (s, made) = self
             .call(&self.owner, Method::POST, "/keys", Some(body))
             .await;
@@ -92,8 +105,23 @@ impl World {
     }
 }
 
-async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Developers))).await;
+pub async fn world() -> World {
+    world_with(None).await
+}
+
+/// `base`: where webhooks are really sent (a server of the test).
+pub async fn world_with(base: Option<String>) -> World {
+    let ext = Developers { net: Net { base } };
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(ext))).await;
+    h.send(org_event("beta", 1, "Beta")).await;
+    h.send(member_event(
+        "beta",
+        "bea@beta.com",
+        "owner",
+        &["developers"],
+        1,
+    ))
+    .await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(
         ORG,
@@ -115,6 +143,7 @@ async fn world() -> World {
         h,
         owner: sso("olga@acme.com", false),
         member: sso("max@acme.com", false),
+        other: sso("bea@beta.com", false),
     }
 }
 
@@ -183,6 +212,8 @@ async fn a_key_is_shown_once_stored_as_a_hash_and_answers_whoami() {
     assert_eq!(row["path"], "/api/v1/whoami");
     assert_eq!(row["ip"], "203.0.113.7");
     assert_eq!(row["apiKey"], key["id"]);
+    assert_eq!(row["client"], client);
+    assert!(row["correlationId"].is_string());
 
     let (_, listed) = w
         .call(
@@ -392,12 +423,16 @@ async fn expired_keys_and_suspended_clients_are_refused() {
     let client = w
         .seed(
             "api-clients",
-            json!({ "name": "Paused partner", "environment": "sandbox", "status": "suspended" }),
+            json!({ "name": "Paused partner", "environment": "sandbox", "status": "active" }),
         )
         .await;
     let (_, secret) = w
         .make_key(json!({ "name": "Partner", "client": client }))
         .await;
+    let path = format!("/clients/{client}/status");
+    let off = Some(json!({ "status": "suspended" }));
+    let (s, _) = w.call(&w.owner, Method::POST, &path, off).await;
+    assert_eq!(s, StatusCode::OK);
     let (s, body) = w.whoami(Some(&secret)).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "The API client of this key is suspended.");

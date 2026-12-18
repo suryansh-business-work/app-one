@@ -2992,17 +2992,22 @@ name = "portal-developers"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "futures",
  "hex",
+ "hmac 0.13.0",
  "http-body-util",
  "mongodb",
  "portal-engine",
  "rand 0.10.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tower",
+ "tracing",
+ "url",
 ]
 
 [[package]]

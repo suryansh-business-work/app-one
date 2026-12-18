@@ -36,7 +36,7 @@ export function RequestLogs({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description={module.description}
+        description={`${module.description} Search finds an address, an error or a correlation id. Logs are kept for 180 days and cannot be changed.`}
         actions={(
           <TextField select size="small" label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))} sx={{ minWidth: 140 }}>
             <MenuItem value={7}>Last 7 days</MenuItem>
@@ -58,7 +58,7 @@ export function RequestLogs({ title }: Readonly<{ title: string }>) {
         module={module}
         tabs={{ field: 'outcome' }}
         filters={['method']}
-        columns={['summary', 'outcome', 'statusCode', 'durationMs', 'apiKey', 'occurredAt']}
+        columns={['summary', 'outcome', 'statusCode', 'durationMs', 'apiKey', 'client', 'occurredAt']}
         tone={outcomeTone}
         empty="No requests logged yet."
       />
