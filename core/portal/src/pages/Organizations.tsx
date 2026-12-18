@@ -1,9 +1,10 @@
 import Add from '@mui/icons-material/Add';
 import Search from '@mui/icons-material/Search';
-import { Alert, Box, Button, InputAdornment, Paper, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Button, InputAdornment, Paper, Skeleton, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { NewOrgDialog } from '../components/platform/NewOrgDialog.tsx';
 import { OrgLogo, OrgStatusChip, type Org } from '../components/platform/shared.tsx';
 import { formatRelative } from '../dates.tsx';
@@ -24,14 +25,10 @@ export function OrganizationsPage() {
   const open = (org: Org) => void navigate(`/organizations/${org.slug}`);
 
   return (
-    <Stack spacing={1.5}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-          <Typography variant="h4" component="h2">Organizations</Typography>
-          <Typography variant="body2" color="text.secondary">Client organizations, their logos and who may open which portal.</Typography>
-        </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setCreating(true)}>New organization</Button>
-      </Stack>
+    <Page
+      title="Organizations" description="Client organizations, their logos and who may open which portal."
+      actions={<Button variant="contained" startIcon={<Add />} onClick={() => setCreating(true)}>New organization</Button>}
+    >
       <TextField
         placeholder="Search by name or address" value={query} onChange={(event) => setQuery(event.target.value)} sx={{ maxWidth: 360 }}
         slotProps={{ htmlInput: { 'aria-label': 'Search organizations' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
@@ -64,7 +61,7 @@ export function OrganizationsPage() {
                       <Typography variant="body2" sx={{ fontWeight: 600, wordBreak: 'break-word' }}>{org.name}</Typography>
                     </Stack>
                   </TableCell>
-                  <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontFamily: monoFont, fontSize: 12 }}>{org.slug}</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontFamily: monoFont, fontSize: 13 }}>{org.slug}</TableCell>
                   <TableCell><OrgStatusChip status={org.status} /></TableCell>
                   <TableCell align="right">{org.memberCount}</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, color: 'text.secondary' }}>{formatRelative(org.updatedAt)}</TableCell>
@@ -78,6 +75,6 @@ export function OrganizationsPage() {
         </TableContainer>
       )}
       <NewOrgDialog open={creating} onClose={() => setCreating(false)} onCreated={(org) => { setCreating(false); void navigate(`/organizations/${org.slug}`); }} />
-    </Stack>
+    </Page>
   );
 }

@@ -68,7 +68,7 @@ export function RunsList({ projectId, refreshKey }: Readonly<{ projectId: string
         {error && <Alert severity="warning">{error}</Alert>}
         {!data && !error && <Skeleton variant="rounded" height={120} />}
         {data && (
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <RunTable title="Releases (apps-release.yml)" runs={data.release} missing="No .github/workflows/apps-release.yml on GitHub yet. Push the repository root workflows." />
             <RunTable title="CI (apps-ci.yml): commits for this app, checks and test builds" runs={data.ci} missing="No .github/workflows/apps-ci.yml on GitHub yet." />
           </Stack>

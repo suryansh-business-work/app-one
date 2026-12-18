@@ -15,7 +15,7 @@ export function ReleaseTab({ projectId, projectName }: Readonly<{ projectId: str
   if (!data) return <Skeleton variant="rounded" height={320} />;
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2, alignItems: 'start' }}>
         <ReleaseSettings projectId={projectId} view={data} onSaved={setData} />
         <ReleaseActions projectId={projectId} projectName={projectName} view={data} onStarted={() => setStartedCount((n) => n + 1)} />

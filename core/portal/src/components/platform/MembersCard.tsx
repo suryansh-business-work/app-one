@@ -41,10 +41,10 @@ export function MembersCard({ org, catalog, onChanged }: Props) {
   return (
     <Card>
       <CardContent>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', rowGap: 1 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 2, flexWrap: 'wrap', rowGap: 1 }}>
           <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
             <Typography variant="h6" component="h3">Members ({org.members.length})</Typography>
-            <Typography variant="caption" color="text.secondary">Give admin access to create their account and email the login details, or invite a person who signs up with that email.</Typography>
+            <Typography variant="body2" color="text.secondary">Give admin access to create their account and email the login details, or invite a person who signs up with that email.</Typography>
           </Box>
           <Button variant="outlined" startIcon={<AdminPanel />} onClick={() => setAccess('new')}>Give admin access</Button>
           <Button variant="contained" startIcon={<PersonAdd />} onClick={() => setEditing('new')}>Invite person</Button>

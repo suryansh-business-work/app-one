@@ -31,7 +31,7 @@ export function StepReview({ state, appsDir, requiredIds, autoPublish }: Props) 
       <Row label="Slack channel">{state.slackChannelId || 'Default channel'}</Row>
       {(['staging', 'production'] as const).map((env) => (
         <Row key={env} label={`${env[0]?.toUpperCase()}${env.slice(1)} hosts`}>
-          <Typography variant="body2" sx={{ fontFamily: monoFont, fontSize: 12 }}>{host(state.domains[env].appDomain)} · {host(state.domains[env].apiDomain)}</Typography>
+          <Typography variant="body2" sx={{ fontFamily: monoFont, fontSize: 13 }}>{host(state.domains[env].appDomain)} · {host(state.domains[env].apiDomain)}</Typography>
         </Row>
       ))}
       <Row label="Integrations">

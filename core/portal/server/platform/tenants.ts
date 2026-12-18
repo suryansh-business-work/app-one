@@ -7,7 +7,7 @@
  * organization. Members are invited by email: they can sign up with that email and open the portals they were given
  * (owners and admins of an organization open all of them).
  */
-import { Binary, MongoServerError } from 'mongodb';
+import { MongoServerError } from 'mongodb';
 import { z } from 'zod';
 import { getDb } from '../db.ts';
 import { PUBLIC_MODE } from '../publicMode.ts';
@@ -15,10 +15,12 @@ import { HttpError, parseInput } from '../validate.ts';
 import { isAddedAdmin } from './adminSet.ts';
 import { appUrl, catalog, portalIds } from './catalog.ts';
 import { onSnapshotRequest, queueEvent } from './events.ts';
+import { readImage, type StoredImage } from './imageFile.ts';
+import { loginPages } from './loginPageStore.ts';
 
 export type OrgDoc = {
   _id: string; name: string; status: 'active' | 'suspended'; version: number;
-  logo: { mime: string; data: Binary } | null; createdAt: Date; updatedAt: Date; createdBy: string;
+  logo: StoredImage | null; createdAt: Date; updatedAt: Date; createdBy: string;
 };
 export type Role = 'owner' | 'admin' | 'member';
 export type MemberDoc = {
@@ -140,16 +142,9 @@ export async function updateOrg(slug: string, body: unknown, actor: string) {
 
 export async function setLogo(slug: string, body: unknown, actor: string) {
   const input = parseInput(logoSchema, body);
-  const bytes = Buffer.from(input.data, 'base64');
-  if (bytes.length === 0 || bytes.length > LOGO_MAX_BYTES) throw new HttpError(400, 'Use a PNG, JPEG or WebP logo up to 256 KB');
-  const magic: Record<string, (b: Buffer) => boolean> = {
-    'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-    'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8,
-    'image/webp': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
-  };
-  if (!magic[input.mime]?.(bytes)) throw new HttpError(400, 'The file is not the image type it claims to be');
+  const image = readImage(input, LOGO_MAX_BYTES, 'Use a PNG, JPEG or WebP logo up to 256 KB');
   const org = await findOrg(slug);
-  return bump(slug, org.version, { logo: { mime: input.mime, data: new Binary(bytes) } }, actor);
+  return bump(slug, org.version, { logo: image }, actor);
 }
 
 export async function removeLogo(slug: string, actor: string) {
@@ -168,6 +163,8 @@ export async function deleteOrg(slug: string, confirm: unknown, actor: string) {
     throw new HttpError(400, 'confirmName: Type the organization name exactly to delete it');
   }
   await members().deleteMany({ org: slug });
+  await loginPages().deleteOne({ _id: slug });
+  await getDb().collection('platformMemberChanges').deleteMany({ org: slug });
   await orgs().deleteOne({ _id: slug });
   await queueEvent('superadmin.org.deleted', slug, actor, { slug });
   return { deleted: slug };

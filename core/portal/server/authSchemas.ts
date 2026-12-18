@@ -14,6 +14,17 @@ export const signInSchema = z.object({
   password: z.string().min(1, 'Enter your password').max(128),
 });
 
+/** How long an emailed "choose a new password" link works. */
+export const RESET_MINUTES = 30;
+
+/** `page`: the organization's login link (/login/<page>) the person came through, so the email leads back to it. */
+export const resetRequestSchema = z.object({ email: emailSchema, page: z.string().regex(/^[a-z0-9-]{3,40}$/).optional() });
+
+export const passwordResetSchema = z.object({
+  token: z.string().min(1, 'The link is not complete. Open it from the email again').max(100),
+  password: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
+});
+
 export const passwordChangeSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your current password').max(128),
   newPassword: z.string().min(8, 'Use at least 8 characters').max(128, 'Use 128 characters or fewer'),
@@ -44,6 +55,8 @@ export const emailChangeSchema = z.object({
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
 export type SignInInput = z.infer<typeof signInSchema>;
+export type ResetRequestInput = z.infer<typeof resetRequestSchema>;
+export type PasswordResetInput = z.infer<typeof passwordResetSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;
 export type EmailChangeInput = z.infer<typeof emailChangeSchema>;
 export type PasswordChangeInput = z.infer<typeof passwordChangeSchema>;

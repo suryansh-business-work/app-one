@@ -105,7 +105,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
     );
   };
   const cards = (defs: IntegrationDef[]) => (
-    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 1.5 }}>{defs.map(card)}</Box>
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 2 }}>{defs.map(card)}</Box>
   );
   const slotHeader = (slot: SlotDef) => (
     <Box sx={{ mb: 1.5 }}>
@@ -127,9 +127,9 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
   const activeIn = (section: Section) => section.slots.reduce((sum, s) => sum + s.defs.filter((def) => stateOf(def.id)?.enabled).length, 0);
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ alignItems: { md: 'center' } }}>
-        <TextField size="small" placeholder="Search all integrations" value={query} onChange={(event) => setQuery(event.target.value)} sx={{ minWidth: { md: 280 } }}
+        <TextField placeholder="Search all integrations" value={query} onChange={(event) => setQuery(event.target.value)} sx={{ minWidth: { md: 280 } }}
           slotProps={{ htmlInput: { 'aria-label': 'Search all integrations' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
         <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>
           {stats.enabled} of {stats.total} active{stats.failing ? ` · ${stats.failing} failing` : ''}
@@ -149,7 +149,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
           {search.map((section) => (
             <Box key={section.group.id}>
               <Typography variant="overline" sx={{ fontWeight: 700, letterSpacing: '0.08em', color: 'text.secondary' }}>{section.group.name}</Typography>
-              <Stack spacing={2}>
+              <Stack spacing={2.5}>
                 {section.slots.map((s) => <Box key={s.slot.id}>{slotHeader(s.slot)}{cards(s.defs)}</Box>)}
               </Stack>
             </Box>
@@ -177,7 +177,7 @@ export function IntegrationGrid({ target, states: allStates, onChange, onStates,
                 onOpen={(group, slot) => urlTabs.open(group, slot)} />
             )}
             {current && currentSlot && (
-              <Stack spacing={1.5}>
+              <Stack spacing={2.5}>
                 <Box>
                   <Typography variant="h6" component="h2">{current.group.name}</Typography>
                   <Typography variant="body2" color="text.secondary">{current.group.summary}</Typography>

@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 import { useApi } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { AppIcon } from '../components/platform/appIcons.tsx';
 import type { Catalog } from '../components/platform/shared.tsx';
 import { monoFont } from '../theme.ts';
@@ -15,7 +16,7 @@ type Item = { id: string; icon: string; name: string; summary: string; host: str
 const VIEW_KEY = 'portal-apps-view';
 
 function Host({ host }: Readonly<{ host: string }>) {
-  return <Typography variant="caption" color="text.secondary" sx={{ fontFamily: monoFont, fontSize: 11, overflowWrap: 'anywhere' }}>{host}</Typography>;
+  return <Typography variant="caption" color="text.secondary" sx={{ fontFamily: monoFont, fontSize: 13, overflowWrap: 'anywhere' }}>{host}</Typography>;
 }
 
 /** One app as a card that opens the portal in a new tab. */
@@ -26,7 +27,7 @@ function AppCard({ item }: Readonly<{ item: Item }>) {
         <AppIcon icon={item.icon} />
         <Stack spacing={0.5} sx={{ minWidth: 0, flexGrow: 1, height: '100%' }}>
           <Typography variant="body2" sx={{ fontWeight: 700 }}>{item.name}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12.5, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+          <Typography variant="body2" color="text.secondary" sx={{ fontSize: 14, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
             {item.summary}
           </Typography>
           <Box sx={{ flexGrow: 1 }} />
@@ -45,7 +46,7 @@ function AppRow({ item }: Readonly<{ item: Item }>) {
       <AppIcon icon={item.icon} />
       <Box sx={{ minWidth: 0, flexGrow: 1 }}>
         <Typography variant="body2" sx={{ fontWeight: 700 }}>{item.name}</Typography>
-        <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: 12.5 }}>{item.summary}</Typography>
+        <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: 14 }}>{item.summary}</Typography>
       </Box>
       <Box sx={{ display: { xs: 'none', sm: 'block' }, flexShrink: 0 }}><Host host={item.host} /></Box>
     </CardActionArea>
@@ -64,7 +65,7 @@ function Group({ name, summary, items, view }: Readonly<{ name: string; summary:
         <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, display: { xs: 'none', sm: 'block' } }}>{summary}</Typography>
       </Stack>
       {view === 'grid' ? (
-        <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
           {items.map((item) => <AppCard key={item.id} item={item} />)}
         </Box>
       ) : (
@@ -102,25 +103,21 @@ export function AppsPage() {
     : [];
 
   return (
-    <Stack spacing={3} sx={{ maxWidth: 1180 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'flex-start' }, justifyContent: 'space-between' }}>
-        <Box sx={{ maxWidth: 520 }}>
-          <Typography variant="h4" component="h2">Apps</Typography>
-          <Typography variant="body2" color="text.secondary">Every app on the platform and what it is for. Each organization opens the portals at its own address.</Typography>
-        </Box>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
-          <TextField size="small" placeholder="Search apps" value={query} onChange={(event) => setQuery(event.target.value)} sx={{ width: { xs: '100%', sm: 220 } }}
-            slotProps={{ htmlInput: { 'aria-label': 'Search apps' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
-          <ToggleButtonGroup exclusive size="small" value={view} onChange={(_, next: View | null) => changeView(next)} aria-label="View">
-            <ToggleButton value="grid" aria-label="Grid view"><GridView fontSize="small" /></ToggleButton>
-            <ToggleButton value="list" aria-label="List view"><ViewList fontSize="small" /></ToggleButton>
-          </ToggleButtonGroup>
-        </Stack>
-      </Stack>
+    <Page
+      title="Apps" description="Every app on the platform and what it is for. Each organization opens the portals at its own address."
+      actions={<>
+        <TextField placeholder="Search apps" value={query} onChange={(event) => setQuery(event.target.value)} sx={{ width: { xs: 'auto', sm: 240 }, flexGrow: 1 }}
+          slotProps={{ htmlInput: { 'aria-label': 'Search apps' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
+        <ToggleButtonGroup exclusive value={view} onChange={(_, next: View | null) => changeView(next)} aria-label="View">
+          <ToggleButton value="grid" aria-label="Grid view"><GridView fontSize="small" /></ToggleButton>
+          <ToggleButton value="list" aria-label="List view"><ViewList fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+      </>}
+    >
       {error && <Alert severity="error" action={<Button onClick={() => void reload()}>Retry</Button>}>{error}</Alert>}
       {!data && !error && <Skeleton variant="rounded" height={320} />}
       {data && groups.length === 0 && <Typography color="text.secondary">No apps match “{query.trim()}”.</Typography>}
       {groups.map((group) => <Group key={group.id} name={group.name} summary={group.summary} items={group.items} view={view} />)}
-    </Stack>
+    </Page>
   );
 }

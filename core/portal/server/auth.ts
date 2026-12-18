@@ -72,6 +72,11 @@ export function recordFailure(ip: string, accountKey: string): void {
   for (const key of [`a:${accountKey}`, `i:${ip}`]) failures.set(key, [...recentFailures(key, now), now]);
 }
 
+/** After a new password: earlier wrong ones no longer count against the account. */
+export function clearFailures(accountKey: string): void {
+  failures.delete(`a:${accountKey}`);
+}
+
 export async function recordLogin(req: IncomingMessage, userId: ObjectId, outcome: LoginOutcome): Promise<void> {
   const at = new Date();
   await loginEvents().insertOne({
@@ -143,7 +148,7 @@ async function checkPassword(req: IncomingMessage, body: unknown): Promise<UserD
     if (user) await recordLogin(req, user._id, 'failed');
     throw new HttpError(401, 'Email or password is incorrect');
   }
-  failures.delete(`a:${input.email}`);
+  clearFailures(input.email);
   await recordLogin(req, user._id, 'success');
   return user;
 }

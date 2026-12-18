@@ -37,7 +37,7 @@ export function TestHistoryDialog({ title, path, fileName, showIntegration = fal
         {data && runs.length === 0 && <Typography color="text.secondary">No connection tests in the last 180 days.</Typography>}
         {runs.length > 0 && (
           <TableContainer sx={{ maxHeight: 480 }}>
-            <Table size="small" stickyHeader aria-label={title}>
+            <Table stickyHeader aria-label={title}>
               <TableHead>
                 <TableRow>
                   <TableCell>When</TableCell>
@@ -57,8 +57,8 @@ export function TestHistoryDialog({ title, path, fileName, showIntegration = fal
                     <TableCell>{ENV_LABEL[run.env]}</TableCell>
                     <TableCell><Chip size="small" color={run.level} label={run.level === 'success' ? 'Passed' : run.level === 'warning' ? 'Warning' : 'Failed'} /></TableCell>
                     <TableCell sx={{ minWidth: 260, wordBreak: 'break-word' }}>{run.message}</TableCell>
-                    <TableCell align="right" sx={{ fontFamily: monoFont, fontSize: 12, whiteSpace: 'nowrap' }}>{run.ms} ms</TableCell>
-                    <TableCell sx={{ fontSize: 12.5 }}>{run.by}</TableCell>
+                    <TableCell align="right" sx={{ fontFamily: monoFont, fontSize: 13, whiteSpace: 'nowrap' }}>{run.ms} ms</TableCell>
+                    <TableCell sx={{ fontSize: 14 }}>{run.by}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -17,6 +17,7 @@ import { republish } from './pipeline.ts';
 import { platformRoutes } from './platform/routes.ts';
 import { portalRoutes } from './portals/routes.ts';
 import { removePortalData } from './portals/service.ts';
+import { requestPasswordReset, resetPassword } from './passwordReset.ts';
 import { changeEmail, deletePhoto, getProfile, sendPhoto, signOutOtherSessions, updateProfile, uploadPhoto } from './profile.ts';
 import { getProjectConfig, removeProjectConfig } from './projectConfig.ts';
 import { readSettings, settingsSchema, writeSettings } from './settings.ts';
@@ -51,6 +52,8 @@ export const routes: Route[] = [
   { method: 'POST', pattern: /^\/api\/auth\/signin$/, public: true, handler: async ({ req, res, body }) => signIn(req, res, body) },
   { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
   { method: 'POST', pattern: /^\/api\/auth\/token$/, public: true, handler: async ({ req, body }) => issueAppToken(req, body) },
+  { method: 'POST', pattern: /^\/api\/auth\/forgot$/, public: true, handler: async ({ req, body }) => requestPasswordReset(req, body) },
+  { method: 'POST', pattern: /^\/api\/auth\/reset$/, public: true, handler: async ({ req, body }) => resetPassword(req, body) },
   {
     method: 'GET', pattern: /^\/api\/auth\/me$/, public: true, handler: async ({ req, res }) => {
       const status = dbStatus();

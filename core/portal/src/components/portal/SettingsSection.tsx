@@ -12,7 +12,7 @@ export function SettingsSection({ projectId, portal, state, onSaved }: Props) {
   const path = portalApi(projectId, portal.id);
   const customizable = state.modules.filter((module) => module.customizable);
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Typography variant="body2" color="text.secondary">
         These settings apply to {state.project.displayName} only. Other apps keep their own {portal.name} fields and database.
       </Typography>

@@ -50,6 +50,8 @@ async function ensureCollections(db: Db): Promise<void> {
       { key: { userId: 1, at: -1 } },
       { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
     ]),
+    // Links of forgotten passwords (server/passwordReset.ts): gone when they expire.
+    db.collection('passwordResets').createIndexes([{ key: { userId: 1 } }, { key: { expiresAt: 1 }, expireAfterSeconds: 0 }]),
     db.collection('avatars').createIndexes([{ key: { userId: 1 }, unique: true }]),
   ]);
 }
@@ -75,6 +77,9 @@ export function connectDb(): void {
       await db.collection('portalSettings').createIndexes([{ key: { appId: 1 } }]);
       // Organization portals (server/platform/tenants.ts).
       await db.collection('platformMembers').createIndexes([{ key: { email: 1 } }, { key: { org: 1, email: 1 }, unique: true }]);
+      await db.collection('platformLoginPages').createIndexes([{ key: { slug: 1 }, unique: true, partialFilterExpression: { slug: { $type: 'string' } } }]);
+      // Access changes asked for in the Admin portal (server/platform/memberChanges.ts).
+      await db.collection('platformMemberChanges').createIndexes([{ key: { status: 1, receivedAt: 1 } }, { key: { settledAt: 1 }, expireAfterSeconds: 365 * 24 * 60 * 60 }]);
       await db.collection('platformOutbox').createIndexes([{ key: { createdAt: 1 } }]);
       mongoClient = client;
       database = db;

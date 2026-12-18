@@ -37,7 +37,7 @@ export function PasswordForm({ onChanged }: Readonly<{ onChanged?: () => void }>
           Signed in with a temporary password from an email? Choose your own here. The app and the website use the same one.
         </Typography>
         <form onSubmit={(event) => void onSubmit(event)} noValidate>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <TextField
               label="Current password" type="password" autoComplete="current-password" {...register('currentPassword')}
               error={!!errors.currentPassword} helperText={errors.currentPassword?.message}

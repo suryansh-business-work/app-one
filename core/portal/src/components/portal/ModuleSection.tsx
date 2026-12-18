@@ -61,7 +61,7 @@ export function ModuleSection({ projectId, portalId, module }: Props) {
   const resetPage = () => setPaging((current) => ({ ...current, page: 1 }));
 
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2.5}>
       <Typography variant="body2" color="text.secondary">{module.description}</Typography>
       <ModuleToolbar
         module={module} query={query} onQuery={(value) => { setQuery(value); resetPage(); }}

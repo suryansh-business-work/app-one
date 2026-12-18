@@ -35,9 +35,9 @@ export function OrgSettingsCard({ org, onSaved, onReload }: Props) {
   return (
     <Card>
       <CardContent>
-        <Typography variant="h6" component="h3" sx={{ mb: 1.5 }}>Details</Typography>
+        <Typography variant="h6" component="h3" sx={{ mb: 2.5 }}>Details</Typography>
         <form onSubmit={(event) => void submit(event)} noValidate>
-          <Stack spacing={1.5}>
+          <Stack spacing={2.5}>
             {stale && (
               <Alert severity="warning" action={<Button onClick={onReload}>Reload</Button>}>Someone else changed this organization. Reload to see their changes.</Alert>
             )}

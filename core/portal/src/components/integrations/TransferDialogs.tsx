@@ -42,7 +42,7 @@ export function ExportDialog({ target, ids, label, onClose }: Readonly<{ target:
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="export-title">
       <DialogTitle id="export-title">{label}</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2}>
+        <Stack spacing={2.5}>
           <Typography variant="body2" color="text.secondary">
             The file holds each integration’s settings, whether it is active and the default, and which secrets are saved. Without a passphrase it never contains secrets; uploading it keeps the secrets already saved.
           </Typography>
@@ -110,7 +110,7 @@ export function ImportDialog({ target, loaded, onClose, onImported }: Readonly<{
     <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="import-title">
       <DialogTitle id="import-title">Upload settings <Typography component="span" sx={{ fontFamily: monoFont, fontSize: 13, color: 'text.secondary' }}>{loaded.name}</Typography></DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2}>
+        <Stack spacing={2.5}>
           {file && !result && (
             <>
               <Typography variant="body2" color="text.secondary">

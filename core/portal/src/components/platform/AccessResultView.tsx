@@ -9,7 +9,7 @@ export function AccessResultView({ result }: Readonly<{ result: AccessResult }>)
   const [copied, setCopied] = useState(false);
   const what = result.account === 'created' ? 'An account was created' : result.account === 'reset' ? 'A new temporary password was set' : 'They already had an account and keep their password';
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2.5}>
       {result.emailed ? (
         <Alert severity="success">Login details emailed to {result.email}. {what}.</Alert>
       ) : result.emailError ? (

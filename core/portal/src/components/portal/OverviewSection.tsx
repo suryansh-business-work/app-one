@@ -18,7 +18,7 @@ export function OverviewSection({ projectId, portal, state, onOpenSection }: Pro
   const hasIntegrations = state.integrations.length > 0;
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>{portal.description}</Typography>
         <ToggleButtonGroup size="small" exclusive value={days} onChange={(_, value: number | null) => value && setDays(value)} aria-label="Date range for trends">

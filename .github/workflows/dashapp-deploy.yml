@@ -157,8 +157,13 @@ jobs:
     defaults:
       run:
         working-directory: core/portal
+    env:
+      PORTAL_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+      # Without the database its tests fail instead of being skipped.
+      PORTAL_TEST_DB_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
+      - run: bash ../ci/mongo.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 24

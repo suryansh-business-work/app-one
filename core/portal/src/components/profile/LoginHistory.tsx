@@ -45,7 +45,7 @@ export function LoginHistory({ items, activeSessions, onChanged }: Props) {
         {failedRecently && <Alert severity="warning" sx={{ mb: 2 }}>There were failed sign-in attempts on your account. If they were not you, sign out other sessions.</Alert>}
         {status && <Alert severity={status.ok ? 'success' : 'error'} sx={{ mb: 2 }}>{status.message}</Alert>}
         <TableContainer>
-          <Table size="small">
+          <Table>
             <TableHead>
               <TableRow>
                 <TableCell>When</TableCell>

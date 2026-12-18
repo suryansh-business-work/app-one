@@ -18,7 +18,7 @@ export function RecordBoard({ module, columns, onOpen, onMove }: Props) {
   const current = menu ? menu.record.values[module.boardField ?? ''] : null;
 
   return (
-    <Box sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(240px, 1fr)', gap: 1.5, overflowX: 'auto', pb: 1 }}>
+    <Box sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(240px, 1fr)', gap: 2, overflowX: 'auto', pb: 1 }}>
       {columns.map((column) => (
         <Box key={column.value} component="section" aria-label={`${column.label}: ${column.total}`} sx={{ bgcolor: 'action.hover', border: 1, borderColor: 'divider', borderRadius: 1, p: 1, minHeight: 200 }}>
           <Stack direction="row" sx={{ alignItems: 'center', mb: 1, px: 0.5 }}>

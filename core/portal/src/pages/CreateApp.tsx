@@ -1,9 +1,10 @@
-import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Step, StepLabel, Stepper, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Skeleton, Stack, Step, StepLabel, Stepper } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { catalogFor, type Environment } from '../../server/catalog/index.ts';
 import type { IntegrationState } from '../../server/integrations.ts';
 import { api, toSlug, useApi, type JobSummary, type Overview, type Settings } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { StepBasics } from '../components/create/StepBasics.tsx';
 import { StepDomains } from '../components/create/StepDomains.tsx';
 import { StepIntegrations } from '../components/create/StepIntegrations.tsx';
@@ -77,11 +78,10 @@ export function CreateAppPage() {
   };
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 960 }}>
-      <Box>
-        <Typography variant="h4" component="h2">Create app</Typography>
-        <Typography variant="body2" color="text.secondary">Describe the app and the agent plans and builds it in apps/ against the standards: website, mobile app, server and marketing, with staging and production environments and the services you choose. It is then committed and pushed, and CI sends test builds to Google Play internal testing and TestFlight.</Typography>
-      </Box>
+    <Page
+      title="Create app"
+      description="Describe the app and the agent plans and builds it in apps/ against the standards: website, mobile app, server and marketing, with staging and production environments and the services you choose. It is then committed and pushed, and CI sends test builds to Google Play internal testing and TestFlight."
+    >
       <Stepper activeStep={step} alternativeLabel>{STEPS.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}</Stepper>
       <Card>
         <CardContent>
@@ -101,6 +101,6 @@ export function CreateAppPage() {
           </Stack>
         </CardContent>
       </Card>
-    </Stack>
+    </Page>
   );
 }

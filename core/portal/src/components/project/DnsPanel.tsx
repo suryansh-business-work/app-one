@@ -54,8 +54,8 @@ export function DnsPanel({ projectId, projectName }: Readonly<{ projectId: strin
               {plan.records.map((record) => (
                 <TableRow key={`${record.type}-${record.name}-${record.content}`}>
                   <TableCell>{record.type}</TableCell>
-                  <TableCell sx={{ fontFamily: monoFont, fontSize: 12 }}>{record.name}</TableCell>
-                  <TableCell sx={{ fontFamily: monoFont, fontSize: 12, wordBreak: 'break-all' }}>
+                  <TableCell sx={{ fontFamily: monoFont, fontSize: 13 }}>{record.name}</TableCell>
+                  <TableCell sx={{ fontFamily: monoFont, fontSize: 13, wordBreak: 'break-all' }}>
                     {record.content}{record.current && record.action === 'update' ? ` (now ${record.current})` : ''}
                   </TableCell>
                   <TableCell>{record.proxied ? 'On' : 'Off'}</TableCell>

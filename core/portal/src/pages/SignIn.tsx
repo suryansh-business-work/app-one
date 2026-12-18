@@ -1,16 +1,24 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Alert, Button, Link as MuiLink, Stack, TextField, Typography } from '@mui/material';
-import { useState } from 'react';
+import { Alert, Stack } from '@mui/material';
+import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { signInSchema, type SignInInput } from '../../server/authSchemas.ts';
-import { api, ApiError, type PublicUser } from '../api.ts';
+import type { PublicLoginPage } from '../../server/platform/loginPageSchemas.ts';
+import { api, type PublicUser } from '../api.ts';
 import { safeNext, useAuth } from '../auth.tsx';
-import { AuthShell } from '../components/AuthShell.tsx';
+import { AuthShell, signInWords } from '../components/AuthShell.tsx';
+import { AuthField, AuthLink, FieldLink, FormError, FormNote, PasswordField, SubmitButton } from '../components/login/fields.tsx';
+import { submitError } from '../components/login/submitError.ts';
 
-export function SignInPage() {
+/** `base` and `page` come from an organization's own login page (OrgLogin.tsx); without them it is the standard one. */
+export type AuthPageProps = Readonly<{ base?: string; page?: PublicLoginPage | null; notice?: ReactNode }>;
+
+export function SignInPage({ base, page, notice }: AuthPageProps) {
   const { refresh } = useAuth();
   const [params] = useSearchParams();
+  // Set by ResetPassword.tsx.
+  const passwordChanged = (useLocation().state as { passwordChanged?: boolean } | null)?.passwordChanged === true;
   const next = params.get('next');
   const keepNext = next ? `?next=${encodeURIComponent(next)}` : '';
   const [formError, setFormError] = useState<string | null>(null);
@@ -24,33 +32,31 @@ export function SignInPage() {
     try {
       await api<PublicUser>('/auth/signin', { method: 'POST', body: values });
       const target = safeNext(next);
-      // /sso is a server page that sends the person back to the portal they came from.
-      if (target?.kind === 'server') {
+      // /sso is a server page that sends the person back to the portal they came from. An organization's page first
+      // checks that they belong to it.
+      if (target?.kind === 'server' && !base) {
         window.location.assign(target.to);
         return;
       }
-      // Learn the role; the signed-in /signin route then forwards to `next` or the home page.
+      // Learn the role; the signed-in route then forwards to `next`, the organization or the home page.
       await refresh();
     } catch (error) {
-      if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
-        for (const [field, message] of Object.entries(error.fields)) setError(field as keyof SignInInput, { message });
-      } else {
-        setFormError(error instanceof Error ? error.message : 'Sign-in failed');
-      }
+      submitError(error, ['email', 'password'], setError, setFormError);
     }
   });
 
   return (
-    <AuthShell title="Sign in" subtitle="Welcome back. Sign in to open your organizations and their portals.">
-      <form onSubmit={(event) => void onSubmit(event)} noValidate>
-        <Stack spacing={1.5}>
-          {formError && <Alert severity="error">{formError}</Alert>}
-          <TextField label="Email" type="email" autoComplete="email" autoFocus {...register('email')} error={!!errors.email} helperText={errors.email?.message} />
-          <TextField label="Password" type="password" autoComplete="current-password" {...register('password')} error={!!errors.password} helperText={errors.password?.message} />
-          <Button type="submit" variant="contained" disabled={isSubmitting}>{isSubmitting ? 'Signing in…' : 'Sign in'}</Button>
-          <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }}>
-            New here? <MuiLink component={Link} to={`/signup${keepNext}`}>Create an account</MuiLink>
-          </Typography>
+    <AuthShell page={page} notice={passwordChanged ? <Alert severity="success" role="status">Your password was changed. Sign in with the new one.</Alert> : notice} {...signInWords(page)}>
+      <form onSubmit={(event) => { if (isSubmitting) event.preventDefault(); else void onSubmit(event); }} noValidate>
+        <Stack spacing={3}>
+          <FormError>{formError}</FormError>
+          <AuthField label="Email" type="email" autoComplete="username" autoFocus inputProps={{ inputMode: 'email', autoCapitalize: 'none', spellCheck: false }} {...register('email')} error={errors.email?.message} />
+          <PasswordField label="Password" autoComplete="current-password" {...register('password')} error={errors.password?.message} />
+          <FieldLink><AuthLink to={base ? `${base}/forgot` : '/forgot-password'}>Forgot password?</AuthLink></FieldLink>
+          <SubmitButton busy={isSubmitting} busyLabel="Signing in…" color={page?.brandColor}>Sign in</SubmitButton>
+          {page?.showSignUp !== false && (
+            <FormNote>Invited, but no account yet? <AuthLink to={`${base ?? ''}/signup${keepNext}`}>Create an account</AuthLink></FormNote>
+          )}
         </Stack>
       </form>
     </AuthShell>

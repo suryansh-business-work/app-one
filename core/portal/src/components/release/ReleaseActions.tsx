@@ -70,7 +70,7 @@ export function ReleaseActions({ projectId, projectName, view, onStarted }: Prop
       <Dialog open={dialog} onClose={busy ? undefined : () => setDialog(false)} fullWidth maxWidth="sm">
         <DialogTitle>Release {projectName} to production</DialogTitle>
         <DialogContent>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <Typography variant="body2">Platforms: <strong>{PLATFORM_LABEL[platform]}</strong></Typography>
             {platform !== 'ios' && (
               <Box>

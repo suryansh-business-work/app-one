@@ -8,7 +8,6 @@
 import { randomUUID } from 'node:crypto';
 import amqp from 'amqplib';
 import { getDb } from '../db.ts';
-import { applyRequestEvent, parseRequestEvent, REQUEST_EVENTS } from './requests.ts';
 
 export const EXCHANGE = 'dashapp.events';
 export const DLX = 'dashapp.dlx';
@@ -17,6 +16,48 @@ const SNAPSHOT = 'platform.snapshot.requested';
 
 type OutboxDoc = { _id: string; routingKey: string; body: string; createdAt: Date };
 export type Envelope = { id: string; type: string; source: 'superadmin'; orgId: string; occurredAt: string; actor: string; hops: number; data: unknown };
+
+/** What another module wants to hear: `parse` throws for an event that is not genuine, `apply` is safe to repeat. */
+type Listener = { keys: readonly string[]; receive: (routingKey: string, body: unknown) => () => Promise<void> };
+const listeners: Listener[] = [];
+
+/** Registers a module for the portals' events `keys`. Called when the module loads, before [startEvents]. */
+export function listen<T>(keys: readonly string[], parse: (routingKey: string, body: unknown) => T, apply: (event: T) => Promise<unknown>): void {
+  listeners.push({
+    keys,
+    receive: (routingKey, body) => {
+      const event = parse(routingKey, body);
+      return async () => void (await apply(event));
+    },
+  });
+}
+
+/** Checks an event from the queue and answers how to apply it. Throws when nobody asked for it or it is not genuine. */
+export function receive(routingKey: string, body: unknown): () => Promise<void> {
+  const listener = listeners.find((l) => l.keys.includes(routingKey));
+  if (!listener) throw new Error('nobody listens to this event');
+  return listener.receive(routingKey, body);
+}
+
+const ORG_SLUG = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
+
+/** The parts every record event of a portal has, checked: who sent it, the organization, the record and its values. */
+export function parseRecordEvent(routingKey: string, body: unknown, source: string) {
+  if (!body || typeof body !== 'object') throw new Error('not a JSON object');
+  const e = body as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const type = text(e.type);
+  if (type !== routingKey) throw new Error(`type ${type} does not match routing key ${routingKey}`);
+  if (e.source !== source || !type.startsWith(`${source}.`)) throw new Error(`unexpected source ${text(e.source)}`);
+  const orgId = text(e.orgId);
+  if (!ORG_SLUG.test(orgId)) throw new Error(`invalid orgId ${orgId}`);
+  const data = e.data && typeof e.data === 'object' ? (e.data as Record<string, unknown>) : {};
+  const recordId = text(data.id);
+  if (!recordId || recordId.length > 200 || recordId.includes('/')) throw new Error('missing data.id');
+  const occurredAt = new Date(text(e.occurredAt));
+  if (Number.isNaN(occurredAt.getTime())) throw new Error('invalid occurredAt');
+  return { type, orgId, recordId, occurredAt, actor: text(e.actor), values: data.values && typeof data.values === 'object' ? (data.values as Record<string, unknown>) : {} };
+}
 
 const outbox = () => getDb().collection<OutboxDoc>('platformOutbox');
 let wake: (() => void) | null = null;
@@ -66,8 +107,8 @@ async function session(url: string): Promise<void> {
     await channel.bindQueue(`${QUEUE}.dead`, DLX, QUEUE);
     await channel.assertQueue(QUEUE, { durable: true, arguments: { 'x-dead-letter-exchange': DLX, 'x-dead-letter-routing-key': QUEUE } });
     await channel.bindQueue(QUEUE, EXCHANGE, SNAPSHOT);
-    // Integration requests from the organizations' Integrations portals (requests.ts).
-    for (const key of REQUEST_EVENTS) await channel.bindQueue(QUEUE, EXCHANGE, key);
+    // What the portals ask for: integration requests (requests.ts), access changes (memberChanges.ts).
+    for (const key of listeners.flatMap((l) => l.keys)) await channel.bindQueue(QUEUE, EXCHANGE, key);
     await channel.prefetch(5);
     let busy = Promise.resolve();
     const run = (task: () => Promise<void>) => {
@@ -84,19 +125,19 @@ async function session(url: string): Promise<void> {
         }).then(() => channel.ack(message));
         return;
       }
-      let event: ReturnType<typeof parseRequestEvent>;
+      let apply: () => Promise<void>;
       try {
-        event = parseRequestEvent(routingKey, JSON.parse(message.content.toString('utf8')));
+        apply = receive(routingKey, JSON.parse(message.content.toString('utf8')));
       } catch (error) {
-        // Not a valid request event: park it in superadmin.dead instead of retrying forever.
+        // Not a valid event: park it in superadmin.dead instead of retrying forever.
         console.error(`platform events: rejected ${routingKey}:`, error instanceof Error ? error.message : error);
         channel.nack(message, false, false);
         return;
       }
-      void run(() => applyRequestEvent(event).then(
+      void run(() => apply().then(
         () => channel.ack(message),
         (error: unknown) => {
-          console.error('platform events: could not store an integration request; retrying:', error instanceof Error ? error.message : error);
+          console.error('platform events: could not store an event; retrying:', error instanceof Error ? error.message : error);
           setTimeout(() => {
             try {
               channel.nack(message, false, true);

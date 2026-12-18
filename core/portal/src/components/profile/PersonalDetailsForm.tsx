@@ -38,7 +38,7 @@ export function PersonalDetailsForm({ user, onSaved }: Readonly<{ user: PublicUs
         <Typography variant="h6" component="h3">Personal details</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Your name appears in the header and on projects you create.</Typography>
         <form onSubmit={(event) => void onSubmit(event)} noValidate>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <TextField label="Full name" autoComplete="name" {...register('name')} error={!!errors.name} helperText={errors.name?.message} />
             <Controller
               name="dob"

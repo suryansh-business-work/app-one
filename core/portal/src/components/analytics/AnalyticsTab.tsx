@@ -64,7 +64,7 @@ export function AnalyticsTab({ projectId }: Readonly<{ projectId: string }>) {
   };
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
         <ToggleButtonGroup size="small" exclusive value={days} onChange={(_, value: number | null) => value && setDays(value)} aria-label="Date range">
           {[7, 30, 90].map((value) => <ToggleButton key={value} value={value}>{value} days</ToggleButton>)}

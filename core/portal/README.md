@@ -35,6 +35,7 @@ The portal also runs as a container behind a TLS proxy; https://app.dashapp.clou
 | `GITHUB_TOKEN` | Optional fine-grained token with contents write on the repository, so publishing can push. Without it pushes fail. |
 | `PORTAL_SSO_PRIVATE_KEY_FILE`, `PORTAL_SSO_COOKIE_DOMAIN` | Ed25519 key that signs the `dashapp_sso` cookie, and its domain (`.dashapp.cloud`), for the [organization portals](../platform/README.md). |
 | `PORTAL_AMQP_URL` | RabbitMQ: organization and member changes go to the portals as `superadmin.*` events. Without it nothing is sent. |
+| `PORTAL_SMTP_URL`, `PORTAL_MAIL_FROM` | The mail relay for access details and forgotten passwords. Without it passwords are shown once instead, and "Forgot password?" says so. |
 | `PORTAL_CATALOG_FILE` | The portals' catalog (`core/platform/catalog/apps.json`; the image has its own copy). |
 | `PORTAL_APP_URL_PATTERN` | A portal's address, default `https://{id}.dashapp.cloud`; locally e.g. `http://localhost:{port}`. |
 
@@ -62,12 +63,89 @@ On app.dashapp.cloud the portal is also the super-admin of the multi-tenant [org
   fails, the temporary password is shown once to the platform admin instead; it is never stored or logged.
 - **Invitations**: an invited email may sign up even when it is not in `PORTAL_ALLOWED_EMAILS`. Invited people see only
   **My organizations** and the portals they may open; the standards and app pages stay with platform admins.
+- **Login page** (an organization → Login page; owners and admins also find it under My organizations): the
+  organization's own sign-in page. See [Organization login pages](#organization-login-pages).
 - **Apps**: every portal as a tree by group, with its use case.
 - **Single sign-on**: signing in sets a `dashapp_sso` cookie on `.dashapp.cloud` (Ed25519 JWT, 12 hours) that every
   portal accepts. A portal without it sends the browser to `/sso?return=…`, which signs in and returns. `/signout`
   ends both.
+- **Access changes from the Admin portal**: an organization's owners and admins invite, change, suspend, restore and
+  remove people in their own Admin portal. Those changes are checked again and applied here. See
+  [Access changes](#access-changes-from-the-admin-portal).
 - **Events**: each change is written to an outbox in the same step and published to RabbitMQ with confirms. A portal
   that starts asks for a snapshot and gets every organization and member again.
+
+### Access changes from the Admin portal
+
+The [Admin portal](../platform/portals/admin/README.md) publishes `admin.member-changes.created` with the change that
+was asked for (`invite`, `access`, `suspend`, `restore` or `remove`), and `.updated` with status `cancelled` when it is
+taken back. The `superadmin` queue checks the envelope (routing key, source `admin`, organization, record id; anything
+else goes to `superadmin.dead`), and `server/platform/memberChanges.ts`:
+
+1. writes the change to `platformMemberChanges` once per organization and id, so a replay changes nothing, and waits a
+   moment, so a change that was cancelled while RabbitMQ or this server was away is never applied;
+2. checks every rule on its own memberships: who asked is an owner or admin of that organization or a super-admin (and is
+   the person who sent the event), nobody changes their own access, only an owner or super-admin changes or makes an
+   owner, an owner always stays, the portals exist and a member has at least one;
+3. applies it with the code of the super-admin's pages. An invitation creates the account and sends the email with the
+   login details; without a mail server the person signs up with that email instead. Suspending ends the membership (the
+   Admin portal keeps what the person had), and restoring gives it back;
+4. tells the portals with the usual `superadmin.member.upserted` or `.removed`, or refuses with
+   `superadmin.member-change.updated` (`data: { org, id, status: "refused", response }`).
+
+A change that failed halfway is tried again every 30 seconds, ten times, and then refused. Settled changes are kept for a
+year. The MCP operator of a portal (its server token) is no member of an organization, so a change it asks for is refused;
+people who connect their own AI app ask as themselves.
+
+### Login pictures and words
+
+Every sign-in page has a picture beside the form (a band above it on phones) with a frosted panel at its bottom that
+holds a title and a subtitle. There can be one picture for light and one for dark mode; without a dark one the light one
+is used in both, and without any a gradient in the brand's colours is drawn. The panel is light in light mode and dark in
+dark mode, and opaque enough that its text reaches 4.5:1 over any picture (tested from black to white). It is solid where
+the browser has no backdrop blur and for people who ask for less transparency or more contrast.
+
+- **The standard page** (Configuration → Portal settings → Login page, super-admins only): `/signin`, `/signup` and the
+  forgotten password pages.
+- **An organization's page**: see below.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET`, `PUT`, `DELETE /api/platform/login-page`, `GET …/image`, `…/image-dark` | super-admins | Read, save (409 when someone else saved first) and reset the standard page |
+| `GET /api/login-page`, `…/image`, `…/image-dark` | everyone | What the standard page shows; same limit as below |
+
+### Organization login pages
+
+Every organization can have its own sign-in page at `https://app.dashapp.cloud/login/<link>`. It is the same sign-in
+(same accounts, password check, limits and SSO cookie) in the organization's look.
+
+- **Set up by** owners and admins of the organization and by super-admins; a plain member gets 403, anyone else 404, the
+  same as for an organization that does not exist. The setup has a live preview (desktop and phone, light and dark).
+- **Settings**: on or off, the link, pictures for light and dark mode (PNG, JPEG or WebP, up to 900 KB each, checked by
+  their file signature, no SVG) with their description and position (left, right or behind the form), the title and
+  subtitle on the panel (the organization's name when there is no title), heading and text of the form, logo (the organization's own
+  unless another is uploaded, up to 256 KB), brand colour, a help contact (`mailto:` or `https:` only) and whether
+  "Create an account" is shown. Text on the brand colour is black or white, whichever reaches 4.5:1; one always does.
+  The browser makes pictures smaller and encodes them again before upload, which drops camera metadata.
+- **The link**: **Create link** proposes a free one from the organization's name and turns the page on; it works after
+  Save. 3 to 40 lowercase letters, digits and dashes, unique, not a reserved word, a portal's id or another
+  organization's address. Changing it, switching the page off, resetting it or suspending the organization stops the old
+  link at once for new requests (browsers keep the public answer for up to a minute).
+- **Visitors**: an unknown or switched-off link shows the standard sign-in page and the API gives one 404 for all of it.
+  After signing in, a member lands on `/my-organizations/<organization>` (or on `?next=`, the return address of a
+  portal). Somebody else is told that their account is not a member; they are not added.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET`, `PUT`, `DELETE /api/platform/orgs/:org/login-page` | owners, admins, super-admins | Read, save (with the `version` it was loaded with; 409 when someone else saved first) and reset |
+| `GET /api/platform/orgs/:org/login-page/link?slug=` | same | Is this link free? Without `slug`: propose one |
+| `GET /api/platform/orgs/:org/login-page/image`, `…/image-dark`, `…/logo` | same | The saved pictures, also while the page is off |
+| `GET /api/login-pages/:link`, `…/image`, `…/image-dark`, `…/logo` | everyone | Only what the page shows; 300 requests a minute per IP address |
+| `GET /api/login-pages/:link/access` | signed in | Does this person belong to the organization? |
+
+The settings are in the `platformLoginPages` collection, one document per organization with who changed it last, and are
+deleted with the organization. The rules shared by the server and the form are in
+`server/platform/loginPageSchemas.ts`; the page itself is `src/components/login/LoginFrame.tsx`.
 
 ## Database
 
@@ -80,14 +158,23 @@ The portal stores users and sessions in MongoDB, run as a single-node replica se
 | `npm run db:status` | Shows whether MongoDB is running. |
 | `npm run db:docker` | Alternative: runs MongoDB in Docker with `docker-compose.yml` (needs a working Docker Desktop). |
 
-Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the database and retries every 5 seconds. The sign-in page shows a warning until MongoDB is reachable.
+Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the database and retries every 5 seconds. The sign-in page shows a warning until MongoDB is reachable (on a server without the commands above).
 
 ## Accounts
 
 - Sign up with name, email and password (8–128 characters). Passwords are hashed with Argon2id (19 MiB, 2 passes) using Node's built-in `crypto.argon2`.
 - Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie. Only a SHA-256 hash of the token is stored. Sessions expire after 24 hours idle or 30 days in total, and MongoDB removes expired sessions with a TTL index.
 - Sign-in is rate-limited: 5 failures per account or 20 per IP address in 15 minutes. Wrong passwords and unknown emails get the same message.
-- Every API route except sign-up, sign-in, the app token and the session check requires a signed-in user.
+- The sign-in and sign-up pages work from 320 px wide, in light and dark (the switch is in the corner), with the keyboard and a screen reader.
+- **Forgot password?** on every sign-in page emails a link to choose a new one (`POST /api/auth/forgot { email, page? }`,
+  `POST /api/auth/reset { token, password }`). It works once, for 30 minutes, and not after any other password change.
+  Only its SHA-256 hash is stored (`passwordResets`), and the token is after the `#` of the address, so no log sees it.
+  The answer is the same whether the address has an account or not. Limits: 10 requests and 20 tries per IP address in 15
+  minutes, 3 emails per account in an hour. The new password ends every session of the account, and an email says so; a
+  portal of an organization that is already open keeps its own sign-in until that expires (12 hours at most). Asking
+  changes nothing, so a temporary password keeps working. Without a mail server a super-admin gives a new temporary
+  password.
+- Every API route except sign-up, sign-in, the forgotten password, the app token, the session check and the public [login pages](#organization-login-pages) requires a signed-in user.
 - The DashApp mobile app signs in with `POST /api/auth/token` (`{ email, password }`, the same checks and rate limits
   as sign-in) and gets the portals' sign-in token (`{ token, expiresAt, user }`), which it sends as `Authorization:
   Bearer`.
@@ -263,7 +350,8 @@ Date inputs use MUI X pickers with date-fns, and displayed dates use date-fns wi
 
 - The sidebar has three modes: **full**, **icon** and **closed**. Switch with the header button or `Ctrl+B`, or use the arrow at the bottom of the sidebar to switch between full and icon. The portal remembers your choice. On narrow screens the sidebar opens as an overlay.
 - The **Create** dropdown in the header opens a new app, a new standard or the create-app skill.
-- All corners are 4px or less, per the radius rule in [UI/UX](../../standards/UI_UX.md).
+- All corners are 4px or less, per the radius rule in [UI/UX](../../standards/UI_UX.md). The frosted panel on login pictures is the one exception.
+- Sizes and spacing live in `src/theme.ts`: 16 px text, inputs of 48 px, buttons of 44 px, table rows of 52 px, 18 px inside cards on phones and 28 px on larger screens. Every page is a `Page` (`src/components/Page.tsx`) with a title, a short description and one of three widths, so change the density there and not on a page.
 
 For UI development, run `npm run dev:server` and `npm run dev:web` in two terminals, then open http://localhost:5173.
 
@@ -305,4 +393,14 @@ Runtime data (settings, project list, run logs) is stored in `core/portal/data/`
 ```sh
 npm run typecheck
 npm test
+npm run build
 ```
+
+`npm test` runs the server tests and renders the sign-in pages to HTML. The tests that need MongoDB (a
+replica set) skip when none is running on port 27017 (`npm run db:start`). Each test file uses a new database of its own and
+drops it.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORTAL_MONGODB_URI` | Another MongoDB for the tests, e.g. `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`. The database name in it is not used. |
+| `PORTAL_TEST_DB_REQUIRED` | `1` (CI): the tests fail instead of skipping when MongoDB does not answer. |

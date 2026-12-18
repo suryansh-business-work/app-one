@@ -43,7 +43,7 @@ export function FileBrowser({ files, error, emptyMessage, onSaved, toolbar }: Pr
       <Paper variant="outlined" sx={{ position: { md: 'sticky' }, top: 72, maxHeight: { md: 'calc(100vh - 92px)' }, overflowY: 'auto' }}>
         <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
           {toolbar}
-          <TextField size="small" placeholder="Filter files" value={filter} onChange={(event) => setFilter(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Filter files' } }} />
+          <TextField placeholder="Filter files" value={filter} onChange={(event) => setFilter(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Filter files' } }} />
         </Box>
         {!files ? (
           <Box sx={{ p: 2 }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} height={36} />)}</Box>

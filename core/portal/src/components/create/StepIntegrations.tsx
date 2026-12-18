@@ -15,7 +15,7 @@ export function StepIntegrations({ state, update, globalStates }: Props) {
   };
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Typography variant="body2" color="text.secondary">
         The app starts with the global settings for each selected service, and the scaffold adds a typed config module for each. Customize per app and per environment later in the app’s Integrations tab.
       </Typography>

@@ -11,7 +11,7 @@ export function StepBasics({ state, update, overview, settings }: Props) {
   const slug = toSlug(state.name);
   const agentStatus = overview.agents[state.agent];
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <TextField
         label="App name" required autoFocus value={state.name} onChange={(event) => update({ name: event.target.value })} placeholder="Pet Care"
         helperText={slug ? <>Created in <span style={{ fontFamily: monoFont }}>{joinPath(overview.appsDir, slug)}</span></> : 'The display name, for example "Pet Care".'}

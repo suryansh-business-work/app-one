@@ -1,13 +1,14 @@
 import Add from '@mui/icons-material/Add';
 import OpenInNew from '@mui/icons-material/OpenInNew';
 import {
-  Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Skeleton, Stack, Table, TableBody, TableCell,
+  Alert, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Skeleton, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { useState, type FormEvent } from 'react';
 import { GROUPS } from '../../server/catalog/index.ts';
 import type { RequestStatus, RequestView } from '../../server/platform/requests.ts';
 import { api, ApiError, useApi } from '../api.ts';
+import { Page } from '../components/Page.tsx';
 import { REQUESTS_CHANGED_EVENT } from '../components/Sidebar.tsx';
 import { formatDate, formatDateTime } from '../dates.tsx';
 
@@ -46,7 +47,7 @@ function AnswerDialog({ request, onClose, onSaved }: Readonly<{ request: Request
       <form onSubmit={(event) => void submit(event)}>
         <DialogTitle id="answer-title">{request.title}</DialogTitle>
         <DialogContent dividers>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <Typography variant="body2" color="text.secondary">
               {request.orgName} · {groupName(request.group)} · asked by {request.requestedBy || 'unknown'} on {formatDateTime(request.createdAt)}
             </Typography>
@@ -98,7 +99,7 @@ function AddDialog({ onClose, onAdded }: Readonly<{ onClose: () => void; onAdded
       <form onSubmit={(event) => void submit(event)}>
         <DialogTitle id="add-request-title">Add request</DialogTitle>
         <DialogContent dividers>
-          <Stack spacing={2}>
+          <Stack spacing={2.5}>
             <TextField label="Integration" value={title} onChange={(event) => setTitle(event.target.value)} required autoFocus placeholder="For example Zoho Mail"
               error={!!errors.title} helperText={errors.title ?? ' '} slotProps={{ htmlInput: { maxLength: 200 } }} />
             <TextField select label="Group" value={group} onChange={(event) => setGroup(event.target.value)} error={!!errors.group} helperText={errors.group ?? ' '}>
@@ -145,16 +146,10 @@ export function IntegrationRequestsPage() {
   };
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-end' } }}>
-        <Box sx={{ flexGrow: 1 }}>
-          <Typography variant="h4" component="h2">Integration requests</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Providers organizations asked for in their Integrations portal. Set a status and a response; the organization sees both.
-          </Typography>
-        </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setAdding(true)} sx={{ flexShrink: 0 }}>Add request</Button>
-      </Stack>
+    <Page
+      title="Integration requests" description="Providers organizations asked for in their Integrations portal. Set a status and a response; the organization sees both."
+      actions={<Button variant="contained" startIcon={<Add />} onClick={() => setAdding(true)}>Add request</Button>}
+    >
       <ToggleButtonGroup exclusive size="small" value={filter} onChange={(_, value: RequestStatus | 'all' | null) => value && setFilter(value)} aria-label="Filter by status" sx={{ flexWrap: 'wrap' }}>
         <ToggleButton value="all">All ({data.length})</ToggleButton>
         {STATUSES.map((status) => <ToggleButton key={status.value} value={status.value}>{status.label} ({count(status.value)})</ToggleButton>)}
@@ -164,7 +159,7 @@ export function IntegrationRequestsPage() {
       ) : (
         <Card variant="outlined">
           <TableContainer>
-            <Table size="small" aria-label="Integration requests">
+            <Table aria-label="Integration requests">
               <TableHead>
                 <TableRow>
                   <TableCell>Organization</TableCell>
@@ -187,7 +182,7 @@ export function IntegrationRequestsPage() {
                       {item.response && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>{item.response}</Typography>}
                     </TableCell>
                     <TableCell>{groupName(item.group)}</TableCell>
-                    <TableCell sx={{ fontSize: 12.5 }}>{item.requestedBy}</TableCell>
+                    <TableCell sx={{ fontSize: 14 }}>{item.requestedBy}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(item.createdAt)}</TableCell>
                     <TableCell><Chip size="small" color={statusOf(item.status).color} label={statusOf(item.status).label} /></TableCell>
                   </TableRow>
@@ -199,6 +194,6 @@ export function IntegrationRequestsPage() {
       )}
       {answering && <AnswerDialog request={answering} onClose={() => setAnswering(null)} onSaved={saved} />}
       {adding && <AddDialog onClose={() => setAdding(false)} onAdded={added} />}
-    </Stack>
+    </Page>
   );
 }

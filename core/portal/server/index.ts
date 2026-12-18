@@ -6,6 +6,7 @@ import { DEV_PORT, DIST_DIR, HOST, PORT } from './config.ts';
 import { connectDb } from './db.ts';
 import { importExistingApps, loadJobs } from './jobs.ts';
 import { startEvents } from './platform/events.ts';
+import { startMemberChanges } from './platform/memberChanges.ts';
 import { safeReturn } from './platform/sso.ts';
 import { startSuperAdminSync } from './platform/superAdmins.ts';
 import { requirePlatformAdmin } from './platform/tenants.ts';
@@ -147,6 +148,7 @@ const imported = importExistingApps();
 if (imported.length > 0) console.log(`Imported ${imported.length} app(s) from apps/: ${imported.map((job) => job.slug).join(', ')}`);
 startSuperAdminSync();
 connectDb();
+startMemberChanges();
 startEvents();
 http.createServer((req, res) => void handle(req, res)).listen(PORT, HOST, () => {
   console.log(`Standards portal running at ${PUBLIC_MODE.origin ?? `http://localhost:${PORT}`} (listening on ${HOST}:${PORT})`);

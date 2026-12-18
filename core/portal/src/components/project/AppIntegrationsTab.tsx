@@ -18,7 +18,7 @@ export function AppIntegrationsTab({ projectId, projectName }: Readonly<{ projec
   const dnsEnabled = data.some((s) => s.id === 'dns' && s.enabled);
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2.5}>
       <Typography variant="body2" color="text.secondary">
         Turn on what this app uses. Each service either inherits the global settings or is customized for this app, separately for staging and production.
       </Typography>

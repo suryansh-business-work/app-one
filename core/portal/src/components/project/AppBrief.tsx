@@ -15,7 +15,7 @@ function Row({ label, children }: Readonly<{ label: string; children: ReactNode 
   );
 }
 
-const mono = (value: string) => <span style={{ fontFamily: monoFont, fontSize: 12 }}>{value}</span>;
+const mono = (value: string) => <span style={{ fontFamily: monoFont, fontSize: 13 }}>{value}</span>;
 
 /** The app at a glance: status, domains, store identifiers, repository and how complete each environment is. */
 export function AppBrief({ config, brief }: Readonly<{ config: ProjectConfig; brief: Brief | null }>) {

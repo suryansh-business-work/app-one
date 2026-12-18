@@ -1,7 +1,8 @@
-import { Alert, Box, Button, Skeleton, Stack, Typography } from '@mui/material';
+import { Alert, Button, Skeleton } from '@mui/material';
 import type { Profile } from '../../server/profile.ts';
 import { useApi, type PublicUser } from '../api.ts';
 import { useAuth } from '../auth.tsx';
+import { CardGrid, Page } from '../components/Page.tsx';
 import { EmailForm } from '../components/profile/EmailForm.tsx';
 import { PasswordForm } from '../components/profile/PasswordForm.tsx';
 import { LoginHistory } from '../components/profile/LoginHistory.tsx';
@@ -21,18 +22,14 @@ export function ProfilePage() {
   if (!data) return <Skeleton variant="rounded" height={480} />;
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 1100 }}>
-      <Box>
-        <Typography variant="h4" component="h2">Profile</Typography>
-        <Typography color="text.secondary">Manage your name, email, photo and sign-in activity.</Typography>
-      </Box>
+    <Page title="Profile" description="Manage your name, email, photo and sign-in activity.">
       <ProfileHeader user={data.user} onChanged={onUserChanged} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2, alignItems: 'start' }}>
+      <CardGrid from="lg" sx={{ alignItems: 'start' }}>
         <PersonalDetailsForm user={data.user} onSaved={onUserChanged} />
         <EmailForm user={data.user} onSaved={onUserChanged} />
         <PasswordForm onChanged={() => void reload()} />
-      </Box>
+      </CardGrid>
       <LoginHistory items={data.loginHistory} activeSessions={data.activeSessions} onChanged={() => void reload()} />
-    </Stack>
+    </Page>
   );
 }
