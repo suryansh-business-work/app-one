@@ -19,6 +19,7 @@ use portal_engine::http::{AppState, limited};
 use portal_engine::live::Audience;
 use portal_engine::records::{Actor, ListQuery, Outcome, RecordView, Records};
 use portal_engine::values::{FieldErrors, is_email};
+pub use portal_engine::writes::{create, live, save};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -118,58 +119,6 @@ pub async fn person(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResu
     let (user, access) = state.org(headers, org).await?;
     let manager = !limited(&user, &access);
     Ok((user.email, manager))
-}
-
-pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
-    let singular = records.module(module)?.singular.clone();
-    records
-        .get(org, module, id)
-        .await?
-        .filter(|r| r.deleted_at.is_none())
-        .ok_or_else(|| ApiError::not_found(format!("{singular} not found")))
-}
-
-pub async fn create(
-    records: &Records,
-    org: &str,
-    module: &str,
-    values: Values,
-    email: &str,
-) -> ApiResult<RecordView> {
-    records
-        .create(org, module, &values, None, &Actor::person(email))
-        .await
-}
-
-/// `current` with `set` merged in, saved at its version.
-pub async fn save(
-    records: &Records,
-    org: &str,
-    module: &str,
-    current: &RecordView,
-    set: Values,
-    email: &str,
-) -> ApiResult<RecordView> {
-    let mut values = current.values.clone();
-    values.extend(set);
-    match records
-        .update(
-            org,
-            module,
-            &current.id,
-            &values,
-            current.version,
-            &Actor::person(email),
-        )
-        .await?
-    {
-        Outcome::Done(v) => Ok(v),
-        Outcome::Conflict(_) => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "This record was changed a moment ago. Reload it and try again.",
-        )),
-        Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
-    }
 }
 
 async fn settings_record(records: &Records, org: &str) -> ApiResult<Option<RecordView>> {

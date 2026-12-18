@@ -3,30 +3,15 @@ import { FieldInput, fileUrl, StatusChip, usePortal, type Field, type FileValue,
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useState, type ReactNode } from 'react';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
-import { Empty, Loading, Problem } from '@dashapp/platform-ui';
+import { Empty, Loading, Problem, useParam } from '@dashapp/platform-ui';
 
-export { Empty, Loading, Problem };
-
-/** One search parameter of the page's URL (`?ticket=…`): the open detail, kept in the address so it can be shared. */
-export function useParam(name: string): [string | null, (value: string | null) => void] {
-  const [params, setParams] = useSearchParams();
-  const value = params.get(name);
-  const set = useCallback((next: string | null) => {
-    setParams((current) => {
-      const copy = new URLSearchParams(current);
-      if (next === null) copy.delete(name);
-      else copy.set(name, next);
-      return copy;
-    });
-  }, [name, setParams]);
-  return [value, set];
-}
+export { Empty, Loading, Problem, useParam };
 
 export type Option = { value: string; label: string };
 export const labelOf = (options: readonly Option[], value: unknown): string =>
@@ -142,5 +127,28 @@ export function Message({ who, when, body, kind, files = [], read = false }: Rea
       <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body}</Typography>
       <Files files={files} />
     </Box>
+  );
+}
+
+/** What a person types into a dialog, and one text box per part with its error under it. */
+export function useDraft<T extends Record<string, string>>(empty: T) {
+  const [draft, setDraft] = useState(empty);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const field = (key: keyof T & string, label: string, extra: object = {}) => (
+    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
+  );
+  return { draft, setErrors, field };
+}
+
+/** Name, then phone and email side by side: who called. */
+export function CallerFields({ field }: Readonly<{ field: (key: 'name' | 'phone' | 'email', label: string) => ReactNode }>) {
+  return (
+    <>
+      {field('name', 'Name')}
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+        {field('phone', 'Phone')}
+        {field('email', 'Email')}
+      </Stack>
+    </>
   );
 }

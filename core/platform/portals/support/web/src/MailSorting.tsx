@@ -19,10 +19,13 @@ import { PRIORITIES, SelectField } from './common.tsx';
 
 type Row = { words: string; category: string; priority: string; assignee: string };
 
-/** The rules a mailbox keeps, as the form shows them. */
+/** The rules a mailbox keeps, as the form shows them. Anything else written into the field is no rule, as on the server. */
 export function rowsOf(mailbox: PortalRecord): Row[] {
-  const kept = str(mailbox.values.sortingRules);
-  return kept ? (JSON.parse(kept) as WordRule[]).map((r) => ({ ...r, words: r.words.join(', ') })) : [];
+  try {
+    return (JSON.parse(str(mailbox.values.sortingRules)) as WordRule[]).map((r) => ({ ...r, words: r.words.join(', ') }));
+  } catch {
+    return [];
+  }
 }
 
 const ruleOf = (row: Row): WordRule => ({ ...row, words: row.words.split(',').map((w) => w.trim()).filter(Boolean) });

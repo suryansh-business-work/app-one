@@ -75,14 +75,17 @@ export function changeText(current: number, previous: number): string {
 /** One bar per day: errors in red, warnings in amber, the rest grey. */
 function LevelBars({ days }: Readonly<{ days: Day[] }>) {
   const bars = barsOf(days);
+  const label = bars === days ? 'Logs per day' : 'Logs per month';
   return (
-    <DayBars
-      label={bars === days ? 'Logs per day' : 'Logs per month'}
-      bars={bars.map((d) => ({
-        key: d.day, text: `${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`,
-        parts: [{ value: d.info + d.debug, color: 'action.disabled' }, { value: d.warn, color: 'warning.main' }, { value: d.error, color: 'error.main' }],
-      }))}
-    />
+    <Card title={label}>
+      <DayBars
+        label={label}
+        bars={bars.map((d) => ({
+          key: d.day, text: `${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`,
+          parts: [{ value: d.info + d.debug, color: 'action.disabled' }, { value: d.warn, color: 'warning.main' }, { value: d.error, color: 'error.main' }],
+        }))}
+      />
+    </Card>
   );
 }
 

@@ -7,7 +7,7 @@ export { currencySymbol, displayValue, formatDate, formatDateTime, formatValue, 
 export { msg, t, tn, uiLanguage, uiLocale, type Translated, type UiLanguage, type Vars } from './i18n/texts.ts';
 export { countryName, dateText, dateTimeText, formatPattern, numberText, relativeText } from './i18n/formats.ts';
 export { offered, useChoices, withSetup, type Choices } from './setup.ts';
-export { useDebounced } from './hooks.ts';
+export { useDebounced, useParam } from './hooks.ts';
 export { Card, Empty, formatMoney, KeyValues, Loading, Problem, Stat, StatusChip, type Tone } from './kit/display.tsx';
 export { ChartGrid, SpecChart } from './charts/SpecChart.tsx';
 export { FormDialog, type SubmitResult } from './kit/FormDialog.tsx';

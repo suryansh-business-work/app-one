@@ -1,7 +1,7 @@
 //! Which addresses are on the open internet. A portal that opens an address a person typed asks this first, so nobody
 //! can make a server read another machine of the platform.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 fn public_v4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
@@ -36,9 +36,32 @@ pub fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// The addresses of a name, for a call over https; an error in words when it has none or one of them is inside. Connect
+/// to exactly these (`resolve_to_addrs`), so that a name which changes its mind cannot lead inside.
+pub async fn public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let missing = || format!("{host} was not found.");
+    let found = tokio::net::lookup_host((host, 443)).await;
+    let found: Vec<SocketAddr> = found.map_err(|_| missing())?.collect();
+    if found.is_empty() {
+        return Err(missing());
+    }
+    if !found.iter().all(|a| public_ip(a.ip())) {
+        return Err(format!("{host} is not a public address."));
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::public_ip;
+    use super::{public_addresses, public_ip};
+
+    #[tokio::test]
+    async fn a_name_must_lead_outside() {
+        let no = public_addresses("localhost").await.unwrap_err();
+        assert_eq!(no, "localhost is not a public address.");
+        let no = public_addresses("nothing-here.invalid").await.unwrap_err();
+        assert_eq!(no, "nothing-here.invalid was not found.");
+    }
 
     #[test]
     fn only_the_open_internet_is_public() {

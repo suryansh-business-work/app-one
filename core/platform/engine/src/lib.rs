@@ -48,6 +48,7 @@ pub mod testing;
 pub mod values;
 pub mod vault;
 pub mod views;
+pub mod writes;
 
 use auth::Auth;
 use axum::middleware;

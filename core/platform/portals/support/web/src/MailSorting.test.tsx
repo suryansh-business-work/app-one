@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent, API, definition, M, owner, page } from './fixtures.ts';
 import { MailAutomation } from './MailAutomation.tsx';
+import { rowsOf } from './MailSorting.tsx';
 
 const RULES = [{ words: ['complaint', 'legal notice'], category: 'grievance', priority: 'high', assignee: '' }];
 const mailbox = record({ mailbox: 'help@acme.com', active: true, ticketType: 'support', sortingRules: JSON.stringify(RULES) }, { id: 'mb1', version: 3 });
@@ -27,6 +28,10 @@ describe('Word rules', () => {
     expect(row('bugs@acme.com').getAllByText('None')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Word rules' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Address' })).not.toBeInTheDocument();
+  });
+
+  it('takes a field written by something else for no rules', () => {
+    expect(rowsOf(record({ sortingRules: 'answer refunds first' }))).toEqual([]);
   });
 
   it('adds a rule and saves them all, with what the server refuses', async () => {

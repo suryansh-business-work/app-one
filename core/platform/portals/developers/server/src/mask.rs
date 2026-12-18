@@ -154,7 +154,7 @@ mod tests {
             "Mail o•••@acme.com, or call •••• 3210."
         );
         assert_eq!(text("id 9876543210"), "id •••• 3210");
-        assert_eq!(text(&format!("key={}", "dk_live_0123456789")), "key=[hidden]");
+        assert_eq!(text("key=dk_live_0123456789"), "key=[hidden]");
         assert_eq!(text("whsec_abcdefgh!"), "[hidden]!");
         for same in [
             "2026-12-19T10:00:00Z",

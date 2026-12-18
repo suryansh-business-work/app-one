@@ -44,7 +44,7 @@ export function ModuleToolbar({ module, query, onQuery, filters, onFilter, delet
         />
       )}
       {filterFields(module).map((field) => (
-        <TextField key={field.key} select label={field.label} value={filters[field.key] ?? ''} onChange={(event) => onFilter(field.key, event.target.value)} sx={{ minWidth: 120 }}>
+        <TextField key={field.key} select label={field.label} value={filters[field.key] ?? ''} onChange={(event) => onFilter(field.key, event.target.value)} sx={{ minWidth: 150, '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': { maxWidth: 'calc(100% - 48px)' } }}>
           <MenuItem value="">{t('All')}</MenuItem>
           {field.type === 'boolean'
             ? [<MenuItem key="true" value="true">{t('Yes')}</MenuItem>, <MenuItem key="false" value="false">{t('No')}</MenuItem>]

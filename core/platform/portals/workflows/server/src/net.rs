@@ -2,9 +2,8 @@
 //! public; the connection then goes to exactly those addresses, so a name that changes its mind cannot lead inside.
 //! No redirects, no proxy, a time limit and at most 256 KB of answer.
 
-use portal_engine::net::public_ip;
+use portal_engine::net::public_addresses;
 use serde_json::{Map, Value, json};
-use std::net::SocketAddr;
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -67,20 +66,6 @@ pub fn address(text: &str, allowed: &[String]) -> Result<(Url, String), String> 
         ));
     }
     Ok((url, host))
-}
-
-async fn public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
-    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
-        .await
-        .map_err(|_| format!("{host} was not found."))?
-        .collect();
-    if found.is_empty() {
-        return Err(format!("{host} was not found."));
-    }
-    if !found.iter().all(|a| public_ip(a.ip())) {
-        return Err(format!("{host} is not a public address."));
-    }
-    Ok(found)
 }
 
 impl Net {
@@ -210,6 +195,5 @@ mod tests {
             ..Request::default()
         };
         assert!(net.call(&r, &[]).await.unwrap_err().contains("not found"));
-        assert!(public_addresses("localhost").await.is_err());
     }
 }

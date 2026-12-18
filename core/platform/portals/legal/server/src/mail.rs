@@ -3,7 +3,7 @@
 
 use crate::settings::Settings;
 use portal_engine::error::ApiResult;
-use portal_engine::mail::{Mail, MailOutbox, escape};
+use portal_engine::mail::{Mail, MailOutbox, button, escape};
 use portal_engine::records::{Actor, Records};
 use portal_engine::tenancy::ORGS;
 use serde_json::Value;
@@ -72,11 +72,7 @@ impl Letter {
             );
         }
         if let Some((label, url)) = &self.button {
-            out += &format!(
-                "<p style=\"margin:20px 0\"><a href=\"{0}\" style=\"display:inline-block;padding:12px 20px;background:#1f2933;color:#ffffff;text-decoration:none;border-radius:6px\">{label}</a></p>\
-                 <p style=\"margin:0;font-size:12px;color:#52606d\">If the button does not work, open {0}</p>",
-                escape(url)
-            );
+            out += &button(label, url);
         }
         out + "</div>"
     }

@@ -15,8 +15,8 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { alertToTicket, listPath, num, raiseAlert, resolveAlert, str, takeAlert, type UrgentInput } from './api.ts';
-import { Chip, labelOf, Loading, Problem, useParam } from './common.tsx';
+import { alertToTicket, listPath, num, raiseAlert, resolveAlert, str, takeAlert } from './api.ts';
+import { CallerFields, Chip, labelOf, Loading, Problem, useDraft, useParam } from './common.tsx';
 import { CustomerCard } from './Customers.tsx';
 import { chime, useLiveReload } from './live.ts';
 import { QueueTable, type Cells } from './QueueTable.tsx';
@@ -106,11 +106,7 @@ function AlertQueue({ title, onOpen }: Readonly<{ title: string; onOpen: (id: st
 
 function LogDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<UrgentInput>({ name: '', phone: '', email: '', message: '', place: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof UrgentInput, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const { draft, setErrors, field } = useDraft({ name: '', phone: '', email: '', message: '', place: '' });
   return (
     <FormDialog
       title="Log an urgent alert"
@@ -125,11 +121,7 @@ function LogDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: 
         onDone((await raiseAlert(org.slug, checked.value)).alert.id);
       }}
     >
-      {field('name', 'Name')}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {field('phone', 'Phone')}
-        {field('email', 'Email')}
-      </Stack>
+      <CallerFields field={field} />
       {field('place', 'Where they are')}
       {field('message', 'What happened', { multiline: true, minRows: 3 })}
     </FormDialog>

@@ -183,7 +183,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
                     {bad && <Chip size="small" color="error" label={errorCount === 1 ? '1 error' : `${errorCount} errors`} sx={{ fontWeight: 700 }} />}
                   </Stack>
                 </AccordionSummary>
-                <AccordionDetails id={`${id}-${section.id}-body`} sx={{ pt: 2 }}>{section.content}</AccordionDetails>
+                <AccordionDetails sx={{ pt: 2 }}>{section.content}</AccordionDetails>
               </Accordion>
             );
           })}

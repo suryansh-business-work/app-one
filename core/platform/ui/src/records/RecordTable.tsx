@@ -78,13 +78,13 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
             {page.items.map((record) => (
               <OpenRow key={record.id} onOpen={deleted ? undefined : () => onOpen(record)} aria-label={deleted ? undefined : t('Open {{name}}', { name: recordTitle(module.titleField, record, module.singular) })}>
                 {columns.map((field) => (
-                  <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, fontWeight: field.key === module.titleField ? 600 : undefined }}>
+                  <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, ...(field.key === module.titleField && { minWidth: 160, fontWeight: 600 }) }}>
                     <FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} />
                     {field.key === module.titleField && <SourceChip source={record.source} apps={apps} />}
                   </TableCell>
                 ))}
                 <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>
-                  <Tooltip title={t('{{time}} by {{person}}', { time: formatDateTime(deleted && record.deletedAt ? record.deletedAt : record.updatedAt), person: record.updatedBy })}>
+                  <Tooltip title={t('{{time}} by {{person}}', { time: formatDateTime(deleted && record.deletedAt ? record.deletedAt : record.updatedAt), person: record.updatedBy })} describeChild>
                     <span>{formatRelative(record.updatedAt)}</span>
                   </Tooltip>
                 </TableCell>

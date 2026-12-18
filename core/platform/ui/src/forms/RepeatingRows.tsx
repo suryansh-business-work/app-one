@@ -134,8 +134,8 @@ export function RepeatingRows<T extends object>({ label, rows, onChange, newRow,
               <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{title}</Typography>
               {reorderable && (
                 <>
-                  <Tooltip title={t('Move up')}><span><IconButton aria-label={t('Move {{title}} up', { title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}><ArrowUpward fontSize="small" /></IconButton></span></Tooltip>
-                  <Tooltip title={t('Move down')}><span><IconButton aria-label={t('Move {{title}} down', { title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}><ArrowDownward fontSize="small" /></IconButton></span></Tooltip>
+                  <Tooltip title={t('Move up')} describeChild><span><IconButton aria-label={t('Move {{title}} up', { title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}><ArrowUpward fontSize="small" /></IconButton></span></Tooltip>
+                  <Tooltip title={t('Move down')} describeChild><span><IconButton aria-label={t('Move {{title}} down', { title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}><ArrowDownward fontSize="small" /></IconButton></span></Tooltip>
                 </>
               )}
               {rows.length > min && (canRemove?.(row) ?? true) && (

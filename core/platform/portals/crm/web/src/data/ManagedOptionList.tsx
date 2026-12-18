@@ -65,8 +65,8 @@ function EditRowView({ draft, setDraft, onSave, onCancel, busy, placeholder }: R
         <Switch checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} slotProps={{ input: { 'aria-label': 'Active' } }} />
       </TableCell>
       <TableCell align="right">
-        <Tooltip title="Save"><span><IconButton size="small" color="primary" aria-label="Save" onClick={onSave} disabled={busy}><SaveOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Cancel"><span><IconButton size="small" aria-label="Cancel" onClick={onCancel} disabled={busy}><CloseIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Save" describeChild><span><IconButton size="small" color="primary" aria-label="Save" onClick={onSave} disabled={busy}><SaveOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Cancel" describeChild><span><IconButton size="small" aria-label="Cancel" onClick={onCancel} disabled={busy}><CloseIcon fontSize="small" /></IconButton></span></Tooltip>
       </TableCell>
     </TableRow>
   );
@@ -88,8 +88,8 @@ function ReadRow({ row, busy, disableActions, onToggleActive, onEdit, onDelete }
         <Switch checked={row.active} onChange={onToggleActive} disabled={busy} slotProps={{ input: { 'aria-label': `Active: ${row.name}` } }} />
       </TableCell>
       <TableCell align="right">
-        <Tooltip title="Edit"><span><IconButton size="small" aria-label={`Edit ${row.name}`} onClick={onEdit} disabled={disableActions}><EditOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
-        <Tooltip title="Delete"><span><IconButton size="small" color="error" aria-label={`Delete ${row.name}`} onClick={onDelete} disabled={disableActions}><DeleteOutlineIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Edit" describeChild><span><IconButton size="small" aria-label={`Edit ${row.name}`} onClick={onEdit} disabled={disableActions}><EditOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
+        <Tooltip title="Delete" describeChild><span><IconButton size="small" color="error" aria-label={`Delete ${row.name}`} onClick={onDelete} disabled={disableActions}><DeleteOutlineIcon fontSize="small" /></IconButton></span></Tooltip>
       </TableCell>
     </TableRow>
   );

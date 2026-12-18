@@ -22,7 +22,7 @@ export function DayBars({ label, bars, height = 96 }: Readonly<{ label: string; 
           <Box component="li" sx={{ position: 'relative', flex: 1, minWidth: '1px', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', '&:hover': { bgcolor: 'action.hover' } }}>
             <Box component="span" sx={hiddenText}>{bar.text}</Box>
             {bar.parts.filter((part) => part.value > 0).map((part) => (
-              <Box key={part.color} aria-hidden sx={{ height: `${(part.value / most) * 100}%`, minHeight: 2, flexShrink: 0, bgcolor: part.color, '&:nth-of-type(1)': { borderRadius: '2px 2px 0 0' } }} />
+              <Box key={part.color} aria-hidden sx={{ height: `${(part.value / most) * 100}%`, minHeight: 2, width: '100%', maxWidth: 48, alignSelf: 'center', flexShrink: 0, bgcolor: part.color, '&:nth-of-type(1)': { borderRadius: '2px 2px 0 0' } }} />
             ))}
           </Box>
         </Tooltip>

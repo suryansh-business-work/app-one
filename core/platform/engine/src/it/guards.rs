@@ -7,6 +7,7 @@ use crate::events::Envelope;
 use crate::extension::{BoxFuture, Draft, Extension, Via, WriteKind};
 use crate::records::{Actor, Records};
 use crate::tenancy::may_decide_own;
+use crate::writes;
 use axum::http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
@@ -281,4 +282,42 @@ async fn nobody_decides_their_own_request_unless_they_are_alone() {
         .await;
     assert!(!may_decide_own(db, "acme", "asha@acme.com").await.unwrap());
     h.drop().await;
+}
+
+#[tokio::test]
+async fn a_record_is_read_live_and_saved_over_its_own_values() {
+    let h = Harness::new(DEF, false, false).await;
+    let by = "ravi@acme.com";
+    let values = |v: Value| v.as_object().cloned().unwrap_or_default();
+    let first = values(json!({ "name": "Cafe", "note": "warm" }));
+    let deal = writes::create(&h.records, "o1", "deals", first, by).await;
+    let deal = deal.unwrap();
+
+    let read = writes::live(&h.records, "o1", "deals", &deal.id)
+        .await
+        .unwrap();
+    assert_eq!(read.values["note"], "warm");
+    let other = writes::live(&h.records, "o2", "deals", &deal.id)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (other.status, other.message.as_str()),
+        (StatusCode::NOT_FOUND, "Deal not found")
+    );
+
+    let set = values(json!({ "note": "won" }));
+    let merge = |current, set| writes::save(&h.records, "o1", "deals", current, set, by);
+    let saved = merge(&read, set.clone()).await.unwrap();
+    assert_eq!(
+        (&saved.values["name"], &saved.values["note"]),
+        (&json!("Cafe"), &json!("won"))
+    );
+    let late = merge(&read, set.clone()).await.unwrap_err();
+    assert_eq!(late.status, StatusCode::CONFLICT);
+    let mut gone = saved.clone();
+    gone.id = "0".repeat(24);
+    assert_eq!(
+        merge(&gone, set).await.unwrap_err().status,
+        StatusCode::NOT_FOUND
+    );
 }

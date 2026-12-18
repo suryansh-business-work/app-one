@@ -3,8 +3,7 @@
 //! lead inside. Redirects are not followed (the next address would be one nobody checked), no proxy, ten seconds.
 
 use crate::common::short;
-use portal_engine::net::public_ip;
-use std::net::SocketAddr;
+use portal_engine::net::public_addresses;
 use std::time::{Duration, Instant};
 use url::{Host, Position, Url};
 
@@ -46,20 +45,6 @@ pub fn address(text: &str) -> Result<(Url, String), String> {
         return Err("Use a public name such as api.example.com.".into());
     }
     Ok((url, host))
-}
-
-async fn public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
-    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
-        .await
-        .map_err(|_| format!("{host} was not found."))?
-        .collect();
-    if found.is_empty() {
-        return Err(format!("{host} was not found."));
-    }
-    if !found.iter().all(|a| public_ip(a.ip())) {
-        return Err(format!("{host} is not a public address."));
-    }
-    Ok(found)
 }
 
 impl Net {
@@ -181,6 +166,5 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(public_addresses("localhost").await.is_err());
     }
 }

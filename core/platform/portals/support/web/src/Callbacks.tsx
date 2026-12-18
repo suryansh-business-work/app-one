@@ -12,7 +12,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { callbackOutcome, checkReason, num, requestCallback, str } from './api.ts';
-import { Chip, Empty, Loading, Problem, useParam } from './common.tsx';
+import { CallerFields, Chip, Empty, Loading, Problem, useDraft, useParam } from './common.tsx';
 import { CustomerCard } from './Customers.tsx';
 import { QueueTable, type Cells } from './QueueTable.tsx';
 import { callbackSchema, outcomeSchema } from './schemas.ts';
@@ -71,8 +71,7 @@ function CallbackList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: 
 
 function NewCallbackDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ name: '', phone: '', email: '', reason: '', preferredTime: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const { draft, setErrors, field } = useDraft({ name: '', phone: '', email: '', reason: '', preferredTime: '' });
   const [checking, setChecking] = useState(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const readReason = async () => {
@@ -87,9 +86,6 @@ function NewCallbackDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
       setChecking(false);
     }
   };
-  const field = (key: keyof typeof draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
   return (
     <FormDialog
       title="New callback request"
@@ -104,11 +100,7 @@ function NewCallbackDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
         onDone(made.callback.id);
       }}
     >
-      {field('name', 'Name')}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {field('phone', 'Phone')}
-        {field('email', 'Email')}
-      </Stack>
+      <CallerFields field={field} />
       {field('preferredTime', 'Preferred time', { type: 'datetime-local', slotProps: { inputLabel: { shrink: true } } })}
       {field('reason', 'Reason', { multiline: true, minRows: 2 })}
       <Box><Button size="small" disabled={checking || !draft.reason.trim()} onClick={() => void readReason()}>{checking ? 'Checking…' : 'Check the reason with AI'}</Button></Box>

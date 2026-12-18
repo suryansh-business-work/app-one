@@ -1,5 +1,5 @@
 /** Request logs: the figures of the calls made with API keys (count, failures, speed, per day) and every call. */
-import { DayBars, formatValue, LogView, SectionHeader, Stat, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
+import { Card, DayBars, formatValue, LogView, SectionHeader, Stat, useApi, usePortal, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -18,10 +18,12 @@ const ms = (v: number | null) => (v === null ? '—' : `${formatValue(v, 'number
 /** One bar per day: the day's calls, the failed part in red. */
 function PerDay({ days }: Readonly<{ days: RequestStats['perDay'] }>) {
   return (
-    <DayBars
-      label="Requests per day"
-      bars={days.map((d) => ({ key: d.day, text: `${d.day}: ${d.total} requests, ${d.failed} failed`, parts: [{ value: d.total - d.failed, color: 'primary.main' }, { value: d.failed, color: 'error.main' }] }))}
-    />
+    <Card title="Requests per day">
+      <DayBars
+        label="Requests per day"
+        bars={days.map((d) => ({ key: d.day, text: `${d.day}: ${d.total} requests, ${d.failed} failed`, parts: [{ value: d.total - d.failed, color: 'primary.main' }, { value: d.failed, color: 'error.main' }] }))}
+      />
+    </Card>
   );
 }
 

@@ -255,6 +255,17 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// The one thing to do next in an email: a button, and its address in words for programs that show no button.
+#[must_use]
+pub fn button(label: &str, url: &str) -> String {
+    format!(
+        "<p style=\"margin:20px 0\"><a href=\"{0}\" style=\"display:inline-block;padding:12px 20px;background:#1f2933;color:#ffffff;text-decoration:none;border-radius:6px\">{1}</a></p>\
+         <p style=\"margin:0;font-size:12px;color:#52606d\">If the button does not work, open {0}</p>",
+        escape(url),
+        escape(label)
+    )
+}
+
 /// Text safe inside HTML.
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")

@@ -43,7 +43,7 @@ function EventItem({ event, sourceName }: Readonly<{ event: EventRow; sourceName
           </IconButton>
         </TableCell>
         <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>
-          <Tooltip title={formatDateTime(event.occurredAt)}><span>{formatRelative(event.occurredAt)}</span></Tooltip>
+          <Tooltip title={formatDateTime(event.occurredAt)} describeChild><span>{formatRelative(event.occurredAt)}</span></Tooltip>
         </TableCell>
         <TableCell sx={{ minWidth: 160 }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{event.title || event.type}</Typography>

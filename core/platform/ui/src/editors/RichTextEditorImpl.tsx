@@ -58,7 +58,7 @@ export function safeLink(input: string): string | null {
 
 function ToolButton({ label, active, onClick, disabled, children }: Readonly<{ label: string; active?: boolean; onClick: () => void; disabled?: boolean; children: ReactNode }>) {
   return (
-    <Tooltip title={label}>
+    <Tooltip title={label} describeChild>
       <span>
         <IconButton size="small" aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}
           sx={{ borderRadius: 1, color: active ? tokens.accentText : 'text.secondary', bgcolor: active ? tokens.accentSoft : undefined }}>

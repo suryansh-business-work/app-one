@@ -448,13 +448,13 @@ export function DataTable<T>(props: DataTableProps<T>) {
                   />
                 </TableCell>
               )}
-              {visible.map((column) => {
+              {visible.map((column, i) => {
                 const sortable = isSortableColumn(column);
                 const filterable = isFilterableColumn(column);
                 const sorted = sort?.field === column.field;
                 const filtered = Boolean(filterOf(column.field));
                 return (
-                  <TableCell key={column.field} align={column.align ?? (columnType(column) === 'number' ? 'right' : 'left')} sortDirection={sorted ? sort!.dir : false} sx={{ width: column.width, minWidth: column.minWidth }}>
+                  <TableCell key={column.field} align={column.align ?? (columnType(column) === 'number' ? 'right' : 'left')} sortDirection={sorted ? sort!.dir : false} sx={{ width: column.width, minWidth: column.minWidth ?? (i === 0 && !column.width ? 160 : undefined) }}>
                     <Stack direction="row" sx={{ alignItems: 'center', gap: 0.25, justifyContent: column.align === 'right' || columnType(column) === 'number' ? 'flex-end' : 'flex-start' }}>
                       {sortable
                         ? <TableSortLabel active={sorted} direction={sorted ? sort!.dir : 'asc'} onClick={() => onSort(column.field)}>{column.header}</TableSortLabel>
