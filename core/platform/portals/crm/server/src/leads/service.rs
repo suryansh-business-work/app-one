@@ -7,7 +7,7 @@ use crate::leads::model::{self, Choices, Errors, LeadInput};
 use crate::leads::places;
 use crate::leads::table::{self, Query, Row};
 use crate::rules::{self, text};
-use crate::stages::{self, Stage};
+use crate::stages::{self, Pipelines, Stage};
 use crate::store;
 use axum::http::StatusCode;
 use futures::TryStreamExt;
@@ -268,22 +268,23 @@ pub async fn create(
     actor: &str,
 ) -> ApiResult<RecordView> {
     let mut input = parse_input(raw)?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    if input.pipeline_stage.trim().is_empty()
-        && let Some(first) = stage_list.first()
-    {
-        input.pipeline_stage = first.key.clone();
-    }
     if input.priority.trim().is_empty() {
         input.priority = "medium".into();
     }
     if input.lead_type.trim().is_empty() {
         input.lead_type = crate::data::default_lead_type(records, org);
     }
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = pipelines.of(input.lead_type.trim());
+    if input.pipeline_stage.trim().is_empty()
+        && let Some(first) = stage_list.first()
+    {
+        input.pipeline_stage = first.key.clone();
+    }
     if input.contacts.is_empty() && !raw.contains_key("contacts") {
         input.contacts.push(model::Contact::default());
     }
-    let (checked, values) = prepare(records, org, &input, None, &stage_list).await?;
+    let (checked, values) = prepare(records, org, &input, None, stage_list).await?;
     refuse_duplicates(records, org, &checked, &values, None, None).await?;
     let saved = records
         .create(org, MODULE, &values, None, &Actor::person(actor))
@@ -319,10 +320,16 @@ pub async fn update(
     if version.is_some_and(|v| v != current.version) {
         return Err(conflict(&current));
     }
-    let input =
+    let mut input =
         model::merge(&model::input_of(&current.values), patch).map_err(ApiError::bad_request)?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let (checked, values) = prepare(records, org, &input, Some(&current), &stage_list).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = pipelines.of(input.lead_type.trim());
+    let was = text(&current.values, "leadType").unwrap_or_default();
+    if was != input.lead_type.trim() && !patch.contains_key("pipelineStage") {
+        input.pipeline_stage =
+            stages::carry_over(pipelines.of(&was), stage_list, &input.pipeline_stage);
+    }
+    let (checked, values) = prepare(records, org, &input, Some(&current), stage_list).await?;
     let before: HashSet<(String, String)> =
         rules::identity_keys(&current.values).into_iter().collect();
     let added: HashSet<(String, String)> = rules::identity_keys(&values)
@@ -391,9 +398,14 @@ pub async fn delete(
 /// A lead's status and the stages it may move to (forward only).
 pub async fn status(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let l = lead(records, org, id).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
     let from = text(&l.values, "pipelineStage").unwrap_or_default();
-    Ok(status_view(&l, &from, &stage_list))
+    Ok(status_view(&l, &from, stages_for(&pipelines, &l)))
+}
+
+/// The stages of the lead's own type.
+pub fn stages_for<'a>(pipelines: &'a Pipelines, l: &RecordView) -> &'a [Stage] {
+    pipelines.of(&text(&l.values, "leadType").unwrap_or_default())
 }
 
 fn status_view(l: &RecordView, from: &str, stage_list: &[Stage]) -> Value {
@@ -425,7 +437,9 @@ pub async fn set_status(
             "Pick the stage to move the lead to.".to_owned(),
         )])));
     }
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let current = lead(records, org, id).await?;
+    let stage_list = stages_for(&pipelines, &current);
     let Some(target) = stage_list.iter().find(|s| s.key == stage) else {
         return Err(invalid(Errors::from([(
             "pipelineStage".to_owned(),
@@ -440,7 +454,7 @@ pub async fn set_status(
         patch.insert("lostReason".into(), json!(r));
     }
     let saved = update(records, org, id, &patch, version, actor).await?;
-    let view = status_view(&saved, &target.key, &stage_list);
+    let view = status_view(&saved, &target.key, stage_list);
     Ok((saved, view))
 }
 
@@ -700,7 +714,7 @@ pub async fn email_statuses(
 pub const CATEGORY_LIST: &str = "lead-categories";
 
 pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiResult<Value> {
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
     let (fields, _) = store::fields_of(&records.db, org).await?;
     let (lead_view, from) = match id {
         Some(id) => {
@@ -710,7 +724,22 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
         }
         None => (None, String::new()),
     };
-    let allowed = stages::allowed(&stage_list, &from);
+    // Each stage with whether the lead may be put in it (forward only).
+    let choices = |list: &[Stage]| -> Vec<Value> {
+        list.iter()
+            .zip(stages::allowed(list, &from))
+            .map(|(s, ok)| {
+                let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+                v["allowed"] = json!(ok);
+                v
+            })
+            .collect()
+    };
+    let stages_by_type: BTreeMap<&String, Vec<Value>> = pipelines
+        .own
+        .iter()
+        .map(|(t, p)| (t, choices(&p.stages)))
+        .collect();
     let (locations, _) = store::locations_of(&records.db, org).await?;
     let categories = crate::data::options::names(records, org, CATEGORY_LIST).await?;
     let opts = |f: &str| {
@@ -734,11 +763,9 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
     };
     Ok(json!({
         "lead": lead_view,
-        "stages": stage_list.iter().zip(allowed).map(|(s, ok)| {
-            let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
-            if let Some(o) = v.as_object_mut() { o.insert("allowed".into(), json!(ok)); }
-            v
-        }).collect::<Vec<_>>(),
+        "stages": choices(&pipelines.shared.stages),
+        // Lead types with stages of their own; every other type uses `stages`.
+        "stagesByType": stages_by_type,
         "fields": fields.into_iter().filter(|f| f.active).collect::<Vec<_>>(),
         "options": {
             "leadTypes": opts("leadType"),

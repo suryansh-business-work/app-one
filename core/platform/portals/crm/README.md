@@ -10,7 +10,8 @@ Leads, deals and contacts through the sales pipeline (crm.dashapp.cloud).
 ## Leads
 
 - **Lead type** (`leadType`): business, individual, partner, reseller, creator, community or other.
-- **Pipeline stage** (`pipelineStage`): a stage key from the organization's own pipeline (Settings → Lead stages).
+- **Pipeline stage** (`pipelineStage`): a stage key of the pipeline its lead type uses (Settings → Lead stages): the
+  organization's shared one, or the type's own. See [Pipelines](#pipelines).
   Moving a lead through the extension also sets **Status** (`stage`: new, contacted, qualified, converted, lost), the
   field other portals and the KPIs read, and records the move in the stage history the funnel uses. A lead edited in
   the generic form changes neither.
@@ -25,7 +26,7 @@ Leads, deals and contacts through the sales pipeline (crm.dashapp.cloud).
 ## Leads model
 
 One Leads section for every kind of lead (Duncit's venue, host, ecomm, creator, community and user leads become one
-model, told apart by `leadType`), one stage pipeline, one set of dynamic fields. Every CRM area builds on this shape.
+model, told apart by `leadType`), one set of dynamic fields. Every CRM area builds on this shape.
 The `leads` module is at the engine's limit of **32 fields**: put any new lead attribute in `profile` (JSON), never a
 new field. Keys are never renamed or dropped, so stored leads stay readable.
 
@@ -44,7 +45,7 @@ new field. Keys are never renamed or dropped, so stored leads stay readable.
 | `photo` | file (PNG/JPG, 8 MB) | Profile photo. |
 | `tags` | tags | Free labels, lower-cased and de-duplicated by the lead routes. |
 | `customFields` | longtext (JSON) | Dynamic field values `{ <field key>: value }` (Settings → Dynamic fields). |
-| `pipelineStage` | text | **The lead's status**: a stage key of the pipeline (Settings → Lead stages). Forward only: once saved in a stage, earlier stages cannot be picked. |
+| `pipelineStage` | text | **The lead's status**: a stage key of the pipeline of its lead type (Settings → Lead stages). Forward only: once saved in a stage, earlier stages cannot be picked. |
 | `stage` | select | Summary status other portals and KPIs read (new, contacted, qualified, converted, lost), set from `pipelineStage`. |
 | `priority` | select, required | high, medium (default), low. |
 | `leadSource` | select | website, referral, social, ads, event, outbound, partner, whatsapp, instagram, walk-in, cold-outreach, research, other. |
@@ -60,28 +61,40 @@ map point is the engine's `geo` (`Extension::geo_modules` = `leads`). Write lead
 forward-only, reset the map point and refresh the score; Rust code uses `leads::service` (`create`, `update`,
 `delete`, `set_status`).
 
+## Pipelines
+
+Every lead type uses the shared pipeline until it is given its own (Settings → Lead stages, "Stages for"). A type starts
+from a copy of the shared stages, and can go back to them.
+
+- A lead is checked, moved and shown by the stages of its own type (`Pipelines::of`). When a lead changes type it keeps
+  its stage if the other pipeline has it, else the nearest earlier stage, else the first (`stages::carry_over`).
+- A stage key has one outcome (open, won or lost) in every pipeline: a save that breaks this is refused
+  (`OUTCOME_SHARED`), and a new stage with a taken key and another outcome gets a new key. That is why filters and reports
+  over all lead types may merge stages by key.
+- The funnel over all types is one funnel per pipeline, merged (`stages::merge_funnels`); the board over all types has
+  one column per merged stage, and each card offers only the later stages of its own type.
+- Removing a stage (or going back to the shared pipeline) moves its leads in the same transaction, to the stages the
+  save names in `reassign`.
+
 ## Extension API (`/api/o/:org/crm/...`)
 
 | Route | What it does |
 | --- | --- |
-| `GET/PUT settings/stages` | The pipeline. PUT takes `reassign` (removed stage → stage) for removed stages that still hold leads. Owners and admins. |
+| `GET/PUT settings/stages` | The shared pipeline, or a lead type's (`?type=`; `leadType` in the body: a type's first save gives it its own). PUT takes `reassign` (removed stage → stage) for removed stages that still hold leads. Owners and admins. |
+| `GET settings/stages/all`, `POST settings/stages/share` | Every stage of every pipeline once, for filters; remove a lead type's own pipeline (`leadType`, `revision`, `reassign`), owners and admins. |
 | `GET/PUT settings/fields` | Custom lead fields. Owners and admins. |
 | `GET/PUT settings/email` | Sender name, reply-to, signature, footer. Owners and admins. |
 | `GET quality/:type`, `PUT/DELETE quality/:type/draft`, `POST quality/:type/publish`, `POST quality/validate` | Scoring models. |
 | `GET quality/analytics` | Scores by type and band, top leads, cities, the weekly trend, missing evidence. |
-| `GET leads/:id` | A lead with stages, fields, score, evidence, history, reminders, calls, scripts, templates, duplicates. |
 | `GET leads`, `POST leads` | The leads table (`q`, `page`, `pageSize`, `sort`, `dir`, `filters` as JSON, Nearby `lat`/`lng`/`radiusKm`) and a new lead through the lead form rules (duplicates across every lead refused). |
-| `GET leads/meta`, `GET/PUT/DELETE leads/:id/form` | The lead form: stages with `allowed`, dynamic fields, options and cities; save a change (version-checked, forward-only status); delete. |
+| `GET leads/meta`, `GET/PUT/DELETE leads/:id/form` | The lead form: `stages` (shared) and `stagesByType` with `allowed`, dynamic fields, options and cities; save a change (version-checked, forward-only status); delete. |
 | `GET/POST leads/:id/status`, `POST leads/duplicates`, `POST leads/rescore` | The forward-only status; the live duplicate check; start the `lead-rescore` job. |
 | `POST email-statuses`, `GET places` | Latest verification per address (≤200) for the badges; the city list for Nearby. |
-| `POST settings/stages/suggest`, `PUT/DELETE settings/fields/:key`, `POST settings/fields/reorder` | AI stage suggestion (nothing saved, goal ≤600); one dynamic field at a time. Owners and admins. |
-| `POST leads/:id/stage`, `PUT leads/:id/custom`, `PUT leads/:id/evidence`, `POST leads/:id/checks` | Work on one lead. |
-| `GET pipeline`, `GET dashboard`, `GET funnel` | The board, the leads dashboard and the funnel (`?type=&q=&owner=`). |
-| `POST duplicates` | Leads that share a phone, email or website with the given values. |
-| `POST research/:id/promote`, `POST research/:id/reject` | Add a candidate to the CRM (if it qualifies, or with `force`) or reject it. |
-| `POST tools/move`, `POST tools/import`, `POST tools/verify` | Move leads between types (≤100), import rows (≤2000), verify emails (≤200 per call). |
+| `POST settings/stages/suggest`, `PUT/DELETE settings/fields/:key`, `POST settings/fields/reorder` | AI stage suggestion for `leadType` or the shared pipeline (nothing saved, goal ≤600); one dynamic field at a time. Owners and admins. |
+| `PUT leads/:id/evidence`, `POST leads/:id/checks` | Record evidence on one lead; run its automatic checks. |
+| `GET pipeline` | The board (`?type=&q=&owner=`): columns, the shared `stages` and `stagesByType`. |
+| `POST tools/verify` | Verify emails (≤200 per call). |
 | `POST templates/render` | Fill `{{ placeholders }}` for a lead or for given values. |
-| `POST broadcasts/:id/preview`, `queue`, `cancel` | Who gets a broadcast; queue one Broadcast message per reachable lead; cancel. |
 | `GET leads/:id/view`, `GET leads/:id/campaigns` | The lead page in one read (contacts, profile, dynamic values, assignee name, stages with `allowed`, quality summary, stage history, template values, tab counts); the broadcasts the lead was in with each message's event. |
 | `GET/POST leads/:id/notes`, `PUT/DELETE leads/:id/notes/:note` | Manual logs (rich text, @mentions email the tagged teammate once; author or owner/admin changes; soft delete with Created / Updated / Deleted history). |
 | `GET leads/:id/compose`, `POST leads/:id/compose/preview`, `POST leads/:id/email` | The email window: templates with placeholders filled from the lead, a render, and sending (template, text or rich) through the outbox with a communication log. |
@@ -110,7 +123,7 @@ mail. It does not open an SMTP connection.
 Read: `crm_search_leads`, `crm_get_lead`, `crm_lead_status`, `crm_list_staff`, `crm_check_duplicates`, `crm_email_statuses`, `crm_job_status`, `crm_list_stages`, `crm_suggest_stages`, `crm_list_custom_fields`.
 Lead page read: `crm_get_lead_detail`, `crm_lead_campaigns`, `crm_list_lead_notes`, `crm_list_communications`, `crm_get_communication`, `crm_lead_email_options`, `crm_render_template`, `crm_call_setup`, `crm_call_status`, `crm_active_call` (`crm_get_lead` also answers the page under `detail`).
 Lead page write: `crm_add_lead_note`, `crm_update_lead_note`, `crm_request_transcript`, `crm_save_call_transcript`, `crm_summarize_communication`, `crm_control_call`; also `confirm: true`: `crm_delete_lead_note`, `crm_send_lead_email`, `crm_start_call`.
-Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_delete_lead`, `crm_delete_custom_field`.
+Write (with a reason): `crm_create_lead`, `crm_update_lead`, `crm_assign_lead`, `crm_recalculate_scores`, `crm_save_custom_field`, `crm_reorder_custom_fields`, `crm_set_lead_custom_values`; also `confirm: true`: `crm_move_lead_stage`, `crm_save_stages`, `crm_share_stages`, `crm_delete_lead`, `crm_delete_custom_field`.
 Lead tabs read: `crm_calendar`, `crm_list_reminders`, `crm_list_lead_media`, `crm_lead_context`, `crm_lead_ai_thread`, `crm_lead_social_threads`, `crm_lead_social_thread`, `crm_lead_form_responses`, `crm_list_surveys`, `crm_list_lead_surveys`, `crm_list_website_pages`.
 Lead tabs write (with a reason): `crm_create_reminder`, `crm_update_reminder`, `crm_toggle_reminder`, `crm_add_lead_media`, `crm_update_lead_media`, `crm_ask_lead_ai`, `crm_set_lead_ai_action_status`, `crm_save_survey`, `crm_save_survey_response`, `crm_revoke_survey_link`, `crm_scrape_website`, `crm_fetch_page_content`; also `confirm: true`: `crm_delete_reminder`, `crm_delete_lead_media`, `crm_clear_lead_ai`, `crm_create_survey_link`, `crm_delete_survey_entry`, `crm_delete_website_page`.
 Reports and audience read: `crm_home_summary`, `crm_leads_dashboard`, `crm_lead_funnel`, `crm_lead_funnel_insights`, `crm_audience_stats`, `crm_audience_fields`, `crm_count_audience`, `crm_list_audience`, `crm_list_lists`, `crm_ai_filter`, `crm_ai_suggest_lists`, `crm_get_broadcast`, `crm_preview_broadcast`, `crm_broadcast_recipients`, `crm_get_safety`, `crm_write_broadcast_message`, `crm_lead_import_fields`, `crm_export_leads`, `crm_parse_leads_from_text`.
@@ -137,14 +150,14 @@ change and delete call prompts with the same length rules, and read the catalogu
 
 ## Who writes what
 
-Broadcast messages (queued by `broadcasts/:id/queue`, their status set by Communications' result) and email checks
+Broadcast messages (queued when a bulk send starts, their status set by Communications' result) and email checks
 (the verifier's results) are `"writes": "extension"`: the generic records API and MCP refuse to write them (403).
 Stages, custom fields, email settings and quality models live in the extension's own collections and change only
 through its routes. Everything else is a plain record.
 
 ## Broadcasts
 
-Queueing creates **Broadcast messages** with status `queued`. Sending them is the Communications portal's job: a
+Starting a bulk send (`broadcasts/:id/status`) creates **Broadcast messages** with status `queued`. Sending them is the Communications portal's job: a
 reaction there on `crm.broadcast-messages.created` turns each into a message. The CRM's reaction on
 `communications.messages.updated` copies the status back.
 

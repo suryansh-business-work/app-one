@@ -38,7 +38,7 @@ describe('Lead quality analytics', () => {
     mockApi({ [`GET ${CRM}/quality/analytics`]: analytics });
     renderPage(<QualityAnalyticsPage title="Lead quality" />, { session: member, definition });
     const link = await screen.findByRole('link', { name: 'Blue Cafe' });
-    expect(link).toHaveAttribute('href', '/o/acme/pipeline?lead=l1');
+    expect(link).toHaveAttribute('href', '/o/acme/leads/l1');
     expect(screen.getByText(/^Updated /)).toBeInTheDocument();
     expect(screen.getAllByText('57.5').length).toBeGreaterThan(0);
     expect(within(screen.getByLabelText('By lead type')).getByText('Business')).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe('Lead quality analytics, gaps in the data', () => {
     });
     renderPage(<QualityAnalyticsPage title="Lead quality" />, { session: member, definition });
     const top = await screen.findByRole('table', { name: 'Top leads' });
-    expect(within(top).getByRole('link', { name: 'Unnamed lead' })).toHaveAttribute('href', '/o/acme/pipeline?lead=l2');
+    expect(within(top).getByRole('link', { name: 'Unnamed lead' })).toHaveAttribute('href', '/o/acme/leads/l2');
     expect(within(top).getAllByText('—').length).toBeGreaterThan(1);
     expect(within(screen.getByRole('table', { name: 'Cities' })).getAllByText('—').length).toBeGreaterThan(0);
     expect(within(screen.getByRole('table', { name: 'Conversion by band' })).getByText('—')).toBeInTheDocument();

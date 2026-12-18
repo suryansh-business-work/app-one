@@ -91,7 +91,7 @@ describe('Leads API calls', () => {
     expect((await leadStatus('acme', 'l 1')).pipelineStage).toBe('new');
     await setLeadStatus('acme', 'l1', 'lost', 3, 'Too far');
     expect(api.to(`POST ${CRM}/leads/l1/status`)[0]!.body).toEqual({ stage: 'lost', version: 3, lostReason: 'Too far' });
-    expect((await suggestStages('acme', 'More venues')).reason).toBe('ok');
+    expect((await suggestStages('acme', '', 'More venues')).reason).toBe('ok');
     expect((await saveField('acme', field)).revision).toBe(1);
     expect((await saveField('acme', { ...field, key: 'seats' })).revision).toBe(2);
     await deleteField('acme', 'seats');

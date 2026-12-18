@@ -182,7 +182,31 @@ pub struct JobArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct StagesArgs {
+    /// A lead type, for its own pipeline (or the shared one it uses); leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareStagesArgs {
+    /// The lead type that goes back to the shared pipeline.
+    #[serde(rename = "leadType")]
+    pub lead_type: String,
+    /// The revision read with its stages.
+    pub revision: i64,
+    /// A stage the shared pipeline does not have → the stage key its leads move to.
+    #[serde(default)]
+    pub reassign: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SaveStagesArgs {
+    /// The lead type to give (or change) its own pipeline; leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
     /// The whole new list (crm_list_stages shows the current one): name, description, exitCriteria, phase, outcome,
     /// probability, targetDays, tone, and the key of a kept stage.
     pub stages: Value,
@@ -196,6 +220,9 @@ pub struct SaveStagesArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SuggestArgs {
+    /// The lead type the stages are for; leave empty for the shared pipeline.
+    #[serde(default, rename = "leadType")]
+    pub lead_type: String,
     /// What the team wants from the pipeline, at most 600 characters.
     #[serde(default)]
     pub goal: String,
@@ -381,18 +408,28 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::read(
             "crm_list_stages",
-            "The lead stages in order with how many leads sit in each, and the revision to save with.",
-            |call: ToolCall, _a: NoArgs| async move {
-                settings::list_stages(&call.state.records, &call.org).await
+            "The stages of the shared pipeline, or of one lead type, in order with how many leads sit in each, the revision to save with, and which lead types have their own pipeline.",
+            |call: ToolCall, a: StagesArgs| async move {
+                settings::list_stages(&call.state.records, &call.org, &a.lead_type).await
             },
         ),
         McpTool::write(
             "crm_save_stages",
-            "Replaces the whole pipeline. Show the user the old and new list and where the leads of removed stages go (reassign), and ask first.",
+            "Replaces the whole shared pipeline, or one lead type's own (a first save gives the type its own). Show the user the old and new list and where the leads of removed stages go (reassign), and ask first.",
             |call: ToolCall, a: SaveStagesArgs| async move {
                 let sent = stages::from_value(&a.stages)
                     .ok_or_else(|| ApiError::bad_request("Send the stages as a list."))?;
-                settings::save_stages(&call.state.records, &call.org, &sent, a.revision, &a.reassign, &by(&call)).await
+                let save = settings::StageSave { lead_type: &a.lead_type, revision: a.revision, reassign: &a.reassign };
+                settings::save_stages(&call.state.records, &call.org, &sent, &save, &by(&call)).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "crm_share_stages",
+            "Removes a lead type's own pipeline, so it uses the shared one again. Show the user both lists and where the leads of the other stages go (reassign), and ask first.",
+            |call: ToolCall, a: ShareStagesArgs| async move {
+                let save = settings::StageSave { lead_type: &a.lead_type, revision: a.revision, reassign: &a.reassign };
+                settings::share_stages(&call.state.records, &call.org, &save, &by(&call)).await
             },
         )
         .confirmed(),
@@ -400,7 +437,7 @@ pub fn tools() -> Vec<McpTool> {
             "crm_suggest_stages",
             "Asks the AI for a pipeline from the team's goal. Nothing is saved; save it with crm_save_stages after the user approves.",
             |call: ToolCall, a: SuggestArgs| async move {
-                settings::suggest_stages(&call.state.records, &call.org, &a.goal, &by(&call)).await
+                settings::suggest_stages(&call.state.records, &call.org, &a.lead_type, &a.goal, &by(&call)).await
             },
         ),
         McpTool::read(

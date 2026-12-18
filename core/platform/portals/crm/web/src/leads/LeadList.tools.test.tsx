@@ -12,7 +12,7 @@ const BASE = '/o/acme/leads';
 const common = {
   'GET /api/o/acme/views/crm-leads': { items: [] },
   'GET /api/o/acme/jobs': { items: [], total: 0, page: 1, pageSize: 20 },
-  [`GET ${CRM}/settings/stages`]: { stages, revision: 1, counts: {}, canManage: true },
+  [`GET ${CRM}/settings/stages/all`]: { stages },
   [`POST ${CRM}/email-statuses`]: { statuses: {} },
 };
 const row = (id: string, name: string, over: Partial<LeadRow> = {}): LeadRow => ({

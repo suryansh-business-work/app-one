@@ -444,6 +444,8 @@ async fn service_titles(
 
 #[derive(Deserialize)]
 struct SuggestBody {
+    #[serde(default, rename = "leadType")]
+    lead_type: String,
     #[serde(default)]
     goal: String,
 }
@@ -456,7 +458,7 @@ async fn suggest(
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
     Ok(Json(
-        settings::suggest_stages(&state.records, &org, &b.goal, &w.email).await?,
+        settings::suggest_stages(&state.records, &org, &b.lead_type, &b.goal, &w.email).await?,
     ))
 }
 

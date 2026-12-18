@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CRM, definition, member, pick, stages } from '../../fixtures.ts';
@@ -403,5 +403,60 @@ describe('manual logs', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(api.to(`PUT ${CRM}/leads/l1/notes/n1`)).toHaveLength(1));
     expect(api.to(`PUT ${CRM}/leads/l1/notes/n1`)[0]!.body).toMatchObject({ summary: 'Visit 2', bodyHtml: '<p>Met the owner</p>' });
+  });
+});
+
+describe('changing the stage from the lead page', () => {
+  const withAllowed = (from: string) => {
+    const at = stages.findIndex((s) => s.key === from);
+    return stages.map((s, i) => ({ ...s, allowed: i >= at }));
+  };
+
+  it('moves the lead forward, and shows why a move failed', async () => {
+    const api = base({ [`POST ${CRM}/leads/l1/status`]: { status: 409, body: { error: 'Someone else changed this lead.' } } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Change stage' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change stage' });
+    expect(within(dialog).getByText('Blue Cafe is in “New”. A lead only moves forward, so this cannot be undone.')).toBeInTheDocument();
+    expect(within(dialog).getByText('To move on: We know who decides.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled();
+    await pick('New stage', 'Contacted', dialog);
+    expect(within(dialog).queryByLabelText('Reason (optional)')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await within(dialog).findByText('Someone else changed this lead.')).toBeInTheDocument();
+    api.set(`POST ${CRM}/leads/l1/status`, { lead: {}, status: {} });
+    const reads = api.to(`GET ${CRM}/leads/l1/view`).length;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText('Blue Cafe moved to Contacted')).toBeInTheDocument();
+    expect(api.to(`POST ${CRM}/leads/l1/status`).at(-1)!.body).toEqual({ stage: 'contacted', version: 3 });
+    await waitFor(() => expect(api.to(`GET ${CRM}/leads/l1/view`).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('cannot pick an earlier stage, and a lost lead needs no reason', async () => {
+    const api = base({ [`GET ${CRM}/leads/l1/view`]: view({ stages: withAllowed('qualified') }, { pipelineStage: 'qualified' }), [`POST ${CRM}/leads/l1/status`]: { lead: {}, status: {} } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Change stage' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change stage' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'New stage' }));
+    expect(await screen.findByRole('option', { name: 'New' })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('option', { name: 'Lost' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText('Blue Cafe moved to Lost')).toBeInTheDocument();
+    expect(api.to(`POST ${CRM}/leads/l1/status`)[0]!.body).toEqual({ stage: 'lost', version: 3 });
+  });
+
+  it('says when a lead has no stage, cancels, and stops at the last stage', async () => {
+    const api = base({ [`GET ${CRM}/leads/l1/view`]: view({}, { pipelineStage: '' }) });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Change stage' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change stage' });
+    expect(within(dialog).getByText(/Blue Cafe is in “no stage”/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    cleanup();
+    api.set(`GET ${CRM}/leads/l1/view`, view({ stages: withAllowed('lost') }, { pipelineStage: 'lost' }));
+    open();
+    expect(await screen.findByLabelText('Change stage: This lead is in its last stage.')).toBeInTheDocument();
   });
 });

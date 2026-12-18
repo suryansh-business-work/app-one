@@ -23,9 +23,10 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loading, Problem } from '../common.tsx';
 import { CirclePhotoField } from '../shared/CirclePhoto.tsx';
+import { stagesFor } from '../api.ts';
 import { checkDuplicates, createLead, formPath, metaPath, serviceTitles, updateLead, type Contact, type DuplicateMatch, type FormMeta, type LeadValues, type Profile, type Service, type SocialLink } from './api.ts';
 import { DynamicFieldsRenderer } from './DynamicFields.tsx';
-import { blankContact, blankLead, errorLabel, leadErrors, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
+import { blankContact, carryOver, errorLabel, leadErrors, newLead, OTHER_SERVICE, toPayload, valuesOf } from './model.ts';
 
 /** The Services Offered catalogue titles for a lead type and category (Duncit `ServicesOfferedPicker`). */
 export function useServiceTitles(leadType: string, category: string): { titles: string[]; loading: boolean } {
@@ -194,7 +195,7 @@ export function LeadEditor({ id, sectionPath, onCancel, onSaved, onCreated }: Le
 
 function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: LeadEditorProps & Readonly<{ meta: FormMeta }>) {
   const { org } = usePortal();
-  const [v, setV] = useState<LeadValues>(() => (meta.lead ? valuesOf(meta.lead) : blankLead(meta.stages[0]?.key ?? '')));
+  const [v, setV] = useState<LeadValues>(() => (meta.lead ? valuesOf(meta.lead) : newLead(meta)));
   const [version, setVersion] = useState(meta.lead?.version);
   const [leadId, setLeadId] = useState(id);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
@@ -202,6 +203,14 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
   const set = (patch: Partial<LeadValues>) => {
     setServerErrors({});
     setV((old) => ({ ...old, ...patch }));
+  };
+  const stages = stagesFor(meta, v.leadType);
+  /** Another lead type can have other stages: the lead keeps its stage, or gets the nearest one before it. */
+  const setLeadType = (leadType: string) => {
+    const next = stagesFor(meta, leadType);
+    const base = meta.lead ? valuesOf(meta.lead) : v;
+    const keeps = next.some((s) => s.key === v.pipelineStage && s.allowed);
+    set({ leadType, pipelineStage: keeps ? v.pipelineStage : carryOver(stagesFor(meta, base.leadType), next, base.pipelineStage) });
   };
   const setProfile = (patch: Partial<Profile>) => set({ profile: { ...v.profile, ...patch } });
   const o = meta.options;
@@ -221,8 +230,8 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
       helperText={errors[key] ?? extra.helper}
     />
   );
-  const select = (key: keyof LeadValues, label: string, options: Array<{ value: string; label: string; disabled?: boolean }>, extra: { required?: boolean; none?: boolean } = {}) => (
-    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key])} onChange={(e) => set({ [key]: e.target.value } as Partial<LeadValues>)} error={Boolean(errors[key])} helperText={errors[key]}>
+  const select = (key: keyof LeadValues, label: string, options: Array<{ value: string; label: string; disabled?: boolean }>, extra: { required?: boolean; none?: boolean; onPick?: (value: string) => void } = {}) => (
+    <TextField select size="small" fullWidth name={key} id={key} label={label} required={extra.required} value={String(v[key])} onChange={(e) => (extra.onPick ? extra.onPick(e.target.value) : set({ [key]: e.target.value } as Partial<LeadValues>))} error={Boolean(errors[key])} helperText={errors[key]}>
       {extra.none && <MenuItem value="">None</MenuItem>}
       {options.map((x) => <MenuItem key={x.value} value={x.value} disabled={x.disabled}>{x.label}</MenuItem>)}
     </TextField>
@@ -243,7 +252,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
         <Box sx={grid}>
           {text('name', 'Lead name', { required: true })}
           {text('company', 'Company')}
-          {select('leadType', 'Lead type', o.leadTypes)}
+          {select('leadType', 'Lead type', o.leadTypes, { onPick: setLeadType })}
           <Autocomplete
             options={categories}
             value={v.category || null}
@@ -394,10 +403,10 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
             error={Boolean(errors.assignee)}
             helperText={errors.assignee}
           />
-          {select('pipelineStage', 'Status', meta.stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed })), { required: true })}
+          {select('pipelineStage', 'Status', stages.map((s) => ({ value: s.key, label: s.name, disabled: !s.allowed })), { required: true })}
           {select('priority', 'Priority', o.priorities, { required: true })}
           <TextField size="small" fullWidth type="date" label="Next follow-up" name="nextFollowUp" value={v.nextFollowUp} onChange={(e) => set({ nextFollowUp: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-          {meta.stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && select('lostReason', 'Lost reason', o.lostReasons, { none: true })}
+          {stages.find((s) => s.key === v.pipelineStage)?.outcome === 'lost' && select('lostReason', 'Lost reason', o.lostReasons, { none: true })}
           <FormControlLabel label="Do not contact" control={<Checkbox name="doNotContact" checked={v.doNotContact} onChange={(e) => set({ doNotContact: e.target.checked })} />} />
           <Box sx={{ gridColumn: '1 / -1' }}>{text('notes', 'Notes', { multiline: true })}</Box>
         </Box>

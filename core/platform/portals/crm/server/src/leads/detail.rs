@@ -44,13 +44,10 @@ pub async fn variables(
     org: &str,
     l: &RecordView,
 ) -> ApiResult<BTreeMap<String, String>> {
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let key = text(&l.values, "pipelineStage").unwrap_or_default();
-    let stage = stage_list
-        .iter()
-        .find(|s| s.key == key)
-        .map_or(key.clone(), |s| s.name.clone());
     let kind = text(&l.values, "leadType").unwrap_or_default();
+    let stage = store::pipelines_of(&records.db, org)
+        .await?
+        .name(&kind, &text(&l.values, "pipelineStage").unwrap_or_default());
     let (sender, _) = store::setting(&records.db, org, "email").await?;
     let from = sender
         .as_ref()
@@ -77,11 +74,12 @@ pub async fn variables(
 /// Everything the lead page shows in one answer.
 pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
     let l = service::lead(records, org, id).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = service::stages_for(&pipelines, &l);
     let (fields, _) = store::fields_of(&records.db, org).await?;
     let kind = text(&l.values, "leadType").unwrap_or_else(|| "business".into());
     let from = text(&l.values, "pipelineStage").unwrap_or_default();
-    let allowed = stages::allowed(&stage_list, &from);
+    let allowed = stages::allowed(stage_list, &from);
     let contacts = contacts_of(&l.values);
     let profile = profile_of(&l.values);
     let custom = rules::custom_values(&l.values);
@@ -219,7 +217,8 @@ pub async fn campaigns(
         })
         .collect();
     // When the lead first reached a won stage (a conversion follows a campaign sent before it).
-    let (stage_list, _) = crate::store::stages_of(&records.db, org).await?;
+    let pipelines = crate::store::pipelines_of(&records.db, org).await?;
+    let stage_list = service::stages_for(&pipelines, &l);
     let won: Vec<&str> = stage_list
         .iter()
         .filter(|s| s.outcome == "won")

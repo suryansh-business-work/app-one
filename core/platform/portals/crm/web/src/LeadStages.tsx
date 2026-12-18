@@ -1,10 +1,11 @@
 /**
- * Lead stages: the organization's pipeline, in order. Each stage has a phase (marketing or sales), an outcome (open,
+ * Lead stages: the pipeline every lead type shares, and the own pipelines of the types that need one (picked with
+ * `?type=`). A type starts from a copy of the shared stages and can go back to them. Each stage has a phase (marketing or sales), an outcome (open,
  * won, lost), a colour, a win chance and target days. Problems show as you edit and Save waits until there are
  * none; Discard goes back to the saved list; the AI can suggest a pipeline; removing a stage that holds leads asks
  * where they go.
  */
-import { Card, SectionHeader, useApi, usePortal, zodErrors } from '@dashapp/platform-ui';
+import { Card, FormDialog, SectionHeader, useApi, usePortal, zodErrors } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -18,8 +19,8 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { saveStages, stagesPath, type Stage, type StagesAnswer } from './api.ts';
-import { Loading, Problem, StageChip } from './common.tsx';
+import { saveStages, shareStages, stagesPath, type Stage, type StagesAnswer } from './api.ts';
+import { labelOf, Loading, Problem, StageChip, useParam } from './common.tsx';
 import { suggestStages, type Suggestion } from './leads/api.ts';
 import { stagesSchema } from './schemas.ts';
 
@@ -54,7 +55,7 @@ export function listIssues(stages: Stage[]): string[] {
   return out;
 }
 
-function SuggestDialog({ onClose, onApply }: Readonly<{ onClose: () => void; onApply: (s: Suggestion) => void }>) {
+function SuggestDialog({ leadType, onClose, onApply }: Readonly<{ leadType: string; onClose: () => void; onApply: (s: Suggestion) => void }>) {
   const { org } = usePortal();
   const [goal, setGoal] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,7 +66,7 @@ function SuggestDialog({ onClose, onApply }: Readonly<{ onClose: () => void; onA
     setBusy(true);
     setError(null);
     try {
-      setAnswer(await suggestStages(org.slug, goal));
+      setAnswer(await suggestStages(org.slug, leadType, goal));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The suggestion failed');
     } finally {
@@ -106,9 +107,70 @@ function SuggestDialog({ onClose, onApply }: Readonly<{ onClose: () => void; onA
   );
 }
 
-export function LeadStages({ title }: Readonly<{ title: string }>) {
+/** Where the leads of each stage in `gone` move: one of `to`, the stages that stay. */
+function Reassign({ gone, to, counts, value, onChange }: Readonly<{
+  gone: readonly Stage[];
+  to: readonly Stage[];
+  counts: Record<string, number>;
+  value: Record<string, string>;
+  onChange: (next: Record<string, string>) => void;
+}>) {
+  return gone.map((s) => (
+    <TextField
+      key={s.key}
+      select
+      size="small"
+      label={`${counts[s.key]} leads in “${s.name}” move to`}
+      value={value[s.key] ?? ''}
+      onChange={(e) => onChange({ ...value, [s.key]: e.target.value })}
+    >
+      {to.filter((x) => x.key).map((x) => <MenuItem key={x.key} value={x.key}>{x.name}</MenuItem>)}
+    </TextField>
+  ));
+}
+
+/** Back to the shared stages: shows them, and asks where the leads of the stages they do not have go. */
+function ShareDialog({ own, label, onClose, onDone }: Readonly<{ own: StagesAnswer; label: string; onClose: () => void; onDone: (moved: number) => void }>) {
   const { org } = usePortal();
-  const answer = useApi<StagesAnswer>(stagesPath(org.slug));
+  const shared = useApi<StagesAnswer>(stagesPath(org.slug));
+  const [reassign, setReassign] = useState<Record<string, string>>({});
+  const next = shared.data?.stages ?? [];
+  const gone = shared.data ? removedWithLeads(own.stages, next, own.counts) : [];
+  return (
+    <FormDialog
+      title={`Use the shared stages for ${label}`}
+      description={`The stages made for ${label} are removed. Its leads stay in the stages both lists have.`}
+      submitLabel="Use shared stages"
+      danger
+      disabled={!shared.data || gone.some((s) => !reassign[s.key])}
+      onSubmit={async () => {
+        const done = await shareStages(org.slug, { leadType: own.leadType!, revision: own.revision, reassign });
+        onDone(done.moved);
+      }}
+      onClose={onClose}
+    >
+      {shared.error ? <Problem error={shared.error} retry={shared.reload} /> : !shared.data ? <Loading /> : (
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }} aria-label="Shared stages">
+          {next.map((s) => <StageChip key={s.key} name={s.name} tone={s.tone} />)}
+        </Stack>
+      )}
+      <Reassign gone={gone} to={next} counts={own.counts} value={reassign} onChange={setReassign} />
+    </FormDialog>
+  );
+}
+
+export function LeadStages({ title }: Readonly<{ title: string }>) {
+  const [type, setType] = useParam('type');
+  // A fresh editor per pipeline: edits of one never carry into another.
+  return <StagesEditor key={type} title={title} type={type} onType={setType} />;
+}
+
+function StagesEditor({ title, type, onType }: Readonly<{ title: string; type: string; onType: (type: string | null) => void }>) {
+  const { org } = usePortal();
+  const answer = useApi<StagesAnswer>(stagesPath(org.slug, type));
+  // A lead type that still uses the shared stages can be given its own.
+  const [separate, setSeparate] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [stages, setStages] = useState<Stage[]>([]);
   const [reassign, setReassign] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
@@ -122,7 +184,9 @@ export function LeadStages({ title }: Readonly<{ title: string }>) {
   if (answer.loading && !answer.data) return <Loading />;
   if (answer.error && !answer.data) return <Problem error={answer.error} retry={answer.reload} />;
   const a = answer.data!;
-  const manage = a.canManage;
+  const label = labelOf(a.leadTypes, type);
+  const manage = a.canManage && (a.own || separate);
+  const ownTypes = a.leadTypes.filter((t) => t.own);
   const removed = removedWithLeads(a.stages, stages, a.counts);
   const parsed = stagesSchema.safeParse(stages);
   const errors = parsed.success ? {} : zodErrors(parsed.error);
@@ -145,9 +209,10 @@ export function LeadStages({ title }: Readonly<{ title: string }>) {
     }
     setBusy(true);
     try {
-      const done = await saveStages(org.slug, { stages, revision: a.revision, reassign });
+      const done = await saveStages(org.slug, { leadType: type, stages, revision: a.revision, reassign });
       setNotice({ severity: 'success', text: done.moved ? `Saved. ${done.moved} leads moved.` : 'Saved.' });
       setReassign({});
+      setSeparate(false);
       answer.reload();
     } catch (e) {
       setNotice({ severity: 'error', text: e instanceof Error ? e.message : 'Saving failed' });
@@ -161,16 +226,38 @@ export function LeadStages({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description="The stages every lead moves through, in order. A lead only moves forward; won and lost stages close it."
+        description="The stages a lead moves through, in order. A lead only moves forward; won and lost stages close it."
         actions={manage ? (
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {type && a.own && <Button color="inherit" onClick={() => setSharing(true)}>Use the shared stages</Button>}
             <Button color="inherit" onClick={() => setSuggesting(true)}>Suggest stages</Button>
-            <Button color="inherit" disabled={!dirty || busy} onClick={() => { setStages(a.stages); setReassign({}); setNotice(null); }}>Discard</Button>
+            <Button color="inherit" disabled={!(dirty || separate) || busy} onClick={() => { setStages(a.stages); setReassign({}); setNotice(null); setSeparate(false); }}>Discard</Button>
             <Button variant="contained" color="inherit" disabled={busy || blocked} onClick={() => void save()}>{busy ? 'Saving…' : 'Save stages'}</Button>
           </Stack>
         ) : undefined}
       />
-      {!manage && <Alert severity="info">Only owners and admins can change the stages.</Alert>}
+      <TextField
+        select
+        size="small"
+        label="Stages for"
+        value={type}
+        onChange={(e) => onType(e.target.value || null)}
+        slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+        sx={{ maxWidth: 360 }}
+        helperText={type || ownTypes.length === 0 ? undefined : `${ownTypes.map((t) => t.label).join(', ')}: own stages, not changed here.`}
+      >
+        <MenuItem value="">Every lead type (shared)</MenuItem>
+        {a.leadTypes.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}{t.own ? ' · own stages' : ''}</MenuItem>)}
+      </TextField>
+      {!a.canManage && <Alert severity="info">Only owners and admins can change the stages.</Alert>}
+      {!a.own && (
+        <Alert
+          severity="info"
+          action={a.canManage && !separate ? <Button color="inherit" size="small" onClick={() => { setSeparate(true); setNotice(null); }}>Give it its own stages</Button> : undefined}
+        >
+          {separate ? `Starting from the shared stages. Change them for ${label}, then save.` : `${label} uses the shared stages.`}
+        </Alert>
+      )}
       {manage && blocked && (
         <Alert severity="warning" role="status">
           <Typography variant="subtitle2">Fix these before saving</Typography>
@@ -229,22 +316,23 @@ export function LeadStages({ title }: Readonly<{ title: string }>) {
       {removed.length > 0 && (
         <Card title="Leads in removed stages">
           <Stack spacing={1.5}>
-            {removed.map((s) => (
-              <TextField
-                key={s.key}
-                select
-                size="small"
-                label={`${a.counts[s.key]} leads in “${s.name}” move to`}
-                value={reassign[s.key] ?? ''}
-                onChange={(e) => setReassign((r) => ({ ...r, [s.key]: e.target.value }))}
-              >
-                {stages.filter((x) => x.key).map((x) => <MenuItem key={x.key} value={x.key}>{x.name}</MenuItem>)}
-              </TextField>
-            ))}
+            <Reassign gone={removed} to={stages} counts={a.counts} value={reassign} onChange={setReassign} />
           </Stack>
         </Card>
       )}
-      {suggesting && <SuggestDialog onClose={() => setSuggesting(false)} onApply={(s) => { setStages(s.stages); setSuggesting(false); setNotice(null); }} />}
+      {sharing && (
+        <ShareDialog
+          own={a}
+          label={label}
+          onClose={() => setSharing(false)}
+          onDone={(moved) => {
+            setSharing(false);
+            setNotice({ severity: 'success', text: moved ? `${label} uses the shared stages again. ${moved} leads moved.` : `${label} uses the shared stages again.` });
+            answer.reload();
+          }}
+        />
+      )}
+      {suggesting && <SuggestDialog leadType={type} onClose={() => setSuggesting(false)} onApply={(s) => { setStages(s.stages); setSuggesting(false); setNotice(null); }} />}
     </Stack>
   );
 }

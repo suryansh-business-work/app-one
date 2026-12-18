@@ -322,7 +322,7 @@ pub async fn load(records: &Records, org: &str, kind: Option<&str>) -> ApiResult
         .filter(|l| l.deleted_at.is_none())
         .map(|l| Lead::of(l, recs.get(&l.id)))
         .collect();
-    let (stages, _) = store::stages_of(&records.db, org).await?;
+    let stages = store::pipelines_of(&records.db, org).await?.merged();
     let research: Vec<(String, Option<f64>)> = records
         .all(org, "lead-research", &Map::new())
         .await?

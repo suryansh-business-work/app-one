@@ -1,6 +1,6 @@
 /** The Leads section's calls (`/api/o/:org/crm/leads…`) and the shapes they answer with. */
 import { request, type ColumnFilter, type EmailStatus, type Job, type PortalRecord } from '@dashapp/platform-ui';
-import { crmPath, type CustomField, type Option, type Stage } from '../api.ts';
+import { crmPath, type CustomField, type Option, type Stage, type StageSets } from '../api.ts';
 
 export type Contact = { name: string; role: string; phone: string; whatsapp: string; email: string };
 export type SocialLink = { name: string; url: string };
@@ -81,9 +81,8 @@ export type LeadRow = {
 export type LeadPage = { items: LeadRow[]; total: number; page: number; pageSize: number; unlocated: number | null; lowQuality: number };
 
 export type FormStage = Stage & { allowed: boolean };
-export type FormMeta = {
+export type FormMeta = StageSets<FormStage> & {
   lead: PortalRecord | null;
-  stages: FormStage[];
   fields: CustomField[];
   options: {
     leadTypes: Option[];
@@ -157,7 +156,7 @@ export const verifyEmail = (org: string, email: string) =>
 export const leadStatus = (org: string, id: string) => request<StatusView>(`${leadsPath(org)}/${enc(id)}/status`);
 export const setLeadStatus = (org: string, id: string, stage: string, version?: number, lostReason?: string) =>
   request<{ lead: PortalRecord; status: StatusView }>(`${leadsPath(org)}/${enc(id)}/status`, { method: 'POST', body: { stage, version, lostReason } });
-export const suggestStages = (org: string, goal: string) => request<Suggestion>(`${crmPath(org)}/settings/stages/suggest`, { method: 'POST', body: { goal } });
+export const suggestStages = (org: string, leadType: string, goal: string) => request<Suggestion>(`${crmPath(org)}/settings/stages/suggest`, { method: 'POST', body: { leadType, goal } });
 export const saveField = (org: string, field: CustomField) =>
   request<{ field: CustomField; revision: number }>(`${crmPath(org)}/settings/fields/${field.key ? enc(field.key) : 'new'}`, { method: 'PUT', body: field });
 export const deleteField = (org: string, key: string) => request<null>(`${crmPath(org)}/settings/fields/${enc(key)}`, { method: 'DELETE' });

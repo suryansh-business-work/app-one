@@ -11,6 +11,7 @@ import {
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined';
 import ArrowDropDown from '@mui/icons-material/ArrowDropDown';
 import CallOutlined from '@mui/icons-material/CallOutlined';
+import EastOutlined from '@mui/icons-material/EastOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import EmailOutlined from '@mui/icons-material/EmailOutlined';
 import WhatsApp from '@mui/icons-material/WhatsApp';
@@ -28,6 +29,7 @@ import { LeadQualityTab } from '../../quality/LeadQualityTab.tsx';
 import { emailStatuses, verifyEmail, type Contact } from '../api.ts';
 import { DynamicValuesView } from '../DynamicFields.tsx';
 import { valuesOf } from '../model.ts';
+import { StageDialog } from '../StageDialog.tsx';
 import { CampaignsTab, RemindersTab } from './ActivityTabs.tsx';
 import { AskAiPanel, NewConversation } from './AskAi.tsx';
 import { viewPath, waDigits, type LeadView as View } from './api.ts';
@@ -98,6 +100,7 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
   const [user, setUser] = useState<string | null>(null);
   const [sent, setSent] = useState(0);
   const [asking, setAsking] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [aiKey, setAiKey] = useState(0);
   const [remindersKey, setRemindersKey] = useState(0);
   const store = useMemo(() => createEmailStatusStore(
@@ -158,6 +161,12 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
             disabledReason={values.doNotContact ? 'This lead asked not to be contacted.' : email ? null : 'No email on file'}
           />
           <ActionButton label="Ask AI" icon={<AutoAwesomeOutlined />} onClick={() => setAsking(true)} />
+          <ActionButton
+            label="Change stage"
+            icon={<EastOutlined />}
+            onClick={() => setMoving(true)}
+            disabledReason={view.stages.some((s) => s.allowed && s.key !== values.pipelineStage) ? null : 'This lead is in its last stage.'}
+          />
           <ActionButton label="Edit" icon={<EditOutlined />} onClick={onEdit} variant="contained" />
         </>
       )}
@@ -252,6 +261,15 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
         onRetry={data.reload}
       />
       </ShiftingDrawer>
+      {moving && view && values && (
+        <StageDialog
+          lead={{ id, name, version: view.lead.version }}
+          current={values.pipelineStage}
+          stages={view.stages}
+          onClose={() => setMoving(false)}
+          onMoved={data.reload}
+        />
+      )}
       {compose && <ComposeWindow target={compose} onClose={() => setCompose(null)} onSent={reload} />}
       {user && <UserDetailsDialog email={user} onClose={() => setUser(null)} />}
     </EmailStatusProvider>

@@ -1,8 +1,8 @@
 /**
- * The leads board: one column per stage of the organization's pipeline, filtered by lead type and a search. Each
- * card moves on with its "Move to" menu; opening a card shows the lead (`?lead=<id>`).
+ * The leads board: one column per stage, filtered by lead type and a search. A card moves on with its "Move to" menu,
+ * which offers the stages of the lead's own type; a lost stage asks for the reason. Opening a card goes to the lead's page.
  */
-import { SectionHeader, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { sectionPath, SectionHeader, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
@@ -12,28 +12,32 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { crmPath, filterQuery, moveStage, num, str, type Card, type PipelineAnswer } from './api.ts';
-import { Empty, LeadTypeSelect, Loading, Problem, QualificationChip, StageChip, useParam } from './common.tsx';
-import { LeadDetail } from './LeadDetail.tsx';
+import { Link as RouterLink } from 'react-router-dom';
+import { crmPath, filterQuery, num, stagesFor, str, type Card, type PipelineAnswer, type Stage } from './api.ts';
+import { Empty, LeadTypeSelect, Loading, Problem, QualificationChip, StageChip } from './common.tsx';
+import { setLeadStatus } from './leads/api.ts';
+import { StageDialog, type StageChoice } from './leads/StageDialog.tsx';
 
-export function Pipeline({ title }: Readonly<{ title: string }>) {
-  const [lead, setLead] = useParam('lead');
-  if (lead) return <LeadDetail id={lead} onBack={() => setLead(null)} />;
-  return <Board title={title} open={setLead} />;
+/** The stages a card may move to: those after the one it is in. */
+export function choicesOf(stages: readonly Stage[], current: string): StageChoice[] {
+  const at = stages.findIndex((s) => s.key === current);
+  return stages.map((s, i) => ({ ...s, allowed: i >= at }));
 }
 
-function Board({ title, open }: Readonly<{ title: string; open: (id: string) => void }>) {
+export function Pipeline({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const [type, setType] = useState('');
   const [q, setQ] = useState('');
   const search = useDebounced(q, 300);
   const board = useApi<PipelineAnswer>(`${crmPath(org.slug)}/pipeline${filterQuery({ type, q: search })}`);
   const [problem, setProblem] = useState<string | null>(null);
+  const [losing, setLosing] = useState<{ card: Card; stages: StageChoice[]; current: string; stage: string } | null>(null);
 
-  const move = async (card: Card, stage: string) => {
+  const move = async (card: Card, stages: StageChoice[], current: string, stage: string) => {
     setProblem(null);
+    if (stages.find((s) => s.key === stage)?.outcome === 'lost') return setLosing({ card, stages, current, stage });
     try {
-      await moveStage(org.slug, card.id, { stage, version: card.version });
+      await setLeadStatus(org.slug, card.id, stage, card.version);
       board.reload();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'The move failed');
@@ -42,7 +46,7 @@ function Board({ title, open }: Readonly<{ title: string; open: (id: string) => 
 
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Every lead by the stage it is in. Owners change the stages under Settings → Lead stages." />
+      <SectionHeader title={title} description="Every lead by the stage it is in. Owners change the stages, for all lead types or one, under Settings → Lead stages." />
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
         <LeadTypeSelect all value={type} onChange={setType} />
         <TextField size="small" label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, company, email, phone or city" sx={{ minWidth: 260 }} />
@@ -60,9 +64,10 @@ function Board({ title, open }: Readonly<{ title: string; open: (id: string) => 
               </Stack>
               {col.items.length === 0 ? <Empty>No leads here.</Empty> : (
                 <Stack spacing={1}>
-                  {col.items.map((card) => (
-                    <LeadCard key={card.id} card={card} stages={board.data!.stages.map((s) => ({ key: s.key, name: s.name }))} current={col.key} onOpen={() => open(card.id)} onMove={(s) => void move(card, s)} />
-                  ))}
+                  {col.items.map((card) => {
+                    const stages = choicesOf(stagesFor(board.data!, str(card.values.leadType)), col.key);
+                    return <LeadCard key={card.id} card={card} stages={stages} current={col.key} to={`${sectionPath(org.slug, 'leads')}/${encodeURIComponent(card.id)}`} onMove={(s) => void move(card, stages, col.key, s)} />;
+                  })}
                   {col.total > col.items.length && <Typography variant="caption" color="text.secondary">Showing {col.items.length} of {col.total}. Narrow the filter to see the rest.</Typography>}
                 </Stack>
               )}
@@ -70,22 +75,33 @@ function Board({ title, open }: Readonly<{ title: string; open: (id: string) => 
           ))}
         </Box>
       )}
+      {losing && (
+        <StageDialog
+          lead={{ id: losing.card.id, name: str(losing.card.values.name), version: losing.card.version }}
+          current={losing.current}
+          stages={losing.stages}
+          initial={losing.stage}
+          onClose={() => setLosing(null)}
+          onMoved={board.reload}
+        />
+      )}
     </Stack>
   );
 }
 
-function LeadCard({ card, stages, current, onOpen, onMove }: Readonly<{
+function LeadCard({ card, stages, current, to, onMove }: Readonly<{
   card: Card;
-  stages: Array<{ key: string; name: string }>;
+  stages: readonly StageChoice[];
   current: string;
-  onOpen: () => void;
+  /** The lead's page. */
+  to: string;
   onMove: (stage: string) => void;
 }>) {
   const v = card.values;
   const score = num(v.score);
   return (
     <Paper variant="outlined" sx={{ p: 1 }}>
-      <Link component="button" variant="subtitle2" onClick={onOpen} sx={{ textAlign: 'left' }}>{str(v.name)}</Link>
+      <Link component={RouterLink} variant="subtitle2" to={to}>{str(v.name)}</Link>
       <Typography variant="caption" color="text.secondary" component="div">
         {[str(v.company), str(v.city)].filter(Boolean).join(' · ') || '—'}
       </Typography>
@@ -102,7 +118,7 @@ function LeadCard({ card, stages, current, onOpen, onMove }: Readonly<{
         fullWidth
         sx={{ mt: 1 }}
       >
-        {stages.filter((s) => s.key !== current).map((s) => <MenuItem key={s.key} value={s.key} disabled={stages.findIndex((x) => x.key === s.key) < stages.findIndex((x) => x.key === current)}>{s.name}</MenuItem>)}
+        {stages.filter((s) => s.key !== current).map((s) => <MenuItem key={s.key} value={s.key} disabled={!s.allowed}>{s.name}</MenuItem>)}
       </TextField>
     </Paper>
   );

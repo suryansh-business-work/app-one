@@ -116,7 +116,7 @@ export function OverviewTab({ view, values, onOpenUser }: Readonly<{ view: LeadV
             {v.lostReason && <Typography variant="body2" color="text.secondary">Lost: {view.labels.lostReason}</Typography>}
           </Stack>
           {current?.exitCriteria && <Typography variant="body2" color="text.secondary">To move on: {current.exitCriteria}</Typography>}
-          <Typography variant="caption" color="text.secondary">A lead only moves forward. Change the stage from Edit.</Typography>
+          <Typography variant="caption" color="text.secondary">A lead only moves forward, with Change stage at the top of the page.</Typography>
         </Stack>
       </Card>
       <Card title="Stage history">

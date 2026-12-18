@@ -1,7 +1,7 @@
 //! Moving leads to another lead type (Duncit `leadMove.*`). dashapp keeps one `leads` collection, so a move is one
 //! version-checked patch of `leadType` per lead (one failure leaves the others moved), with Duncit's outcome rules:
 //! the target type's required fields, custom fields the target type has (or a named equivalent) kept, the rest
-//! written into the notes, the stage kept or remapped (`status_for`), the move note, a rescore, and the change log
+//! written into the notes, the stage kept or remapped (`stages::carry_over`), the move note, a rescore, and the change log
 //! (the record's history) naming the person. Records that hang off a lead (calls, emails, reminders, notes, media)
 //! point at its id and follow it.
 
@@ -9,7 +9,7 @@ use crate::data::table::{Allow, TableQuery};
 use crate::quality::engine::{self, Run};
 use crate::quality::events::{Trigger, Via};
 use crate::rules::{self, CustomField, text};
-use crate::store;
+use crate::{stages, store};
 use axum::http::StatusCode;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, Outcome, Records};
@@ -75,25 +75,6 @@ pub fn check_input(
         ids: out,
         reason: reason.trim().into(),
     })
-}
-
-/// The stage a moved lead gets (`statusFor`): its own when the target pipeline has it, else the nearest earlier stage
-/// of its pipeline that the target has, else the target's first.
-pub fn status_for(from_stages: &[String], to_stages: &[String], current: &str) -> String {
-    if to_stages.iter().any(|s| s == current) {
-        return current.to_owned();
-    }
-    if let Some(at) = from_stages.iter().position(|s| s == current) {
-        for s in from_stages[..at].iter().rev() {
-            if to_stages.contains(s) {
-                return s.clone();
-            }
-        }
-    }
-    to_stages
-        .first()
-        .cloned()
-        .unwrap_or_else(|| current.to_owned())
 }
 
 /// A named equivalent: the value of custom field `from` goes to `to` when the target type lacks `from`.
@@ -232,7 +213,7 @@ pub const ALLOW: Allow = Allow {
 
 /// The picker (`leadMove.list.ts`): the leads of one type, without contact details.
 pub async fn picker(records: &Records, org: &str, from: &str, q: &TableQuery) -> ApiResult<Value> {
-    let (stages, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
     let rows: Vec<Value> = records
         .all(org, "leads", &Map::new())
         .await?
@@ -241,10 +222,7 @@ pub async fn picker(records: &Records, org: &str, from: &str, q: &TableQuery) ->
         .map(|l| {
             let v = &l.values;
             let stage_key = text(v, "pipelineStage").or_else(|| text(v, "stage")).unwrap_or_default();
-            let stage = stages
-                .iter()
-                .find(|s| s.key == stage_key)
-                .map_or_else(|| stage_key.clone(), |s| s.name.clone());
+            let stage = pipelines.name(from, &stage_key);
             let city = text(v, "city").unwrap_or_default();
             let area = text(v, "area").unwrap_or_default();
             let place = [area.as_str(), city.as_str()]
@@ -290,8 +268,8 @@ pub async fn run(
     let types = crate::research::service::lead_types(records, org);
     let (fields, _) = store::fields_of(&records.db, org).await?;
     let (eqs, _) = equivalents(records, org).await?;
-    let (stages, _) = store::stages_of(&records.db, org).await?;
-    let stage_keys: Vec<String> = stages.iter().map(|s| s.key.clone()).collect();
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let (from_stages, to_stages) = (pipelines.of(&input.from), pipelines.of(&input.to));
     let from_label = type_label(&types, &input.from);
     let to_label = type_label(&types, &input.to);
     let today: String = store::now_iso().chars().take(10).collect();
@@ -328,13 +306,8 @@ pub async fn run(
             continue;
         }
         let current = text(&l.values, "pipelineStage").unwrap_or_default();
-        let stage = status_for(&stage_keys, &stage_keys, &current);
-        let was = (stage != current).then(|| {
-            stages
-                .iter()
-                .find(|s| s.key == current)
-                .map_or_else(|| current.clone(), |s| s.name.clone())
-        });
+        let stage = stages::carry_over(from_stages, to_stages, &current);
+        let was = (stage != current).then(|| pipelines.name(&input.from, &current));
         let n = note(
             &from_label,
             &to_label,
@@ -365,6 +338,7 @@ pub async fn run(
         if stage != current {
             values.insert("pipelineStage".into(), json!(stage));
         }
+        values.insert("stage".into(), json!(stages::status_for(to_stages, &stage)));
         match records
             .update(org, "leads", id, &values, l.version, &Actor::person(by))
             .await?
@@ -444,17 +418,6 @@ mod tests {
             e("business", "creator", &ids, &"r".repeat(301)),
             "Keep the reason under 300 characters."
         );
-    }
-
-    #[test]
-    fn remaps_the_stage() {
-        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-        let from = s(&["new", "contacted", "meeting", "won"]);
-        let to = s(&["new", "contacted", "won"]);
-        assert_eq!(status_for(&from, &to, "contacted"), "contacted");
-        assert_eq!(status_for(&from, &to, "meeting"), "contacted");
-        assert_eq!(status_for(&from, &s(&["intro", "won"]), "meeting"), "intro");
-        assert_eq!(status_for(&from, &to, "odd"), "new");
     }
 
     #[test]

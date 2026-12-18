@@ -2,20 +2,20 @@
 //! leads routes; settings and scoring models need an owner or admin.
 
 use crate::Crm;
-use crate::checks::{self, CheckInput};
-use crate::data::{default_lead_type, lead_types, type_label};
-use crate::quality::{self, Config, Statuses};
-use crate::rules::{self, CustomField, LeadFacts, text};
-use crate::stages::{self, Stage};
-use crate::{analytics, store};
+use crate::checks;
+use crate::data::{lead_types, type_label};
+use crate::quality;
+use crate::rules::{self, CustomField, text};
+use crate::stages;
+use crate::store;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
-use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::records::{Actor, RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,39 +30,16 @@ pub fn router(ext: Arc<Crm>) -> Router<AppState> {
             "/o/{org}/crm/settings/stages",
             get(get_stages).put(put_stages),
         )
+        .route("/o/{org}/crm/settings/stages/all", get(get_all_stages))
+        .route("/o/{org}/crm/settings/stages/share", post(post_share))
         .route(
             "/o/{org}/crm/settings/fields",
             get(get_fields).put(put_fields),
         )
         .route("/o/{org}/crm/settings/email", get(get_email).put(put_email))
-        // The scoring model, evidence and checks routes are in `quality::routes`; this keeps the analytics
-        // with the dashboard filters (dates, owner, source, …).
-        .route(
-            "/o/{org}/crm/quality/analytics/filtered",
-            get(quality_analytics),
-        )
-        .route("/o/{org}/crm/leads/{id}", get(lead_detail))
-        .route("/o/{org}/crm/leads/{id}/stage", post(move_stage))
-        .route("/o/{org}/crm/leads/{id}/custom", put(save_custom))
         .route("/o/{org}/crm/pipeline", get(pipeline))
-        .route("/o/{org}/crm/dashboard", get(dashboard))
-        .route("/o/{org}/crm/funnel", get(funnel))
-        .route("/o/{org}/crm/duplicates", post(find_duplicates))
-        .route("/o/{org}/crm/research/{id}/promote", post(promote))
-        .route("/o/{org}/crm/research/{id}/reject", post(reject))
-        .route("/o/{org}/crm/tools/move", post(move_leads))
-        .route("/o/{org}/crm/tools/import", post(import))
         .route("/o/{org}/crm/tools/verify", post(verify))
         .route("/o/{org}/crm/templates/render", post(render_template))
-        .route(
-            "/o/{org}/crm/broadcasts/{id}/preview",
-            post(preview_broadcast),
-        )
-        .route("/o/{org}/crm/broadcasts/{id}/queue", post(queue_broadcast))
-        .route(
-            "/o/{org}/crm/broadcasts/{id}/cancel",
-            post(cancel_broadcast),
-        )
         .layer(Extension(ext))
 }
 
@@ -109,10 +86,6 @@ fn invalid(fields: BTreeMap<String, String>) -> ApiError {
     }
 }
 
-fn changed_under_you(current: &RecordView) -> ApiError {
-    ApiError::conflict(current.json())
-}
-
 fn view(r: &RecordView) -> Value {
     r.json()
 }
@@ -129,87 +102,60 @@ async fn lead(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
         .ok_or_else(|| ApiError::not_found("No such lead."))
 }
 
-/// Changes some values of a record, merging them into its current ones. With `version`, a stale one is refused
-/// (409 with the current record); without, it retries on a concurrent change.
-async fn patch(
-    records: &Records,
-    org: &str,
-    module: &str,
-    id: &str,
-    changes: &Map<String, Value>,
-    version: Option<i64>,
-    actor: &str,
-) -> ApiResult<RecordView> {
-    for _ in 0..3 {
-        let current = records
-            .get(org, module, id)
-            .await?
-            .filter(|r| r.deleted_at.is_none())
-            .ok_or_else(|| ApiError::not_found("No such record."))?;
-        if version.is_some_and(|v| v != current.version) {
-            return Err(changed_under_you(&current));
-        }
-        let mut values = current.values.clone();
-        values.extend(changes.clone());
-        match records
-            .update(
-                org,
-                module,
-                id,
-                &values,
-                current.version,
-                &Actor::person(actor),
-            )
-            .await?
-        {
-            Outcome::Done(r) => return Ok(r),
-            Outcome::NotFound => return Err(ApiError::not_found("No such record.")),
-            Outcome::Conflict(r) if version.is_some() => return Err(changed_under_you(&r)),
-            Outcome::Conflict(_) => {}
-        }
-    }
-    Err(ApiError::new(
-        StatusCode::CONFLICT,
-        "This record keeps changing. Try again in a moment.",
-    ))
-}
-
 fn obj(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
 // ---- Settings: stages ----
 
-async fn stage_counts(records: &Records, org: &str) -> ApiResult<BTreeMap<String, usize>> {
-    let mut counts = BTreeMap::new();
-    for l in leads_of(records, org).await? {
-        *counts
-            .entry(text(&l.values, "pipelineStage").unwrap_or_default())
-            .or_default() += 1;
-    }
-    Ok(counts)
-}
-
 async fn get_stages(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
+    Query(q): Query<Filters>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
-    let (list, revision) = store::stages_of(&state.records.db, &org).await?;
+    let kind = q.kind.unwrap_or_default();
+    let mut answer = crate::leads::settings::list_stages(&state.records, &org, &kind).await?;
+    answer["canManage"] = json!(w.manager);
+    Ok(Json(answer))
+}
+
+/// Every stage of every pipeline, for filters over all lead types.
+async fn get_all_stages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Res {
+    who(&state, &headers, &org).await?;
     Ok(Json(
-        json!({ "stages": list, "revision": revision, "counts": stage_counts(&state.records, &org).await?, "canManage": w.manager }),
+        crate::leads::settings::all_stages(&state.records, &org).await?,
     ))
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StagesBody {
+    /// The lead type whose own pipeline this is; empty for the shared one.
+    #[serde(default)]
+    lead_type: String,
+    #[serde(default)]
     stages: Value,
     #[serde(default)]
     revision: i64,
     /// Removed stage key → the stage its leads move to.
     #[serde(default)]
     reassign: BTreeMap<String, String>,
+}
+
+impl StagesBody {
+    fn save(&self) -> crate::leads::settings::StageSave<'_> {
+        crate::leads::settings::StageSave {
+            lead_type: &self.lead_type,
+            revision: self.revision,
+            reassign: &self.reassign,
+        }
+    }
 }
 
 async fn put_stages(
@@ -222,15 +168,21 @@ async fn put_stages(
     let sent = stages::from_value(&body.stages)
         .ok_or_else(|| ApiError::bad_request("Send the stages as a list."))?;
     Ok(Json(
-        crate::leads::settings::save_stages(
-            &state.records,
-            &org,
-            &sent,
-            body.revision,
-            &body.reassign,
-            &w.email,
-        )
-        .await?,
+        crate::leads::settings::save_stages(&state.records, &org, &sent, &body.save(), &w.email)
+            .await?,
+    ))
+}
+
+/// A lead type with stages of its own goes back to the shared pipeline.
+async fn post_share(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<StagesBody>,
+) -> Res {
+    let w = manager(&state, &headers, &org).await?;
+    Ok(Json(
+        crate::leads::settings::share_stages(&state.records, &org, &body.save(), &w.email).await?,
     ))
 }
 
@@ -369,71 +321,6 @@ async fn put_email(
 
 // ---- Scoring a lead ----
 
-fn statuses_of(items: &Map<String, Value>) -> Statuses {
-    quality::engine::statuses_of(items)
-}
-
-/// Scores the lead with `cfg` and its stored evidence, saves the result, and puts the score, band and
-/// qualification on the lead when they changed (a lead moved to another type keeps its evidence and model).
-async fn score_and_save(
-    records: &Records,
-    org: &str,
-    lead: &RecordView,
-    cfg: &Config,
-    actor: &str,
-) -> ApiResult<(quality::Score, RecordView)> {
-    let items = store::evidence(&records.db, org, &lead.id).await?;
-    let score = quality::score_lead(cfg, &statuses_of(&items)).map_err(refuse)?;
-    let result = serde_json::to_value(&score).map_err(|e| ApiError::internal(&e))?;
-    store::save_evidence(&records.db, org, &lead.id, &items, &result).await?;
-    let changes = obj(
-        json!({ "score": score.score, "classification": score.classification_label, "qualification": score.qualification }),
-    );
-    let same = changes.iter().all(|(k, v)| {
-        lead.values.get(k).unwrap_or(&Value::Null) == v
-            || (k == "classification" && v == "" && lead.values.get(k).is_none_or(Value::is_null))
-    });
-    let saved = if same {
-        lead.clone()
-    } else {
-        patch(records, org, "leads", &lead.id, &changes, None, actor).await?
-    };
-    Ok((score, saved))
-}
-
-/// The published scoring model (one for every lead) and its version.
-async fn config_for(records: &Records, org: &str, _lead: &RecordView) -> ApiResult<(Config, i64)> {
-    quality::model::current(&records.db, org).await
-}
-
-async fn duplicates_for(
-    records: &Records,
-    org: &str,
-    values: &Map<String, Value>,
-    exclude: Option<&str>,
-) -> ApiResult<Vec<rules::Duplicate>> {
-    let all = leads_of(records, org).await?;
-    Ok(rules::duplicates(
-        values,
-        all.iter().map(|r| (r.id.as_str(), &r.values)),
-        exclude,
-    ))
-}
-
-async fn latest_email_status(
-    records: &Records,
-    org: &str,
-    email: Option<&str>,
-) -> ApiResult<Option<String>> {
-    let Some(e) = email.and_then(rules::email_key) else {
-        return Ok(None);
-    };
-    let found = records
-        .all(org, "email-checks", &obj(json!({ "email": e })))
-        .await?;
-    Ok(found.last().and_then(|r| text(&r.values, "status")))
-}
-
 /// Runs the automatic checks and records what they found as evidence (`auto: true`, never over a person's
 /// decision), then scores the lead. With `crm` the checks that call out run too.
 pub(crate) async fn auto_check(
@@ -452,163 +339,7 @@ pub(crate) async fn auto_check(
     Ok((s.score, s.lead))
 }
 
-// ---- One lead ----
-
-fn for_type(r: &RecordView, kind: &str) -> bool {
-    r.values.get("active").and_then(Value::as_bool) != Some(false)
-        && matches!(text(&r.values, "audience").as_deref(), None | Some("any"))
-        || text(&r.values, "audience").as_deref() == Some(kind)
-}
-
-async fn lead_detail(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let records = &state.records;
-    let db = &records.db;
-    let l = lead(records, &org, &id).await?;
-    let kind = text(&l.values, "leadType").unwrap_or_else(|| "business".into());
-    let (stage_list, _) = store::stages_of(db, &org).await?;
-    let (fields, _) = store::fields_of(db, &org).await?;
-    let (cfg, version) = config_for(records, &org, &l).await?;
-    let evidence = store::evidence(db, &org, &id).await?;
-    let score = quality::score_lead(&cfg, &statuses_of(&evidence)).ok();
-    let by_lead = obj(json!({ "lead": &id }));
-    let mut reminders = records.all(&org, "reminders", &by_lead).await?;
-    reminders.sort_by_key(|a| text(&a.values, "dueAt"));
-    let mut calls = records.all(&org, "calls", &by_lead).await?;
-    calls.reverse();
-    let scripts: Vec<Value> = records
-        .all(&org, "call-scripts", &Map::new())
-        .await?
-        .iter()
-        .filter(|r| for_type(r, &kind))
-        .map(view)
-        .collect();
-    let templates: Vec<Value> = records
-        .all(&org, "email-templates", &Map::new())
-        .await?
-        .iter()
-        .filter(|r| {
-            for_type(r, &kind) && r.values.get("active").and_then(Value::as_bool) != Some(false)
-        })
-        .map(view)
-        .collect();
-    let dups = duplicates_for(records, &org, &l.values, Some(&id)).await?;
-    let email_status =
-        latest_email_status(records, &org, text(&l.values, "email").as_deref()).await?;
-    let mut one = [l];
-    records
-        .with_refs(&org, records.module("leads")?, &mut one)
-        .await?;
-    let lead_view = view(&one[0]);
-    Ok(Json(json!({
-        "lead": lead_view,
-        "stages": stage_list,
-        "fields": fields.iter().filter(|f| f.active && (f.lead_types.is_empty() || f.lead_types.contains(&kind))).collect::<Vec<_>>(),
-        "quality": { "score": score, "evidence": evidence, "version": version },
-        "history": store::history_by(db, &org, &id).await?,
-        "reminders": reminders.iter().map(view).collect::<Vec<_>>(),
-        "calls": calls.iter().take(50).map(view).collect::<Vec<_>>(),
-        "scripts": scripts,
-        "templates": templates,
-        "duplicates": dups,
-        "emailStatus": email_status,
-    })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StageBody {
-    stage: String,
-    #[serde(default)]
-    version: Option<i64>,
-    #[serde(default)]
-    lost_reason: Option<String>,
-}
-
-async fn move_stage(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<StageBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let db = &state.records.db;
-    let (list, _) = store::stages_of(db, &org).await?;
-    let target = list
-        .iter()
-        .find(|s| s.key == b.stage)
-        .ok_or_else(|| refuse("Pick one of the pipeline's stages."))?;
-    let l = lead(&state.records, &org, &id).await?;
-    let from = text(&l.values, "pipelineStage").unwrap_or_default();
-    if from == target.key {
-        return Ok(Json(json!({ "lead": view(&l) })));
-    }
-    stages::check_forward(&list, &from, &target.key).map_err(|i| refuse(i.message))?;
-    let mut changes = obj(
-        json!({ "pipelineStage": target.key, "stage": stages::status_for(&list, &target.key) }),
-    );
-    if target.outcome == "lost"
-        && let Some(reason) = b.lost_reason.filter(|r| !r.is_empty())
-    {
-        changes.insert("lostReason".into(), json!(reason));
-    }
-    let saved = patch(
-        &state.records,
-        &org,
-        "leads",
-        &id,
-        &changes,
-        b.version,
-        &w.email,
-    )
-    .await?;
-    store::add_history(db, &org, &id, &from, &target.key, &w.email).await?;
-    Ok(Json(json!({ "lead": view(&saved) })))
-}
-
-#[derive(Deserialize)]
-struct CustomBody {
-    values: Map<String, Value>,
-    #[serde(default)]
-    version: Option<i64>,
-}
-
-async fn save_custom(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<CustomBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let l = lead(&state.records, &org, &id).await?;
-    let (fields, _) = store::fields_of(&state.records.db, &org).await?;
-    let mut merged = rules::custom_values(&l.values);
-    merged.extend(b.values);
-    let clean = rules::check_custom(&fields, text(&l.values, "leadType").as_deref(), &merged)
-        .map_err(invalid)?;
-    let raw = if clean.is_empty() {
-        Value::Null
-    } else {
-        json!(Value::Object(clean).to_string())
-    };
-    let saved = patch(
-        &state.records,
-        &org,
-        "leads",
-        &id,
-        &obj(json!({ "customFields": raw })),
-        b.version,
-        &w.email,
-    )
-    .await?;
-    Ok(Json(json!({ "lead": view(&saved) })))
-}
-
-// ---- Pipeline, dashboard, funnel ----
+// ---- Pipeline ----
 
 #[derive(Deserialize, Default)]
 struct Filters {
@@ -618,8 +349,6 @@ struct Filters {
     q: Option<String>,
     #[serde(default)]
     owner: Option<String>,
-    #[serde(default)]
-    today: Option<String>,
 }
 
 fn matches(l: &RecordView, f: &Filters) -> bool {
@@ -639,13 +368,6 @@ fn matches(l: &RecordView, f: &Filters) -> bool {
         }
     });
     kind_ok && owner_ok && q_ok
-}
-
-fn today_of(f: &Filters) -> String {
-    f.today
-        .clone()
-        .filter(|d| portal_engine::values::is_date(d))
-        .unwrap_or_else(|| store::now_iso().chars().take(10).collect())
 }
 
 fn card(l: &RecordView) -> Value {
@@ -675,7 +397,11 @@ async fn pipeline(
     Query(f): Query<Filters>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    let (list, _) = store::stages_of(&state.records.db, &org).await?;
+    let pipelines = store::pipelines_of(&state.records.db, &org).await?;
+    let list = match f.kind.as_deref().unwrap_or_default() {
+        "" => pipelines.merged(),
+        t => pipelines.of(t).to_vec(),
+    };
     let mut leads: Vec<RecordView> = leads_of(&state.records, &org)
         .await?
         .into_iter()
@@ -701,569 +427,15 @@ async fn pipeline(
     if total > 0 {
         columns.push(json!({ "key": "", "name": "Not in a stage", "tone": "neutral", "outcome": "open", "targetDays": null, "total": total, "items": items }));
     }
+    // The stages a card may move to are those of its own type.
+    let own: BTreeMap<&String, &Vec<stages::Stage>> =
+        pipelines.own.iter().map(|(t, p)| (t, &p.stages)).collect();
     Ok(Json(
-        json!({ "columns": columns, "stages": list, "leadTypes": lead_types(&state.records, &org).into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>() }),
+        json!({ "columns": columns, "stages": pipelines.shared.stages, "stagesByType": own, "leadTypes": lead_types(&state.records, &org).into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>() }),
     ))
-}
-
-fn facts(l: &RecordView) -> LeadFacts {
-    let mut f = LeadFacts::of(&l.id, &l.values, &l.created_at);
-    f.stage = text(&l.values, "pipelineStage").unwrap_or_default();
-    f
-}
-
-async fn dashboard(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Query(f): Query<Filters>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let (list, _) = store::stages_of(&state.records.db, &org).await?;
-    let leads: Vec<LeadFacts> = leads_of(&state.records, &org)
-        .await?
-        .iter()
-        .filter(|l| matches(l, &f))
-        .map(facts)
-        .collect();
-    let mut types = lead_types(&state.records, &org);
-    if let Some(k) = f.kind.as_deref().filter(|k| !k.is_empty()) {
-        types.retain(|(v, _)| v == k);
-    }
-    Ok(Json(rules::dashboard(&leads, &list, &types, &today_of(&f))))
-}
-
-async fn funnel(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Query(f): Query<Filters>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let db = &state.records.db;
-    let (list, _) = store::stages_of(db, &org).await?;
-    let leads: Vec<stages::FunnelLead> = leads_of(&state.records, &org)
-        .await?
-        .iter()
-        .filter(|l| matches(l, &f))
-        .map(|l| stages::FunnelLead {
-            id: l.id.clone(),
-            stage: text(&l.values, "pipelineStage").unwrap_or_default(),
-            created: store::ms_of(&l.created_at),
-        })
-        .collect();
-    let history = store::history(db, &org, None).await?;
-    Ok(Json(
-        json!({ "funnel": stages::funnel(&list, &leads, &history, store::now_ms()), "stages": list }),
-    ))
-}
-
-async fn quality_analytics(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Query(f): Query<Filters>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let db = &state.records.db;
-    let (list, _) = store::stages_of(db, &org).await?;
-    let leads: Vec<(LeadFacts, String)> = leads_of(&state.records, &org)
-        .await?
-        .iter()
-        .filter(|l| matches(l, &f))
-        .map(|l| {
-            (
-                facts(l),
-                text(&l.values, "classification").unwrap_or_default(),
-            )
-        })
-        .collect();
-    let results: BTreeMap<String, Value> = store::evidence_all(db, &org)
-        .await?
-        .into_iter()
-        .map(|(lead, _, result)| (lead, result))
-        .collect();
-    let research: Vec<String> = state
-        .records
-        .all(&org, "lead-research", &Map::new())
-        .await?
-        .iter()
-        .map(|r| text(&r.values, "status").unwrap_or_default())
-        .collect();
-    let mut types = lead_types(&state.records, &org);
-    if let Some(k) = f.kind.as_deref().filter(|k| !k.is_empty()) {
-        types.retain(|(v, _)| v == k);
-    }
-    Ok(Json(analytics::quality(
-        &leads,
-        &results,
-        &list,
-        &types,
-        &research,
-        &today_of(&f),
-    )))
-}
-
-#[derive(Deserialize)]
-struct DupBody {
-    values: Map<String, Value>,
-    #[serde(default)]
-    exclude: Option<String>,
-}
-
-async fn find_duplicates(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(b): Json<DupBody>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let found = duplicates_for(&state.records, &org, &b.values, b.exclude.as_deref()).await?;
-    let messages: Vec<String> = found.iter().map(rules::duplicate_message).collect();
-    Ok(Json(json!({ "duplicates": found, "messages": messages })))
-}
-
-// ---- Lead research ----
-
-#[derive(Deserialize)]
-struct PromoteBody {
-    #[serde(default)]
-    force: bool,
-}
-
-/// Adds a new candidate to the CRM as a lead: never a duplicate, and only once qualified unless `force`.
-async fn promote(
-    State(state): State<AppState>,
-    Extension(crm): Ext,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<PromoteBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let records = &state.records;
-    let c = records
-        .get(&org, "lead-research", &id)
-        .await?
-        .filter(|r| r.deleted_at.is_none())
-        .ok_or_else(|| ApiError::not_found("Candidate not found."))?;
-    let status = text(&c.values, "status").unwrap_or_default();
-    if status != "new" {
-        return Err(refuse(format!("Already {status}.")));
-    }
-    let mut values = Map::new();
-    for k in [
-        "name",
-        "company",
-        "leadType",
-        "email",
-        "phone",
-        "website",
-        "socialProfile",
-        "city",
-    ] {
-        if let Some(v) = c.values.get(k).filter(|v| !v.is_null()) {
-            values.insert(k.into(), v.clone());
-        }
-    }
-    let dups = duplicates_for(records, &org, &values, None).await?;
-    if let Some(d) = dups.first() {
-        patch(records, &org, "lead-research", &id, &obj(json!({ "status": "duplicate", "decisionNote": format!("Already in the CRM: {} ({}).", d.name, d.matched) })), None, &w.email).await?;
-        return Err(refuse(format!(
-            "Already in the CRM: {} ({}).",
-            d.name, d.matched
-        )));
-    }
-    let mut notes = format!("Added from lead research on {}.", &store::now_iso()[..10]);
-    if let Some(found) = text(&c.values, "findings") {
-        notes.push_str(&format!("\n{found}"));
-    }
-    if let Some(src) = text(&c.values, "sourceUrl") {
-        notes.push_str(&format!("\nFound on: {src}"));
-    }
-    values.insert("notes".into(), json!(notes));
-    values.insert("leadSource".into(), json!("outbound"));
-    // Score what it would be before anything is saved: a candidate that does not qualify stays in the queue.
-    let (cfg, _) = quality::model::current(&records.db, &org).await?;
-    let input = CheckInput {
-        values: &values,
-        duplicates: &[],
-        latest_email: None,
-    };
-    let preview: Statuses = checks::run(None, &cfg, &input)
-        .await
-        .into_iter()
-        .map(|(k, s, _)| (k, s))
-        .collect();
-    let would = quality::score_lead(&cfg, &preview).map_err(refuse)?;
-    if !b.force && would.qualification != "qualified" {
-        let failed: Vec<&str> = would
-            .gates
-            .iter()
-            .filter(|g| g.state == "failed")
-            .map(|g| g.name.as_str())
-            .collect();
-        let pending: Vec<&str> = would
-            .gates
-            .iter()
-            .filter(|g| g.state == "pending")
-            .map(|g| g.name.as_str())
-            .collect();
-        let mut msg = format!(
-            "Scored {}/100 ({}).",
-            quality::show(would.score),
-            would.classification_label
-        );
-        if !failed.is_empty() {
-            msg.push_str(&format!(" Failed gates: {}.", failed.join(", ")));
-        }
-        if !pending.is_empty() {
-            msg.push_str(&format!(" Gates still to verify: {}.", pending.join(", ")));
-        }
-        if let Some(min) = would.min_qualification_score {
-            msg.push_str(&format!(" Needs at least {}.", quality::show(min)));
-        }
-        return Err(refuse(msg));
-    }
-    let created = records
-        .create(&org, "leads", &values, None, &Actor::person(&w.email))
-        .await?;
-    // Scored as a lead that came through lead research (its origin in the quality analytics).
-    let outside = quality::providers::Outside::of(&crm);
-    let mut run = quality::engine::Run::new(
-        quality::events::Trigger::Research,
-        quality::events::Via::Manual,
-        &w.email,
-    );
-    run.outside = Some(&outside);
-    run.origin = Some("research");
-    run.candidate = Some(&id);
-    let scored = quality::engine::score(records, &org, &created, run).await?;
-    let (score, saved) = (scored.score, scored.lead);
-    let cand = patch(
-        records,
-        &org,
-        "lead-research",
-        &id,
-        &obj(json!({ "status": "added", "lead": saved.id, "decisionNote": "Added to the CRM." })),
-        None,
-        &w.email,
-    )
-    .await?;
-    Ok(Json(
-        json!({ "lead": view(&saved), "candidate": view(&cand), "score": score }),
-    ))
-}
-
-#[derive(Deserialize)]
-struct RejectBody {
-    #[serde(default)]
-    note: String,
-}
-
-async fn reject(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(b): Json<RejectBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    if b.note.chars().count() > 300 {
-        return Err(invalid(BTreeMap::from([(
-            "note".into(),
-            "Keep the reason under 300 characters.".into(),
-        )])));
-    }
-    let c = state
-        .records
-        .get(&org, "lead-research", &id)
-        .await?
-        .filter(|r| r.deleted_at.is_none())
-        .ok_or_else(|| ApiError::not_found("Candidate not found."))?;
-    if text(&c.values, "status").as_deref() != Some("new") {
-        return Err(refuse("Only new candidates can be rejected."));
-    }
-    let saved = patch(
-        &state.records,
-        &org,
-        "lead-research",
-        &id,
-        &obj(json!({ "status": "rejected", "decisionNote": b.note.trim() })),
-        None,
-        &w.email,
-    )
-    .await?;
-    Ok(Json(json!({ "candidate": view(&saved) })))
 }
 
 // ---- Tools ----
-
-#[derive(Deserialize)]
-struct MoveBody {
-    ids: Vec<String>,
-    to: String,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-async fn move_leads(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(b): Json<MoveBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let records = &state.records;
-    if !lead_types(records, &org).iter().any(|(v, _)| *v == b.to) {
-        return Err(refuse("Pick the lead type to move them to."));
-    }
-    if b.ids.is_empty() {
-        return Err(refuse("Pick at least one lead to move."));
-    }
-    if b.ids.len() > 100 {
-        return Err(refuse("Move at most 100 leads at a time."));
-    }
-    if b.reason.as_deref().is_some_and(|r| r.chars().count() > 300) {
-        return Err(refuse("Keep the reason under 300 characters."));
-    }
-    let (fields, _) = store::fields_of(&records.db, &org).await?;
-    let to_label = type_label(records, &org, &b.to);
-    let today: String = store::now_iso().chars().take(10).collect();
-    let mut rows = Vec::new();
-    let (mut moved, mut skipped, mut failed) = (0, 0, 0);
-    for id in &b.ids {
-        let Some(l) = records
-            .get(&org, "leads", id)
-            .await?
-            .filter(|r| r.deleted_at.is_none())
-        else {
-            failed += 1;
-            rows.push(json!({ "id": id, "name": "", "outcome": "failed", "reason": "Not found among the leads.", "carried": [] }));
-            continue;
-        };
-        let name = text(&l.values, "name").unwrap_or_default();
-        let from = text(&l.values, "leadType").unwrap_or_default();
-        if from == b.to {
-            skipped += 1;
-            rows.push(json!({ "id": id, "name": name, "outcome": "skipped", "reason": format!("Already a {} lead.", to_label.to_lowercase()), "carried": [] }));
-            continue;
-        }
-        let from_label = type_label(records, &org, &from);
-        let (kept, lines, labels) = rules::carry_custom(&fields, &b.to, &l.values);
-        let note = rules::move_note(
-            &from_label,
-            &to_label,
-            &today,
-            &w.email,
-            b.reason.as_deref(),
-            &lines,
-        );
-        let notes = match text(&l.values, "notes") {
-            Some(old) => format!("{old}\n\n{note}"),
-            None => note,
-        };
-        let custom = if kept.is_empty() {
-            Value::Null
-        } else {
-            json!(Value::Object(kept).to_string())
-        };
-        let changes = obj(
-            json!({ "leadType": &b.to, "customFields": custom, "notes": notes.chars().take(10_000).collect::<String>() }),
-        );
-        match patch(records, &org, "leads", id, &changes, None, &w.email).await {
-            Ok(saved) => {
-                let (cfg, _) = config_for(records, &org, &saved).await?;
-                score_and_save(records, &org, &saved, &cfg, &w.email).await?;
-                moved += 1;
-                rows.push(json!({ "id": id, "name": name, "outcome": "moved", "reason": "", "carried": labels }));
-            }
-            Err(e) => {
-                failed += 1;
-                rows.push(json!({ "id": id, "name": name, "outcome": "failed", "reason": e.message, "carried": [] }));
-            }
-        }
-    }
-    Ok(Json(
-        json!({ "to": b.to, "moved": moved, "skipped": skipped, "failed": failed, "rows": rows }),
-    ))
-}
-
-/// Lead fields a CSV column may fill.
-pub const IMPORT_FIELDS: [&str; 18] = [
-    "name",
-    "company",
-    "leadType",
-    "email",
-    "phone",
-    "whatsapp",
-    "website",
-    "socialProfile",
-    "city",
-    "area",
-    "pipelineStage",
-    "priority",
-    "leadSource",
-    "owner",
-    "nextFollowUp",
-    "value",
-    "tags",
-    "notes",
-];
-pub const MAX_IMPORT: usize = 2000;
-
-#[derive(Deserialize)]
-struct ImportBody {
-    rows: Vec<Map<String, Value>>,
-}
-
-/// One row as lead values: choices match their value or label in any case, tags split on commas, the stage matches a
-/// stage key or name, `custom.<key>` columns become custom field values.
-fn import_values(
-    records: &Records,
-    org: &str,
-    row: &Map<String, Value>,
-    stage_list: &[Stage],
-) -> Map<String, Value> {
-    let def = records.def_for(org);
-    let module = def.module("leads");
-    let mut values = Map::new();
-    let mut custom = Map::new();
-    for (k, v) in row {
-        let s = v.as_str().map(str::trim).unwrap_or_default();
-        if s.is_empty() {
-            continue;
-        }
-        if let Some(ck) = k.strip_prefix("custom.") {
-            custom.insert(ck.to_owned(), json!(s));
-            continue;
-        }
-        if !IMPORT_FIELDS.contains(&k.as_str()) {
-            continue;
-        }
-        let field = module.and_then(|m| m.field(k));
-        let value = match (k.as_str(), field) {
-            ("pipelineStage", _) => json!(
-                stage_list
-                    .iter()
-                    .find(|st| st.key == s || st.name.eq_ignore_ascii_case(s))
-                    .map_or(s, |st| st.key.as_str())
-            ),
-            ("tags", _) => json!(
-                s.split([',', ';', '|'])
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .collect::<Vec<_>>()
-            ),
-            ("value", _) => s
-                .replace(',', "")
-                .parse::<f64>()
-                .map_or_else(|_| json!(s), |n| json!(n)),
-            (_, Some(f)) if !f.options.is_empty() => json!(
-                f.options
-                    .iter()
-                    .find(|o| o.value.eq_ignore_ascii_case(s) || o.label.eq_ignore_ascii_case(s))
-                    .map_or(s, |o| o.value.as_str())
-            ),
-            _ => json!(s),
-        };
-        values.insert(k.clone(), value);
-    }
-    if !values.contains_key("leadType") {
-        values.insert("leadType".into(), json!(default_lead_type(records, org)));
-    }
-    if !values.contains_key("leadSource") {
-        values.insert("leadSource".into(), json!("other"));
-    }
-    let stage = text(&values, "pipelineStage").unwrap_or_else(|| "new".into());
-    values.insert(
-        "stage".into(),
-        json!(stages::status_for(stage_list, &stage)),
-    );
-    if !custom.is_empty() {
-        values.insert(
-            "customFields".into(),
-            json!(Value::Object(custom).to_string()),
-        );
-    }
-    values
-}
-
-async fn import(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(b): Json<ImportBody>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    if b.rows.is_empty() {
-        return Err(refuse("The file has no rows to import."));
-    }
-    if b.rows.len() > MAX_IMPORT {
-        return Err(refuse(format!(
-            "This file has {} rows — split it into files of up to {MAX_IMPORT}.",
-            b.rows.len()
-        )));
-    }
-    let records = &state.records;
-    let (stage_list, _) = store::stages_of(&records.db, &org).await?;
-    let mut known: Vec<(String, Map<String, Value>)> = leads_of(records, &org)
-        .await?
-        .into_iter()
-        .map(|r| (r.id, r.values))
-        .collect();
-    let (mut inserted, mut errors) = (0, Vec::new());
-    for (i, row) in b.rows.iter().enumerate() {
-        let n = i + 2;
-        let values = import_values(records, &org, row, &stage_list);
-        if text(&values, "name").is_none() {
-            errors.push(json!({ "row": n, "message": "name is required" }));
-            continue;
-        }
-        let dups = rules::duplicates(&values, known.iter().map(|(id, v)| (id.as_str(), v)), None);
-        if let Some(d) = dups.first() {
-            errors.push(json!({ "row": n, "message": format!("{} Row skipped.", rules::duplicate_message(d)) }));
-            continue;
-        }
-        match records
-            .create(&org, "leads", &values, None, &Actor::person(&w.email))
-            .await
-        {
-            Ok(created) => {
-                let _ = auto_check(None, records, &org, &created, &w.email).await;
-                known.push((created.id.clone(), created.values.clone()));
-                inserted += 1;
-            }
-            Err(e) => {
-                let fields: Vec<String> = e
-                    .extra
-                    .as_ref()
-                    .and_then(|(_, v)| v.as_object())
-                    .map(|m| {
-                        m.iter()
-                            .map(|(k, v)| {
-                                format!(
-                                    "\"{k}\" {}",
-                                    v.as_str()
-                                        .unwrap_or("is not valid")
-                                        .trim_end_matches('.')
-                                        .to_lowercase()
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let message = if fields.is_empty() {
-                    e.message
-                } else {
-                    format!("Fix these fields: {}.", fields.join("; "))
-                };
-                errors.push(json!({ "row": n, "message": message }));
-            }
-        }
-    }
-    Ok(Json(
-        json!({ "inserted": inserted, "failed": errors.len(), "total": b.rows.len(), "errors": errors }),
-    ))
-}
 
 #[derive(Deserialize)]
 struct VerifyBody {
@@ -1346,7 +518,7 @@ async fn verify(
     Ok(Json(json!({ "results": results })))
 }
 
-// ---- Templates and broadcasts ----
+// ---- Templates ----
 
 async fn sender(records: &Records, org: &str) -> ApiResult<(String, String, String)> {
     let (data, _) = store::setting(&records.db, org, "email").await?;
@@ -1364,21 +536,19 @@ async fn vars_for(
     records: &Records,
     org: &str,
     lead: &RecordView,
-    stage_list: &[Stage],
     from_name: &str,
-) -> BTreeMap<String, String> {
-    let stage_key = text(&lead.values, "pipelineStage").unwrap_or_default();
-    let stage_name = stage_list
-        .iter()
-        .find(|s| s.key == stage_key)
-        .map_or(stage_key.clone(), |s| s.name.clone());
+) -> ApiResult<BTreeMap<String, String>> {
     let kind = text(&lead.values, "leadType").unwrap_or_default();
-    rules::lead_variables(
+    let stage_name = store::pipelines_of(&records.db, org).await?.name(
+        &kind,
+        &text(&lead.values, "pipelineStage").unwrap_or_default(),
+    );
+    Ok(rules::lead_variables(
         &lead.values,
         &stage_name,
         &type_label(records, org, &kind),
         from_name,
-    )
+    ))
 }
 
 fn with_signature(body: &str, signature: &str, footer: &str) -> String {
@@ -1414,12 +584,11 @@ async fn render_template(
 ) -> Res {
     who(&state, &headers, &org).await?;
     let records = &state.records;
-    let (stage_list, _) = store::stages_of(&records.db, &org).await?;
     let (from_name, signature, footer) = sender(records, &org).await?;
     let mut vars = BTreeMap::new();
     if let Some(id) = b.lead_id.as_deref().filter(|i| !i.is_empty()) {
         let l = lead(records, &org, id).await?;
-        vars = vars_for(records, &org, &l, &stage_list, &from_name).await;
+        vars = vars_for(records, &org, &l, &from_name).await?;
     }
     vars.extend(b.values);
     let mut found = rules::placeholders(&b.subject);
@@ -1439,224 +608,4 @@ async fn render_template(
         "unknown": unknown,
         "variables": vars,
     })))
-}
-
-pub const MAX_BROADCAST: usize = 10_000;
-
-struct Audience {
-    eligible: Vec<(RecordView, String)>,
-    skipped: BTreeMap<&'static str, usize>,
-    matched: usize,
-}
-
-fn address(l: &RecordView, channel: &str) -> Option<String> {
-    match channel {
-        "email" => text(&l.values, "email").filter(|e| portal_engine::values::is_email(e)),
-        "whatsapp" => text(&l.values, "whatsapp").or_else(|| text(&l.values, "phone")),
-        _ => text(&l.values, "phone").or_else(|| text(&l.values, "whatsapp")),
-    }
-}
-
-async fn audience(records: &Records, org: &str, b: &RecordView) -> ApiResult<Audience> {
-    let channel = text(&b.values, "channel").unwrap_or_else(|| "email".into());
-    let kind = text(&b.values, "audienceType").filter(|k| k != "any");
-    let stage = text(&b.values, "audienceStage");
-    let leads: Vec<RecordView> = leads_of(records, org)
-        .await?
-        .into_iter()
-        .filter(|l| {
-            kind.as_ref()
-                .is_none_or(|k| text(&l.values, "leadType").as_ref() == Some(k))
-        })
-        .filter(|l| {
-            stage
-                .as_ref()
-                .is_none_or(|s| text(&l.values, "pipelineStage").as_ref() == Some(s))
-        })
-        .collect();
-    if leads.len() > MAX_BROADCAST {
-        return Err(refuse(format!(
-            "One broadcast takes up to {MAX_BROADCAST} leads. Narrow the filter."
-        )));
-    }
-    let mut skipped: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut seen = HashSet::new();
-    let mut eligible = Vec::new();
-    let matched = leads.len();
-    for l in leads {
-        let reason = if l.values.get("doNotContact").and_then(Value::as_bool) == Some(true) {
-            Some("do-not-contact")
-        } else {
-            match address(&l, &channel) {
-                None => Some("no-address"),
-                Some(a) if !seen.insert(a.to_lowercase()) => Some("same-address"),
-                Some(a) => {
-                    eligible.push((l, a));
-                    None
-                }
-            }
-        };
-        if let Some(r) = reason {
-            *skipped.entry(r).or_default() += 1;
-        }
-    }
-    Ok(Audience {
-        eligible,
-        skipped,
-        matched,
-    })
-}
-
-async fn content(records: &Records, org: &str, b: &RecordView) -> ApiResult<(String, String)> {
-    let mut subject = text(&b.values, "subject").unwrap_or_default();
-    let mut body = text(&b.values, "message").unwrap_or_default();
-    if let Some(t) = text(&b.values, "template")
-        && let Some(tpl) = records
-            .get(org, "email-templates", &t)
-            .await?
-            .filter(|r| r.deleted_at.is_none())
-    {
-        if subject.is_empty() {
-            subject = text(&tpl.values, "subject").unwrap_or_default();
-        }
-        if body.is_empty() {
-            body = text(&tpl.values, "body").unwrap_or_default();
-        }
-    }
-    let channel = text(&b.values, "channel").unwrap_or_else(|| "email".into());
-    if body.is_empty() {
-        return Err(refuse("Write a message first."));
-    }
-    if channel == "email" && subject.is_empty() {
-        return Err(refuse("Add a subject for an email broadcast."));
-    }
-    Ok((subject, body))
-}
-
-async fn broadcast(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
-    records
-        .get(org, "broadcasts", id)
-        .await?
-        .filter(|r| r.deleted_at.is_none())
-        .ok_or_else(|| ApiError::not_found("No such broadcast."))
-}
-
-async fn preview_broadcast(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> Res {
-    who(&state, &headers, &org).await?;
-    let records = &state.records;
-    let b = broadcast(records, &org, &id).await?;
-    let a = audience(records, &org, &b).await?;
-    let (stage_list, _) = store::stages_of(&records.db, &org).await?;
-    let (from_name, signature, footer) = sender(records, &org).await?;
-    let mut samples = Vec::new();
-    if let Ok((subject, body)) = content(records, &org, &b).await {
-        for (l, to) in a.eligible.iter().take(3) {
-            let vars = vars_for(records, &org, l, &stage_list, &from_name).await;
-            samples.push(json!({ "to": to, "subject": rules::render(&subject, &vars), "body": with_signature(&rules::render(&body, &vars), &signature, &footer) }));
-        }
-    }
-    Ok(Json(
-        json!({ "matched": a.matched, "eligible": a.eligible.len(), "skipped": a.skipped, "samples": samples }),
-    ))
-}
-
-async fn queue_broadcast(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let records = &state.records;
-    let b = broadcast(records, &org, &id).await?;
-    if text(&b.values, "status").as_deref() != Some("draft") {
-        return Err(refuse("Only a draft broadcast can be queued."));
-    }
-    let (subject, body) = content(records, &org, &b).await?;
-    let a = audience(records, &org, &b).await?;
-    if a.eligible.is_empty() {
-        return Err(refuse(
-            "Nobody would get this message. Change who it is for.",
-        ));
-    }
-    let channel = text(&b.values, "channel").unwrap_or_else(|| "email".into());
-    let (stage_list, _) = store::stages_of(&records.db, &org).await?;
-    let (from_name, signature, footer) = sender(records, &org).await?;
-    // Claim it first, so two people pressing Queue at once cannot send twice.
-    let skipped: usize = a.skipped.values().sum();
-    let claimed = patch(records, &org, "broadcasts", &id, &obj(json!({ "status": "queued", "total": a.eligible.len(), "skipped": skipped, "queuedAt": store::now_iso() })), Some(b.version), &w.email).await?;
-    for (l, to) in &a.eligible {
-        let vars = vars_for(records, &org, l, &stage_list, &from_name).await;
-        let values = obj(json!({
-            "recipient": to, "broadcast": &id, "lead": l.id, "channel": &channel,
-            "subject": rules::render(&subject, &vars).chars().take(500).collect::<String>(),
-            "body": with_signature(&rules::render(&body, &vars), &signature, &footer).chars().take(10_000).collect::<String>(),
-            "status": "queued",
-        }));
-        records
-            .create(
-                &org,
-                "broadcast-messages",
-                &values,
-                Some(format!("crm.broadcasts:{id}")),
-                &Actor::person(&w.email),
-            )
-            .await?;
-    }
-    Ok(Json(
-        json!({ "broadcast": view(&claimed), "queued": a.eligible.len(), "skipped": a.skipped }),
-    ))
-}
-
-async fn cancel_broadcast(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-) -> Res {
-    let w = who(&state, &headers, &org).await?;
-    let records = &state.records;
-    let b = broadcast(records, &org, &id).await?;
-    if !matches!(
-        text(&b.values, "status").as_deref(),
-        Some("draft" | "queued")
-    ) {
-        return Err(refuse("This broadcast has already been cancelled."));
-    }
-    let saved = patch(
-        records,
-        &org,
-        "broadcasts",
-        &id,
-        &obj(json!({ "status": "cancelled" })),
-        Some(b.version),
-        &w.email,
-    )
-    .await?;
-    let mut stopped = 0;
-    for m in records
-        .all(
-            &org,
-            "broadcast-messages",
-            &obj(json!({ "broadcast": &id, "status": "queued" })),
-        )
-        .await?
-    {
-        patch(
-            records,
-            &org,
-            "broadcast-messages",
-            &m.id,
-            &obj(json!({ "status": "skipped", "error": "Broadcast cancelled." })),
-            None,
-            &w.email,
-        )
-        .await?;
-        stopped += 1;
-    }
-    Ok(Json(
-        json!({ "broadcast": view(&saved), "stopped": stopped }),
-    ))
 }

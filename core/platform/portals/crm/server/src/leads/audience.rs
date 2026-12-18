@@ -567,7 +567,7 @@ pub fn sendable(l: &RecordView, c: &Contact) -> bool {
 /// The stats bar: total, replied, converted (won), asked to stop; plus who can be reached.
 pub async fn stats(records: &Records, org: &str) -> ApiResult<Value> {
     let all = contacts(records, org).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let won: HashSet<&str> = stage_list
         .iter()
         .filter(|s| s.outcome == "won")
@@ -589,7 +589,7 @@ pub async fn stats(records: &Records, org: &str) -> ApiResult<Value> {
 /// The fields the filter offers, with the values in use for lists (stages, types, cities, tags, …).
 pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
     let all = contacts(records, org).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let mut seen: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
     for (_, c) in &all {
         for (k, vals) in &c.lists {
@@ -676,7 +676,7 @@ pub struct TableQuery {
 /// The audience table: a page of matching leads, newest first by default.
 pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
     let mut picked = select(records, org, &q.selector).await?;
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let names: HashMap<String, String> = stage_list
         .iter()
         .map(|s| (s.key.clone(), s.name.clone()))

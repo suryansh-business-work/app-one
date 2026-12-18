@@ -18,7 +18,20 @@ export type Stage = {
   probability: number | null;
   targetDays: number | null;
 };
-export type StagesAnswer = { stages: Stage[]; revision: number; counts: Record<string, number>; canManage: boolean };
+/** One pipeline: the shared one (`leadType` null), or the one a lead type uses (`own`: it is not the shared one). */
+export type StagesAnswer = {
+  leadType: string | null;
+  own: boolean;
+  stages: Stage[];
+  revision: number;
+  counts: Record<string, number>;
+  leadTypes: Array<Option & { own: boolean }>;
+  canManage: boolean;
+};
+/** The shared stages, and those of the lead types that have their own. */
+export type StageSets<T = Stage> = { stages: T[]; stagesByType: Record<string, T[]> };
+/** The stages a lead of this type moves through. */
+export const stagesFor = <T,>(sets: StageSets<T>, leadType: string): T[] => sets.stagesByType[leadType] ?? sets.stages;
 
 // ---- Custom fields ----
 
@@ -74,9 +87,7 @@ export type Model = {
   publishedAt: string | null;
   updatedAt: string | null;
 };
-export type ModelsAnswer = { published: Model; draft: Model | null; versions: Model[]; autoChecks: string[]; canManage: boolean };
 export type Issue = { path: string; code: string; message: string; amount: number | null };
-export type Validated = { issues: Issue[]; total: number; config: QualityConfig };
 
 export type ItemResult = { key: string; criterionKey: string; subKey: string | null; name: string; points: number; earned: number; status: Evidence; mandatory: boolean; autoCheck: string; guidance: string };
 export type CriterionResult = { key: string; name: string; max: number; earned: number; status: string; mandatory: boolean; items: ItemResult[] };
@@ -96,50 +107,18 @@ export type Score = {
   failedItems: number;
   criteria: CriterionResult[];
 };
-export type EvidenceItem = { status: Evidence; note: string; source: string; by: string; at: string; auto: boolean };
 
 // ---- One lead ----
 
 export type Duplicate = { id: string; name: string; matched: string; value: string };
-export type HistoryRow = { from: string; to: string; at: string; by: string };
-export type LeadDetail = {
-  lead: PortalRecord;
-  stages: Stage[];
-  fields: CustomField[];
-  quality: { score: Score | null; evidence: Record<string, EvidenceItem>; version: number };
-  history: HistoryRow[];
-  reminders: PortalRecord[];
-  calls: PortalRecord[];
-  scripts: PortalRecord[];
-  templates: PortalRecord[];
-  duplicates: Duplicate[];
-  emailStatus: string | null;
-};
 
 // ---- Views ----
 
 export type Card = { id: string; version: number; updatedAt: string; values: Record<string, unknown> };
 export type Column = { key: string; name: string; tone: string; outcome: Outcome; targetDays: number | null; total: number; items: Card[] };
-export type PipelineAnswer = { columns: Column[]; stages: Stage[]; leadTypes: Option[] };
+export type PipelineAnswer = StageSets & { columns: Column[]; leadTypes: Option[] };
 
 export type Slice = { key: string; count: number };
-export type Dashboard = {
-  totals: {
-    total: number; open: number; won: number; lost: number; conversionRate: number | null; winRate: number | null;
-    unassigned: number; highPriority: number; overdueFollowUps: number; scored: number; qualified: number; avgQualityScore: number | null;
-  };
-  byType: Array<{ leadType: string; label: string; total: number; open: number; won: number; lost: number; conversionRate: number | null; avgQualityScore: number | null }>;
-  stages: Array<{ key: string; name: string; tone: string; outcome: Outcome; count: number }>;
-  priorities: Slice[];
-  sources: Slice[];
-  cities: Slice[];
-  qualityBands: Slice[];
-  followUps: Slice[];
-  ages: Slice[];
-  contact: { withPhone: number; withEmail: number; withSocial: number; withWebsite: number };
-  owners: Array<{ owner: string; total: number; open: number; won: number; overdue: number }>;
-  trend: Array<{ day: string; total: number; won: number }>;
-};
 
 export type FunnelRow = {
   key: string; name: string; tone: string; phase: Phase; outcome: Outcome; probability: number; targetDays: number | null;
@@ -155,7 +134,6 @@ export type Funnel = {
   };
   bottleneck: string | null;
 };
-export type FunnelAnswer = { funnel: Funnel; stages: Stage[] };
 
 export type QualityTotals = { total: number; scored: number; averageScore: number | null; qualified: number; notQualified: number; pendingVerification: number };
 export type QualityAnalytics = {
@@ -172,11 +150,6 @@ export type QualityAnalytics = {
 
 // ---- Tools ----
 
-export type MoveRow = { id: string; name: string; outcome: 'moved' | 'skipped' | 'failed'; reason: string; carried: string[] };
-export type MoveAnswer = { to: string; moved: number; skipped: number; failed: number; rows: MoveRow[] };
-export type ImportAnswer = { inserted: number; failed: number; total: number; errors: Array<{ row: number; message: string }> };
-export type BroadcastPreview = { matched: number; eligible: number; skipped: Record<string, number>; samples: Array<{ to: string; subject: string; body: string }> };
-
 // ---- Paths and calls ----
 
 export const crmPath = (org: string) => `${orgApi(org)}/crm`;
@@ -191,57 +164,27 @@ export function filterQuery(filters: Record<string, string | undefined>): string
   return s ? `?${s}` : '';
 }
 
-export const stagesPath = (org: string) => `${crmPath(org)}/settings/stages`;
+const stageSettings = (org: string) => `${crmPath(org)}/settings/stages`;
+/** The shared pipeline, or the one of a lead type. */
+export const stagesPath = (org: string, leadType = '') => `${stageSettings(org)}${filterQuery({ type: leadType })}`;
+/** Every stage of every pipeline once, for a filter over all lead types. */
+export const allStagesPath = (org: string) => `${stageSettings(org)}/all`;
 export const fieldsPath = (org: string) => `${crmPath(org)}/settings/fields`;
 export const emailPath = (org: string) => `${crmPath(org)}/settings/email`;
-export const modelsPath = (org: string, type: string) => `${crmPath(org)}/quality/${enc(type)}`;
-export const leadPath = (org: string, id: string) => `${crmPath(org)}/leads/${enc(id)}`;
 
-export const saveStages = (org: string, payload: { stages: Stage[]; revision: number; reassign: Record<string, string> }) =>
-  body<StagesAnswer & { moved: number }>(stagesPath(org), 'PUT', payload);
-export const saveFields = (org: string, payload: { fields: CustomField[]; revision: number }) => body<{ fields: CustomField[]; revision: number }>(fieldsPath(org), 'PUT', payload);
+/** `leadType` '' saves the shared pipeline; a type's first save gives it its own. */
+export type StageSave = { leadType: string; revision: number; reassign: Record<string, string> };
+export const saveStages = (org: string, payload: StageSave & { stages: Stage[] }) => body<StagesAnswer & { moved: number }>(stageSettings(org), 'PUT', payload);
+/** Removes a lead type's own pipeline: it uses the shared one again. */
+export const shareStages = (org: string, payload: StageSave) => body<StagesAnswer & { moved: number }>(`${stageSettings(org)}/share`, 'POST', payload);
 export const saveEmail = (org: string, payload: EmailSettings & { revision: number }) => body<{ settings: EmailSettings; revision: number }>(emailPath(org), 'PUT', payload);
 export const renderTemplate = (org: string, payload: { subject: string; body: string; leadId?: string; values?: Record<string, string> }) =>
   body<Rendered>(`${crmPath(org)}/templates/render`, 'POST', payload);
-
-export const validateModel = (org: string, config: QualityConfig, mode: 'draft' | 'publish') => body<Validated>(`${crmPath(org)}/quality/validate`, 'POST', { config, mode });
-export const saveDraft = (org: string, type: string, payload: { config: QualityConfig; revision?: number; changeNote: string }) =>
-  body<{ draft: Model }>(`${modelsPath(org, type)}/draft`, 'PUT', payload);
-export const discardDraft = (org: string, type: string) => body<null>(`${modelsPath(org, type)}/draft`, 'DELETE');
-export const publishDraft = (org: string, type: string, revision?: number) => body<{ published: Model; rescored: number }>(`${modelsPath(org, type)}/publish`, 'POST', { revision });
-
-export const moveStage = (org: string, id: string, payload: { stage: string; version?: number; lostReason?: string }) => body<{ lead: PortalRecord }>(`${leadPath(org, id)}/stage`, 'POST', payload);
-export const saveCustom = (org: string, id: string, payload: { values: Record<string, unknown>; version?: number }) => body<{ lead: PortalRecord }>(`${leadPath(org, id)}/custom`, 'PUT', payload);
-export const recordEvidence = (org: string, id: string, payload: { key: string; status: Evidence; note: string; source: string }) =>
-  body<{ score: Score; evidence: Record<string, EvidenceItem>; lead: PortalRecord }>(`${leadPath(org, id)}/evidence`, 'PUT', payload);
-export const runChecks = (org: string, id: string) => body<{ score: Score; evidence: Record<string, EvidenceItem>; lead: PortalRecord }>(`${leadPath(org, id)}/checks`, 'POST', {});
-
-export const promoteCandidate = (org: string, id: string, force = false) =>
-  body<{ lead: PortalRecord; candidate: PortalRecord; score: Score }>(`${crmPath(org)}/research/${enc(id)}/promote`, 'POST', { force });
-export const rejectCandidate = (org: string, id: string, note: string) => body<{ candidate: PortalRecord }>(`${crmPath(org)}/research/${enc(id)}/reject`, 'POST', { note });
-
-export const moveLeads = (org: string, payload: { ids: string[]; to: string; reason?: string }) => body<MoveAnswer>(`${crmPath(org)}/tools/move`, 'POST', payload);
-export const importLeads = (org: string, rows: Array<Record<string, string>>) => body<ImportAnswer>(`${crmPath(org)}/tools/import`, 'POST', { rows });
-export const verifyEmails = (org: string, emails: string[], origin: 'single' | 'bulk') => body<{ results: PortalRecord[] }>(`${crmPath(org)}/tools/verify`, 'POST', { emails, origin });
-
-export const previewBroadcast = (org: string, id: string) => body<BroadcastPreview>(`${crmPath(org)}/broadcasts/${enc(id)}/preview`, 'POST', {});
-export const queueBroadcast = (org: string, id: string) => body<{ broadcast: PortalRecord; queued: number; skipped: Record<string, number> }>(`${crmPath(org)}/broadcasts/${enc(id)}/queue`, 'POST', {});
-export const cancelBroadcast = (org: string, id: string) => body<{ broadcast: PortalRecord; stopped: number }>(`${crmPath(org)}/broadcasts/${enc(id)}/cancel`, 'POST', {});
 
 // ---- Small readers ----
 
 export const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-/** A lead's custom values (the `customFields` JSON text). */
-export function customOf(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== 'string' || !raw.trim()) return {};
-  try {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
 /** 0.256 → "26%"; null → "—" (not enough data, never 0). */
 export const percent = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`);
 export const fixed = (v: number | null | undefined, digits = 1): string => (v === null || v === undefined ? '—' : String(Number(v.toFixed(digits))));

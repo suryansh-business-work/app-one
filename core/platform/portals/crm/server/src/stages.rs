@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const OUTCOMES: [&str; 3] = ["open", "won", "lost"];
 /// Which half of the funnel a stage belongs to.
@@ -238,8 +238,10 @@ pub fn probability_for(outcome: &str, probability: Option<f64>) -> f64 {
 }
 
 /// A valid list as it is stored: trimmed text, closed stages on the sales half, no target days on a closed stage,
-/// and a key for every stage (kept when it had one, made from the name and unique otherwise).
-pub fn clean(stages: &[Stage]) -> Vec<Stage> {
+/// and a key for every stage (kept when it had one, made from the name and unique otherwise). `others` are the
+/// stages of the organization's other pipelines: a new stage shares the key of one with its name and outcome, and
+/// never takes the key of one with another outcome.
+pub fn clean(stages: &[Stage], others: &[Stage]) -> Vec<Stage> {
     let mut taken: HashSet<String> = stages
         .iter()
         .filter(|s| !s.key.is_empty())
@@ -256,7 +258,9 @@ pub fn clean(stages: &[Stage]) -> Vec<Stage> {
                 };
                 let mut k = base.clone();
                 let mut n = 2;
-                while taken.contains(&k) {
+                while taken.contains(&k)
+                    || others.iter().any(|o| o.key == k && o.outcome != s.outcome)
+                {
                     k = format!("{base}-{n}");
                     n += 1;
                 }
@@ -282,6 +286,148 @@ pub fn clean(stages: &[Stage]) -> Vec<Stage> {
             }
         })
         .collect()
+}
+
+/// A kept stage whose outcome no longer matches the stage of the same key in another pipeline (`OUTCOME_SHARED`).
+/// Every view over all lead types reads one outcome per key.
+pub fn clashes(stages: &[Stage], others: &[Stage]) -> Vec<StageIssue> {
+    stages
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.key.is_empty())
+        .filter_map(|(i, s)| {
+            let o = others
+                .iter()
+                .find(|o| o.key == s.key && o.outcome != s.outcome)?;
+            Some(StageIssue {
+                code: "OUTCOME_SHARED",
+                index: Some(i),
+                message: format!(
+                    "Stage {}: “{}” is {} for other lead types. Add a new stage for this outcome instead.",
+                    i + 1,
+                    s.name.trim(),
+                    match o.outcome.as_str() {
+                        "won" => "a won stage",
+                        "lost" => "a lost stage",
+                        _ => "an open stage",
+                    }
+                ),
+            })
+        })
+        .collect()
+}
+
+// ---- One pipeline for every lead type, or one of its own ----
+
+/// A stored stage list and the revision it was saved at (0: never saved, the default list).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pipeline {
+    pub stages: Vec<Stage>,
+    pub revision: i64,
+}
+
+/// The organization's pipelines: the shared one, and those of the lead types that have their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pipelines {
+    pub shared: Pipeline,
+    pub own: BTreeMap<String, Pipeline>,
+}
+
+impl Pipelines {
+    /// The stages a lead of this type moves through.
+    pub fn of(&self, lead_type: &str) -> &[Stage] {
+        &self.own.get(lead_type).unwrap_or(&self.shared).stages
+    }
+
+    /// What this lead type saves over: its own pipeline, or the shared one it would start from at revision 0.
+    pub fn scope(&self, lead_type: Option<&str>) -> Pipeline {
+        match lead_type {
+            None => self.shared.clone(),
+            Some(t) => self.own.get(t).cloned().unwrap_or(Pipeline {
+                stages: self.shared.stages.clone(),
+                revision: 0,
+            }),
+        }
+    }
+
+    /// Whether leads of `lead_type` move through the pipeline saved under `scope` (None: the shared one).
+    pub fn covers(&self, scope: Option<&str>, lead_type: &str) -> bool {
+        match scope {
+            Some(t) => t == lead_type,
+            None => !self.own.contains_key(lead_type),
+        }
+    }
+
+    /// The stages of every pipeline but the one saved under `scope`.
+    pub fn others(&self, scope: Option<&str>) -> Vec<Stage> {
+        std::iter::once((None, &self.shared))
+            .chain(self.own.iter().map(|(t, p)| (Some(t.as_str()), p)))
+            .filter(|(t, _)| *t != scope)
+            .flat_map(|(_, p)| p.stages.iter().cloned())
+            .collect()
+    }
+
+    /// The stage's name for a lead of this type; the key itself when no pipeline has it.
+    pub fn name(&self, lead_type: &str, key: &str) -> String {
+        self.of(lead_type)
+            .iter()
+            .chain(&self.shared.stages)
+            .chain(self.own.values().flat_map(|p| &p.stages))
+            .find(|s| s.key == key)
+            .map_or_else(|| key.to_owned(), |s| s.name.clone())
+    }
+
+    /// Every stage of every pipeline once, in an order each list agrees with: open, then won, then lost.
+    pub fn merged(&self) -> Vec<Stage> {
+        let lists: Vec<&[Stage]> = std::iter::once(&self.shared)
+            .chain(self.own.values())
+            .map(|p| p.stages.as_slice())
+            .collect();
+        let keys: Vec<Vec<&str>> = lists
+            .iter()
+            .map(|l| l.iter().map(|s| s.key.as_str()).collect())
+            .collect();
+        let mut out: Vec<Stage> = merge_order(&keys)
+            .into_iter()
+            .filter_map(|k| lists.iter().flat_map(|l| l.iter()).find(|s| s.key == k))
+            .cloned()
+            .collect();
+        out.sort_by_key(|s| OUTCOMES.iter().position(|o| *o == s.outcome));
+        out
+    }
+}
+
+/// One order every list agrees with: a key new to the order goes right after the key before it in its own list.
+fn merge_order<'a>(lists: &[Vec<&'a str>]) -> Vec<&'a str> {
+    let mut order: Vec<&str> = Vec::new();
+    for list in lists {
+        let mut at = 0;
+        for key in list {
+            if let Some(found) = order.iter().position(|k| k == key) {
+                at = found + 1;
+            } else {
+                order.insert(at, key);
+                at += 1;
+            }
+        }
+    }
+    order
+}
+
+/// The stage a lead gets in another pipeline: its own when `to` has it, else the nearest earlier stage of `from` that
+/// `to` has, else the first of `to`.
+pub fn carry_over(from: &[Stage], to: &[Stage], current: &str) -> String {
+    let has = |k: &str| to.iter().any(|s| s.key == k);
+    if has(current) {
+        return current.to_owned();
+    }
+    let at = from.iter().position(|s| s.key == current).unwrap_or(0);
+    from[..at]
+        .iter()
+        .rev()
+        .find(|s| has(&s.key))
+        .or(to.first())
+        .map_or_else(|| current.to_owned(), |s| s.key.clone())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -514,6 +660,7 @@ pub fn limits_text() -> String {
 pub fn suggestion_to_stages(
     s: &Suggestion,
     current: &[Stage],
+    others: &[Stage],
 ) -> Result<Vec<Stage>, Vec<StageIssue>> {
     let list: Vec<Stage> = s
         .stages
@@ -542,9 +689,10 @@ pub fn suggestion_to_stages(
             }
         })
         .collect();
-    let issues = validate(&list);
+    let mut issues = validate(&list);
+    issues.extend(clashes(&list, others));
     if issues.is_empty() {
-        Ok(clean(&list))
+        Ok(clean(&list, others))
     } else {
         Err(issues)
     }
@@ -844,6 +992,107 @@ pub fn funnel(
         },
         stages: stage_rows,
         bottleneck,
+    }
+}
+
+/// The funnels of several pipelines as one (Duncit `leadFunnel.merge`). Stages are matched by key, and every won stage
+/// is the same last step whatever it is called. A pipeline without some stage passes its leads straight through it
+/// (it counts the leads that reached its next stage), so the merged funnel never widens going down.
+#[allow(clippy::cast_precision_loss)]
+pub fn merge_funnels(parts: &[Funnel]) -> Funnel {
+    const WON: &str = "\u{0}won";
+    fn key(r: &FunnelRow) -> &str {
+        if r.outcome == "won" { WON } else { &r.key }
+    }
+    if let [one] = parts {
+        return one.clone();
+    }
+    let keys: Vec<Vec<&str>> = parts
+        .iter()
+        .map(|f| f.stages.iter().map(key).collect())
+        .collect();
+    let order = merge_order(&keys);
+    let mut rows: Vec<FunnelRow> = Vec::new();
+    for (i, k) in order.iter().enumerate() {
+        let same: Vec<&FunnelRow> = parts
+            .iter()
+            .flat_map(|f| f.stages.iter().filter(|r| key(r) == *k))
+            .collect();
+        let mut names: Vec<&str> = Vec::new();
+        for r in &same {
+            if !names.contains(&r.name.as_str()) {
+                names.push(&r.name);
+            }
+        }
+        let name = if *k == WON {
+            names.join(" / ")
+        } else {
+            names[0].to_owned()
+        };
+        let samples = same.iter().map(|r| r.samples).sum();
+        let days: f64 = same
+            .iter()
+            .map(|r| r.avg_days_in_stage.unwrap_or(0.0) * r.samples as f64)
+            .sum();
+        let reached: usize = parts
+            .iter()
+            .map(|f| {
+                order[i..]
+                    .iter()
+                    .find_map(|n| f.stages.iter().find(|r| key(r) == *n))
+                    .map_or(0, |r| r.reached)
+            })
+            .sum();
+        let (before, top) = (
+            rows.last().map(|r| r.reached),
+            rows.first().map_or(reached, |r| r.reached),
+        );
+        rows.push(FunnelRow {
+            name,
+            current: same.iter().map(|r| r.current).sum(),
+            reached,
+            conversion_from_previous: before.and_then(|b| ratio(reached, b)),
+            conversion_from_top: ratio(reached, top),
+            drop_off: before.map_or(0, |b| b.saturating_sub(reached)),
+            lost_here: same.iter().map(|r| r.lost_here).sum(),
+            stale: same.iter().map(|r| r.stale).sum(),
+            avg_days_in_stage: average(days, samples),
+            samples,
+            ..same[0].clone()
+        });
+    }
+    let mut lost: Vec<LostRow> = Vec::new();
+    for r in parts.iter().flat_map(|f| &f.lost) {
+        match lost.iter_mut().find(|x| x.key == r.key) {
+            Some(x) => x.count += r.count,
+            None => lost.push(r.clone()),
+        }
+    }
+    let sum = |pick: fn(&Totals) -> usize| parts.iter().map(|f| pick(&f.totals)).sum::<usize>();
+    let (leads, won, lost_total) = (sum(|t| t.leads), sum(|t| t.won), sum(|t| t.lost));
+    let (unstaged, win_samples) = (sum(|t| t.unstaged), sum(|t| t.win_samples));
+    let expected: f64 = parts.iter().map(|f| f.totals.expected_wins).sum();
+    let win_days: f64 = parts
+        .iter()
+        .map(|f| f.totals.avg_days_to_win.unwrap_or(0.0) * f.totals.win_samples as f64)
+        .sum();
+    Funnel {
+        bottleneck: bottleneck_of(&rows),
+        stages: rows,
+        lost,
+        totals: Totals {
+            leads,
+            open: sum(|t| t.open),
+            won,
+            lost: lost_total,
+            unstaged,
+            stale: sum(|t| t.stale),
+            win_rate: ratio(won, won + lost_total),
+            conversion_rate: ratio(won, leads - unstaged),
+            expected_wins: (expected * 10.0).round() / 10.0,
+            avg_days_to_win: average(win_days, win_samples),
+            win_samples,
+        },
     }
 }
 
@@ -1349,7 +1598,7 @@ mod tests {
         kept.key = "new".into();
         let mut copy = def("New!", "open");
         copy.key = String::new();
-        let out = clean(&[kept, copy, lost]);
+        let out = clean(&[kept, copy, lost], &[]);
         assert_eq!(
             out.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
             ["new", "new-2", "gone-cold"]
@@ -1364,6 +1613,133 @@ mod tests {
         );
         assert_eq!(code_of("Follow up call"), "follow-up-call");
         assert_eq!(name_key(" Follow-UP "), "follow-up");
+    }
+
+    fn keys(list: &[Stage]) -> Vec<&str> {
+        list.iter().map(|s| s.key.as_str()).collect()
+    }
+
+    /// The shared pipeline (New, Talking, Won, Lost, No answer) and one of its own for "host" (New, Visit, Won, Lost).
+    fn pipelines() -> Pipelines {
+        let mut own = stages();
+        own.remove(4);
+        own[1] = def("Visit", "open");
+        Pipelines {
+            shared: Pipeline {
+                stages: stages(),
+                revision: 3,
+            },
+            own: [(
+                "host".to_owned(),
+                Pipeline {
+                    stages: own,
+                    revision: 2,
+                },
+            )]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn a_lead_type_uses_its_own_pipeline_or_the_shared_one() {
+        let p = pipelines();
+        assert_eq!(keys(p.of("host")), ["New", "Visit", "Won", "Lost"]);
+        assert_eq!(keys(p.of("venue")), keys(&p.shared.stages));
+        assert_eq!(p.scope(None).revision, 3);
+        assert_eq!(p.scope(Some("host")).revision, 2);
+        // A type without its own starts from the shared list, not saved yet.
+        let first = p.scope(Some("venue"));
+        assert_eq!((keys(&first.stages).len(), first.revision), (5, 0));
+        assert!(p.covers(None, "venue") && !p.covers(None, "host"));
+        assert!(p.covers(Some("host"), "host") && !p.covers(Some("host"), "venue"));
+        assert_eq!(p.others(Some("host")).len(), 5);
+        assert_eq!(p.others(None).len(), 4);
+        assert_eq!(p.others(Some("venue")).len(), 9);
+        assert_eq!(p.name("host", "Visit"), "Visit");
+        assert_eq!(p.name("venue", "Visit"), "Visit");
+        assert_eq!(p.name("host", "gone"), "gone");
+        assert_eq!(
+            keys(&p.merged()),
+            ["New", "Visit", "Talking", "Won", "Lost", "No answer"]
+        );
+    }
+
+    #[test]
+    fn a_key_has_one_outcome_in_every_pipeline() {
+        let shared = stages();
+        let mut sent = stages();
+        sent[1].outcome = "lost".into();
+        let issues = clashes(&sent, &shared);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            (issues[0].code, issues[0].index),
+            ("OUTCOME_SHARED", Some(1))
+        );
+        assert!(
+            issues[0]
+                .message
+                .contains("is an open stage for other lead types")
+        );
+        assert!(clashes(&stages(), &shared).is_empty());
+        for (i, word) in [(2, "a won stage"), (3, "a lost stage")] {
+            let mut sent = stages();
+            sent[i].outcome = "open".into();
+            assert!(clashes(&sent, &shared)[0].message.contains(word));
+        }
+        // A new stage shares the key of one with its outcome, and gets another key otherwise.
+        let mut same = def("Fit", "open");
+        same.key = String::new();
+        let mut other = def("Fit", "open");
+        other.key = "fit".into();
+        assert_eq!(clean(&[same.clone()], &[other.clone()])[0].key, "fit");
+        other.outcome = "lost".into();
+        assert_eq!(clean(&[same], &[other])[0].key, "fit-2");
+    }
+
+    #[test]
+    fn a_lead_keeps_the_nearest_stage_in_another_pipeline() {
+        let p = pipelines();
+        let (from, to) = (p.of("venue"), p.of("host"));
+        assert_eq!(carry_over(from, to, "Lost"), "Lost");
+        assert_eq!(carry_over(from, to, "Talking"), "New");
+        assert_eq!(carry_over(from, to, "No answer"), "Lost");
+        assert_eq!(carry_over(from, to, "unknown"), "New");
+        assert_eq!(carry_over(from, &[], "Talking"), "Talking");
+    }
+
+    #[test]
+    fn funnels_of_several_pipelines_add_up() {
+        let p = pipelines();
+        let a = funnel(
+            p.of("venue"),
+            &[lead("a", "Talking", 10.0), lead("b", "Won", 10.0)],
+            &[mv("b", "New", "Won", 4.0)],
+            NOW,
+        );
+        let b = funnel(
+            p.of("host"),
+            &[lead("c", "Visit", 10.0), lead("d", "Lost", 10.0)],
+            &[mv("d", "New", "Lost", 2.0)],
+            NOW,
+        );
+        let f = merge_funnels(&[a, b]);
+        assert_eq!(
+            (f.totals.leads, f.totals.open, f.totals.won, f.totals.lost),
+            (4, 2, 1, 1)
+        );
+        assert_eq!(f.totals.win_rate, Some(0.5));
+        assert_eq!(
+            (f.totals.avg_days_to_win, f.totals.win_samples),
+            (Some(6.0), 1)
+        );
+        assert_eq!((row(&f, "New").reached, row(&f, "New").lost_here), (4, 1));
+        assert_eq!(
+            (row(&f, "Visit").reached, row(&f, "Talking").reached),
+            (3, 2),
+            "a venue lead past a stage its list does not have still counts as through it"
+        );
+        assert_eq!(f.lost.iter().map(|l| l.count).sum::<usize>(), 1);
+        assert_eq!(merge_funnels(&[]).totals.leads, 0);
     }
 
     #[test]
@@ -1397,7 +1773,7 @@ mod tests {
             "reason": "Adds a visit."
         }))
         .unwrap();
-        let out = suggestion_to_stages(&s, &current).unwrap();
+        let out = suggestion_to_stages(&s, &current, &[]).unwrap();
         assert_eq!(
             out.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
             ["new", "site-visit", "converted", "lost"]
@@ -1408,7 +1784,7 @@ mod tests {
             "stages": [{ "name": "Only", "phase": "sales", "outcome": "open", "tone": "info" }]
         }))
         .unwrap();
-        let issues = suggestion_to_stages(&bad, &current).unwrap_err();
+        let issues = suggestion_to_stages(&bad, &current, &[]).unwrap_err();
         assert!(issues.iter().any(|i| i.code == "TOO_FEW"));
         assert!(issues.iter().any(|i| i.code == "WON_COUNT"));
         let mut counts = std::collections::BTreeMap::new();

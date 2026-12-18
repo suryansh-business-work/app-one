@@ -3,12 +3,11 @@ import { renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { customOf, filterQuery, fixed, num, percent, str } from './api.ts';
-import { bandTone, Bars, labelOf, LeadTypeSelect, QualificationChip, sliceLabel, StageChip } from './common.tsx';
+import { filterQuery, fixed, num, percent, str } from './api.ts';
+import { bandTone, Bars, labelOf, LeadTypeSelect, QualificationChip, StageChip } from './common.tsx';
 import { custom } from './custom.tsx';
 import { emailsFromCsv, MAX_BULK } from './EmailVerifier.tsx';
 import { definition, member } from './fixtures.ts';
-import { mapRows } from './Import.tsx';
 
 describe('Small readers', () => {
   it('reads strings and finite numbers only', () => {
@@ -17,16 +16,6 @@ describe('Small readers', () => {
     expect(num(2)).toBe(2);
     expect(num(Number.NaN)).toBeNull();
     expect(num('2')).toBeNull();
-  });
-
-  it('reads custom values from JSON text, and nothing from anything else', () => {
-    expect(customOf('{"seats":40}')).toEqual({ seats: 40 });
-    expect(customOf(undefined)).toEqual({});
-    expect(customOf('  ')).toEqual({});
-    expect(customOf('[1]')).toEqual({});
-    expect(customOf('null')).toEqual({});
-    expect(customOf('7')).toEqual({});
-    expect(customOf('{oops')).toEqual({});
   });
 
   it('shows rates and numbers, and a dash for missing data', () => {
@@ -50,9 +39,8 @@ describe('Shared pieces', () => {
     expect(labelOf([], 'b')).toBe('b');
   });
 
-  it('maps band tones and dashboard keys', () => {
+  it('maps band tones', () => {
     expect(['success', 'warning', 'error', 'info'].map(bandTone)).toEqual(['good', 'warn', 'bad', 'neutral']);
-    expect(['__none', '__other', 'Pune'].map(sliceLabel)).toEqual(['Not set', 'Others', 'Pune']);
   });
 
   it('shows stage and qualification chips, with a fallback for unknown values', () => {
@@ -88,10 +76,6 @@ describe('Shared pieces', () => {
 });
 
 describe('File helpers', () => {
-  it('maps short rows and skips columns that are not in the file', () => {
-    expect(mapRows([['Blue']], ['name', 'city'], { name: 'name', city: 'city', phone: 'Phone' })).toEqual([{ name: 'Blue', city: '' }]);
-  });
-
   it('refuses an empty file, an empty email column and too many emails', () => {
     expect(emailsFromCsv('').error).toBe('No email column found. Name a column "email".');
     expect(emailsFromCsv('email\n,\n').error).toBe('The email column is empty.');

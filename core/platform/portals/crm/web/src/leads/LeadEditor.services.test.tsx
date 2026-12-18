@@ -11,6 +11,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s) => ({ ...s, allowed: true })),
+  stagesByType: {},
   fields: [],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }],

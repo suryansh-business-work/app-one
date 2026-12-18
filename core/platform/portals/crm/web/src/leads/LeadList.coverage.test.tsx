@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const BASE = '/o/acme/leads';
 const views = { 'GET /api/o/acme/views/crm-leads': { items: [] }, 'GET /api/o/acme/jobs': { items: [], total: 0, page: 1, pageSize: 20 } };
-const stagesAnswer = { stages, revision: 1, counts: {}, canManage: true };
+const stagesAnswer = { stages };
 
 const row = (id: string, values: Record<string, unknown>, over: Partial<LeadRow> = {}): LeadRow => ({
   id, version: 1, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', isDuplicate: false, assigneeName: '', quality: null, distanceKm: null, geoPrecision: null,
@@ -46,7 +46,7 @@ describe('Leads table, more', () => {
   it('checks an email, opens, edits and creates from the table, and opens the quality tab', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: { 'a@b.in': { status: 'not-checked' } } },
       [`POST ${CRM}/tools/verify`]: { results: [] },
       [`GET ${CRM}/leads`]: page(rows),
@@ -73,7 +73,7 @@ describe('Leads table, more', () => {
   it('goes to the edit form and a new lead from the table', async () => {
     mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: page(rows),
       [`GET ${CRM}/leads/meta`]: { status: 500, body: { error: 'Meta is down' } },
@@ -101,7 +101,7 @@ describe('Leads table, more', () => {
   it('opens the quality tab from the score quick view', async () => {
     mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: page(rows),
       [`GET ${CRM}/leads/l1/view`]: { status: 500, body: { error: 'View is down' } },
@@ -116,7 +116,7 @@ describe('Leads table, more', () => {
   it('keeps leads when delete or recalculate is cancelled, and shows why they failed', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: page(rows),
       [`DELETE ${CRM}/leads/l1/form`]: { status: 409, body: { error: 'Someone else changed this lead.' } },
@@ -157,7 +157,7 @@ describe('Leads table, more', () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL: () => undefined }));
     mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/places`]: { items: [{ name: 'Lucknow', lat: 26.85, lng: 80.95 }] },
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: (c: { query: URLSearchParams }) => (c.query.get('city') || c.query.get('lat') ? page(rows) : page([])),
@@ -194,7 +194,7 @@ describe('Leads table, more', () => {
   });
 
   it('reads type, priority and platform options without the leads module in the definition', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`POST ${CRM}/email-statuses`]: { statuses: {} }, [`GET ${CRM}/leads`]: page([rows[0]!]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`POST ${CRM}/email-statuses`]: { statuses: {} }, [`GET ${CRM}/leads`]: page([rows[0]!]) });
     const bare = { ...definition, modules: definition.modules.filter((m) => m.id !== 'leads') } as PortalDefinition;
     renderPage(<LeadsPage title="Leads" />, { session: member, definition: bare, path: BASE });
     expect(await screen.findByText('Blue Cafe')).toBeInTheDocument();
@@ -204,21 +204,21 @@ describe('Leads table, more', () => {
 
 describe('Leads section routes, more', () => {
   it('shows the list for a path outside the section', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: '/o/acme/elsewhere' });
     expect(await screen.findByText('No leads yet.')).toBeInTheDocument();
   });
 
   it('cancels a new lead back to the list, and saves and continues into the edit form', async () => {
     const meta = {
-      lead: null, stages: stages.map((s) => ({ ...s, allowed: true })), fields: [],
+      lead: null, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
       options: { leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }], sources: [], platforms: [], lostReasons: [], collaborationTypes: [], communityTypes: [], meetupFrequencies: [] },
       cities: [], canManage: false,
     };
     const created = record({ name: 'Blue Cafe', category: 'Cafe', pipelineStage: 'new', priority: 'medium' }, { id: 'l5', version: 1 });
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/leads`]: page([]),
       [`GET ${CRM}/leads/meta`]: meta,
       [`POST ${CRM}/leads`]: { status: 201, body: { lead: created } },
@@ -246,7 +246,7 @@ describe('Leads section routes, more', () => {
   it('saves an edited lead and opens its page, and the page edits again', async () => {
     const lead = record({ name: 'Blue Cafe', category: 'Cafe', pipelineStage: 'new', priority: 'medium' }, { id: 'l1', version: 3 });
     const meta = {
-      lead, stages: stages.map((s) => ({ ...s, allowed: true })), fields: [],
+      lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
       options: { leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }], sources: [], platforms: [], lostReasons: [], collaborationTypes: [], communityTypes: [], meetupFrequencies: [] },
       cities: [], canManage: false,
     };

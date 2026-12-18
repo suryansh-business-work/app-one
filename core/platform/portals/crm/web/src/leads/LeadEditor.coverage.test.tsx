@@ -16,6 +16,7 @@ const code: CustomField = { key: 'code', label: 'Code', kind: 'text', options: [
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s) => ({ ...s, allowed: true })),
+  stagesByType: {},
   fields: [code],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
@@ -179,5 +180,56 @@ describe('Stored phone', () => {
     expect(screen.getByRole('textbox', { name: 'Mobile' })).toHaveValue('98765 43210');
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(screen.getByRole('textbox', { name: 'Mobile' })).toHaveValue('91234 56789');
+  });
+});
+
+describe('Lead form, stages by lead type', () => {
+  const own = [stages[0]!, { ...stages[1]!, key: 'agreement', name: 'Agreement' }, stages[3]!].map((s) => ({ ...s, allowed: true }));
+  const options = { ...meta().options, leadTypes: [{ value: 'business', label: 'Business' }, { value: 'partner', label: 'Partner' }] };
+  /** Opens every section of the form, then the status field. */
+  const ready = async () => fireEvent.click(await screen.findByRole('button', { name: 'Expand all' }));
+  const status = () => screen.getByRole('combobox', { name: /^Status/ });
+  const editing = (leadType: string, pipelineStage: string) => {
+    const at = stages.findIndex((s) => s.key === pipelineStage);
+    mockApi({
+      [`GET ${CRM}/leads/l1/form`]: meta({
+        lead: record({ name: 'Blue Cafe', leadType, category: 'Cafe', pipelineStage, priority: 'medium' }, { id: 'l1', version: 4 }),
+        options, stages: stages.map((s, i) => ({ ...s, allowed: i >= at })), stagesByType: { partner: own },
+      }),
+      [`POST ${CRM}/leads/duplicates`]: { items: [] },
+    });
+    renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/l1/edit` });
+  };
+
+  it('offers the stages of the picked type and keeps the nearest stage', async () => {
+    editing('business', 'qualified');
+    await ready();
+    expect(status()).toHaveTextContent('Qualified');
+    await pick('Lead type', 'Partner');
+    // "Qualified" is not a partner stage: the nearest earlier one is New.
+    expect(status()).toHaveTextContent('New');
+    await userEvent.click(status());
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['New', 'Agreement', 'Won']);
+    await userEvent.click(screen.getByRole('option', { name: 'Won' }));
+    // A stage both lists have stays as picked.
+    await pick('Lead type', 'Business');
+    expect(status()).toHaveTextContent('Won');
+  });
+
+  it('goes back to the saved stage when the type is put back', async () => {
+    editing('business', 'qualified');
+    await ready();
+    await pick('Lead type', 'Partner');
+    await pick('Lead type', 'Business');
+    expect(status()).toHaveTextContent('Qualified');
+  });
+
+  it('a new lead starts in the first stage of its type', async () => {
+    mockApi({ [`GET ${CRM}/leads/meta`]: meta({ options, stagesByType: { partner: [{ ...own[1]!, key: 'agreement' }] } }) });
+    renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/new` });
+    await ready();
+    expect(status()).toHaveTextContent('New');
+    await pick('Lead type', 'Partner');
+    expect(status()).toHaveTextContent('Agreement');
   });
 });

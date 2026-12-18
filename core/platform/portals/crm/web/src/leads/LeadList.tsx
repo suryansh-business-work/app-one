@@ -26,7 +26,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { stagesPath, type StagesAnswer } from '../api.ts';
+import { allStagesPath, type Stage } from '../api.ts';
 import { labelOf, QualificationChip, StageChip, useLeadTypes } from '../common.tsx';
 import { deleteLead, emailStatuses, leadsPath, listLeads, metaPath, startLocate, startRescore, tableQuery, verifyEmail, type FormMeta, type LeadRow } from './api.ts';
 import { FileImport, FillWithAi, useImportFields } from './import/ImportPage.tsx';
@@ -99,7 +99,7 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
   const staff = useStaffSearch('', { limit: 50 });
   const [tool, setTool] = useState<'import' | 'ai' | null>(null);
   const confirm = useConfirm();
-  const stages = useApi<StagesAnswer>(stagesPath(org.slug));
+  const stages = useApi<{ stages: Stage[] }>(allStagesPath(org.slug));
   const types = useLeadTypes();
   const [near, setNear] = useState<NearSearch | null>(null);
   const [nearOpen, setNearOpen] = useState(false);

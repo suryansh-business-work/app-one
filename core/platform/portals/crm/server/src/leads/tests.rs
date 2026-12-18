@@ -186,17 +186,6 @@ async fn a_lead_only_moves_forward() {
             .starts_with("A lead only moves forward")
     );
 
-    // The pipeline board's move refuses it too.
-    let (s, _) = w
-        .call(
-            &w.member,
-            Method::POST,
-            &format!("/leads/{id}/stage"),
-            Some(json!({ "stage": "contacted" })),
-        )
-        .await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
-
     let (s, body) = w
         .call(&w.member, Method::GET, &format!("/leads/{id}/status"), None)
         .await;
@@ -471,6 +460,259 @@ async fn removing_a_stage_with_leads_needs_a_destination() {
     w.h.drop().await;
 }
 
+/// The stages of a lead type as the settings page reads them.
+async fn stages_for(w: &World, lead_type: &str) -> Value {
+    let (s, body) = w
+        .call(
+            &w.owner,
+            Method::GET,
+            &format!("/settings/stages?type={lead_type}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    body
+}
+
+fn keys(stages: &Value) -> Vec<&str> {
+    stages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_lead_type_gets_its_own_stages_and_can_share_again() {
+    let w = world().await;
+    let biz = w.created(cafe("Blue Cafe", "+91 98765 43210")).await;
+    let mut v = cafe("Red Partner", "+91 98765 43211");
+    v["leadType"] = json!("partner");
+    let partner = w.created(v).await;
+    let (biz, partner) = (
+        biz["id"].as_str().unwrap().to_owned(),
+        partner["id"].as_str().unwrap().to_owned(),
+    );
+
+    // Until it is saved, a type reads the shared list.
+    let read = stages_for(&w, "partner").await;
+    assert_eq!(
+        (&read["own"], &read["revision"]),
+        (&json!(false), &json!(0))
+    );
+    assert_eq!(keys(&read["stages"]).len(), 7);
+    assert_eq!(read["counts"], json!({ "new": 1 }), "only partner leads");
+    let (s, _) = w
+        .call(&w.owner, Method::GET, "/settings/stages?type=nobody", None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Its own list: New, Agreement (new here), Won and Lost.
+    let mut own: Vec<Value> = read["stages"].as_array().unwrap().clone();
+    own.retain(|s| ["new", "converted", "lost"].contains(&s["key"].as_str().unwrap()));
+    let mut agreement = own[0].clone();
+    agreement["key"] = json!("");
+    agreement["name"] = json!("Agreement");
+    own.insert(1, agreement);
+    let save = |stages: &[Value], revision: i64| json!({ "leadType": "partner", "stages": stages, "revision": revision });
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            "/settings/stages",
+            Some(save(&own, 0)),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, saved) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            "/settings/stages",
+            Some(save(&own, 0)),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(
+        (&saved["own"], &saved["revision"]),
+        (&json!(true), &json!(1))
+    );
+    assert_eq!(
+        keys(&saved["stages"]),
+        ["new", "agreement", "converted", "lost"]
+    );
+    let flags: Vec<(&str, bool)> = saved["leadTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["value"].as_str().unwrap(), t["own"].as_bool().unwrap()))
+        .collect();
+    assert!(flags.contains(&("partner", true)) && flags.contains(&("business", false)));
+    // The shared list did not change, and counts only the leads that use it.
+    let shared = stages_for(&w, "").await;
+    assert_eq!(keys(&shared["stages"]).len(), 7);
+    assert_eq!(shared["counts"], json!({ "new": 1 }));
+
+    // A key means one outcome everywhere: every report over all types reads it that way.
+    let mut clash = own.clone();
+    clash[0]["outcome"] = json!("lost");
+    clash.swap(0, 3);
+    let (s, err) = w
+        .call(
+            &w.owner,
+            Method::PUT,
+            "/settings/stages",
+            Some(save(&clash, 1)),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        err["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "OUTCOME_SHARED"),
+        "{err}"
+    );
+
+    // A partner lead moves through its own stages; a business lead cannot use them.
+    let status = |id: &str| format!("/leads/{id}/status");
+    let (s, moved) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &status(&partner),
+            Some(json!({ "stage": "agreement" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{moved}");
+    assert_eq!(keys(&moved["status"]["stages"]).len(), 4);
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &status(&biz),
+            Some(json!({ "stage": "agreement" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The board, the all-types filter and the form know both lists.
+    let (_, board) = w.call(&w.member, Method::GET, "/pipeline", None).await;
+    assert_eq!(keys(&board["columns"]).len(), 8, "{board}");
+    assert_eq!(keys(&board["stages"]).len(), 7);
+    assert_eq!(keys(&board["stagesByType"]["partner"]).len(), 4);
+    let (_, board) = w
+        .call(&w.member, Method::GET, "/pipeline?type=partner", None)
+        .await;
+    assert_eq!(
+        keys(&board["columns"]),
+        ["new", "agreement", "converted", "lost"]
+    );
+    assert_eq!(board["columns"][1]["total"], 1);
+    let (_, all) = w
+        .call(&w.member, Method::GET, "/settings/stages/all", None)
+        .await;
+    assert_eq!(keys(&all["stages"]).len(), 8);
+
+    // A lead that changes type keeps the nearest stage its new type has.
+    let (s, changed) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{partner}/form"),
+            Some(json!({ "values": { "leadType": "business" }, "version": moved["lead"]["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{changed}");
+    assert_eq!(changed["lead"]["values"]["pipelineStage"], "new");
+    let (_, back) = w
+        .call(
+            &w.member,
+            Method::PUT,
+            &format!("/leads/{partner}/form"),
+            Some(json!({ "values": { "leadType": "partner" }, "version": changed["lead"]["version"] })),
+        )
+        .await;
+    let (s, _) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &status(&partner),
+            Some(json!({ "stage": "agreement" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{back}");
+
+    // Back to the shared list: the leads of a stage it does not have need a place to go.
+    let share = |to: Value| json!({ "leadType": "partner", "revision": 1, "reassign": to });
+    let path = "/settings/stages/share";
+    let (s, _) = w
+        .call(&w.member, Method::POST, path, Some(share(json!({}))))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, err) = w
+        .call(&w.owner, Method::POST, path, Some(share(json!({}))))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(err["issues"][0]["stage"], "agreement");
+    let (s, done) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            path,
+            Some(share(json!({ "agreement": "negotiation" }))),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{done}");
+    assert_eq!((&done["own"], &done["moved"]), (&json!(false), &json!(1)));
+    let lead =
+        w.h.records
+            .get(ORG, "leads", &partner)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(lead.values["pipelineStage"], "negotiation");
+    assert_eq!(lead.values["stage"], "qualified");
+    // Nothing of its own is left to remove.
+    let (s, _) = w
+        .call(&w.owner, Method::POST, path, Some(share(json!({}))))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_stage_mcp_tools_take_a_lead_type_and_ask_first() {
+    let w = world().await;
+    let mut mcp = w.h.mcp().await;
+    let read = mcp
+        .call(
+            "crm_list_stages",
+            json!({ "org": ORG, "leadType": "partner" }),
+        )
+        .await
+        .unwrap();
+    let mut own = read["stages"].clone();
+    own.as_array_mut().unwrap().remove(1);
+    let save = json!({ "org": ORG, "reason": "Partners skip a call", "confirm": true, "leadType": "partner", "stages": own, "revision": 0 });
+    let saved = mcp.call("crm_save_stages", save).await.unwrap();
+    assert_eq!(
+        (&saved["own"], &saved["revision"]),
+        (&json!(true), &json!(1))
+    );
+    let share =
+        json!({ "org": ORG, "reason": "One list again", "leadType": "partner", "revision": 1 });
+    assert!(mcp.call("crm_share_stages", share.clone()).await.is_err());
+    let mut sure = share;
+    sure["confirm"] = json!(true);
+    let shared = mcp.call("crm_share_stages", sure).await.unwrap();
+    assert_eq!(shared["own"], false);
+    assert_eq!(keys(&shared["stages"]).len(), 7);
+    w.h.drop().await;
+}
+
 #[tokio::test]
 async fn the_ai_suggests_stages_without_saving_them() {
     let w = world_with(true).await;
@@ -496,8 +738,14 @@ async fn the_ai_suggests_stages_without_saving_them() {
 
     let h = w.h.records.clone();
     let task = tokio::spawn(async move {
-        crate::leads::settings::suggest_stages(&h, ORG, "Win cafes in Lucknow", "owner@acme.com")
-            .await
+        crate::leads::settings::suggest_stages(
+            &h,
+            ORG,
+            "",
+            "Win cafes in Lucknow",
+            "owner@acme.com",
+        )
+        .await
     });
     w.h.ai_reply(
         ORG,
@@ -548,6 +796,7 @@ async fn the_lead_mcp_tools_work_leads_and_ask_before_hard_changes() {
         "crm_job_status",
         "crm_list_stages",
         "crm_save_stages",
+        "crm_share_stages",
         "crm_suggest_stages",
         "crm_list_custom_fields",
         "crm_save_custom_field",
@@ -711,24 +960,25 @@ async fn a_lead_that_changed_mid_save_rolls_the_whole_stage_save_back() {
         .await
         .unwrap();
     assert!(matches!(done, portal_engine::records::Outcome::Done(_)));
-    let (old, revision) = crate::store::stages_of(&records.db, ORG).await.unwrap();
-    let next: Vec<_> = old.iter().filter(|s| s.key != "new").cloned().collect();
-    let moves = vec![(stale, "new".to_owned(), "contacted".to_owned())];
-    let err = crate::leads::settings::save_and_move(
-        records,
-        ORG,
-        &next,
+    let before = crate::store::pipelines_of(&records.db, ORG).await.unwrap();
+    let revision = before.shared.revision;
+    let mut next = before.shared.stages.clone();
+    next.retain(|s| s.key != "new");
+    let target = crate::leads::settings::Target {
+        kind: crate::store::stages_kind(None),
+        next: &next,
+        keep: true,
         revision,
-        &moves,
-        "owner@acme.com",
-    )
-    .await
-    .unwrap_err();
+    };
+    let moves = vec![(stale, "new".to_owned(), "contacted".to_owned())];
+    let err =
+        crate::leads::settings::save_and_move(records, ORG, &target, &moves, "owner@acme.com")
+            .await
+            .unwrap_err();
     assert_eq!(err.status, StatusCode::CONFLICT);
     // Nothing was saved: the pipeline still has "new" and the lead is still in it.
-    let (after, rev_after) = crate::store::stages_of(&records.db, ORG).await.unwrap();
-    assert_eq!(rev_after, revision);
-    assert!(after.iter().any(|s| s.key == "new"));
+    let after = crate::store::pipelines_of(&records.db, ORG).await.unwrap();
+    assert_eq!(after, before);
     let lead = records
         .get(ORG, crate::leads::service::MODULE, &id)
         .await

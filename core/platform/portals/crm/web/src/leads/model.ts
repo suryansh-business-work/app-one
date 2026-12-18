@@ -3,8 +3,8 @@
  * so the form shows a mistake as it is typed and the server refuses only what changed meanwhile (duplicates).
  */
 import { duplicateRowErrors, phoneKey, type PortalRecord } from '@dashapp/platform-ui';
-import type { CustomField } from '../api.ts';
-import type { Contact, LeadValues, Profile, Service, SocialLink } from './api.ts';
+import { stagesFor, type CustomField, type Option } from '../api.ts';
+import type { Contact, FormMeta, LeadValues, Profile, Service, SocialLink } from './api.ts';
 
 export const LIMITS = {
   nameMin: 2, nameMax: 120, contactText: 80, phone: 20, link: 2048, handle: 80, rateCard: 500, socialLinks: 20, socialName: 60,
@@ -27,6 +27,21 @@ export function blankLead(firstStage = ''): LeadValues {
     platform: '', profile: blankProfile(), photo: null, tags: [], customValues: {}, pipelineStage: firstStage, priority: 'medium', leadSource: '',
     assignee: '', owner: '', nextFollowUp: '', value: null, doNotContact: false, lostReason: '', notes: '',
   };
+}
+
+/** The new lead a form opens with: the organization's own first choices where it does not offer the usual ones. */
+export function newLead(meta: Pick<FormMeta, 'options' | 'stages' | 'stagesByType'>): LeadValues {
+  const first = (options: Option[], usual: string) => (options.find((o) => o.value === usual) ?? options[0])?.value ?? usual;
+  const leadType = first(meta.options.leadTypes, 'business');
+  return { ...blankLead(stagesFor(meta, leadType)[0]?.key), leadType, priority: first(meta.options.priorities, 'medium') };
+}
+
+/** The stage a lead gets in another pipeline (the server's `stages::carry_over`): its own, else the nearest earlier one, else the first. */
+export function carryOver(from: ReadonlyArray<{ key: string }>, to: ReadonlyArray<{ key: string }>, current: string): string {
+  const has = (key: string) => to.some((s) => s.key === key);
+  if (has(current)) return current;
+  const before = from.slice(0, Math.max(0, from.findIndex((s) => s.key === current))).reverse();
+  return (before.find((s) => has(s.key)) ?? to[0])?.key ?? current;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');

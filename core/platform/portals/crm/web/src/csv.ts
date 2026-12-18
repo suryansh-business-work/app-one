@@ -31,6 +31,3 @@ export function parseCsv(text: string): string[][] {
   }
   return rows.filter((r) => r.some((c) => c.trim() !== ''));
 }
-
-/** "Lead Type", "lead_type", "leadtype" → "leadtype": how a column header is matched to a field. */
-export const normalise = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');

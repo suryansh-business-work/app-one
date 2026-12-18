@@ -100,7 +100,7 @@ pub async fn home(
     let window = insights::range_window(range, from, to, now, offset).map_err(invalid)?;
     let all = facts(records, org).await?;
     let picked: Vec<&LeadFacts> = all.iter().filter(|l| window.holds(l.created_ms)).collect();
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let mut v = insights::home(&picked, &stage_list, &lead_types(records, org));
     v["range"] = json!(if range.is_empty() { "all" } else { range });
     v["from"] = json!(window.from.map(insights::iso));
@@ -117,7 +117,11 @@ pub async fn dashboard(records: &Records, org: &str, f: &LeadFilter) -> ApiResul
         .iter()
         .filter(|l| window.holds(l.created_ms) && f.picks(l))
         .collect();
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
+    let stage_list = match f.lead_type.trim() {
+        "" => pipelines.merged(),
+        t => pipelines.of(t).to_vec(),
+    };
     let mut types = lead_types(records, org);
     if !f.lead_type.trim().is_empty() {
         types.retain(|(v, _)| v == f.lead_type.trim());
@@ -177,16 +181,19 @@ async fn funnel_parts(
         .iter()
         .filter(|l| window.holds(l.created_ms) && f.picks(l))
         .collect();
-    let (stage_list, _) = store::stages_of(&records.db, org).await?;
+    let pipelines = store::pipelines_of(&records.db, org).await?;
     let history = store::history(&records.db, org, None).await?;
     let mut types = lead_types(records, org);
     if !f.lead_type.trim().is_empty() {
         types.retain(|(v, _)| v == f.lead_type.trim());
     }
     let (report, mut extra) =
-        insights::funnel_report(&picked, &stage_list, &history, &types, store::now_ms());
+        insights::funnel_report(&picked, &pipelines, &history, &types, store::now_ms());
     extra["funnel"] = serde_json::to_value(&report).map_err(|e| ApiError::internal(&e))?;
-    extra["stages"] = json!(stage_list);
+    extra["stages"] = json!(match f.lead_type.trim() {
+        "" => pipelines.merged(),
+        t => pipelines.of(t).to_vec(),
+    });
     extra["entityType"] = json!(Some(f.lead_type.trim()).filter(|t| !t.is_empty()));
     Ok((extra, report))
 }

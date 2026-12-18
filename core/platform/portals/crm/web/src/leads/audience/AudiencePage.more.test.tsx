@@ -221,7 +221,7 @@ describe('Audience › Leads, the filter drawer', () => {
 
 const lead = record({ name: 'Blue Cafe', leadType: 'business', category: 'Cafe', pipelineStage: 'new', priority: 'high', contacts: JSON.stringify([{ name: 'Asha', role: '', phone: '+91 98765 43210', whatsapp: '', email: '' }]) }, { id: 'a', version: 4 });
 const meta: FormMeta = {
-  lead, stages: stages.map((s) => ({ ...s, allowed: true })), fields: [],
+  lead, stages: stages.map((s) => ({ ...s, allowed: true })), stagesByType: {}, fields: [],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }], priorities: [{ value: 'high', label: 'High' }], sources: [], platforms: [], lostReasons: [],
     collaborationTypes: [], communityTypes: [], meetupFrequencies: [],

@@ -2,15 +2,15 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { CustomField, Stage, StagesAnswer } from '../api.ts';
+import type { CustomField, Stage } from '../api.ts';
 import { CustomFields, moved, optionsOf, slug } from '../CustomFields.tsx';
-import { CRM, definition, member, owner, pick, stages } from '../fixtures.ts';
+import { CRM, definition, member, owner, pick, stages, stagesAnswer as answerOf } from '../fixtures.ts';
 import { LeadStages, listIssues, removedWithLeads, withOutcome } from '../LeadStages.tsx';
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const failed = { status: 500, body: { error: 'Something went wrong on our side. Try again.' } };
-const stagesAnswer = (canManage: boolean, counts: Record<string, number> = { new: 2, contacted: 3 }): StagesAnswer => ({ stages, revision: 4, counts, canManage });
+const stagesAnswer = (canManage: boolean, counts: Record<string, number> = { new: 2, contacted: 3 }) => answerOf({ counts, canManage });
 
 async function pickNth(label: string, index: number, option: string) {
   await userEvent.click(screen.getAllByRole('combobox', { name: label })[index]!);
@@ -153,7 +153,7 @@ describe('Lead stages page', () => {
     await userEvent.type(within(dialog).getByLabelText('Goal (optional)'), 'Win cafes');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Suggest' }));
     expect(await within(dialog).findByText('Short and simple.')).toBeInTheDocument();
-    expect(api.to(`POST ${CRM}/settings/stages/suggest`)[0]?.body).toEqual({ goal: 'Win cafes' });
+    expect(api.to(`POST ${CRM}/settings/stages/suggest`)[0]?.body).toEqual({ leadType: '', goal: 'Win cafes' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
     expect(screen.getAllByLabelText('Name')).toHaveLength(2);
     expect(screen.getByDisplayValue('Spotted')).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { record } from '@dashapp/platform-ui/testing';
 import { describe, expect, it } from 'vitest';
 import type { CustomField } from '../api.ts';
-import { blankContact, blankLead, cleanTags, contactsOf, customErrors, distanceText, errorLabel, isWebUrl, leadErrors, profileOf, toPayload, valuesOf } from './model.ts';
+import { blankContact, blankLead, carryOver, cleanTags, contactsOf, customErrors, distanceText, errorLabel, isWebUrl, leadErrors, newLead, profileOf, toPayload, valuesOf } from './model.ts';
 
 const field = (over: Partial<CustomField>): CustomField => ({
   key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '', hint: '', leadTypes: [], required: false, active: true, ...over,
@@ -80,5 +80,29 @@ describe('Lead form rules', () => {
     expect(errorLabel('custom.seats')).toBe('seats');
     expect(errorLabel('pipelineStage')).toBe('Status');
     expect(errorLabel('mystery')).toBe('mystery');
+  });
+});
+
+describe('A lead and the stages of its type', () => {
+  const list = (...keys: string[]) => keys.map((key) => ({ key }));
+
+  it('keeps the stage, or takes the nearest earlier one the other list has', () => {
+    const from = list('new', 'contacted', 'meeting', 'won');
+    expect(carryOver(from, list('new', 'won'), 'won')).toBe('won');
+    expect(carryOver(from, list('new', 'contacted', 'won'), 'meeting')).toBe('contacted');
+    expect(carryOver(from, list('intro', 'won'), 'meeting')).toBe('intro');
+    expect(carryOver(from, list('new'), 'odd')).toBe('new');
+    expect(carryOver(from, [], 'meeting')).toBe('meeting');
+  });
+
+  it('starts a new lead with what the organization offers', () => {
+    const option = (value: string) => ({ value, label: value });
+    const stage = (key: string) => ({ key }) as never;
+    const meta = (leadTypes: string[], priorities: string[]) => ({
+      options: { leadTypes: leadTypes.map(option), priorities: priorities.map(option) } as never, stages: [stage('new')], stagesByType: { venue: [stage('spotted')] },
+    });
+    expect(newLead(meta(['venue', 'business'], ['low', 'medium']))).toMatchObject({ leadType: 'business', priority: 'medium', pipelineStage: 'new' });
+    expect(newLead(meta(['venue'], ['hot']))).toMatchObject({ leadType: 'venue', priority: 'hot', pipelineStage: 'spotted' });
+    expect(newLead({ ...meta([], []), stages: [] })).toMatchObject({ leadType: 'business', priority: 'medium', pipelineStage: '' });
   });
 });

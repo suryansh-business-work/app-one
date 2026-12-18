@@ -438,7 +438,7 @@ fn check_ready(b: &RecordView, subject: &str, body: &str) -> ApiResult<()> {
 }
 
 struct Renderer {
-    stages: Vec<crate::stages::Stage>,
+    pipelines: crate::stages::Pipelines,
     types: Vec<(String, String)>,
     from_name: String,
     signature: String,
@@ -447,13 +447,13 @@ struct Renderer {
 
 impl Renderer {
     async fn new(records: &Records, org: &str) -> ApiResult<Self> {
-        let (stages, _) = store::stages_of(&records.db, org).await?;
+        let pipelines = store::pipelines_of(&records.db, org).await?;
         let (data, _) = store::setting(&records.db, org, "email").await?;
         let d = data
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
         Ok(Self {
-            stages,
+            pipelines,
             types: service::labelled(records, org, "leadType"),
             from_name: text(&d, "fromName").unwrap_or_default(),
             signature: text(&d, "signature").unwrap_or_default(),
@@ -463,12 +463,8 @@ impl Renderer {
 
     fn render(&self, l: &RecordView, subject: &str, body: &str) -> (String, String) {
         let stage_key = text(&l.values, "pipelineStage").unwrap_or_default();
-        let stage = self
-            .stages
-            .iter()
-            .find(|s| s.key == stage_key)
-            .map_or(stage_key.clone(), |s| s.name.clone());
         let kind = text(&l.values, "leadType").unwrap_or_default();
+        let stage = self.pipelines.name(&kind, &stage_key);
         let label = self
             .types
             .iter()

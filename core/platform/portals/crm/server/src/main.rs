@@ -4,7 +4,6 @@
 //! funnel and quality analytics, lead research, moving and importing leads, the email verifier, email-template
 //! rendering and broadcasts.
 
-mod analytics;
 mod checks;
 mod data;
 mod leads;

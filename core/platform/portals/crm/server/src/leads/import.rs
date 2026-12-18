@@ -225,12 +225,13 @@ pub struct Choices {
     pub types: Vec<(String, String)>,
     pub priorities: Vec<(String, String)>,
     pub sources: Vec<(String, String)>,
+    /// Every pipeline's stages: a lead type the file does not name right still finds its stage.
     pub stages: Vec<(String, String)>,
 }
 
 impl Choices {
     pub async fn of(records: &Records, org: &str) -> ApiResult<Self> {
-        let (stage_list, _) = store::stages_of(&records.db, org).await?;
+        let stage_list = store::pipelines_of(&records.db, org).await?.merged();
         Ok(Self {
             types: service::labelled(records, org, "leadType"),
             priorities: service::labelled(records, org, "priority"),

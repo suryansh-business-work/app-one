@@ -21,12 +21,13 @@ const row = (over: Partial<LeadRow> & { values?: Record<string, unknown> } = {})
   values: { name: 'Blue Cafe', leadType: 'business', city: 'Lucknow', pipelineStage: 'new', priority: 'medium', email: 'hello@blue.in', contacts: JSON.stringify([{ phone: '+91 98765 43210' }]), ...over.values },
 });
 const page = (items: LeadRow[], extra: Partial<LeadPage> = {}): LeadPage => ({ items, total: items.length, page: 1, pageSize: 25, unlocated: null, lowQuality: 50, ...extra });
-const stagesAnswer = { stages, revision: 1, counts: {}, canManage: true };
+const stagesAnswer = { stages };
 
 const seats: CustomField = { key: 'seats', label: 'Seats', kind: 'number', options: [], multi: false, placeholder: '', defaultValue: '20', hint: 'Indoor seats', leadTypes: [], required: false, active: true };
 const meta = (over: Partial<FormMeta> = {}): FormMeta => ({
   lead: null,
   stages: stages.map((s, i) => ({ ...s, allowed: i >= 0 })),
+  stagesByType: {},
   fields: [seats],
   options: {
     leadTypes: [{ value: 'business', label: 'Business' }, { value: 'creator', label: 'Creator' }], priorities: [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
@@ -50,7 +51,7 @@ describe('Leads section routes', () => {
   });
 
   it('shows not found for an unknown address and goes back', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`GET ${CRM}/leads`]: page([]) });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: `${BASE}/l1/x/y` });
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Back to leads' }));
@@ -70,7 +71,7 @@ describe('Leads table', () => {
   it('lists leads with duplicates, scores and low-quality rows, and searches on the server', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: { 'hello@blue.in': { status: 'verified' } } },
       [`GET ${CRM}/leads`]: page([
         row({ isDuplicate: true, quality: { score: 30, maxScore: 100, classification: 'cold', classificationLabel: 'Cold', qualification: 'not-qualified', verification: 'unverified', failedGates: [], factors: [{ label: 'Contact', points: 10, max: 30 }] } }),
@@ -94,7 +95,7 @@ describe('Leads table', () => {
   it('deletes a lead after asking, then reloads', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: page([row()]),
       [`DELETE ${CRM}/leads/l1/form`]: { status: 204 },
@@ -112,7 +113,7 @@ describe('Leads table', () => {
   it('starts recalculating every score after asking', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/leads`]: page([]),
       [`POST ${CRM}/leads/rescore`]: { id: 'j1', kind: 'lead-rescore', status: 'running' },
     });
@@ -127,7 +128,7 @@ describe('Leads table', () => {
   it('finds leads near a city and clears the search', async () => {
     const api = mockApi({
       ...views,
-      [`GET ${CRM}/settings/stages`]: stagesAnswer,
+      [`GET ${CRM}/settings/stages/all`]: stagesAnswer,
       [`GET ${CRM}/places`]: { items: [{ name: 'Lucknow', lat: 26.85, lng: 80.95 }] },
       [`POST ${CRM}/email-statuses`]: { statuses: {} },
       [`GET ${CRM}/leads`]: (c: { query: URLSearchParams }) => (c.query.get('city') || c.query.get('lat') ? page([row({ distanceKm: 2.34, geoPrecision: 'city' })], { unlocated: 2 }) : page([])),
@@ -153,7 +154,7 @@ describe('Leads table', () => {
   });
 
   it('says when the browser cannot share its location', async () => {
-    mockApi({ ...views, [`GET ${CRM}/settings/stages`]: stagesAnswer, [`GET ${CRM}/places`]: { items: [] }, [`GET ${CRM}/leads`]: page([]) });
+    mockApi({ ...views, [`GET ${CRM}/settings/stages/all`]: stagesAnswer, [`GET ${CRM}/places`]: { items: [] }, [`GET ${CRM}/leads`]: page([]) });
     vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition: (_ok: unknown, fail: (e: { code: number }) => void) => fail({ code: 1 }) } });
     renderPage(<LeadsPage title="Leads" />, { session: member, definition, path: BASE });
     await userEvent.click(await screen.findByRole('button', { name: 'Nearby' }));

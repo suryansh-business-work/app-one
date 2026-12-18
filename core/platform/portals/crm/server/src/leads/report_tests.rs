@@ -617,10 +617,8 @@ async fn a_broadcast_runs_through_the_throttled_sender_and_counts_outcomes() {
         Some(json!({ "outcome": "opted-out" })),
     )
     .await;
-    let lead = w
-        .ok(&w.member, Method::GET, &format!("/crm/leads/{a}"), None)
-        .await;
-    assert_eq!(lead["lead"]["values"]["doNotContact"], true, "{lead}");
+    let lead = w.h.records.get(ORG, "leads", &a).await.unwrap().unwrap();
+    assert_eq!(lead.values["doNotContact"], true);
     let (s, _) = w
         .call(
             &w.member,

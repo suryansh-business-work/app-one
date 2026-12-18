@@ -694,7 +694,6 @@ pub const TOP: usize = 10;
 #[derive(Debug, Clone, Default)]
 pub struct LeadFacts {
     pub id: String,
-    pub name: String,
     pub lead_type: String,
     pub stage: String,
     pub priority: String,
@@ -704,8 +703,6 @@ pub struct LeadFacts {
     pub score: Option<f64>,
     pub qualification: String,
     pub next_follow_up: Option<String>,
-    /// YYYY-MM-DD of `createdAt`.
-    pub created_day: String,
     pub has_phone: bool,
     pub has_email: bool,
     pub has_social: bool,
@@ -765,7 +762,6 @@ impl LeadFacts {
         let t = |k: &str| text(values, k).unwrap_or_default();
         Self {
             id: id.to_owned(),
-            name: t("name"),
             lead_type: t("leadType"),
             stage: t("stage"),
             priority: t("priority"),
@@ -775,7 +771,6 @@ impl LeadFacts {
             score: values.get("score").and_then(Value::as_f64),
             qualification: t("qualification"),
             next_follow_up: text(values, "nextFollowUp"),
-            created_day: created_at.get(..10).unwrap_or_default().to_owned(),
             has_phone: text(values, "phone").is_some() || text(values, "whatsapp").is_some(),
             has_email: text(values, "email").is_some(),
             has_social: text(values, "socialProfile").is_some(),
@@ -835,200 +830,6 @@ pub fn top_slices<'a>(values: impl IntoIterator<Item = &'a str>, fold: bool) -> 
         });
     }
     named
-}
-
-/// The leads dashboard: totals, per type, per stage (in pipeline order), priorities, sources, cities, quality bands,
-/// follow-ups, ages, contact coverage, owners and a 30-day trend. `outcome` answers a stage key's outcome.
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
-pub fn dashboard(
-    leads: &[LeadFacts],
-    stages: &[crate::stages::Stage],
-    types: &[(String, String)],
-    today: &str,
-) -> Value {
-    use crate::stages::{average, ratio};
-    let outcome = |key: &str| {
-        stages
-            .iter()
-            .find(|s| s.key == key)
-            .map_or("open", |s| s.outcome.as_str())
-    };
-    let is_open = |l: &LeadFacts| outcome(&l.stage) == "open";
-    let won = leads.iter().filter(|l| outcome(&l.stage) == "won").count();
-    let lost = leads.iter().filter(|l| outcome(&l.stage) == "lost").count();
-    let open: Vec<&LeadFacts> = leads.iter().filter(|l| is_open(l)).collect();
-    let overdue = |l: &LeadFacts| l.next_follow_up.as_deref().is_some_and(|d| d < today);
-    let scored: Vec<f64> = leads.iter().filter_map(|l| l.score).collect();
-
-    let by_type: Vec<Value> = types
-        .iter()
-        .map(|(value, label)| {
-            let mine: Vec<&LeadFacts> = leads.iter().filter(|l| &l.lead_type == value).collect();
-            let w = mine.iter().filter(|l| outcome(&l.stage) == "won").count();
-            let scores: Vec<f64> = mine.iter().filter_map(|l| l.score).collect();
-            json!({
-                "leadType": value, "label": label, "total": mine.len(),
-                "open": mine.iter().filter(|l| is_open(l)).count(), "won": w,
-                "lost": mine.iter().filter(|l| outcome(&l.stage) == "lost").count(),
-                "conversionRate": ratio(w, mine.len()),
-                "avgQualityScore": average(scores.iter().sum(), scores.len()),
-            })
-        })
-        .collect();
-
-    let mut stage_rows: Vec<Value> = stages
-        .iter()
-        .map(|s| json!({ "key": s.key, "name": s.name, "tone": s.tone, "outcome": s.outcome, "count": leads.iter().filter(|l| l.stage == s.key).count() }))
-        .collect();
-    for slice in top_slices(
-        leads
-            .iter()
-            .filter(|l| !stages.iter().any(|s| s.key == l.stage))
-            .map(|l| l.stage.as_str()),
-        false,
-    ) {
-        let key = if slice.key.is_empty() {
-            NONE_KEY.to_owned()
-        } else {
-            slice.key
-        };
-        stage_rows.push(json!({ "key": key, "name": key, "tone": "neutral", "outcome": "open", "count": slice.count }));
-    }
-
-    let priorities: Vec<Slice> = ["high", "medium", "low"]
-        .into_iter()
-        .map(|p| Slice {
-            key: p.into(),
-            count: leads.iter().filter(|l| l.priority == p).count(),
-        })
-        .chain(
-            std::iter::once(Slice {
-                key: NONE_KEY.into(),
-                count: leads.iter().filter(|l| l.priority.is_empty()).count(),
-            })
-            .filter(|s| s.count > 0),
-        )
-        .collect();
-
-    let bands = ["0-19", "20-39", "40-59", "60-79", "80-100"];
-    let mut band_counts = [0_usize; 5];
-    for s in &scored {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let i = ((s / 20.0).floor() as usize).min(4);
-        band_counts[i] += 1;
-    }
-    let mut quality_bands: Vec<Slice> = bands
-        .iter()
-        .zip(band_counts)
-        .map(|(k, c)| Slice {
-            key: (*k).into(),
-            count: c,
-        })
-        .collect();
-    quality_bands.push(Slice {
-        key: "unscored".into(),
-        count: leads.len() - scored.len(),
-    });
-
-    let follow = |key: &str| -> usize {
-        open.iter()
-            .filter(|l| match (key, l.next_follow_up.as_deref()) {
-                ("overdue", Some(d)) => d < today,
-                ("today", Some(d)) => d == today,
-                ("upcoming", Some(d)) => d > today,
-                ("none", None) => true,
-                _ => false,
-            })
-            .count()
-    };
-    let age_of = |l: &LeadFacts| {
-        portal_engine::calendar::day_number(today)
-            .zip(portal_engine::calendar::day_number(&l.created_day))
-            .map_or(0, |(a, b)| a - b)
-    };
-    let ages: Vec<Slice> = [
-        ("d0-7", 0, 7),
-        ("d8-30", 8, 30),
-        ("d31-90", 31, 90),
-        ("d90-plus", 91, i64::MAX),
-    ]
-    .into_iter()
-    .map(|(k, lo, hi)| Slice {
-        key: k.into(),
-        count: leads
-            .iter()
-            .filter(|l| (lo..=hi).contains(&age_of(l)))
-            .count(),
-    })
-    .collect();
-
-    let mut owners: BTreeMap<String, (usize, usize, usize, usize)> = BTreeMap::new();
-    for l in leads.iter().filter(|l| !l.owner.is_empty()) {
-        let o = owners.entry(l.owner.clone()).or_default();
-        o.0 += 1;
-        if is_open(l) {
-            o.1 += 1;
-            if overdue(l) {
-                o.3 += 1;
-            }
-        }
-        if outcome(&l.stage) == "won" {
-            o.2 += 1;
-        }
-    }
-    let mut owner_rows: Vec<(String, (usize, usize, usize, usize))> = owners.into_iter().collect();
-    owner_rows.sort_by(|a, b| {
-        b.1.0
-            .cmp(&a.1.0)
-            .then(b.1.1.cmp(&a.1.1))
-            .then(a.0.cmp(&b.0))
-    });
-    owner_rows.truncate(TOP);
-
-    let trend: Vec<Value> = (0..30)
-        .rev()
-        .map(|back| {
-            let day = portal_engine::calendar::add_days(today, -back);
-            let added: Vec<&LeadFacts> = leads.iter().filter(|l| l.created_day == day).collect();
-            json!({ "day": day, "total": added.len(), "won": added.iter().filter(|l| outcome(&l.stage) == "won").count() })
-        })
-        .collect();
-
-    let follow_ups: Vec<Slice> = ["overdue", "today", "upcoming", "none"]
-        .iter()
-        .map(|k| Slice {
-            key: (*k).into(),
-            count: follow(k),
-        })
-        .collect();
-    json!({
-        "totals": {
-            "total": leads.len(), "open": open.len(), "won": won, "lost": lost,
-            "conversionRate": ratio(won, leads.len()), "winRate": ratio(won, won + lost),
-            "unassigned": leads.iter().filter(|l| l.owner.is_empty()).count(),
-            "highPriority": leads.iter().filter(|l| l.priority == "high").count(),
-            "overdueFollowUps": open.iter().filter(|l| overdue(l)).count(),
-            "scored": scored.len(),
-            "qualified": leads.iter().filter(|l| l.qualification == "qualified").count(),
-            "avgQualityScore": average(scored.iter().sum(), scored.len()),
-        },
-        "byType": by_type,
-        "stages": stage_rows,
-        "priorities": priorities,
-        "sources": top_slices(leads.iter().map(|l| l.source.as_str()), false),
-        "cities": top_slices(leads.iter().map(|l| l.city.as_str()), true),
-        "qualityBands": quality_bands,
-        "followUps": follow_ups,
-        "ages": ages,
-        "contact": {
-            "withPhone": leads.iter().filter(|l| l.has_phone).count(),
-            "withEmail": leads.iter().filter(|l| l.has_email).count(),
-            "withSocial": leads.iter().filter(|l| l.has_social).count(),
-            "withWebsite": leads.iter().filter(|l| l.has_website).count(),
-        },
-        "owners": owner_rows.into_iter().map(|(o, (t, op, w, od))| json!({ "owner": o, "total": t, "open": op, "won": w, "overdue": od })).collect::<Vec<_>>(),
-        "trend": trend,
-    })
 }
 
 #[cfg(test)]
@@ -1292,64 +1093,5 @@ mod tests {
                 count: 2
             }
         );
-    }
-
-    #[test]
-    fn the_dashboard_adds_up() {
-        let stages = crate::stages::defaults();
-        let lead = |stage: &str, extra: Value| {
-            let mut v = vals(json!({ "name": "L", "stage": stage, "leadType": "business" }));
-            v.extend(vals(extra));
-            LeadFacts::of("x", &v, "2026-12-10T10:00:00Z")
-        };
-        let leads = vec![
-            lead(
-                "new",
-                json!({ "owner": "asha", "nextFollowUp": "2026-12-01", "priority": "high", "score": 85, "qualification": "qualified", "email": "a@b.co" }),
-            ),
-            lead("converted", json!({ "owner": "asha", "score": 30 })),
-            lead("lost", json!({})),
-            lead("retired", json!({ "nextFollowUp": "2026-12-12" })),
-        ];
-        let d = dashboard(
-            &leads,
-            &stages,
-            &[("business".into(), "Business".into())],
-            "2026-12-12",
-        );
-        assert_eq!(d["totals"]["total"], 4);
-        assert_eq!(d["totals"]["open"], 2);
-        assert_eq!(
-            (d["totals"]["won"].clone(), d["totals"]["lost"].clone()),
-            (json!(1), json!(1))
-        );
-        assert_eq!(d["totals"]["winRate"], 0.5);
-        assert_eq!(d["totals"]["conversionRate"], 0.25);
-        assert_eq!(d["totals"]["overdueFollowUps"], 1);
-        assert_eq!(d["totals"]["unassigned"], 2);
-        assert_eq!(d["totals"]["avgQualityScore"], 57.5);
-        assert_eq!(d["byType"][0]["won"], 1);
-        assert_eq!(d["stages"][0]["count"], 1);
-        assert_eq!(
-            d["stages"].as_array().unwrap().last().unwrap()["key"],
-            "retired"
-        );
-        assert_eq!(d["qualityBands"][4]["count"], 1);
-        assert_eq!(
-            d["qualityBands"][5],
-            json!({ "key": "unscored", "count": 2 })
-        );
-        assert_eq!(
-            d["followUps"],
-            json!([{ "key": "overdue", "count": 1 }, { "key": "today", "count": 1 }, { "key": "upcoming", "count": 0 }, { "key": "none", "count": 0 }])
-        );
-        assert_eq!(d["ages"][0]["count"], 4);
-        assert_eq!(
-            d["owners"][0],
-            json!({ "owner": "asha", "total": 2, "open": 1, "won": 1, "overdue": 1 })
-        );
-        assert_eq!(d["trend"].as_array().unwrap().len(), 30);
-        assert_eq!(d["trend"][27]["total"], 4);
-        assert_eq!(d["contact"]["withEmail"], 1);
     }
 }
