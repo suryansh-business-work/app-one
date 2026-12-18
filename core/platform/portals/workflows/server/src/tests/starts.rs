@@ -1,6 +1,7 @@
 //! What starts a run: events of any portal, schedules, templates that really run.
 
 use super::*;
+use portal_engine::testing::definition_event;
 
 fn on_lead(rules: Value, once: bool) -> Drawing {
     let mut d = with_inputs(
@@ -104,7 +105,7 @@ async fn one_run_per_record_and_private_values_stay_out() {
     let mut d = single("merge", json!({}));
     d.starts.events = serde_json::from_value(json!([{ "event": "hr.leave.created" }])).unwrap();
     let id = w.live("Leave", &d).await;
-    let values = json!({ "person": ASHA, "reason": "A private matter" });
+    let values = json!({ "employee": ASHA, "reason": "A private matter", "mood": "A newer field" });
     w.h.send(event(
         "hr.leave.created",
         "acme",
@@ -118,6 +119,7 @@ async fn one_run_per_record_and_private_values_stay_out() {
     let run = w.after(&run).await;
     assert!(run.to_string().contains(ASHA), "{run}");
     assert!(!run.to_string().contains("private matter"), "{run}");
+    assert!(!run.to_string().contains("newer field"), "{run}");
     // A start that a limit refuses is said on the workflow.
     let mut d = on_lead(json!([]), false);
     d.limits.runs_per_day = 1;
@@ -127,6 +129,80 @@ async fn one_run_per_record_and_private_values_stay_out() {
     assert_eq!(runs_of(&w, &id).await.len(), 1);
     let v = w.get(CEO, &format!("~/flows/{id}")).await;
     assert!(text(&v["live"]["skipped"]).contains("24 hours"), "{v}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_portal_starts_nothing_until_it_says_what_it_is_made_of() {
+    let w = World::silent(None).await;
+    let id = w.live("Leads", &on_lead(json!([]), false)).await;
+    let on = |kind: &str| {
+        let mut d = single("merge", json!({}));
+        d.starts.events = serde_json::from_value(json!([{ "event": kind }])).unwrap();
+        d
+    };
+    w.h.send(lead("acme", 0, "l1", "Sam")).await;
+    assert!(runs_of(&w, &id).await.is_empty());
+    let v = w.get(CEO, &format!("~/flows/{id}")).await;
+    assert!(
+        text(&v["live"]["skipped"]).starts_with("crm did not say"),
+        "{v}"
+    );
+    // The picker learns that the event exists, not what is in it.
+    let seen = w.get(ASHA, "~/flow-catalog").await["seen"].to_string();
+    assert!(
+        seen.contains("crm.leads.updated") && !seen.contains("city"),
+        "{seen}"
+    );
+
+    let mut crm = definition_event("crm");
+    let leads = crm.data["modules"].as_array_mut().unwrap();
+    let leads = leads.iter_mut().find(|m| m["id"] == "leads").unwrap();
+    let key = leads["titleField"].clone();
+    let fields = leads["fields"].as_array_mut().unwrap();
+    fields.iter_mut().find(|f| f["key"] == key).unwrap()["private"] = json!(true);
+    w.h.send(definition_event("crm")).await;
+    w.h.send(lead("acme", 0, "l2", "Sam")).await;
+    let run = text(&runs_of(&w, &id).await[0]["id"]);
+    let run = w.after(&run).await;
+    assert_eq!(
+        (&run["event"]["id"], &run["event"]["title"]),
+        (&json!("l2"), &json!("Cafe Blue"))
+    );
+    assert_eq!(run["event"]["values"]["city"], "Pune");
+
+    // Its name is private from now on: neither the field nor the title made of it gets out.
+    crm.data["since"] = json!(crm.data["since"].as_i64().unwrap() + 1000);
+    w.h.send(crm).await;
+    w.h.send(lead("acme", 0, "l3", "Sam")).await;
+    let all = runs_of(&w, &id).await;
+    assert_eq!(all.len(), 2);
+    let mut last = Value::Null;
+    for r in &all {
+        let run = w.after(&text(&r["id"])).await;
+        if run["event"]["id"] == "l3" {
+            last = run;
+        }
+    }
+    assert_eq!(last["event"]["values"], json!({ "city": "Pune" }), "{last}");
+    assert!(!last.to_string().contains("Cafe Blue"), "{last}");
+
+    // An event of a module its portal did not name starts a run without its values.
+    let id = w.live("Quotes", &on("crm.quote-links.created")).await;
+    let values = json!({ "amount": 4711 });
+    w.h.send(event(
+        "crm.quote-links.created",
+        "acme",
+        0,
+        "q1",
+        values,
+        json!([]),
+    ))
+    .await;
+    let run = text(&runs_of(&w, &id).await[0]["id"]);
+    let run = w.after(&run).await;
+    assert_eq!(run["event"]["values"], json!({}), "{run}");
+    assert!(!run.to_string().contains("4711"), "{run}");
     w.h.drop().await;
 }
 

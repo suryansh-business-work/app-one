@@ -39,6 +39,13 @@ impl World {
 
     /// `base`: the local server every web request goes to.
     pub async fn reaching(base: Option<String>) -> Self {
+        let w = Self::silent(base).await;
+        w.h.hear_definitions().await;
+        w
+    }
+
+    /// [`World::reaching`] before any portal said what it is made of.
+    pub async fn silent(base: Option<String>) -> Self {
         let ext = Workflows {
             net: Net { base },
             ..Workflows::default()

@@ -27,10 +27,11 @@ pub fn public_ip(ip: IpAddr) -> bool {
                 return public_v4(v4);
             }
             let s = v.segments();
-            // Only global unicast, without the ranges that carry an IPv4 address inside or are for examples.
+            // Only global unicast, without the ranges that carry an IPv4 address inside, that are for protocols
+            // (2001::/23) or for examples.
             (s[0] & 0xE000) == 0x2000
                 && s[0] != 0x2002
-                && !(s[0] == 0x2001 && (s[1] == 0 || s[1] == 0x0DB8))
+                && !(s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0DB8))
         }
     }
 }
@@ -46,6 +47,7 @@ mod tests {
             "8.8.8.8",
             "148.135.136.107",
             "2606:4700::1111",
+            "2001:4860:4860::8888",
             "::ffff:8.8.8.8",
         ] {
             assert!(open(ip), "{ip}");
@@ -65,13 +67,20 @@ mod tests {
             "255.255.255.255",
             "::",
             "::1",
+            "::127.0.0.1",
             "::ffff:10.0.0.1",
+            "100::1",
             "2001::1",
+            "2001:2::1",
+            "2001:1ff::1",
             "2001:db8::1",
             "2002:7f00:1::",
             "64:ff9b::7f00:1",
+            "64:ff9b:1::1",
             "fc00::1",
             "fe80::1",
+            "fec0::1",
+            "ff02::1",
         ] {
             assert!(!open(ip), "{ip}");
         }

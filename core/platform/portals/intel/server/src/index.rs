@@ -4,13 +4,14 @@
 //! it. `_passages` holds the same text cut into searchable pieces. `_sources` remembers when each module last sent
 //! something. A deleted record stays as an empty marker for a month, so that a late event cannot bring it back.
 
-use crate::known::{INTEL, Kind, NOTE_POLICY, NOTES, known};
+use crate::known::{INTEL, Kind, Known, NOTE_POLICY, NOTES, known};
 use crate::rules;
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
-use portal_engine::def::{DEFAULT_CURRENCY, Field, FieldType};
+use portal_engine::def::{DEFAULT_CURRENCY, FieldType};
+use portal_engine::definitions::FieldInfo;
 use portal_engine::events::Envelope;
 use portal_engine::jobs::{JobCtx, JobKind, Step};
 use portal_engine::money::money;
@@ -202,7 +203,7 @@ async fn field_text(
     records: &Records,
     org: &str,
     kind: &Kind,
-    f: &Field,
+    f: &FieldInfo,
     v: &Value,
 ) -> Db<Option<String>> {
     let text = match (f.kind, v) {
@@ -254,13 +255,14 @@ async fn linked_title(
     records: &Records,
     org: &str,
     kind: &Kind,
-    f: &Field,
+    f: &FieldInfo,
     record: &str,
 ) -> Db<Option<String>> {
+    let known = known(records);
     let Some(target) = f
         .module
         .as_deref()
-        .and_then(|m| known().kind(&kind.portal, m))
+        .and_then(|m| known.kind(&kind.portal, m))
         .filter(|k| k.owner.is_none())
     else {
         return Ok(None);
@@ -333,6 +335,22 @@ fn moment(ev: &Envelope) -> i64 {
         .timestamp_millis()
 }
 
+/// A record changed while its portal's definition is missing: what the index had of it is no longer right and goes.
+async fn outdate(
+    db: &Database,
+    org: &str,
+    portal: &str,
+    module: &str,
+    record: &str,
+    at: i64,
+) -> Db<()> {
+    let had = doc! { "_id": doc_id(org, portal, module, record), "deleted": false };
+    if docs(db).find_one(had).await?.is_some() {
+        remove(db, org, portal, module, record, at).await?;
+    }
+    Ok(())
+}
+
 /// What an event from another portal does to the index. Every event that is not a record Intel may keep is ignored.
 /// `snapshot` is a portal sending a record again because `platform.snapshot.requested` asked for it.
 pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
@@ -345,14 +363,20 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
     if portal != ev.source || ev.org_id.is_empty() {
         return Ok(());
     }
-    let Some(kind) = known().kind(portal, module) else {
-        return Ok(());
-    };
     let Some(record) = ev.data["id"].as_str().filter(|r| !r.is_empty()) else {
         return Ok(());
     };
     let fail = |e: mongodb::error::Error| e.to_string();
     let at = moment(ev);
+    let known = known(records);
+    let Some(kind) = known.kind(portal, module) else {
+        if known.unheard(portal) {
+            outdate(&records.db, &ev.org_id, portal, module, record, at)
+                .await
+                .map_err(fail)?;
+        }
+        return Ok(());
+    };
     match verb {
         "created" | "updated" | "restored" | "snapshot" => {
             let Some(values) = ev.data["values"].as_object() else {
@@ -416,7 +440,7 @@ fn text<'a>(d: &'a Document, key: &str) -> &'a str {
 
 /// A stored document written again by today's rules: fields that became private go, text is checked again. `None`:
 /// the module is no longer read at all.
-fn renewed(d: &Document) -> Option<Entry> {
+fn renewed(known: &Known, d: &Document) -> Option<Entry> {
     let stored: Vec<(String, String, String)> = d
         .get_array("fields")
         .map(|a| {
@@ -449,7 +473,7 @@ fn renewed(d: &Document) -> Option<Entry> {
     if e.portal == INTEL && e.module == NOTES {
         return Some(e);
     }
-    let kind = known().kind(&e.portal, &e.module)?;
+    let kind = known.kind(&e.portal, &e.module)?;
     e.owner = kind.owner.as_ref().map(|key| {
         let named = e.fields.iter().find(|(k, _, _)| k == key);
         e.owner
@@ -467,8 +491,15 @@ fn renewed(d: &Document) -> Option<Entry> {
     Some(e)
 }
 
-/// Writes up to `limit` documents matching `filter` again, in order of their ids. How many, and the last id.
-async fn renew(db: &Database, filter: Document, limit: i64) -> Db<(u64, Option<String>)> {
+/// Writes up to `limit` documents matching `filter` again, in order of their ids. How many, and the last id. Those of
+/// a portal that did not say yet what it is made of wait.
+async fn renew(
+    db: &Database,
+    known: &Known,
+    mut filter: Document,
+    limit: i64,
+) -> Db<(u64, Option<String>)> {
+    filter.insert("portal", doc! { "$nin": known.all_unheard() });
     let rows: Vec<Document> = docs(db)
         .find(filter)
         .sort(doc! { "_id": 1 })
@@ -479,7 +510,7 @@ async fn renew(db: &Database, filter: Document, limit: i64) -> Db<(u64, Option<S
     let mut last = None;
     for d in &rows {
         let id = text(d, "_id").to_owned();
-        if let Some(e) = renewed(d) {
+        if let Some(e) = renewed(known, d) {
             put(db, &e).await?;
         } else {
             docs(db).delete_one(doc! { "_id": &id }).await?;
@@ -490,23 +521,13 @@ async fn renew(db: &Database, filter: Document, limit: i64) -> Db<(u64, Option<S
     Ok((rows.len() as u64, last))
 }
 
-/// The policies of today's definitions, the library's included.
-pub fn policies() -> Vec<String> {
-    known()
-        .sources
-        .iter()
-        .flat_map(|s| &s.kinds)
-        .map(|k| k.policy.clone())
-        .chain([NOTE_POLICY.to_owned()])
-        .collect()
-}
-
 /// Records written by older definitions: nobody finds them until they are written again.
-pub async fn renew_outdated(db: &Database) -> Db<u64> {
+pub async fn renew_outdated(records: &Records) -> Db<u64> {
     let mut total = 0;
     loop {
-        let old = doc! { "deleted": false, "policy": { "$nin": policies() } };
-        let (n, _) = renew(db, old, BATCH).await?;
+        let known = known(records);
+        let old = doc! { "deleted": false, "policy": { "$nin": known.policies() } };
+        let (n, _) = renew(&records.db, &known, old, BATCH).await?;
         total += n;
         if n == 0 {
             return Ok(total);
@@ -518,7 +539,7 @@ pub async fn renew_outdated(db: &Database) -> Db<u64> {
 pub async fn tidy(records: Records) -> Result<(), String> {
     let db = &records.db;
     let fail = |e: mongodb::error::Error| e.to_string();
-    let renewed = renew_outdated(db).await.map_err(fail)?;
+    let renewed = renew_outdated(&records).await.map_err(fail)?;
     if renewed > 0 {
         tracing::info!(renewed, "wrote records again for changed definitions");
     }
@@ -557,7 +578,7 @@ pub fn rebuild() -> JobKind {
         if let Some(after) = ctx.cursor.as_ref().and_then(Value::as_str) {
             filter.insert("_id", doc! { "$gt": after });
         }
-        let (n, last) = renew(&ctx.records.db, filter, BATCH)
+        let (n, last) = renew(&ctx.records.db, &known(&ctx.records), filter, BATCH)
             .await
             .map_err(|e| e.to_string())?;
         Ok(match last {

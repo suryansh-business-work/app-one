@@ -1,13 +1,14 @@
-//! What Intel knows about the other portals: their definitions, read as data. An event carries every field of a
-//! record, private ones too, and does not say whose record it is. So a record enters the index only when its module
-//! is known here, only with the fields that are not private, and with its owner. A definition that does not parse,
-//! an unknown module or a newer field is left out until this portal is built with it.
+//! What Intel knows about the other portals: what each of them said it is made of (`Records::definitions`). An event
+//! carries every field of a record, private ones too, and does not say whose record it is. So a record enters the
+//! index only when its module is known here, only with the fields that are not private, and with its owner. A portal
+//! that did not say what it is made of yet, an unknown module or a newer field is left out until it did.
 
 use crate::rules;
 use portal_engine::catalog::catalog;
-use portal_engine::def::{Field, Module, PortalDef};
+use portal_engine::definitions::{FieldInfo, ModuleInfo, PortalInfo};
+use portal_engine::records::Records;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
 /// The portal and module id of the library's notes in the index.
 pub const INTEL: &str = "intel";
@@ -16,39 +17,6 @@ pub const NOTES: &str = "notes";
 pub const NOTE_POLICY: &str = "notes-1";
 /// Raise it when `rules::scrub` or `rules::sensitive` learns something: the index is then written again.
 const RULES: u32 = 1;
-
-macro_rules! definitions {
-    ($($id:literal),+ $(,)?) => {
-        &[$(($id, include_str!(concat!("../../../", $id, "/portal.json")))),+]
-    };
-}
-
-const DEFINITIONS: &[(&str, &str)] = definitions![
-    "admin",
-    "agents",
-    "ai",
-    "analytics",
-    "client",
-    "communications",
-    "crm",
-    "developers",
-    "ecomm",
-    "employee",
-    "finance",
-    "hr",
-    "integrations",
-    "legal",
-    "localization",
-    "logs",
-    "marketing",
-    "mcp",
-    "support",
-    "tech",
-    "tests",
-    "uploads",
-    "website",
-    "workflows",
-];
 
 /// Portals whose records are the platform's own working, not the business.
 const SKIP_PORTALS: &[&str] = &["integrations", "localization", "logs", "mcp", "uploads"];
@@ -146,7 +114,7 @@ pub struct Kind {
     /// The portal's section that lists them ("" when none does).
     pub section: String,
     /// The fields that may be read, in the order of the definition.
-    pub fields: Vec<Field>,
+    pub fields: Vec<FieldInfo>,
     /// Changes when the fields, the owner or the rules change: passages of an older policy are not shown.
     pub policy: String,
 }
@@ -182,8 +150,8 @@ fn hash(text: &str) -> String {
     format!("{h:016x}")
 }
 
-fn kind_of(def: &PortalDef, module: &Module) -> Kind {
-    let fields: Vec<Field> = module
+fn kind_of(def: &PortalInfo, module: &ModuleInfo) -> Kind {
+    let fields: Vec<FieldInfo> = module
         .fields
         .iter()
         .filter(|f| !f.private && !rules::sensitive(&f.key, &f.label))
@@ -206,36 +174,20 @@ fn kind_of(def: &PortalDef, module: &Module) -> Kind {
         singular: module.singular.clone(),
         title_field: module.title_field.clone(),
         owner: module.owner.clone(),
-        section: def
-            .sections
-            .iter()
-            .find(|s| s.module.as_deref() == Some(module.id.as_str()) && s.id != "overview")
-            .map(|s| s.id.clone())
-            .unwrap_or_default(),
+        section: module.section.clone().unwrap_or_default(),
         fields,
         policy,
     }
 }
 
 impl Known {
-    /// Reads definitions. One that does not parse is logged and left out: nothing of that portal is kept or shown.
-    pub fn read(definitions: &[(&str, &str)]) -> Self {
+    /// Every portal of `portals` that can be a source.
+    pub fn read(portals: &[PortalInfo]) -> Self {
         let mut known = Self::default();
-        for (id, json) in definitions {
-            if SKIP_PORTALS.contains(id) {
+        for def in portals {
+            if SKIP_PORTALS.contains(&def.id.as_str()) {
                 continue;
             }
-            let def = match PortalDef::parse(json) {
-                Ok(def) if def.id == *id => def,
-                Ok(def) => {
-                    tracing::error!(portal = id, found = %def.id, "a definition has another portal's id; left out of Intel");
-                    continue;
-                }
-                Err(e) => {
-                    tracing::error!(portal = id, error = %e, "a definition does not parse; left out of Intel");
-                    continue;
-                }
-            };
             let mut source = Source {
                 id: def.id.clone(),
                 name: def.name.clone(),
@@ -244,14 +196,14 @@ impl Known {
             };
             for m in &def.modules {
                 let path = format!("{}/{}", def.id, m.id);
-                if def.admin_only(&m.id) || SKIP_MODULES.contains(&path.as_str()) {
+                if m.admin_only || SKIP_MODULES.contains(&path.as_str()) {
                     source.left_out.push(m.name.clone());
                     continue;
                 }
                 known
                     .by_id
                     .insert(path, (known.sources.len(), source.kinds.len()));
-                source.kinds.push(kind_of(&def, m));
+                source.kinds.push(kind_of(def, m));
             }
             known.sources.push(source);
         }
@@ -266,12 +218,63 @@ impl Known {
     pub fn source(&self, portal: &str) -> Option<&Source> {
         self.sources.iter().find(|s| s.id == portal)
     }
+
+    /// A source that did not say yet what it is made of. Nothing of it enters the index or is shown, and what the
+    /// index already has of it waits.
+    pub fn unheard(&self, portal: &str) -> bool {
+        portal != INTEL && is_source(portal) && self.source(portal).is_none()
+    }
+
+    /// [`Known::unheard`], all of them.
+    pub fn all_unheard(&self) -> Vec<String> {
+        let mut ids = catalog().ids();
+        ids.retain(|id| self.unheard(id));
+        ids
+    }
+
+    /// The policies of today's definitions, the library's included.
+    pub fn policies(&self) -> Vec<String> {
+        self.sources
+            .iter()
+            .flat_map(|s| &s.kinds)
+            .map(|k| k.policy.clone())
+            .chain([NOTE_POLICY.to_owned()])
+            .collect()
+    }
+
+    /// "Deal" for a record of `crm/deals`.
+    pub fn singular(&self, portal: &str, module: &str) -> String {
+        if portal == INTEL {
+            return "Note".into();
+        }
+        self.kind(portal, module)
+            .map_or_else(|| module.to_owned(), |k| k.singular.clone())
+    }
+
+    /// Where a record opens, under its portal's address: "/o/acme/leads/<id>". None when no page of the portal lists
+    /// it.
+    pub fn opens(&self, org: &str, portal: &str, module: &str, record: &str) -> Option<String> {
+        let path = format!("{portal}/{module}");
+        if let Some((_, page)) = OPENS.iter().find(|(m, _)| *m == path) {
+            let record: String = record
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .collect();
+            return Some(format!("/o/{org}/{page}{record}"));
+        }
+        let section = &self.kind(portal, module)?.section;
+        (!section.is_empty()).then(|| format!("/o/{org}/{section}"))
+    }
 }
 
-/// The definitions this build came with.
-pub fn known() -> &'static Known {
-    static KNOWN: OnceLock<Known> = OnceLock::new();
-    KNOWN.get_or_init(|| Known::read(DEFINITIONS))
+/// What the portals said so far.
+pub fn known(records: &Records) -> Arc<Known> {
+    records.definitions().made(Known::read)
+}
+
+/// May this portal be a source of answers, the library included?
+pub fn is_source(portal: &str) -> bool {
+    catalog().app(portal).is_some() && !SKIP_PORTALS.contains(&portal)
 }
 
 /// "CRM" for `crm`; the library for `intel`.
@@ -279,62 +282,41 @@ pub fn portal_name(id: &str) -> String {
     if id == INTEL {
         return "Library".into();
     }
-    known()
-        .source(id)
-        .map(|s| s.name.clone())
-        .or_else(|| catalog().app(id).map(|a| a.name.clone()))
-        .unwrap_or_else(|| id.to_owned())
-}
-
-/// Where a record opens, under its portal's address: "/o/acme/leads/<id>". None when no page of the portal lists it.
-pub fn opens(org: &str, portal: &str, module: &str, record: &str) -> Option<String> {
-    let path = format!("{portal}/{module}");
-    if let Some((_, page)) = OPENS.iter().find(|(m, _)| *m == path) {
-        let record: String = record
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            .collect();
-        return Some(format!("/o/{org}/{page}{record}"));
-    }
-    let section = &known().kind(portal, module)?.section;
-    (!section.is_empty()).then(|| format!("/o/{org}/{section}"))
-}
-
-/// "Deal" for a record of `crm/deals`.
-pub fn singular(portal: &str, module: &str) -> String {
-    if portal == INTEL {
-        return "Note".into();
-    }
-    known()
-        .kind(portal, module)
-        .map_or_else(|| module.to_owned(), |k| k.singular.clone())
+    let app = catalog().app(id);
+    app.map_or_else(|| id.to_owned(), |a| a.name.clone())
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use portal_engine::testing::definition_events;
+
+    /// What every portal of this repository says of itself.
+    pub fn everything() -> Vec<PortalInfo> {
+        definition_events()
+            .into_iter()
+            .filter(|ev| ev.source != INTEL)
+            .map(|ev| serde_json::from_value(ev.data).expect("a definition"))
+            .collect()
+    }
 
     #[test]
-    fn knows_every_portal() {
-        let mut have: Vec<String> = DEFINITIONS.iter().map(|(id, _)| (*id).to_owned()).collect();
-        have.push(INTEL.into());
-        have.sort();
-        let mut want = catalog().ids();
-        want.sort();
-        assert_eq!(
-            have, want,
-            "a portal was added or removed: change DEFINITIONS in known.rs"
-        );
-        assert_eq!(
-            known().sources.len(),
-            DEFINITIONS.len() - SKIP_PORTALS.len(),
-            "a portal.json does not parse"
-        );
+    fn reads_every_portal() {
+        let known = Known::read(&everything());
+        let have: Vec<&str> = known.sources.iter().map(|s| s.id.as_str()).collect();
+        for id in catalog().ids() {
+            assert_eq!(is_source(&id), id == INTEL || have.contains(&id.as_str()));
+            assert!(!known.unheard(&id), "{id}");
+        }
+        for s in &known.sources {
+            assert_eq!(portal_name(&s.id), s.name);
+        }
     }
 
     #[test]
     fn keeps_private_fields_and_secret_modules_out() {
-        for k in known().sources.iter().flat_map(|s| &s.kinds) {
+        let known = Known::read(&everything());
+        for k in known.sources.iter().flat_map(|s| &s.kinds) {
             assert!(
                 k.fields
                     .iter()
@@ -353,24 +335,33 @@ mod tests {
             ("tech", "env-keys"),
             ("crm", "nothing"),
         ] {
-            assert!(known().kind(p, m).is_none(), "{p}/{m}");
+            assert!(known.kind(p, m).is_none(), "{p}/{m}");
         }
-        let hr = known().kind("hr", "employees").expect("employees");
+        let hr = known.kind("hr", "employees").expect("employees");
         assert!(
             hr.fields
                 .iter()
                 .all(|f| f.key != "pan" && f.key != "address")
         );
-        let claims = known().kind("employee", "expense-claims").expect("claims");
+        let claims = known.kind("employee", "expense-claims").expect("claims");
         assert_eq!(claims.owner.as_deref(), Some("employee"));
-        assert_eq!(singular("crm", "deals"), "Deal");
-        assert_eq!(singular("crm", "nope"), "nope");
-        assert_eq!(singular("intel", "notes"), "Note");
+        assert_eq!(known.singular("crm", "deals"), "Deal");
+        assert_eq!(known.singular("crm", "nope"), "nope");
+        assert_eq!(known.singular("intel", "notes"), "Note");
+        // Every module kept out on purpose still exists, so none of them was renamed back in.
+        for path in SKIP_MODULES {
+            let (portal, module) = path.split_once('/').unwrap();
+            let all = everything();
+            let p = all.iter().find(|p| p.id == portal).unwrap();
+            assert!(p.module(module).is_some(), "{path}");
+        }
     }
 
     #[test]
     fn opens_the_page_of_a_record() {
-        let open = |p: &str, m: &str| opens("acme", p, m, "r1&x=1");
+        let all = everything();
+        let known = Known::read(&all);
+        let open = |p: &str, m: &str| known.opens("acme", p, m, "r1&x=1");
         assert_eq!(open("crm", "leads").unwrap(), "/o/acme/leads/r1x1");
         assert_eq!(
             open("support", "tickets").unwrap(),
@@ -379,11 +370,12 @@ mod tests {
         assert_eq!(open("crm", "deals").unwrap(), "/o/acme/deals");
         assert_eq!(open("crm", "nothing"), None);
         assert_eq!(open("intel", "notes"), None);
-        // Every page named above is still a section of its portal.
+        // Every record page named above is still one of its portal.
         for (path, page) in OPENS {
             let (portal, module) = path.split_once('/').unwrap();
-            let json = DEFINITIONS.iter().find(|(id, _)| *id == portal).unwrap().1;
-            let def = PortalDef::parse(json).unwrap();
+            let file = format!("{}/../../{portal}/portal.json", env!("CARGO_MANIFEST_DIR"));
+            let def = portal_engine::def::PortalDef::parse(&std::fs::read_to_string(file).unwrap());
+            let def = def.unwrap();
             let section = page.split(['/', '?']).next().unwrap();
             assert!(def.sections.iter().any(|s| s.id == section), "{page}");
             assert!(def.modules.iter().any(|m| m.id == module), "{path}");
@@ -391,16 +383,37 @@ mod tests {
     }
 
     #[test]
-    fn fails_closed() {
-        let crm = DEFINITIONS.iter().find(|(id, _)| *id == "crm").unwrap().1;
-        let broken = Known::read(&[("crm", "{"), ("hr", crm)]);
-        assert!(broken.sources.is_empty());
-        assert!(broken.kind("crm", "deals").is_none());
+    fn a_portal_that_did_not_say_what_it_is_made_of_is_no_source() {
+        let mut all = everything();
+        all.retain(|p| p.id == "hr" || p.id == "logs");
+        let known = Known::read(&all);
+        assert_eq!(known.sources.len(), 1);
+        assert!(known.kind("crm", "deals").is_none());
+        assert!(known.unheard("crm") && !known.unheard("hr"));
+        assert!(!known.unheard("logs") && !known.unheard("intel") && !known.unheard("nobody"));
+        assert!(is_source("crm") && !is_source("logs") && !is_source("nobody"));
         assert_eq!(portal_name("intel"), "Library");
         assert_eq!(portal_name("crm"), "CRM");
-        assert_eq!(portal_name("logs"), "Logs");
-        assert_eq!(portal_name("nope"), "nope");
-        assert_eq!(hash("a"), hash("a"));
-        assert_ne!(hash("a"), hash("b"));
+        assert_eq!(portal_name("nobody"), "nobody");
+    }
+
+    #[test]
+    fn a_changed_definition_is_another_policy() {
+        let mut all = everything();
+        let policy = |all: &[PortalInfo]| {
+            let known = Known::read(all);
+            known.kind("crm", "deals").unwrap().policy.clone()
+        };
+        let before = policy(&all);
+        assert_eq!(before, policy(&all));
+        let crm = all.iter_mut().find(|p| p.id == "crm").unwrap();
+        let deals = crm.modules.iter_mut().find(|m| m.id == "deals").unwrap();
+        deals
+            .fields
+            .iter_mut()
+            .find(|f| f.key == "notes")
+            .unwrap()
+            .private = true;
+        assert_ne!(before, policy(&all));
     }
 }

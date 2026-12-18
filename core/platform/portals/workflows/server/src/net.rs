@@ -2,8 +2,9 @@
 //! public; the connection then goes to exactly those addresses, so a name that changes its mind cannot lead inside.
 //! No redirects, no proxy, a time limit and at most 256 KB of answer.
 
+use portal_engine::net::public_ip;
 use serde_json::{Map, Value, json};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -35,52 +36,6 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: String,
     pub timeout: u64,
-}
-
-fn private_v4(a: Ipv4Addr) -> bool {
-    let [x, y, z, _] = a.octets();
-    a.is_private()
-        || a.is_loopback()
-        || a.is_link_local()
-        || a.is_broadcast()
-        || a.is_documentation()
-        || a.is_multicast()
-        || x == 0
-        || x >= 240
-        || (x == 100 && (64..128).contains(&y))
-        || (x == 198 && (y == 18 || y == 19))
-        || (x == 192 && y == 0 && z == 0)
-}
-
-fn private_v6(a: Ipv6Addr) -> bool {
-    let s = a.segments();
-    // Addresses that carry an IPv4 address inside: mapped, compatible, NAT64 and 6to4.
-    let inside = match s {
-        [0, 0, 0, 0, 0, 0xffff | 0, hi, lo] | [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => Some((hi, lo)),
-        [0x2002, hi, lo, ..] => Some((hi, lo)),
-        _ => None,
-    };
-    if let Some((hi, lo)) = inside {
-        let [a, b] = hi.to_be_bytes();
-        let [c, d] = lo.to_be_bytes();
-        return private_v4(Ipv4Addr::new(a, b, c, d));
-    }
-    a.is_loopback()
-        || a.is_unspecified()
-        || a.is_multicast()
-        || (s[0] & 0xfe00) == 0xfc00
-        || (s[0] & 0xffc0) == 0xfe80
-        || (s[0] & 0xffc0) == 0xfec0
-        || s[0] == 0x64
-        || s[0] == 0x100
-        || (s[0] == 0x2001 && (s[1] < 0x200 || s[1] == 0xdb8))
-}
-
-pub fn private(a: IpAddr) -> bool {
-    match a {
-        IpAddr::V4(a) => private_v4(a),
-        IpAddr::V6(a) => private_v6(a),
-    }
 }
 
 /// The address of a request, when it may be called at all. `allowed` narrows it to the organization's own list.
@@ -122,7 +77,7 @@ async fn public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
     if found.is_empty() {
         return Err(format!("{host} was not found."));
     }
-    if found.iter().any(|a| private(a.ip())) {
+    if !found.iter().all(|a| public_ip(a.ip())) {
         return Err(format!("{host} is not a public address."));
     }
     Ok(found)
@@ -217,48 +172,6 @@ async fn read(mut answer: reqwest::Response, host: &str) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn knows_private_addresses() {
-        for a in [
-            "10.0.0.1",
-            "127.0.0.1",
-            "169.254.169.254",
-            "172.16.3.4",
-            "192.168.1.1",
-            "100.64.0.1",
-            "198.18.0.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "255.255.255.255",
-            "192.0.0.1",
-            "192.0.2.1",
-            "::1",
-            "::",
-            "fc00::1",
-            "fe80::1",
-            "fec0::1",
-            "ff02::1",
-            "::ffff:10.0.0.1",
-            "::127.0.0.1",
-            "64:ff9b::a00:1",
-            "64:ff9b:1::1",
-            "2002:a00:1::",
-            "2001:db8::1",
-            "2001::1",
-            "100::1",
-        ] {
-            assert!(private(a.parse().unwrap()), "{a}");
-        }
-        for a in [
-            "8.8.8.8",
-            "2606:4700:4700::1111",
-            "::ffff:8.8.8.8",
-            "64:ff9b::808:808",
-        ] {
-            assert!(!private(a.parse().unwrap()), "{a}");
-        }
-    }
 
     #[test]
     fn refuses_addresses() {

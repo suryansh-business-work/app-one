@@ -3,7 +3,7 @@
 //! ("acm" finds Acme).
 
 use crate::index::{docs, passages};
-use crate::known::{portal_name, singular};
+use crate::known::{Known, portal_name};
 use crate::reach::{Reach, viewer};
 use crate::rules;
 use axum::extract::{Path, Query, State};
@@ -41,10 +41,10 @@ pub struct Hit {
 
 impl Hit {
     /// As a search result or a source under an answer.
-    pub fn json(&self, wanted: &[String]) -> Value {
+    pub fn json(&self, known: &Known, wanted: &[String]) -> Value {
         json!({
             "id": self.doc, "portal": self.portal, "portalName": portal_name(&self.portal), "module": self.module,
-            "kind": singular(&self.portal, &self.module), "record": self.record, "title": self.title,
+            "kind": known.singular(&self.portal, &self.module), "record": self.record, "title": self.title,
             "snippet": rules::snippet(self.passages.first().map_or("", String::as_str), wanted, 260),
             "at": self.at, "flagged": self.flagged,
         })
@@ -220,7 +220,8 @@ pub async fn answer(db: &Database, reach: &Reach, q: &str, limit: usize) -> ApiR
         .iter()
         .map(|(id, n)| json!({ "id": id, "name": portal_name(id), "count": n }))
         .collect();
-    let results: Vec<Value> = hits.iter().take(limit).map(|h| h.json(&wanted)).collect();
+    let results = hits.iter().take(limit);
+    let results: Vec<Value> = results.map(|h| h.json(&reach.known, &wanted)).collect();
     Ok(json!({ "total": hits.len(), "results": results, "sources": sources }))
 }
 

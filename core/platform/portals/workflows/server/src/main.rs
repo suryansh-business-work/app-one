@@ -63,7 +63,9 @@ impl Workflows {
             parts.next().unwrap_or_default(),
         );
         let values = ev.data["values"].as_object().cloned().unwrap_or_default();
-        let fields: Vec<String> = known::shareable(portal, module, &values)
+        let fields: Vec<String> = records
+            .definitions()
+            .shareable(portal, module, &values)
             .into_iter()
             .map(|(k, _)| k)
             .take(60)
@@ -138,6 +140,11 @@ impl Extension for Workflows {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    /// Which fields of the other portals are private: their own portals say it.
+    fn definitions(&self) -> bool {
+        true
     }
 
     fn bindings(&self) -> Vec<String> {

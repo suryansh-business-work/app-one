@@ -4,10 +4,12 @@
 pub mod aggregate;
 pub mod ai;
 pub mod auth;
+pub mod cache;
 pub mod calendar;
 pub mod catalog;
 pub mod config;
 pub mod def;
+pub mod definitions;
 pub mod error;
 pub mod events;
 pub mod extension;
@@ -55,6 +57,7 @@ use events::EventStatus;
 use futures::FutureExt;
 use mongodb::Client;
 use mongodb::bson::doc;
+use mongodb::options::ClientOptions;
 use records::Records;
 use sha2::{Digest, Sha256};
 use std::process::ExitCode;
@@ -157,12 +160,16 @@ pub async fn serve(
         if let Err(e) = mcp_access::tell_tools(&records).await {
             tracing::warn!(error = %e, "telling the MCP portal about this portal's tools failed");
         }
+        if let Err(e) = definitions::start(&records).await {
+            tracing::warn!(error = %e, "telling the other portals what this portal is made of failed");
+        }
     }
     tokio::spawn(sweep_files(records.clone()));
     tokio::spawn(jobs::run(records.clone()));
     tokio::spawn(schedule::run(records.clone()));
     tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
+    tokio::spawn(records.cache.clone().run());
     tokio::spawn(tell_texts(records.clone(), cfg.static_dir.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
@@ -211,6 +218,21 @@ pub async fn connect(
     ext: Option<Arc<dyn extension::Extension>>,
     shutdown: impl Future<Output = ()> + Clone + Send,
 ) -> Result<(Option<Records>, Arc<Auth>), String> {
+    let cache = match &cfg.redis_url {
+        Some(url) => cache::Cache::redis(url, &cfg.mongodb_db, &def),
+        None => cache::Cache::default(),
+    };
+    connect_with(def, cfg, ext, shutdown, cache).await
+}
+
+/// [`connect`] with a response cache that is already made.
+pub(crate) async fn connect_with(
+    def: PortalDef,
+    cfg: &Config,
+    ext: Option<Arc<dyn extension::Extension>>,
+    shutdown: impl Future<Output = ()> + Clone + Send,
+    cache: cache::Cache,
+) -> Result<(Option<Records>, Arc<Auth>), String> {
     config::remember_app_urls(&cfg.app_url_pattern);
     // The extension's MCP tools (names, schemas) are checked before anything else, so a bad one stops the portal.
     mcp::extension_tools(ext.as_ref())?;
@@ -227,9 +249,11 @@ pub async fn connect(
         (None, Some(pem)) => Auth::sso(pem)?,
         (None, None) => return Err("no SSO public key".into()),
     });
-    let client = Client::with_uri_str(&cfg.mongodb_uri)
+    let mut options = ClientOptions::parse(&cfg.mongodb_uri)
         .await
         .map_err(|e| e.to_string())?;
+    cache.watch(&mut options);
+    let client = Client::with_options(options).map_err(|e| e.to_string())?;
     let db = client.database(&cfg.mongodb_db);
     let live = live::Live::new(&db, &def.id);
     let mut records = Records {
@@ -245,6 +269,8 @@ pub async fn connect(
         live,
         jobs_wake: Arc::new(Notify::new()),
         lookup_state: Arc::default(),
+        cache,
+        shelf: Arc::default(),
     };
     let mut attempt = 0_u32;
     loop {
@@ -264,6 +290,7 @@ pub async fn connect(
             mcp_access::ensure_indexes(&db).await?;
             schedule::ensure(&records).await?;
             setup::load(&records).await?;
+            definitions::load(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {

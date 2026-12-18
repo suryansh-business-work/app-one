@@ -5,11 +5,10 @@ use crate::approvals;
 use crate::check;
 use crate::drawing::{Drawing, Edge, Node, read_inputs};
 use crate::flows::Who;
-use crate::known;
 use crate::runner::{self, End};
 use crate::store::{
     self, AGAIN, FAILED, Live, OPEN, PAUSED, Parent, QUEUED, RUNNING, Run, STOPPED, SUCCEEDED,
-    Settings, Step, WAITING, new_id, now, short,
+    Settings, Step, Store, WAITING, new_id, now, short,
 };
 use crate::values::{event_matches, text_of};
 use axum::http::StatusCode;
@@ -267,9 +266,23 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
         parts.next().unwrap_or_default(),
         parts.next().unwrap_or_default(),
     );
+    let book = records.definitions();
+    if book.portal(portal).is_none() {
+        // Without it nobody knows which of its fields are private, and rules would read empty values.
+        let why = format!(
+            "{portal} did not say yet what its records are made of, so its events start nothing."
+        );
+        for live in waiting {
+            skipped(&s, &live, &why).await?;
+        }
+        return Ok(());
+    }
     let mut data = ev.data.clone();
     if let Some(values) = data["values"].as_object() {
-        data["values"] = Value::Object(known::shareable(portal, module, values));
+        data["values"] = Value::Object(book.shareable(portal, module, values));
+    }
+    if !book.title_shareable(portal, module) {
+        data["title"] = json!("");
     }
     let seen = json!({ "id": data["id"], "title": data["title"], "type": ev.kind, "portal": portal,
         "module": module, "action": action, "actor": ev.actor, "values": data["values"],
@@ -280,14 +293,20 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
             if e.status.is_server_error() {
                 return Err(e);
             }
-            s.live()
-                .update_one(
-                    doc! { "_id": &live.workflow, "orgId": &live.org_id },
-                    doc! { "$set": { "skipped": short(&e.message, 300), "skippedAt": now() } },
-                )
-                .await?;
+            skipped(&s, &live, &e.message).await?;
         }
     }
+    Ok(())
+}
+
+/// Says on the workflow why an event did not start it.
+async fn skipped(s: &Store<'_>, live: &Live, why: &str) -> ApiResult<()> {
+    s.live()
+        .update_one(
+            doc! { "_id": &live.workflow, "orgId": &live.org_id },
+            doc! { "$set": { "skipped": short(why, 300), "skippedAt": now() } },
+        )
+        .await?;
     Ok(())
 }
 

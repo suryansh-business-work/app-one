@@ -4,6 +4,8 @@
 mod blocks;
 mod blocks_data;
 mod blocks_send;
+mod cache;
+mod definitions;
 mod guards;
 mod i18n;
 mod mcp;

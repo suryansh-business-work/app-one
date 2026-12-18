@@ -11,7 +11,7 @@ use crate::values::{FieldErrors, is_id, normalize};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, Regex, doc};
 use mongodb::{Client, ClientSession, Collection, Database, IndexModel};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ const BOARD_LIMIT: i64 = 50;
 /// The most records [`Records::all`] returns: a whole organization's people, a year of leave.
 pub const ALL_MAX: i64 = 5000;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordView {
     pub id: String,
@@ -133,6 +133,10 @@ pub struct Records {
     pub(crate) jobs_wake: Arc<Notify>,
     /// What each organization connected for lookups (`lookups.rs`), as last answered.
     pub(crate) lookup_state: Arc<crate::lookups::State>,
+    /// Answers to expensive reads, kept for a minute (`cache.rs`). Never the source of truth.
+    pub(crate) cache: crate::cache::Cache,
+    /// What the other portals said they are made of (`definitions.rs`).
+    pub(crate) shelf: Arc<crate::definitions::Shelf>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.
@@ -263,6 +267,7 @@ impl Records {
         if let Some(mut s) = tx {
             s.commit_transaction().await?;
         }
+        self.cache.flush().await;
         if self.events {
             self.outbox_ready.notify_one();
         }
@@ -393,9 +398,41 @@ impl Records {
         if !PAGE_SIZES.contains(&q.page_size) {
             return Err(ApiError::bad_request("pageSize must be 10, 25, 50 or 100."));
         }
+        if !crate::cache::may_keep(module) {
+            return self.list_now(org, module, q).await;
+        }
+        let ask = Self::ask("list", org, &def, module, q);
+        self.cache.read(&ask, self.list_now(org, module, q)).await
+    }
+
+    /// What the cache needs to know about a list or a board.
+    fn ask<'a>(
+        what: &'static str,
+        org: &'a str,
+        def: &'a Arc<PortalDef>,
+        module: &Module,
+        q: &ListQuery,
+    ) -> crate::cache::Ask<'a> {
+        crate::cache::Ask {
+            org,
+            def,
+            what,
+            modules: crate::cache::read_from(module).collect(),
+            viewer: json!(q.owner),
+            // Every part of the query, also one added later.
+            query: format!("{} {q:?}", module.id),
+        }
+    }
+
+    async fn list_now(
+        &self,
+        org: &str,
+        module: &Module,
+        q: &ListQuery,
+    ) -> ApiResult<(Vec<RecordView>, u64)> {
         let page = q.page.clamp(1, 10_000);
         let filter = Self::list_filter(module, org, q)?;
-        let coll = self.coll(module_id);
+        let coll = self.coll(&module.id);
         let total = coll.count_documents(filter.clone()).await?;
         #[allow(clippy::cast_sign_loss)]
         let docs: Vec<Document> = coll
@@ -585,6 +622,14 @@ impl Records {
     pub async fn board(&self, org: &str, module_id: &str, q: &ListQuery) -> ApiResult<Vec<Value>> {
         let def = self.def_for(org);
         let module = module_of(&def, module_id)?;
+        if !crate::cache::may_keep(module) {
+            return self.board_now(org, module, q).await;
+        }
+        let ask = Self::ask("board", org, &def, module, q);
+        self.cache.read(&ask, self.board_now(org, module, q)).await
+    }
+
+    async fn board_now(&self, org: &str, module: &Module, q: &ListQuery) -> ApiResult<Vec<Value>> {
         let board = module
             .board_field
             .as_deref()
@@ -596,7 +641,7 @@ impl Records {
         q.filters.retain(|(k, _)| k != board);
         let base = Self::list_filter(module, org, &q)?;
         let path = format!("values.{board}");
-        let coll = self.coll(module_id);
+        let coll = self.coll(&module.id);
         let mut columns = Vec::new();
         let known: Vec<&str> = field.options.iter().map(|o| o.value.as_str()).collect();
         // Columns that show only when something is in them: hidden options, and "Other".

@@ -18,6 +18,7 @@ mod sources;
 mod tests;
 
 use portal_engine::ai::PromptDef;
+use portal_engine::definitions;
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::http::AppState;
@@ -31,6 +32,17 @@ use std::time::Duration;
 
 struct Intel;
 
+/// A new build may change the rules, and a portal what it is made of: what that touches is hidden until it is written
+/// again, in the background.
+fn renew(records: &Records) {
+    let records = records.clone();
+    tokio::spawn(async move {
+        if let Err(e) = index::renew_outdated(&records).await {
+            tracing::warn!(error = %e, "writing records again for new definitions failed; the hourly tidy goes on");
+        }
+    });
+}
+
 impl Extension for Intel {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
@@ -40,15 +52,13 @@ impl Extension for Intel {
             chats::ensure_indexes(db).await.map_err(fail)?;
             notes::ensure_indexes(db).await.map_err(fail)?;
             settings::ensure_indexes(db).await.map_err(fail)?;
-            let db = db.clone();
-            // A new build may bring changed definitions: what they touch is hidden until it is written again.
-            tokio::spawn(async move {
-                if let Err(e) = index::renew_outdated(&db).await {
-                    tracing::warn!(error = %e, "writing records again for new definitions failed; the hourly tidy goes on");
-                }
-            });
+            renew(records);
             Ok(())
         })
+    }
+
+    fn definitions(&self) -> bool {
+        true
     }
 
     fn bindings(&self) -> Vec<String> {
@@ -69,6 +79,10 @@ impl Extension for Intel {
                 return index::forget_org(&records.db, slug)
                     .await
                     .map_err(|e| e.to_string());
+            }
+            if ev.kind.ends_with(definitions::SUFFIX) {
+                renew(records);
+                return Ok(());
             }
             index::on_event(records, ev).await
         })

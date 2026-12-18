@@ -3,6 +3,7 @@
 //! (`TEST_MONGODB_URI`, default the local replica set), each harness in its own database, dropped by [`Harness::drop`].
 //! Events go through `events::handle`, without RabbitMQ. [`Harness::mcp`] is an MCP client of the portal's tools.
 
+use crate::cache::{Cache, Memory, Store};
 use crate::config::Config;
 use crate::def::PortalDef;
 use crate::events::{self, Envelope, EventStatus};
@@ -83,6 +84,24 @@ pub fn member_event(
     )
 }
 
+/// The definitions of this repository's portals, as the portals themselves would tell them
+/// (`<portal>.definition.snapshot`). Read from disk when a test asks.
+pub fn definition_events() -> Vec<Envelope> {
+    let apps = &crate::catalog::catalog().apps;
+    apps.iter().map(|a| definition_event(&a.id)).collect()
+}
+
+/// [`definition_events`] of one portal.
+pub fn definition_event(portal: &str) -> Envelope {
+    let path = format!(
+        "{}/../portals/{portal}/portal.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let def = PortalDef::parse(&json).unwrap_or_else(|e| panic!("{portal}: {e}"));
+    crate::definitions::snapshot(&def, mongodb::bson::DateTime::now().timestamp_millis())
+}
+
 pub struct Harness {
     pub app: Router,
     pub records: Records,
@@ -103,6 +122,30 @@ impl Harness {
         events_on: bool,
         ext: Option<Arc<dyn Extension>>,
     ) -> Self {
+        // `TEST_CACHE=1` runs any portal's tests with the response cache on: nothing may change.
+        let store = std::env::var("TEST_CACHE").is_ok_and(|v| v == "1");
+        let store = store.then(|| Arc::new(Memory::default()) as Arc<dyn Store>);
+        Self::build(def, sso, events_on, ext, store).await
+    }
+
+    /// [`Harness::with_ext`] with the response cache on, its answers in `store`.
+    pub async fn cached(
+        def: &str,
+        sso: bool,
+        events_on: bool,
+        ext: Option<Arc<dyn Extension>>,
+        store: Arc<dyn Store>,
+    ) -> Self {
+        Self::build(def, sso, events_on, ext, Some(store)).await
+    }
+
+    async fn build(
+        def: &str,
+        sso: bool,
+        events_on: bool,
+        ext: Option<Arc<dyn Extension>>,
+        store: Option<Arc<dyn Store>>,
+    ) -> Self {
         let def = PortalDef::parse(def).expect("definition");
         let db = format!("it_{}_{}", def.id, uuid::Uuid::new_v4().simple());
         let mut cfg = Config::for_tests(&def.id, &mongodb_uri(), &db);
@@ -113,7 +156,9 @@ impl Harness {
         if events_on {
             cfg.amqp_url = Some("amqp://unused".into());
         }
-        let (records, auth) = crate::connect(def, &cfg, ext, std::future::pending::<()>())
+        let cache = store.map_or_else(Cache::default, |s| Cache::with_store(s, &db, &def));
+        let forever = std::future::pending::<()>();
+        let (records, auth) = crate::connect_with(def, &cfg, ext, forever, cache)
             .await
             .expect("connect");
         let records = records.expect("records");
@@ -254,6 +299,19 @@ impl Harness {
     /// Delivers an event as the queue would.
     pub async fn send(&self, ev: Envelope) {
         events::handle(&self.records, &ev).await.expect("event");
+    }
+
+    /// Every other portal of this repository said what it is made of some time ago: `records.definitions()` knows it,
+    /// and the extension hears nothing.
+    pub async fn hear_definitions(&self) {
+        for ev in definition_events() {
+            if ev.source != self.records.def.id {
+                let kept = crate::definitions::keep(&self.records, &ev).await;
+                kept.expect("a definition");
+            }
+        }
+        let loaded = crate::definitions::load(&self.records).await;
+        loaded.expect("reading the definitions");
     }
 
     /// One request with a raw body and its whole response (status, headers, body bytes): uploads, downloads.

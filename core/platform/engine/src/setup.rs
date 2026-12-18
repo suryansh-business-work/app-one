@@ -301,13 +301,16 @@ pub async fn load(records: &Records) -> Result<(), mongodb::error::Error> {
     Ok(())
 }
 
-/// [`load`] every minute.
+/// [`load`] every minute, and the other portals' definitions with it.
 pub(crate) async fn watch(records: Records) {
     let mut every = tokio::time::interval(Duration::from_secs(60));
     loop {
         every.tick().await;
         if let Err(e) = load(&records).await {
             tracing::warn!(error = %e, "reading the organizations' lists failed");
+        }
+        if let Err(e) = crate::definitions::load(&records).await {
+            tracing::warn!(error = %e, "reading the other portals' definitions failed");
         }
     }
 }

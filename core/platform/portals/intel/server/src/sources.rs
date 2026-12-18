@@ -2,7 +2,7 @@
 //! off, asking the portals to send what existed before Intel listened, and writing the index again.
 
 use crate::index::{self, PASSAGES, SOURCES, docs};
-use crate::known::{INTEL, NOTES, known, opens, portal_name, singular};
+use crate::known::{INTEL, Known, NOTES, is_source, portal_name};
 use crate::reach::{Reach, managers_only, viewer};
 use crate::settings;
 use axum::extract::{Path, Query, State};
@@ -90,7 +90,7 @@ pub async fn list(s: &AppState, reach: &Reach) -> ApiResult<Value> {
     };
     let off = &reach.settings.sources_off;
     let mut out = Vec::new();
-    for source in &known().sources {
+    for source in &reach.known.sources {
         let on = !off.contains(&source.id);
         if !reach.portals.contains(&source.id) && (on || !reach.manager) {
             continue;
@@ -147,7 +147,7 @@ async fn state(db: &Database, org: &str) -> ApiResult<Document> {
 /// nobody finds them while it is off.
 pub async fn switch(db: &Database, reach: &Reach, portal: &str, on: bool) -> ApiResult<Value> {
     managers_only(reach)?;
-    if portal != INTEL && known().source(portal).is_none() {
+    if !is_source(portal) {
         return Err(ApiError::not_found(format!("{portal} is not a source.")));
     }
     let mut s = reach.settings.clone();
@@ -200,7 +200,9 @@ pub async fn ask_portals(s: &AppState, reach: &Reach) -> ApiResult<Value> {
 pub async fn rebuild(s: &AppState, reach: &Reach) -> ApiResult<Job> {
     managers_only(reach)?;
     let total = docs(&s.records.db)
-        .count_documents(doc! { "org": &reach.org, "deleted": false })
+        .count_documents(doc! {
+            "org": &reach.org, "deleted": false, "portal": { "$nin": reach.known.all_unheard() },
+        })
         .await?;
     s.records
         .jobs()
@@ -224,7 +226,7 @@ pub async fn health(s: &AppState, reach: &Reach) -> ApiResult<Value> {
     let org = &reach.org;
     let count = async |f: Document| docs(db).count_documents(f).await;
     let outdated =
-        count(doc! { "org": org, "deleted": false, "policy": { "$nin": index::policies() } })
+        count(doc! { "org": org, "deleted": false, "policy": { "$nin": reach.known.policies() } })
             .await?;
     let newest = db
         .collection::<Document>(SOURCES)
@@ -291,15 +293,15 @@ pub async fn browse(db: &Database, reach: &Reach, b: &Browse) -> ApiResult<Value
         .await?
         .try_collect()
         .await?;
-    let items: Vec<Value> = rows.iter().map(row_json).collect();
+    let items: Vec<Value> = rows.iter().map(|d| row_json(&reach.known, d)).collect();
     Ok(json!({ "total": total, "page": b.page, "pageSize": PAGE, "items": items }))
 }
 
-fn row_json(d: &Document) -> Value {
+fn row_json(known: &Known, d: &Document) -> Value {
     let (portal, module) = (text(d, "portal"), text(d, "module"));
     json!({
         "id": text(d, "_id"), "portal": portal, "portalName": portal_name(&portal), "module": module,
-        "kind": singular(&portal, &module), "record": text(d, "record"), "title": text(d, "title"),
+        "kind": known.singular(&portal, &module), "record": text(d, "record"), "title": text(d, "title"),
         "at": number(d, "eventAt"), "flagged": d.get_bool("flagged").unwrap_or(false),
     })
 }
@@ -318,9 +320,11 @@ pub async fn record(
     let d = docs(&s.records.db).find_one(filter).await?.ok_or_else(|| {
         ApiError::not_found("Intel does not know this record, or you cannot open it.")
     })?;
-    let mut out = row_json(&d);
+    let mut out = row_json(&reach.known, &d);
     out["url"] = json!(
-        opens(&reach.org, portal, module, record)
+        reach
+            .known
+            .opens(&reach.org, portal, module, record)
             .map(|path| format!("{}{path}", s.cfg.app_url(portal)))
             .unwrap_or_default()
     );

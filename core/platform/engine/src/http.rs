@@ -313,7 +313,7 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
     (
         code,
         Json(
-            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "portal": s.records.def.id }),
+            json!({ "status": if db { "ok" } else { "degraded" }, "database": if db { "ok" } else { "down" }, "events": s.status.get(), "cache": s.records.cache.health(), "portal": s.records.def.id }),
         ),
     )
 }

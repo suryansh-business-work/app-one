@@ -1,7 +1,7 @@
 //! What an organization decided about Intel (`_intel_settings`), how its AI last answered (`_intel_state`) and how
 //! many questions each person asked today (`_intel_days`).
 
-use crate::known::{INTEL, known};
+use crate::known::is_source;
 use crate::reach::{Reach, managers_only, viewer};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -99,12 +99,11 @@ impl Settings {
         if self.daily_questions > 10_000 {
             wrong.insert("dailyQuestions".into(), "Use at most 10000.".into());
         }
-        let source = |id: &String| id == INTEL || known().source(id).is_some();
         for (key, list) in [
             ("memberPortals", &self.member_portals),
             ("sourcesOff", &self.sources_off),
         ] {
-            if let Some(bad) = list.iter().find(|id| !source(id)) {
+            if let Some(bad) = list.iter().find(|id| !is_source(id)) {
                 wrong.insert(key.into(), format!("{bad} is not a source."));
             }
         }

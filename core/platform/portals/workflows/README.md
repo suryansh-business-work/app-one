@@ -42,7 +42,7 @@ A **test** runs the latest version and sends or changes nothing.
 - Settings name the portals that always ask an owner or admin first, the ones never changed, and the hosts that may be called.
 - Limits, per workflow and per organization: steps and AI tokens in a run, runs in 24 hours, runs at the same time.
 - Loops: an event passes on its `hops` and a chain ends at four. A workflow never starts on its own traffic, and workflows that run each other go three deep.
-- Values of fields marked `private` in any `portal.json` are neither offered in the builder nor kept from events (`server/src/known.rs` reads them from the definitions when it is built).
+- Values of fields a portal marks `private`, or that it did not name in its definition, are not kept from events; the portals tell this themselves (`records.definitions()`).
 
 `server/src/known.json` (the modules and fields offered in the builder) is copied from the portals' definitions. It only feeds suggestions: any other module can be typed, and the target portal checks every write. Refresh it when portals change.
 

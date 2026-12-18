@@ -2,7 +2,7 @@
 //! AI (through Integrations) words it, and only sentences that name a record they came from are kept. Text in records
 //! is data: it is fenced off from the instructions, and a record that reads like orders to an AI is left out.
 
-use crate::known::{portal_name, singular};
+use crate::known::{Known, portal_name};
 use crate::reach::Reach;
 use crate::rules;
 use crate::search::{self, Hit};
@@ -218,14 +218,14 @@ async fn choose(
     Ok((chosen, left_out))
 }
 
-fn sources_text(hits: &[Hit]) -> String {
+fn sources_text(known: &Known, hits: &[Hit]) -> String {
     let mut out = String::new();
     for (i, h) in hits.iter().enumerate() {
         let _ = writeln!(
             out,
             "<source number=\"{}\">\n{} in {}: {}\nUpdated {}\n{}\n</source>",
             i + 1,
-            singular(&h.portal, &h.module),
+            known.singular(&h.portal, &h.module),
             portal_name(&h.portal),
             rules::fenced(&h.title),
             day_of(h.at),
@@ -298,7 +298,7 @@ pub async fn run(
     let d = depth(thorough);
     let words = wanted(question, history);
     let (hits, left_out) = choose(records, reach, &words, question, history, &d).await?;
-    let text = sources_text(&hits);
+    let text = sources_text(&reach.known, &hits);
     let mut out = Outcome {
         status: "no-match",
         sources: hits,

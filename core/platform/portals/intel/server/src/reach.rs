@@ -5,10 +5,10 @@
 //! - in a module with an owner, a member finds only the records that name them; owners and admins find all;
 //! - a private note is for its writer alone, a note for admins for owners and admins;
 //! - only passages written under today's definitions: after a definition changed, nothing older is shown until it
-//!   has been written again.
+//!   has been written again, and nothing of a portal that did not say what it is made of.
 
 use crate::index::docs;
-use crate::known::{INTEL, NOTE_POLICY, known};
+use crate::known::{INTEL, Known, NOTE_POLICY, known};
 use crate::settings::{Settings, load};
 use axum::http::HeaderMap;
 use futures::TryStreamExt;
@@ -20,6 +20,7 @@ use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
 use portal_engine::tenancy::{self, OrgAccess};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// What one person may find in one organization, looked up for every request.
 #[derive(Debug, Clone)]
@@ -33,10 +34,12 @@ pub struct Reach {
     /// The sources they may use, `intel` (the library) included.
     pub portals: Vec<String>,
     pub settings: Settings,
+    /// What the portals said they are made of when this request came.
+    pub known: Arc<Known>,
 }
 
 impl Reach {
-    fn new(user: &User, access: &OrgAccess, settings: Settings) -> Self {
+    fn new(known: Arc<Known>, user: &User, access: &OrgAccess, settings: Settings) -> Self {
         let manager = !limited(user, access);
         let allowed = |id: &str| {
             !settings.sources_off.iter().any(|p| p == id)
@@ -44,7 +47,7 @@ impl Reach {
                     || settings.member_portals.is_empty()
                     || settings.member_portals.iter().any(|p| p == id))
         };
-        let mut portals: Vec<String> = known()
+        let mut portals: Vec<String> = known
             .sources
             .iter()
             .filter(|s| access.portals.contains(&s.id) && allowed(&s.id))
@@ -60,6 +63,7 @@ impl Reach {
             manager,
             portals,
             settings,
+            known,
         }
     }
 
@@ -74,7 +78,8 @@ impl Reach {
 
     /// The filter every read of `_docs` and `_passages` starts with.
     pub fn filter(&self) -> Document {
-        let mut policies: Vec<String> = known()
+        let mut policies: Vec<String> = self
+            .known
             .sources
             .iter()
             .filter(|s| self.portals.contains(&s.id))
@@ -112,7 +117,7 @@ impl Reach {
 pub async fn viewer(s: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Reach> {
     let (user, access) = s.org(headers, org).await?;
     let settings = load(&s.records.db, org).await?;
-    Ok(Reach::new(&user, &access, settings))
+    Ok(Reach::new(known(&s.records), &user, &access, settings))
 }
 
 /// The reach of a member an MCP call works for. Being in the platform team does not count here: only what the person
@@ -132,7 +137,7 @@ pub async fn member(s: &AppState, org: &str, person: &str) -> ApiResult<Reach> {
             ))
         })?;
     let settings = load(&s.records.db, org).await?;
-    Ok(Reach::new(&user, &access, settings))
+    Ok(Reach::new(known(&s.records), &user, &access, settings))
 }
 
 pub fn managers_only(reach: &Reach) -> ApiResult<()> {
@@ -181,6 +186,10 @@ pub async fn check(
 mod tests {
     use super::*;
 
+    fn all() -> Arc<Known> {
+        Arc::new(Known::read(&crate::known::tests::everything()))
+    }
+
     fn access(role: &str, portals: &[&str]) -> OrgAccess {
         OrgAccess {
             slug: "acme".into(),
@@ -202,6 +211,7 @@ mod tests {
     #[test]
     fn a_member_is_held_to_their_portals_and_own_records() {
         let r = Reach::new(
+            all(),
             &user(false),
             &access("member", &["intel", "crm", "logs"]),
             Settings::default(),
@@ -214,6 +224,15 @@ mod tests {
         assert_eq!(r.only(&["hr".into()]).portals, Vec::<String>::new());
         assert_eq!(r.only(&["crm".into(), "hr".into()]).portals, ["crm"]);
         assert_eq!(r.only(&[]).portals.len(), 2);
+        // Nobody said yet what the portals are made of: only the library is there.
+        let r = Reach::new(
+            Arc::default(),
+            &user(false),
+            &access("owner", &["intel", "crm", "hr"]),
+            Settings::default(),
+        );
+        assert_eq!(r.portals, ["intel"]);
+        assert!(r.filter().to_string().contains(NOTE_POLICY));
     }
 
     #[test]
@@ -223,14 +242,17 @@ mod tests {
             sources_off: vec!["hr".into()],
             ..Settings::default()
         };
-        let all = ["intel", "crm", "hr", "support"];
-        let m = Reach::new(&user(false), &access("member", &all), settings.clone());
+        let these = ["intel", "crm", "hr", "support"];
+        let new = |user: &User, role: &str| {
+            Reach::new(all(), user, &access(role, &these), settings.clone())
+        };
+        let m = new(&user(false), "member");
         assert_eq!(m.portals, ["crm"]);
-        let o = Reach::new(&user(false), &access("owner", &all), settings.clone());
+        let o = new(&user(false), "owner");
         assert_eq!(o.portals, ["crm", "support", "intel"]);
         assert!(!o.filter().contains_key("owner"));
         assert!(o.filter().contains_key("only")); // a private note stays its writer's
-        let p = Reach::new(&user(true), &access("owner", &all), settings);
+        let p = new(&user(true), "owner");
         assert!(p.manager);
     }
 }

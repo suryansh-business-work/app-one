@@ -1,5 +1,6 @@
 //! The overview: KPI values and chart data built from the definition's `kpis` and `widgets` (README "Kpi", "Widget").
 
+use crate::cache::{Ask, read_from};
 use crate::def::{
     ChartType, FieldType, Filter, Format, Kpi, KpiKind, Module, Op, Widget, WidgetKind,
 };
@@ -9,7 +10,7 @@ use crate::values::{civil_from_days, days_from_civil, parse_date};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, doc};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub const TREND_DAYS: i64 = 30;
@@ -374,6 +375,12 @@ fn group_by_title(
     groups.into_iter().unzip()
 }
 
+/// Does a number or chart of the overview show a `private` field of `module`?
+fn shows_private(module: &Module, fields: &[Option<&str>]) -> bool {
+    let mut fields = fields.iter().flatten().filter_map(|f| module.field(f));
+    fields.any(|f| f.private)
+}
+
 /// Every KPI and chart of the portal, featured first.
 pub async fn summary(
     records: &Records,
@@ -389,6 +396,7 @@ pub async fn summary(
     if parse_date(today).is_none() {
         return Err(ApiError::bad_request("today must be YYYY-MM-DD."));
     }
+    let own = records.def_for(org);
     let def = records.def.clone();
     // Numbers of a module only the platform team may open stay with the platform team.
     let shown = |module: &str| platform || !def.admin_only(module);
@@ -396,15 +404,48 @@ pub async fn summary(
     kpis.sort_by_key(|k| !k.featured);
     let mut widgets: Vec<&Widget> = def.widgets.iter().filter(|w| shown(&w.module)).collect();
     widgets.sort_by_key(|w| !w.featured);
-    let mut kv = Vec::new();
-    for k in kpis {
-        kv.push(kpi(records, org, k, today, viewer).await?);
+    let private = kpis
+        .iter()
+        .map(|k| (&k.module, [k.field.as_deref(), None]))
+        .chain(widgets.iter().map(|w| {
+            let fields = [Some(w.field.as_str()), w.sum_field.as_deref()];
+            (&w.module, fields)
+        }))
+        .any(|(m, fields)| def.module(m).is_some_and(|m| shows_private(m, &fields)));
+    let read: Vec<&Module> = kpis
+        .iter()
+        .map(|k| &k.module)
+        .chain(widgets.iter().map(|w| &w.module))
+        .filter_map(|m| def.module(m))
+        .collect();
+    let ask = Ask {
+        org,
+        def: &own,
+        what: "summary",
+        modules: read.iter().flat_map(|m| read_from(m)).collect(),
+        // Who asks only matters where records have an owner.
+        viewer: json!([
+            viewer.filter(|_| read.iter().any(|m| m.owner.is_some())),
+            platform
+        ]),
+        query: format!("{tz} {today}"),
+    };
+    let load = async {
+        let mut kv = Vec::new();
+        for k in &kpis {
+            kv.push(kpi(records, org, k, today, viewer).await?);
+        }
+        let mut charts = Vec::new();
+        for w in &widgets {
+            charts.push(chart(records, org, w, tz, today, viewer).await?);
+        }
+        Ok(json!({ "kpis": kv, "charts": charts }))
+    };
+    if private {
+        load.await
+    } else {
+        records.cache.read(&ask, load).await
     }
-    let mut charts = Vec::new();
-    for w in widgets {
-        charts.push(chart(records, org, w, tz, today, viewer).await?);
-    }
-    Ok(serde_json::json!({ "kpis": kv, "charts": charts }))
 }
 
 #[cfg(test)]

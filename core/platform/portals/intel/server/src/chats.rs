@@ -3,7 +3,7 @@
 //! asked. Whether an answer may still be shown is decided every time it is read, not when it was written.
 
 use crate::answer::{self, Outcome, Turn};
-use crate::known::{INTEL, known, portal_name};
+use crate::known::{INTEL, Known, portal_name};
 use crate::reach::{Reach, check, viewer};
 use crate::rules;
 use crate::search::{Hit, by_ids, keys_of, stored_text};
@@ -196,10 +196,10 @@ fn used(d: &Document) -> Vec<Used> {
 
 /// May a record's fields that an answer was written from still be read? A field that became private since then hides
 /// the answer.
-fn still_readable(d: &Document, keys: &[String]) -> bool {
+fn still_readable(known: &Known, d: &Document, keys: &[String]) -> bool {
     let (portal, module) = (text(d, "portal"), text(d, "module"));
     portal == INTEL
-        || known().kind(portal, module).is_some_and(|k| {
+        || known.kind(portal, module).is_some_and(|k| {
             keys.iter()
                 .all(|key| k.fields.iter().any(|f| f.key == *key))
         })
@@ -221,17 +221,23 @@ pub async fn views(db: &Database, reach: &Reach, rows: &[Document]) -> ApiResult
         .into_iter()
         .map(|d| (text(&d, "_id").to_owned(), d))
         .collect();
-    Ok(rows.iter().map(|d| view(d, &docs, &gone)).collect())
+    let known = &reach.known;
+    Ok(rows.iter().map(|d| view(known, d, &docs, &gone)).collect())
 }
 
-fn view(d: &Document, docs: &HashMap<String, Document>, gone: &HashSet<String>) -> Value {
+fn view(
+    known: &Known,
+    d: &Document,
+    docs: &HashMap<String, Document>,
+    gone: &HashSet<String>,
+) -> Value {
     let result: Value = serde_json::from_str(text(d, "result")).unwrap_or_default();
     let used = used(d);
     let mut hidden = "";
     let answered = text(d, "status") == "answered";
     for u in used.iter().filter(|_| answered) {
         match docs.get(&u.id) {
-            Some(doc) if still_readable(doc, &u.keys) => {}
+            Some(doc) if still_readable(known, doc, &u.keys) => {}
             None if gone.contains(&u.id) => {
                 if u.cited && hidden.is_empty() {
                     hidden = "deleted";
@@ -263,7 +269,7 @@ fn view(d: &Document, docs: &HashMap<String, Document>, gone: &HashSet<String>) 
                 at: row.get_i64("eventAt").unwrap_or(0),
                 score: 0.0,
             };
-            let mut s = hit.json(&wanted);
+            let mut s = hit.json(known, &wanted);
             s["n"] = json!(u.n);
             s["cited"] = json!(u.cited);
             Some(s)

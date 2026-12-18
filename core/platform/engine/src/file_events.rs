@@ -16,6 +16,19 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 const SYNC: &str = "uploads.sync-requests.created";
+/// The values of a file event. None of them is private.
+pub(crate) const KEYS: [&str; 10] = [
+    "name",
+    "mime",
+    "size",
+    "width",
+    "height",
+    "module",
+    "field",
+    "record",
+    "uploadedBy",
+    "url",
+];
 /// How many stored files one round of [`announce`] tells about.
 const ROUND: i64 = 200;
 /// A file this young is told about by whoever stored it.

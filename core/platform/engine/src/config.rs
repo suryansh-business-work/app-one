@@ -32,6 +32,8 @@ pub struct Config {
     pub mongodb_db: String,
     /// `amqp://user:pass@rabbitmq:5672/%2f`. Without it, events are off.
     pub amqp_url: Option<String>,
+    /// `redis://redis:6379/0`: keeps answers to expensive reads for a minute. Without it nothing is kept.
+    pub redis_url: Option<String>,
     /// PEM of the super-admin's Ed25519 public key. Required unless `dev_user` is set.
     pub sso_public_key: Option<Vec<u8>>,
     /// `https://crm.dashapp.cloud`: writes must come from this origin.
@@ -91,6 +93,7 @@ impl Config {
             mongodb_uri: var("MONGODB_URI").ok_or("MONGODB_URI is required")?,
             mongodb_db: var("MONGODB_DB").unwrap_or_else(|| format!("portal_{portal}")),
             amqp_url: var("AMQP_URL"),
+            redis_url: var("REDIS_URL"),
             sso_public_key,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
             app_url_pattern: var("APP_URL_PATTERN").unwrap_or_else(|| {
@@ -140,6 +143,7 @@ impl Config {
             mongodb_uri: mongodb_uri.into(),
             mongodb_db: db.into(),
             amqp_url: None,
+            redis_url: None,
             sso_public_key: None,
             public_origin: "http://localhost:9105".into(),
             app_url_pattern: "http://localhost:{port}".into(),

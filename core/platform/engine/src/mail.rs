@@ -153,7 +153,7 @@ impl Mailer<'_> {
     }
 
     /// Emails the colleagues mentioned in `m.after` who were not in `m.before`, except its author: one email each.
-    /// Best effort, like Duncit's: a failure is logged and the others still go. Returns who was emailed.
+    /// Best effort: a failure is logged and the others still go. Returns who was emailed.
     pub async fn notify_mentions(&self, org: &str, m: &Mention<'_>) -> Vec<String> {
         let before = m.before.map(mentions_in).unwrap_or_default();
         let fresh: Vec<String> = mentions_in(m.after)

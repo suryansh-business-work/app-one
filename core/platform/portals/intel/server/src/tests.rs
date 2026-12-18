@@ -3,13 +3,13 @@
 
 use crate::index::{self, DOCS, PASSAGES};
 use crate::settings::Settings;
-use crate::{Intel, chats, known};
+use crate::{Intel, chats};
 use axum::http::{Method, StatusCode};
 use futures::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::extension::Extension;
-use portal_engine::testing::{Harness, McpClient, member_event, org_event, sso};
+use portal_engine::testing::{Harness, McpClient, definition_event, member_event, org_event, sso};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -27,6 +27,13 @@ struct World {
 }
 
 async fn world() -> World {
+    let w = silent_world().await;
+    w.h.hear_definitions().await;
+    w
+}
+
+/// [`world`] before any portal said what it is made of.
+async fn silent_world() -> World {
     let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(Intel))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(org_event("other", 1, "Other")).await;
@@ -678,6 +685,7 @@ async fn works_without_an_ai_connection() {
 #[tokio::test]
 async fn a_portal_without_events_still_searches() {
     let h = Harness::with_ext(DEFINITION, false, false, Some(Arc::new(Intel))).await;
+    h.hear_definitions().await;
     let ev = event(
         "demo",
         "crm/deals",
@@ -1465,6 +1473,87 @@ async fn changed_definitions_hide_until_written_again() {
 }
 
 #[tokio::test]
+async fn a_portal_is_unknown_until_it_says_what_it_is_made_of() {
+    let w = silent_world().await;
+    w.seed().await;
+    for coll in [DOCS, PASSAGES, index::SOURCES] {
+        assert!(w.all(coll).await.is_empty(), "{coll}");
+    }
+    let home = w.get(&w.amy, "home").await;
+    assert_eq!(home["sources"].as_array().unwrap().len(), 1, "the library");
+    assert!(w.finds(&w.amy, "hotel").await.is_empty());
+    // It can be switched off before it was heard of.
+    w.send(&w.amy, Method::PUT, "sources/hr", json!({ "on": false }))
+        .await;
+
+    w.h.send(definition_event("crm")).await;
+    w.seed().await;
+    assert_eq!(w.finds(&w.sam, "hotel").await, ["Acme hotel renovation"]);
+    assert_eq!(w.all(DOCS).await.len(), 2, "only what CRM sent");
+
+    // Intel lost what CRM said (another database, an older copy of it): its records wait, hidden.
+    let heard = w.h.records.db.collection::<Document>("_definitions");
+    heard.delete_one(doc! { "_id": "crm" }).await.unwrap();
+    w.h.send(definition_event("support")).await;
+    index::tidy(w.h.records.clone()).await.unwrap();
+    assert!(w.finds(&w.amy, "hotel").await.is_empty());
+    assert_eq!(
+        w.call(&w.amy, Method::GET, "records/crm/deals/d1", None)
+            .await
+            .0,
+        404
+    );
+    let job = w
+        .send(&w.amy, Method::POST, "sources/rebuild", json!({}))
+        .await;
+    assert_eq!(job["total"], 0);
+    while w.h.run_jobs().await > 0 {}
+    assert_eq!(w.all(PASSAGES).await.len(), 2);
+    // What changes meanwhile is not kept, and neither is what it was before.
+    let renamed = json!({ "name": "Wall of secrets" });
+    w.h.send(event(ORG, "crm/deals", "updated", "d2", renamed, 2))
+        .await;
+    let kept = format!("{:?}{:?}", w.all(DOCS).await, w.all(PASSAGES).await);
+    assert!(!kept.contains("secrets") && !kept.contains("Garden"));
+
+    w.h.send(definition_event("crm")).await;
+    assert_eq!(w.finds(&w.amy, "hotel").await, ["Acme hotel renovation"]);
+    assert!(w.finds(&w.amy, "wall").await.is_empty());
+    let again = json!({ "name": "Wall" });
+    w.h.send(event(ORG, "crm/deals", "snapshot", "d2", again, 3))
+        .await;
+    assert_eq!(w.finds(&w.amy, "wall").await, ["Wall"]);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_field_that_becomes_private_leaves_the_index() {
+    let w = world().await;
+    w.seed().await;
+    assert_eq!(w.finds(&w.amy, "rooftop").await.len(), 2);
+    let mut crm = definition_event("crm");
+    let modules = crm.data["modules"].as_array_mut().unwrap();
+    let deals = modules.iter_mut().find(|m| m["id"] == "deals").unwrap();
+    let fields = deals["fields"].as_array_mut().unwrap();
+    fields.iter_mut().find(|f| f["key"] == "notes").unwrap()["private"] = json!(true);
+    w.h.send(crm).await;
+    // Hidden at once, written again in the background without it.
+    assert_eq!(w.finds(&w.amy, "rooftop").await, ["Rooftop leaks"]);
+    for _ in 0..200 {
+        let kept = format!("{:?}{:?}", w.all(DOCS).await, w.all(PASSAGES).await);
+        // A record is out of the search for a moment while its passages are written again.
+        if !kept.contains("finished before winter") && w.finds(&w.amy, "garden").await.len() == 1 {
+            let kept = format!("{:?}{:?}", w.all(DOCS).await, w.all(PASSAGES).await);
+            assert!(!kept.contains("finished before winter"));
+            w.h.drop().await;
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the private text is still in the index, or the record never came back");
+}
+
+#[tokio::test]
 async fn the_library_feeds_answers() {
     let w = world().await;
     let note = |title: &str, body: &str, visibility: &str| json!({ "title": title, "body": body, "folder": "Policies", "tags": ["Money", "money", " "], "visibility": visibility });
@@ -1921,6 +2010,5 @@ async fn suggests_questions_the_sources_can_answer() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["CRM", "Employee", "Library"]);
-    assert!(known::known().kind("crm", "deals").is_some());
     w.h.drop().await;
 }
