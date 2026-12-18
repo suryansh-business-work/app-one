@@ -105,6 +105,10 @@ check "every catalog portal is routed by nginx/platform.conf" bash -c '
   node -e "for (const a of require(process.argv[1]).apps) console.log(a.id + \".dashapp.cloud \" + a.port + \";\")" "$1" | while read -r line; do
     grep -qF "  $line" nginx/platform.conf || exit 1
   done' _ "$catalog"
+check "nginx lets through the largest file a portal accepts" bash -c '
+  max=$(sed -nE "s/^pub const MAX_SIZE_MB: u32 = ([0-9]+);.*/\1/p" ../../platform/engine/src/files.rs)
+  got=$(awk "/location \/api\//,/^  }/" nginx/platform.conf | sed -nE "s/^ *client_max_body_size ([0-9]+)m;.*/\1/p")
+  [ -n "$max" ] && [ -n "$got" ] && [ "$got" -gt "$max" ]'
 check "ci-deploy checks the health of every portal port" bash -c '
   want=$(node -e "console.log(require(process.argv[1]).apps.map(a => a.port).join(\" \"))" "$1")
   grep -qx "PLATFORM_PORTS=\"$want\"" ci-deploy.sh' _ "$catalog"
