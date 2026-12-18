@@ -10,6 +10,7 @@ const settings: All = {
   'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.' },
   authentication: { jwtExpiresIn: '12h', jwtNoExpiry: false },
   deletions: { retentionDays: 30 },
+  'status-page': { title: 'Service status', intro: '', acceptReports: true },
   backups: { enabled: false, frequency: 'daily', timeOfDay: '03:00', weekday: 0, keepLast: 7, utcOffset: '+00:00' },
 };
 
@@ -60,6 +61,20 @@ describe('Settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Settings saved.');
     expect(api.to(`PUT ${TECH}/settings/authentication`)[0]?.body).toEqual({ jwtNoExpiry: true, jwtExpiresIn: null });
+  });
+
+  it('saves what the status page says', async () => {
+    const api = mockApi({ [`GET ${TECH}/settings`]: { settings, canManage: true }, [`PUT ${TECH}/settings/status-page`]: { settings } });
+    renderPage(<Settings title="Settings" />, options());
+    await userEvent.click(await screen.findByRole('tab', { name: 'Status page' }));
+    await userEvent.clear(screen.getByLabelText('Title'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use from 1 to 80 characters.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Title'), 'Acme status');
+    await userEvent.click(screen.getByRole('switch', { name: 'Visitors can report a problem' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${TECH}/settings/status-page`)[0]?.body).toEqual({ title: 'Acme status', intro: '', acceptReports: false });
   });
 
   it("leaves the platform team's sections out for an organization", async () => {

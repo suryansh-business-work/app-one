@@ -1,17 +1,21 @@
-//! Monitoring: the figures of the Logs portal's Monitoring page, worked out from the stored logs of a window of days.
+//! Monitoring: the figures of the Logs portal's Monitoring page, worked out from the stored logs of a window of days,
+//! already counted together by MongoDB (each row stands for `count` logs), and the same figures of the days before.
 //! Telemetry by level and day with the noisiest errors, delivery rates per message channel, payment success, blocked
 //! requests per rule, events per portal, and how many events each enabled alert rule matched.
 
+use crate::alerts::Rule;
+use crate::settings::{LEVELS, Targets};
 use portal_engine::calendar::add_days;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-pub const LEVELS: &[&str] = &["error", "warn", "info", "debug"];
 pub const CHANNELS: &[&str] = &["email", "sms", "otp", "whatsapp"];
 /// Message statuses that count as sent (the delivery rate's denominator) and as arrived.
 const SENT: &[&str] = &["sent", "delivered", "read", "bounced", "failed"];
 const ARRIVED: &[&str] = &["delivered", "read"];
 const NOT_ARRIVED: &[&str] = &["bounced", "failed"];
+/// The longest window: a year.
+pub const MAX_DAYS: i64 = 366;
 /// How many error groups and rules the page lists.
 const TOP: usize = 5;
 
@@ -41,6 +45,8 @@ pub struct Log {
     pub summary: String,
     pub error_name: String,
     pub page: String,
+    pub app: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -48,13 +54,16 @@ pub struct Message {
     pub day: String,
     pub channel: String,
     pub status: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Payment {
     pub day: String,
     pub status: String,
+    /// What all of them add up to.
     pub amount: f64,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -62,6 +71,7 @@ pub struct Blocked {
     pub day: String,
     pub mode: String,
     pub rule: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,15 +79,7 @@ pub struct Event {
     pub day: String,
     pub kind: String,
     pub source: String,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Rule {
-    pub id: String,
-    pub name: String,
-    pub pattern: String,
-    pub severity: String,
-    pub enabled: bool,
+    pub count: u64,
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +90,9 @@ pub struct Input {
     pub blocked: Vec<Blocked>,
     pub events: Vec<Event>,
     pub rules: Vec<Rule>,
+    /// Alerts raised in the window, per rule.
+    pub raised: HashMap<String, u64>,
+    pub targets: Targets,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -178,9 +183,26 @@ pub struct Events {
 pub struct AlertMatch {
     pub id: String,
     pub name: String,
+    pub watch: String,
     pub pattern: String,
     pub severity: String,
+    /// How often what it watches happened.
     pub matched: u64,
+    /// How often it told somebody.
+    pub raised: u64,
+}
+
+/// The same figures of the days before, to compare with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Before {
+    pub logs: u64,
+    pub delivered_rate: Option<f64>,
+    pub messages: u64,
+    pub captured_amount: f64,
+    pub payment_rate: Option<f64>,
+    pub blocked: u64,
+    pub events: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -194,6 +216,8 @@ pub struct Monitoring {
     pub blocked: BlockedFigures,
     pub events: Events,
     pub alerts: Vec<AlertMatch>,
+    pub before: Before,
+    pub targets: Targets,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -218,18 +242,15 @@ fn telemetry(logs: &[Log], from: &str, to: &str, days: i64) -> Telemetry {
         .filter(|l| l.day.as_str() >= from && l.day.as_str() <= to)
         .collect();
     let mut by_level: BTreeMap<String, u64> = LEVELS.iter().map(|l| ((*l).to_owned(), 0)).collect();
+    let mut by_day: HashMap<(&str, &str), u64> = HashMap::new();
     for l in &inside {
-        *by_level.entry(l.level.clone()).or_default() += 1;
+        *by_level.entry(l.level.clone()).or_default() += l.count;
+        *by_day.entry((&l.day, &l.level)).or_default() += l.count;
     }
     let per_day = (0..days)
         .map(|i| {
             let day = add_days(from, i);
-            let n = |level: &str| {
-                inside
-                    .iter()
-                    .filter(|l| l.day == day && l.level == level)
-                    .count() as u64
-            };
+            let n = |level: &str| by_day.get(&(day.as_str(), level)).copied().unwrap_or(0);
             LevelDay {
                 error: n("error"),
                 warn: n("warn"),
@@ -255,7 +276,7 @@ fn telemetry(logs: &[Log], from: &str, to: &str, days: i64) -> Telemetry {
             last_seen: String::new(),
             id: String::new(),
         });
-        g.count += 1;
+        g.count += l.count;
         if l.when >= g.last_seen {
             g.last_seen.clone_from(&l.when);
             g.id.clone_from(&l.id);
@@ -275,16 +296,18 @@ fn telemetry(logs: &[Log], from: &str, to: &str, days: i64) -> Telemetry {
         .filter(|l| {
             l.level == "error" && l.day.as_str() >= before.as_str() && l.day.as_str() < from
         })
-        .count() as u64;
+        .map(|l| l.count)
+        .sum();
     let current = by_level.get("error").copied().unwrap_or(0);
     #[allow(clippy::cast_precision_loss)]
     let change = (previous > 0).then(|| (current as f64 - previous as f64) / previous as f64);
     Telemetry {
-        total: inside.len() as u64,
+        total: inside.iter().map(|l| l.count).sum(),
         production_errors: inside
             .iter()
             .filter(|l| l.level == "error" && l.environment == "production")
-            .count() as u64,
+            .map(|l| l.count)
+            .sum(),
         by_level,
         per_day,
         top_errors,
@@ -304,13 +327,14 @@ fn messages(rows: &[&Message]) -> Vec<ChannelFigures> {
             let count = |set: &[&str]| {
                 of.iter()
                     .filter(|m| set.contains(&m.status.as_str()))
-                    .count() as u64
+                    .map(|m| m.count)
+                    .sum::<u64>()
             };
             let sent = count(SENT);
             let delivered = count(ARRIVED);
             ChannelFigures {
                 channel: (*c).to_owned(),
-                total: of.len() as u64,
+                total: of.iter().map(|m| m.count).sum(),
                 sent,
                 delivered,
                 failed: count(NOT_ARRIVED),
@@ -321,7 +345,10 @@ fn messages(rows: &[&Message]) -> Vec<ChannelFigures> {
 }
 
 fn payments(rows: &[&Payment]) -> Payments {
-    let count = |s: &str| rows.iter().filter(|p| p.status == s).count() as u64;
+    let count = |s: &str| {
+        let of = rows.iter().filter(|p| p.status == s);
+        of.map(|p| p.count).sum::<u64>()
+    };
     let captured = count("captured");
     let failed = count("failed");
     let amount: f64 = rows
@@ -330,7 +357,7 @@ fn payments(rows: &[&Payment]) -> Payments {
         .map(|p| p.amount)
         .sum();
     Payments {
-        total: rows.len() as u64,
+        total: rows.iter().map(|p| p.count).sum(),
         captured,
         captured_amount: (amount * 100.0).round() / 100.0,
         failed,
@@ -339,11 +366,60 @@ fn payments(rows: &[&Payment]) -> Payments {
     }
 }
 
+/// The figures of the days from `from` until (and without) `until`, for the comparison.
+fn before(input: &Input, from: &str, until: &str) -> Before {
+    let within = |day: &str| day >= from && day < until;
+    let msgs: Vec<&Message> = input.messages.iter().filter(|m| within(&m.day)).collect();
+    let pays: Vec<&Payment> = input.payments.iter().filter(|p| within(&p.day)).collect();
+    let channels = messages(&msgs);
+    let sent = channels.iter().map(|c| c.sent).sum();
+    let paid = payments(&pays);
+    let logs = input.logs.iter().filter(|l| within(&l.day));
+    let blocked = input.blocked.iter().filter(|b| within(&b.day));
+    let events = input.events.iter().filter(|e| within(&e.day));
+    Before {
+        logs: logs.map(|l| l.count).sum(),
+        delivered_rate: ratio(channels.iter().map(|c| c.delivered).sum(), sent),
+        messages: sent,
+        captured_amount: paid.captured_amount,
+        payment_rate: paid.success_rate,
+        blocked: blocked.map(|b| b.count).sum(),
+        events: events.map(|e| e.count).sum(),
+    }
+}
+
+/// How often what a rule watches happened in these days.
+fn matched(rule: &Rule, logs: &[&Log], msgs: &[&Message], events: &[&Event]) -> u64 {
+    let fits = |want: &str, is: &str| want.is_empty() || want == is;
+    match rule.watch.as_str() {
+        "logs" => logs
+            .iter()
+            .filter(|l| {
+                l.level == rule.level
+                    && fits(&rule.environment, &l.environment)
+                    && fits(&rule.app, &l.app)
+            })
+            .map(|l| l.count)
+            .sum(),
+        "messages" => msgs
+            .iter()
+            .filter(|m| NOT_ARRIVED.contains(&m.status.as_str()))
+            .map(|m| m.count)
+            .sum(),
+        _ => events
+            .iter()
+            .filter(|e| topic_matches(&rule.pattern, &e.kind))
+            .map(|e| e.count)
+            .sum(),
+    }
+}
+
 /// The page's figures for the `days` days that end on `today` (both included).
 pub fn summarize(input: &Input, today: &str, days: i64) -> Monitoring {
-    let days = days.clamp(1, 90);
+    let days = days.clamp(1, MAX_DAYS);
     let from = add_days(today, 1 - days);
     let within = |day: &str| day >= from.as_str() && day <= today;
+    let logs: Vec<&Log> = input.logs.iter().filter(|l| within(&l.day)).collect();
     let msgs: Vec<&Message> = input.messages.iter().filter(|m| within(&m.day)).collect();
     let pays: Vec<&Payment> = input.payments.iter().filter(|p| within(&p.day)).collect();
     let blocked: Vec<&Blocked> = input.blocked.iter().filter(|b| within(&b.day)).collect();
@@ -356,11 +432,11 @@ pub fn summarize(input: &Input, today: &str, days: i64) -> Monitoring {
             } else {
                 b.rule.clone()
             })
-            .or_default() += 1;
+            .or_default() += b.count;
     }
     let mut sources: BTreeMap<String, u64> = BTreeMap::new();
     for e in &events {
-        *sources.entry(e.source.clone()).or_default() += 1;
+        *sources.entry(e.source.clone()).or_default() += e.count;
     }
     let mut alerts: Vec<AlertMatch> = input
         .rules
@@ -371,24 +447,29 @@ pub fn summarize(input: &Input, today: &str, days: i64) -> Monitoring {
             name: r.name.clone(),
             pattern: r.pattern.clone(),
             severity: r.severity.clone(),
-            matched: events
-                .iter()
-                .filter(|e| topic_matches(&r.pattern, &e.kind))
-                .count() as u64,
+            watch: r.watch.clone(),
+            matched: matched(r, &logs, &msgs, &events),
+            raised: input.raised.get(&r.id).copied().unwrap_or(0),
         })
         .collect();
     alerts.sort_by(|a, b| b.matched.cmp(&a.matched).then_with(|| a.name.cmp(&b.name)));
+    let blocked_as = |mode: &str| {
+        let of = blocked.iter().filter(|b| b.mode == mode);
+        of.map(|b| b.count).sum::<u64>()
+    };
     Monitoring {
+        before: before(input, &add_days(&from, -days), &from),
+        targets: input.targets.clone(),
         telemetry: telemetry(&input.logs, &from, today, days),
         messages: messages(&msgs),
         payments: payments(&pays),
         blocked: BlockedFigures {
-            enforced: blocked.iter().filter(|b| b.mode == "enforce").count() as u64,
-            monitored: blocked.iter().filter(|b| b.mode == "monitor").count() as u64,
+            enforced: blocked_as("enforce"),
+            monitored: blocked_as("monitor"),
             top_rules: top(rules, TOP),
         },
         events: Events {
-            total: events.len() as u64,
+            total: events.iter().map(|e| e.count).sum(),
             by_source: top(sources, 16),
         },
         alerts,
@@ -401,6 +482,7 @@ pub fn summarize(input: &Input, today: &str, days: i64) -> Monitoring {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn log(id: &str, day: &str, level: &str, name: &str, page: &str) -> Log {
         Log {
@@ -412,7 +494,22 @@ mod tests {
             summary: format!("{page} failed"),
             error_name: name.into(),
             page: page.into(),
+            app: "shop".into(),
+            count: 1,
         }
+    }
+
+    fn rule(id: &str, values: serde_json::Value) -> Rule {
+        let mut r = Rule::blank(id);
+        for (k, v) in values.as_object().unwrap() {
+            let v = v.as_str().unwrap().to_owned();
+            match k.as_str() {
+                "watch" => r.watch = v,
+                "environment" => r.environment = v,
+                _ => r.pattern = v,
+            }
+        }
+        r
     }
 
     #[test]
@@ -480,6 +577,7 @@ mod tests {
             day: "2026-12-12".into(),
             channel: channel.into(),
             status: status.into(),
+            count: 1,
         };
         let input = Input {
             messages: vec![
@@ -493,6 +591,7 @@ mod tests {
                     day: "2026-01-01".into(),
                     channel: "sms".into(),
                     status: "delivered".into(),
+                    count: 1,
                 },
             ],
             ..Input::default()
@@ -516,24 +615,22 @@ mod tests {
             day: day.clone(),
             status: status.into(),
             amount,
+            count: 1,
         };
         let b = |mode: &str, rule: &str| Blocked {
             day: day.clone(),
             mode: mode.into(),
             rule: rule.into(),
+            count: 1,
         };
         let e = |kind: &str| Event {
             day: day.clone(),
             kind: kind.into(),
             source: kind.split('.').next().unwrap().into(),
+            count: 1,
         };
-        let rule = |id: &str, pattern: &str, enabled: bool| Rule {
-            id: id.into(),
-            name: format!("Rule {id}"),
-            pattern: pattern.into(),
-            severity: "warning".into(),
-            enabled,
-        };
+        let mut off = rule("3", json!({ "pattern": "#" }));
+        off.enabled = false;
         let input = Input {
             payments: vec![
                 p("captured", 1000.25),
@@ -553,10 +650,11 @@ mod tests {
                 e("hr.leave.deleted"),
             ],
             rules: vec![
-                rule("1", "crm.deals.*", true),
-                rule("2", "#.deleted", true),
-                rule("3", "#", false),
+                rule("1", json!({ "pattern": "crm.deals.*" })),
+                rule("2", json!({ "pattern": "#.deleted" })),
+                off,
             ],
+            raised: HashMap::from([("2".to_owned(), 4)]),
             ..Input::default()
         };
         let s = summarize(&input, "2026-12-12", 30);
@@ -583,7 +681,76 @@ mod tests {
         );
         assert_eq!(s.alerts.len(), 2, "disabled rules are left out");
         assert_eq!((s.alerts[0].id.as_str(), s.alerts[0].matched), ("1", 2));
-        assert_eq!(s.alerts[1].matched, 1);
+        assert_eq!((s.alerts[1].matched, s.alerts[1].raised), (1, 4));
+    }
+
+    #[test]
+    fn grouped_rows_count_for_all_they_stand_for_and_the_days_before_are_compared() {
+        let many = |day: &str, level: &str, count: u64| Log {
+            count,
+            ..log(level, day, level, "E", "/p")
+        };
+        let sent = |day: &str, status: &str, count: u64| Message {
+            day: day.into(),
+            channel: "email".into(),
+            status: status.into(),
+            count,
+        };
+        let input = Input {
+            logs: vec![
+                many("2026-12-12", "error", 40),
+                many("2026-12-11", "error", 7),
+                many("2026-12-11", "info", 3),
+            ],
+            messages: vec![
+                sent("2026-12-12", "failed", 6),
+                sent("2026-12-11", "delivered", 3),
+                sent("2026-12-11", "failed", 1),
+            ],
+            payments: vec![Payment {
+                day: "2026-12-11".into(),
+                status: "captured".into(),
+                amount: 90.0,
+                count: 2,
+            }],
+            blocked: vec![Blocked {
+                day: "2026-12-11".into(),
+                count: 9,
+                ..Blocked::default()
+            }],
+            rules: vec![
+                rule(
+                    "logs",
+                    json!({ "watch": "logs", "environment": "production" }),
+                ),
+                rule(
+                    "other",
+                    json!({ "watch": "logs", "environment": "staging" }),
+                ),
+                rule("mail", json!({ "watch": "messages" })),
+            ],
+            ..Input::default()
+        };
+        let s = summarize(&input, "2026-12-12", 1);
+        assert_eq!((s.telemetry.total, s.telemetry.per_day[0].error), (40, 40));
+        assert_eq!(s.telemetry.top_errors[0].count, 40);
+        assert_eq!(s.telemetry.errors.previous, 7);
+        let want = Before {
+            logs: 10,
+            delivered_rate: Some(0.75),
+            messages: 4,
+            captured_amount: 90.0,
+            payment_rate: Some(1.0),
+            blocked: 9,
+            events: 0,
+        };
+        assert_eq!(s.before, want);
+        let seen: Vec<(&str, u64)> = s
+            .alerts
+            .iter()
+            .map(|a| (a.id.as_str(), a.matched))
+            .collect();
+        assert_eq!(seen, [("logs", 40), ("mail", 6), ("other", 0)]);
     }
 
     #[test]

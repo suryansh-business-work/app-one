@@ -105,6 +105,20 @@ fn top_failures(
         .collect()
 }
 
+/// The failures of one page or operation since an instant: by message, most first, and the 20 latest whole.
+pub fn failures(mut rows: Vec<RecordView>, since: i64) -> Value {
+    rows.retain(|r| Event::from_record(r).is_some_and(|e| e.at >= since && e.is_error()));
+    rows.sort_by_key(|r| {
+        std::cmp::Reverse(text(&r.values, "occurredAt").as_deref().and_then(parse))
+    });
+    let events: Vec<Event> = rows.iter().filter_map(Event::from_record).collect();
+    let all: Vec<&Event> = events.iter().collect();
+    let messages = top_failures(&all, |e| Some(e.message.clone()), "message");
+    let total = rows.len();
+    rows.truncate(TOP);
+    json!({ "total": total, "messages": messages, "latest": rows })
+}
+
 /// The trend buckets: every hour (or day) of the window, zero-filled, oldest first.
 fn trend(events: &[&Event], since: i64, now: i64, hours: i64) -> Value {
     let hourly = hours <= HOURLY_UP_TO;

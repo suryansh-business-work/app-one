@@ -11,18 +11,18 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    dev: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub dev: String,
     /// dashapp's platform team.
-    root: String,
+    pub root: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -34,7 +34,7 @@ impl World {
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -46,7 +46,11 @@ impl World {
 }
 
 async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Tech::default()))).await;
+    world_of(Tech::default()).await
+}
+
+pub async fn world_of(tech: Tech) -> World {
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(tech))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "olga@acme.com", "owner", &["tech"], 1))
         .await;
@@ -264,7 +268,7 @@ async fn settings_belong_to_owners_and_admins() {
         assert_eq!(s, StatusCode::FORBIDDEN, "{section}");
     }
     let (_, all) = w.call(&w.root, Method::GET, "/settings", None).await;
-    assert_eq!(all["settings"].as_object().unwrap().len(), 4);
+    assert_eq!(all["settings"].as_object().unwrap().len(), 5);
     let (s, _) = w
         .call(&w.owner, Method::PUT, "/settings/nope", Some(json!({})))
         .await;

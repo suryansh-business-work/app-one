@@ -2,7 +2,7 @@
  * Security: sign-in exceptions waiting for a decision, account deletion requests with the days each has left, and
  * database backups against their schedule.
  */
-import { Card, check, FormDialog, formatDateTime, KeyValues, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, formatDateTime, KeyValues, ScrollBox, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import type { PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -39,48 +39,50 @@ export function VerificationRequests({ title }: Readonly<{ title: string }>) {
       {!manage && <Alert severity="info">Only the organization&apos;s owners and admins decide these requests.</Alert>}
       <Card>
         {items.length === 0 ? <Empty>No one has asked for an exception.</Empty> : (
-          <Table size="small" aria-label="Verification requests">
-            <TableHead>
-              <TableRow>
-                <TableCell>Person</TableCell>
-                <TableCell>Why it failed</TableCell>
-                <TableCell>Asked for</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => {
-                const waiting = r.values.exceptionStatus === 'pending';
-                const own = str(r.values.email).toLowerCase() === me.toLowerCase();
-                return (
-                  <TableRow key={r.id}>
-                    <TableCell>
-                      {str(r.values.email)}
-                      <Typography variant="caption" color="text.secondary" component="div">
-                        {[str(r.values.location), str(r.values.ip), str(r.values.attemptedAt) && formatDateTime(str(r.values.attemptedAt))].filter(Boolean).join(' · ')}
-                      </Typography>
-                    </TableCell>
-                    <TableCell>{str(r.values.locationError) || '—'}</TableCell>
-                    <TableCell>{str(r.values.exceptionReason) || '—'}</TableCell>
-                    <TableCell>
-                      <Status value={r.values.exceptionStatus} />
-                      {str(r.values.decidedBy) && <Typography variant="caption" color="text.secondary" component="div">by {str(r.values.decidedBy)}{str(r.values.decisionNote) && `: ${str(r.values.decisionNote)}`}</Typography>}
-                    </TableCell>
-                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                      {waiting && manage && !own && (
-                        <>
-                          <Button size="small" color="inherit" onClick={() => setDeciding({ record: r, approve: true })}>Approve</Button>
-                          <Button size="small" color="error" onClick={() => setDeciding({ record: r, approve: false })}>Reject</Button>
-                        </>
-                      )}
-                      {waiting && own && <Typography variant="caption" color="text.secondary">Your own request</Typography>}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Verification requests">
+            <Table size="small" aria-label="Verification requests">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Person</TableCell>
+                  <TableCell>Why it failed</TableCell>
+                  <TableCell>Asked for</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {items.map((r) => {
+                  const waiting = r.values.exceptionStatus === 'pending';
+                  const own = str(r.values.email).toLowerCase() === me.toLowerCase();
+                  return (
+                    <TableRow key={r.id}>
+                      <TableCell>
+                        {str(r.values.email)}
+                        <Typography variant="caption" color="text.secondary" component="div">
+                          {[str(r.values.location), str(r.values.ip), str(r.values.attemptedAt) && formatDateTime(str(r.values.attemptedAt))].filter(Boolean).join(' · ')}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>{str(r.values.locationError) || '—'}</TableCell>
+                      <TableCell>{str(r.values.exceptionReason) || '—'}</TableCell>
+                      <TableCell>
+                        <Status value={r.values.exceptionStatus} />
+                        {str(r.values.decidedBy) && <Typography variant="caption" color="text.secondary" component="div">by {str(r.values.decidedBy)}{str(r.values.decisionNote) && `: ${str(r.values.decisionNote)}`}</Typography>}
+                      </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        {waiting && manage && !own && (
+                          <>
+                            <Button size="small" color="inherit" onClick={() => setDeciding({ record: r, approve: true })}>Approve</Button>
+                            <Button size="small" color="error" onClick={() => setDeciding({ record: r, approve: false })}>Reject</Button>
+                          </>
+                        )}
+                        {waiting && own && <Typography variant="caption" color="text.secondary">Your own request</Typography>}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {deciding && (
@@ -149,40 +151,42 @@ export function AccountDeletions({ title }: Readonly<{ title: string }>) {
       </Box>
       <Card>
         {items.length === 0 ? <Empty>No one has asked for their account to be deleted.</Empty> : (
-          <Table size="small" aria-label="Deletion requests">
-            <TableHead>
-              <TableRow>
-                <TableCell>Person</TableCell>
-                <TableCell>Requested</TableCell>
-                <TableCell>Deletes on</TableCell>
-                <TableCell>Left</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((d) => (
-                <TableRow key={d.id}>
-                  <TableCell>
-                    {str(d.values.email)}
-                    {str(d.values.reason) && <Typography variant="caption" color="text.secondary" component="div">{str(d.values.reason)}</Typography>}
-                  </TableCell>
-                  <TableCell>{str(d.values.requestedAt)}</TableCell>
-                  <TableCell>{str(d.values.scheduledDeleteAt) || '—'}</TableCell>
-                  <TableCell>{left(d)}</TableCell>
-                  <TableCell><Status value={d.values.status} /></TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {manage && d.values.status === 'pending' && (
-                      <>
-                        <Button size="small" color="inherit" onClick={() => setClosing({ row: d, action: 'complete' })}>Mark deleted</Button>
-                        <Button size="small" color="error" onClick={() => setClosing({ row: d, action: 'reject' })}>Reject</Button>
-                      </>
-                    )}
-                  </TableCell>
+          <ScrollBox label="Deletion requests">
+            <Table size="small" aria-label="Deletion requests">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Person</TableCell>
+                  <TableCell>Requested</TableCell>
+                  <TableCell>Deletes on</TableCell>
+                  <TableCell>Left</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((d) => (
+                  <TableRow key={d.id}>
+                    <TableCell>
+                      {str(d.values.email)}
+                      {str(d.values.reason) && <Typography variant="caption" color="text.secondary" component="div">{str(d.values.reason)}</Typography>}
+                    </TableCell>
+                    <TableCell>{str(d.values.requestedAt)}</TableCell>
+                    <TableCell>{str(d.values.scheduledDeleteAt) || '—'}</TableCell>
+                    <TableCell>{left(d)}</TableCell>
+                    <TableCell><Status value={d.values.status} /></TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      {manage && d.values.status === 'pending' && (
+                        <>
+                          <Button size="small" color="inherit" onClick={() => setClosing({ row: d, action: 'complete' })}>Mark deleted</Button>
+                          <Button size="small" color="error" onClick={() => setClosing({ row: d, action: 'reject' })}>Reject</Button>
+                        </>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {adding && <NewDeletion onClose={() => setAdding(false)} onDone={() => { setAdding(false); data.reload(); }} />}

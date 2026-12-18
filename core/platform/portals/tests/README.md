@@ -72,7 +72,8 @@ Bugs stay. Release confidence reads the newest run of each kind on a project's m
 ## Events
 
 Out: the engine's record events of every module, such as `tests.test-runs.created` and `tests.bugs.created`, for Workflows
-and other portals. In: none.
+and other portals. In: `tech.bug-requests.created` ("Create a bug" on an error in Tech) raises a bug in the project named like the
+app, made when there is none; the same error is counted on its bug until that is closed.
 
 ## MCP tools
 

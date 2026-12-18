@@ -2,7 +2,7 @@
  * Rate limits: the rules (in the order the limiter asks them) with their editor, a tester that shows which rules
  * would count a request, a simulator that plays requests against one rule, the calling systems, and blocked clients.
  */
-import { Card, check, FormDialog, formatDateTime, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, formatDateTime, ScrollBox, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -70,30 +70,32 @@ export function RateLimits({ title }: Readonly<{ title: string }>) {
       />
       <Card title="Rules">
         {items.length === 0 ? <Empty>No rules yet: nothing is limited.</Empty> : (
-          <Table size="small" aria-label="Rules">
-            <TableHead>
-              <TableRow>
-                <TableCell>Priority</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell>Applies to</TableCell>
-                <TableCell>Limit</TableCell>
-                <TableCell>Mode</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell>{num(r.values.priority) ?? '—'}</TableCell>
-                  <TableCell>{str(r.values.name)}{r.values.enabled === false && <> <StatusChip label="Off" /></>}</TableCell>
-                  <TableCell>{str(r.values.surface)} · {str(r.values.app) || '*'} · {str(r.values.channel)}</TableCell>
-                  <TableCell>{num(r.values.limit)} per {num(r.values.windowSeconds)} s by {KEY_LABELS[str(r.values.keyBy) as RuleDraft['keyBy']] ?? str(r.values.keyBy)}</TableCell>
-                  <TableCell>{r.values.mode === 'monitor' ? <StatusChip label="Monitor" tone="info" /> : <StatusChip label="Enforce" tone="warn" />}</TableCell>
-                  <TableCell align="right"><Button size="small" color="inherit" onClick={() => setEditing(r)}>Edit</Button></TableCell>
+          <ScrollBox label="Rules">
+            <Table size="small" aria-label="Rules">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Priority</TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Applies to</TableCell>
+                  <TableCell>Limit</TableCell>
+                  <TableCell>Mode</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>{num(r.values.priority) ?? '—'}</TableCell>
+                    <TableCell>{str(r.values.name)}{r.values.enabled === false && <> <StatusChip label="Off" /></>}</TableCell>
+                    <TableCell>{str(r.values.surface)} · {str(r.values.app) || '*'} · {str(r.values.channel)}</TableCell>
+                    <TableCell>{num(r.values.limit)} per {num(r.values.windowSeconds)} s by {KEY_LABELS[str(r.values.keyBy) as RuleDraft['keyBy']] ?? str(r.values.keyBy)}</TableCell>
+                    <TableCell>{r.values.mode === 'monitor' ? <StatusChip label="Monitor" tone="info" /> : <StatusChip label="Enforce" tone="warn" />}</TableCell>
+                    <TableCell align="right"><Button size="small" color="inherit" onClick={() => setEditing(r)}>Edit</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Tester />
@@ -242,17 +244,19 @@ function Tester() {
         <Stack spacing={1}>
           <Alert severity={OUTCOMES[answer.outcome]}>{answer.message}</Alert>
           {answer.rules.length > 0 && (
-            <Table size="small" aria-label="Rule trace">
-              <TableBody>
-                {answer.rules.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell>{r.name}</TableCell>
-                    <TableCell>{r.skipped ? <StatusChip label="Skipped" /> : <StatusChip label={r.mode === 'monitor' ? 'Counts (monitor)' : 'Counts'} tone="warn" />}</TableCell>
-                    <TableCell>{r.skipped ?? r.key}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollBox label="Rule trace">
+              <Table size="small" aria-label="Rule trace">
+                <TableBody>
+                  {answer.rules.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell>{r.name}</TableCell>
+                      <TableCell>{r.skipped ? <StatusChip label="Skipped" /> : <StatusChip label={r.mode === 'monitor' ? 'Counts (monitor)' : 'Counts'} tone="warn" />}</TableCell>
+                      <TableCell>{r.skipped ?? r.key}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </Stack>
       )}
@@ -297,26 +301,28 @@ function Simulator({ rules }: Readonly<{ rules: PortalRecord[] }>) {
       {result && (
         <Stack spacing={1}>
           <Typography variant="body2">{result.allowed} allowed, {result.refused} refused{result.monitor ? ' (monitor mode: nobody is actually blocked)' : ''}.</Typography>
-          <Table size="small" aria-label="Simulation">
-            <TableHead>
-              <TableRow>
-                <TableCell>At</TableCell>
-                <TableCell>Result</TableCell>
-                <TableCell>Count</TableCell>
-                <TableCell>Retry after</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {result.steps.map((s, i) => (
-                <TableRow key={`${s.at}-${i}`}>
-                  <TableCell>{s.at} ms</TableCell>
-                  <TableCell>{s.allowed ? <StatusChip label="Allowed" tone="good" /> : <StatusChip label={s.cooling ? 'Cooling off' : 'Refused'} tone="bad" />}</TableCell>
-                  <TableCell>{s.count}</TableCell>
-                  <TableCell>{s.allowed ? '—' : `${s.retryAfter} s`}</TableCell>
+          <ScrollBox label="Simulation">
+            <Table size="small" aria-label="Simulation">
+              <TableHead>
+                <TableRow>
+                  <TableCell>At</TableCell>
+                  <TableCell>Result</TableCell>
+                  <TableCell>Count</TableCell>
+                  <TableCell>Retry after</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {result.steps.map((s, i) => (
+                  <TableRow key={`${s.at}-${i}`}>
+                    <TableCell>{s.at} ms</TableCell>
+                    <TableCell>{s.allowed ? <StatusChip label="Allowed" tone="good" /> : <StatusChip label={s.cooling ? 'Cooling off' : 'Refused'} tone="bad" />}</TableCell>
+                    <TableCell>{s.count}</TableCell>
+                    <TableCell>{s.allowed ? '—' : `${s.retryAfter} s`}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Stack>
       )}
     </Card>
@@ -335,30 +341,32 @@ export function Systems({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="The surfaces and apps that call in, from the rules that name them and the clients they blocked." />
       <Card>
         {systems.length === 0 ? <Empty>No system has a rule of its own or a blocked client yet.</Empty> : (
-          <Table size="small" aria-label="Systems">
-            <TableHead>
-              <TableRow>
-                <TableCell>Surface</TableCell>
-                <TableCell>App</TableCell>
-                <TableCell align="right">Rules</TableCell>
-                <TableCell align="right">Breaches</TableCell>
-                <TableCell align="right">Blocked now</TableCell>
-                <TableCell>Last block</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {systems.map((s) => (
-                <TableRow key={`${s.surface}/${s.app}`}>
-                  <TableCell>{s.surface}</TableCell>
-                  <TableCell>{s.app}</TableCell>
-                  <TableCell align="right">{s.ruleCount}</TableCell>
-                  <TableCell align="right">{s.breaches}</TableCell>
-                  <TableCell align="right">{s.blocked}</TableCell>
-                  <TableCell>{s.lastBlockedAt ? formatDateTime(s.lastBlockedAt) : '—'}</TableCell>
+          <ScrollBox label="Systems">
+            <Table size="small" aria-label="Systems">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Surface</TableCell>
+                  <TableCell>App</TableCell>
+                  <TableCell align="right">Rules</TableCell>
+                  <TableCell align="right">Breaches</TableCell>
+                  <TableCell align="right">Blocked now</TableCell>
+                  <TableCell>Last block</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {systems.map((s) => (
+                  <TableRow key={`${s.surface}/${s.app}`}>
+                    <TableCell>{s.surface}</TableCell>
+                    <TableCell>{s.app}</TableCell>
+                    <TableCell align="right">{s.ruleCount}</TableCell>
+                    <TableCell align="right">{s.breaches}</TableCell>
+                    <TableCell align="right">{s.blocked}</TableCell>
+                    <TableCell>{s.lastBlockedAt ? formatDateTime(s.lastBlockedAt) : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
     </Stack>
@@ -388,19 +396,21 @@ export function BlockedClients({ title }: Readonly<{ title: string }>) {
       {error && <Alert severity="error">{error}</Alert>}
       <Card title="Blocked now">
         {items.length === 0 ? <Empty>Nobody is blocked.</Empty> : (
-          <Table size="small" aria-label="Blocked now">
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{str(r.values.client)}</TableCell>
-                  <TableCell>{str(r.values.surface)} · {str(r.values.app) || '—'}</TableCell>
-                  <TableCell>{str(r.values.expiresAt) ? `Until ${formatDateTime(str(r.values.expiresAt))}` : 'Until lifted'}</TableCell>
-                  <TableCell><Status value={r.values.status} /></TableCell>
-                  <TableCell align="right"><Button size="small" color="inherit" onClick={() => void lift(r)}>Lift</Button></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Blocked now">
+            <Table size="small" aria-label="Blocked now">
+              <TableBody>
+                {items.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{str(r.values.client)}</TableCell>
+                    <TableCell>{str(r.values.surface)} · {str(r.values.app) || '—'}</TableCell>
+                    <TableCell>{str(r.values.expiresAt) ? `Until ${formatDateTime(str(r.values.expiresAt))}` : 'Until lifted'}</TableCell>
+                    <TableCell><Status value={r.values.status} /></TableCell>
+                    <TableCell align="right"><Button size="small" color="inherit" onClick={() => void lift(r)}>Lift</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <EmbeddedModule module="blocked-clients" title="All blocks" />

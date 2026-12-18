@@ -333,6 +333,49 @@ pub fn parse_import(value: &Value) -> Result<Vec<ImportEntry>, String> {
     Ok(out)
 }
 
+/// The values an import gives a flag: the file's over its own (empty for a new one). Its group comes later.
+pub fn imported(e: &ImportEntry, own: &Map<String, Value>) -> Map<String, Value> {
+    let mut values = own.clone();
+    let description = e.description.trim();
+    values.insert("key".into(), json!(e.key.trim().to_lowercase()));
+    values.insert("name".into(), json!(e.name.trim()));
+    values.insert(
+        "description".into(),
+        json!(Some(description).filter(|d| !d.is_empty())),
+    );
+    values.insert("enabled".into(), json!(e.enabled));
+    if let Some(p) = e.rollout.filter(|p| (0.0..=100.0).contains(p)) {
+        values.insert("rolloutPercent".into(), json!(p));
+    }
+    values
+}
+
+/// What an import would do to one flag: make it, change these fields (`group` by its key), or nothing.
+pub fn planned(e: &ImportEntry, own: Option<&Map<String, Value>>, group: Option<&str>) -> Value {
+    let key = e.key.trim().to_lowercase();
+    let Some(own) = own else {
+        return json!({ "key": key, "name": e.name.trim(), "does": "create", "changes": [] });
+    };
+    let next = imported(e, own);
+    let differs = |k: &str| match (next.get(k), own.get(k)) {
+        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() != b.as_f64(),
+        (a, b) => a.unwrap_or(&Value::Null) != b.unwrap_or(&Value::Null),
+    };
+    let mut changes: Vec<&str> = ["name", "description", "enabled", "rolloutPercent"]
+        .into_iter()
+        .filter(|k| differs(k))
+        .collect();
+    if e.parent_key.as_ref().is_some_and(|p| p.as_deref() != group) {
+        changes.push("group");
+    }
+    let does = if changes.is_empty() {
+        "nothing"
+    } else {
+        "update"
+    };
+    json!({ "key": key, "name": e.name.trim(), "does": does, "changes": changes })
+}
+
 /// The checked values of a flag the editor sends, merged over `current` (None while creating).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,6 +392,7 @@ pub struct FlagInput {
     pub exclude_emails: Option<String>,
     pub owner: Option<String>,
     pub remove_by: Option<String>,
+    pub protected: Option<bool>,
 }
 
 /// The values to save, or field messages. `current` is the stored record when editing: its key never changes.
@@ -450,6 +494,9 @@ pub fn check_input(
             );
         }
         v.insert("includeDomains".into(), json!(clean));
+    }
+    if let Some(p) = input.protected {
+        v.insert("protected".into(), json!(p));
     }
     if let Some(owner) = &input.owner {
         let o = owner.trim();

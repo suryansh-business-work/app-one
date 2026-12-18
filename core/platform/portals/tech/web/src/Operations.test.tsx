@@ -1,10 +1,10 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { EnvMatrix, PackageReport, Runtime } from './api.ts';
 import { emptyPage, M, options, TECH } from './fixtures.ts';
-import { Environments, PackageUpdates, RuntimeHealth } from './Operations.tsx';
+import { Environments, PackageUpdates, PortalHealth, RuntimeHealth } from './Operations.tsx';
 
 const runtime = (hours: number): Runtime => ({
   hours,
@@ -27,10 +27,10 @@ describe('Runtime health', () => {
     renderPage(<RuntimeHealth title="Runtime health" />, options());
     expect(await screen.findByText('Cannot read total')).toBeInTheDocument();
     expect(screen.getByText(/Released in this window: 1\.4\.0 \(production, 2026-12-12\)/)).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Errors per hour' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Errors per hour' })).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Window'));
     await userEvent.click(await screen.findByRole('option', { name: 'Last 7 days' }));
-    expect(await screen.findByRole('img', { name: 'Errors per day' })).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: 'Errors per day' })).toBeInTheDocument();
     expect(api.to(`GET ${TECH}/runtime`).map((c) => c.query.get('hours'))).toContain('168');
   });
 });
@@ -101,7 +101,15 @@ describe('Operations: every state', () => {
       operations: [{ operation: 'PlaceOrder', failures: 4, lastAt: '2026-12-12T09:50:00Z', lastMessage: 'Timed out' }],
       deployments: [{ id: 'r2', release: null, environment: null, date: '2026-12-12' }],
     };
-    mockApi({ [`GET ${TECH}/runtime`]: quiet, [`GET ${M}/runtime-errors`]: emptyPage });
+    const failures = mockApi({
+      [`GET ${TECH}/runtime`]: quiet,
+      [`GET ${M}/runtime-errors`]: emptyPage,
+      [`GET ${TECH}/runtime/failures`]: {
+        total: 2,
+        messages: [{ message: 'Timed out', failures: 2, lastAt: '2026-12-12T09:50:00Z' }],
+        latest: [record({ app: 'shop', message: 'Timed out', occurredAt: '2026-12-12T09:50:00Z' }, { id: 'f1' })],
+      },
+    });
     renderPage(<RuntimeHealth title="Runtime health" />, options());
     expect(await screen.findByText('Nothing reported in this window.')).toBeInTheDocument();
     expect(screen.getByText('No app reported anything.')).toBeInTheDocument();
@@ -109,7 +117,43 @@ describe('Operations: every state', () => {
     const ops = screen.getByRole('table', { name: 'Failing operations' });
     expect(within(ops).getByText('PlaceOrder')).toBeInTheDocument();
     expect(within(ops).getByText('Timed out')).toBeInTheDocument();
+    await userEvent.click(within(ops).getByRole('button', { name: 'Details: PlaceOrder' }));
+    const drawer = await screen.findByRole('dialog', { name: 'PlaceOrder' });
+    expect(await within(drawer).findByText('Failed 2 times in this window.')).toBeInTheDocument();
+    expect(within(drawer).getByRole('table', { name: 'Latest reports' })).toHaveTextContent('shopTimed out');
+    expect(failures.to(`GET ${TECH}/runtime/failures`)[0]?.query.get('operation')).toBe('PlaceOrder');
+    failures.set(`GET ${TECH}/runtime/failures`, { total: 1, messages: [], latest: [] });
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(within(ops).getByRole('button', { name: 'Details: PlaceOrder' }));
+    expect(await screen.findByText('Failed once in this window.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('None.')).toBeInTheDocument();
+  });
+
+  it('asks every portal for its health', async () => {
+    const well = { url: 'http://crm', ms: 12, error: null, database: 'ok', events: 'ok' };
+    const api = mockApi({
+      [`GET ${TECH}/portals`]: {
+        at: '2026-12-19T10:00:00Z',
+        items: [
+          { ...well, id: 'crm', name: 'CRM', state: 'ok', cache: { status: 'ok', hits: 3, misses: 1 } },
+          { ...well, id: 'hr', name: 'HR', state: 'degraded', events: 'down', cache: { status: 'off' } },
+          { id: 'old', name: 'Old', url: 'http://old', ms: 6000, state: 'down', error: 'No answer within 6 seconds.' },
+          { ...well, id: 'cms', name: 'CMS', state: 'ok', cache: { status: 'ok', hits: 0, misses: 2 } },
+          { ...well, id: 'ai', name: 'AI', state: 'ok', cache: { status: 'ok', hits: 2 } },
+        ],
+      },
+    });
+    renderPage(<PortalHealth title="Portal health" />, options());
+    expect(await screen.findByText('ok, 75% of 4 answers')).toBeInTheDocument();
+    expect(screen.getByText('ok, 0% of 2 answers')).toBeInTheDocument();
+    expect(screen.getByText('ok, 100% of 2 answers')).toBeInTheDocument();
+    expect(screen.getByText('off')).toBeInTheDocument();
+    expect(screen.getByText('No answer within 6 seconds.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(api.to(`GET ${TECH}/portals`)).toHaveLength(2));
   });
 
   it('says when no package is recorded, and shows a failed grading', async () => {

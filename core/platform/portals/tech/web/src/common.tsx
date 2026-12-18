@@ -1,11 +1,16 @@
 /** Pieces every Tech page shares: loading and error states, empty lines, status chips and the module a page embeds. */
-import { ModuleSection, StatusChip, usePortal, type Tone } from '@dashapp/platform-ui';
+import { DayBars, ModuleSection, notifyError, notifySuccess, ScrollBox, Stat, StatusChip, useApi, useOrgStream, usePortal, type RecordEvent, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 export function Loading() {
   return (
@@ -23,6 +28,79 @@ export function Problem({ error, retry }: Readonly<{ error: Error; retry: () => 
     </Alert>
   );
 }
+
+const NONE: readonly string[] = [];
+
+/**
+ * What a path answers, once it did; until then the progress, or the problem with a way to try again. `live`: the
+ * modules whose changes, by anyone, load it again.
+ */
+export function Loaded<T>({ path, live = NONE, children }: Readonly<{ path: string; live?: readonly string[]; children: (data: T, reload: () => void) => ReactNode }>) {
+  const { data, error, reload } = useApi<T>(path);
+  useOrgStream({ record: (e) => { if (live.includes((e as RecordEvent).module)) reload(); } }, { onResync: reload });
+  if (data) return <>{children(data, reload)}</>;
+  return error ? <Problem error={error} retry={reload} /> : <Loading />;
+}
+
+/** A plain table: its name, the heads of its columns, and one list of cells per row. */
+export function Rows({ label, head, rows, empty }: Readonly<{ label: string; head: string[]; rows: Array<{ key: string; cells: ReactNode[] }>; empty: string }>) {
+  if (rows.length === 0) return <Empty>{empty}</Empty>;
+  return (
+    <ScrollBox label={label}>
+      <Table aria-label={label}>
+        <TableHead><TableRow>{head.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableBody>
+          {rows.map((r) => <TableRow key={r.key}>{r.cells.map((c, i) => <TableCell key={head[i]}>{c}</TableCell>)}</TableRow>)}
+        </TableBody>
+      </Table>
+    </ScrollBox>
+  );
+}
+
+/** Figures side by side: two in a row on a phone, four on a desk. */
+export function Stats({ items }: Readonly<{ items: Array<[label: string, value: ReactNode, hint?: string]> }>) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
+      {items.map(([label, value, hint]) => <Stat key={label} label={label} value={value} hint={hint} />)}
+    </Box>
+  );
+}
+
+/** A share of time as it is written: 99.95%, or a dash while nothing is known. */
+export const percent = (v: number | null) => (v === null ? '—' : `${Number(v.toFixed(2))}%`);
+
+/** One block a day, the colour saying how much of it was fine; a grey one was not checked. */
+export function UptimeBars({ label, days }: Readonly<{ label: string; days: ReadonlyArray<number | null> }>) {
+  const ago = (i: number) => (i === days.length - 1 ? 'Today' : `${days.length - 1 - i} days ago`);
+  const color = (v: number | null) => (v === null ? 'action.disabled' : v >= 99.9 ? 'success.main' : v >= 95 ? 'warning.main' : 'error.main');
+  return (
+    <DayBars
+      label={label} height={28}
+      bars={days.map((v, i) => ({ key: String(i), text: `${ago(i)}: ${v === null ? 'not checked' : percent(v)}`, parts: [{ value: 1, color: color(v) }] }))}
+    />
+  );
+}
+
+/** Runs one thing a button does: `busy` meanwhile, then says it worked or why it did not. */
+export function useAct() {
+  const [busy, setBusy] = useState(false);
+  const act = async (run: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await run();
+      notifySuccess(done);
+    } catch (e) {
+      notifyError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, act };
+}
+
+export const copy = async (text: string) => {
+  await navigator.clipboard.writeText(text);
+};
 
 export function Empty({ children }: Readonly<{ children: ReactNode }>) {
   return <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{children}</Typography>;
@@ -50,6 +128,27 @@ const TONES: Record<string, { label: string; tone: Tone }> = {
   patch: { label: 'Patch', tone: 'info' },
   'up-to-date': { label: 'Up to date', tone: 'good' },
   internal: { label: 'Internal', tone: 'neutral' },
+  open: { label: 'Open', tone: 'bad' },
+  resolved: { label: 'Resolved', tone: 'good' },
+  ignored: { label: 'Ignored', tone: 'neutral' },
+  investigating: { label: 'Investigating', tone: 'bad' },
+  identified: { label: 'Identified', tone: 'warn' },
+  monitoring: { label: 'Monitoring', tone: 'info' },
+  operational: { label: 'Works', tone: 'good' },
+  degraded: { label: 'Some trouble', tone: 'warn' },
+  partial: { label: 'Partly down', tone: 'bad' },
+  down: { label: 'Down', tone: 'bad' },
+  ok: { label: 'Fine', tone: 'good' },
+  maintenance: { label: 'Planned work', tone: 'info' },
+  scheduled: { label: 'Planned', tone: 'info' },
+  'in-progress': { label: 'In progress', tone: 'warn' },
+  released: { label: 'Released', tone: 'good' },
+  'rolled-back': { label: 'Rolled back', tone: 'bad' },
+  paused: { label: 'Paused', tone: 'neutral' },
+  waiting: { label: 'Not checked yet', tone: 'neutral' },
+  create: { label: 'New', tone: 'good' },
+  update: { label: 'Changes', tone: 'warn' },
+  nothing: { label: 'Same', tone: 'neutral' },
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {

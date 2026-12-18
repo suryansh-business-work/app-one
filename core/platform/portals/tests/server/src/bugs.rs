@@ -9,6 +9,7 @@ use crate::util::{Values, Who, change, field, int, is_duplicate, live, must_be_s
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::Envelope;
 use portal_engine::records::{Actor, RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -245,6 +246,83 @@ pub async fn after_run(
         raised += 1;
     }
     Ok(raised)
+}
+
+/// Another portal asks for a bug about an error of an app (Tech's "Create a bug").
+pub const REQUESTED: &str = "tech.bug-requests.created";
+
+/// The project an app's bugs belong to: the one of that name, made when there is none.
+async fn project_for(records: &Records, org: &str, app: &str, by: &Actor) -> ApiResult<String> {
+    let all = records.all(org, "projects", &Map::new()).await?;
+    let named = |p: &&RecordView| text(&p.values, "name").eq_ignore_ascii_case(app);
+    if let Some(p) = all.iter().find(named) {
+        return Ok(p.id.clone());
+    }
+    let mut v = Map::new();
+    set(&mut v, "name", app);
+    set(
+        &mut v,
+        "description",
+        "Made for the errors of this app that became bugs.",
+    );
+    Ok(records.create(org, "projects", &v, None, by).await?.id)
+}
+
+/// A requested bug; while the same error has one that is not closed, it is counted there instead.
+pub async fn requested(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let (org, Some(v)) = (ev.org_id.as_str(), ev.data["values"].as_object()) else {
+        return Ok(());
+    };
+    let by = Actor::person(&ev.actor);
+    let app = match text(v, "app").trim() {
+        "" => "Apps".to_owned(),
+        app => cut(app, 180),
+    };
+    let project = project_for(records, org, &app, &by).await?;
+    let key = format!("error:{}", cut(text(v, "fingerprint"), 180));
+    if let Some(b) = open_for(records, org, &project, &[&key])
+        .await?
+        .remove(&key)
+    {
+        if first_time(records, org, &b.id, &ev.id).await? {
+            change(records, org, "bugs", &b.id, &by, |v| {
+                let seen = int(v, "occurrences").max(1) + 1;
+                v.insert("occurrences".into(), json!(seen));
+                v.insert("lastSeenAt".into(), json!(now()));
+            })
+            .await?;
+        }
+        return Ok(());
+    }
+    let mut about = vec![text(v, "description").to_owned()];
+    for (label, field) in [
+        ("Page", "page"),
+        ("Component", "component"),
+        ("Environment", "environment"),
+        ("Asked for by", "reportedBy"),
+    ] {
+        if !text(v, field).is_empty() {
+            about.push(format!("{label}: {}", text(v, field)));
+        }
+    }
+    let severity = match text(v, "severity") {
+        s @ ("low" | "medium" | "high" | "critical") => s,
+        _ => "medium",
+    };
+    let mut bug = Map::new();
+    set(&mut bug, "title", &cut(text(v, "title"), 180));
+    set(&mut bug, "project", &project);
+    set(&mut bug, "status", "open");
+    set(&mut bug, "severity", severity);
+    set(&mut bug, "build", &cut(text(v, "release"), 180));
+    set(&mut bug, "description", &cut(about.join("\n").trim(), 4500));
+    set(&mut bug, "found", "automated");
+    set(&mut bug, "testKey", &key);
+    bug.insert("occurrences".into(), json!(1));
+    set(&mut bug, "lastSeenAt", &now());
+    let made = records.create(org, "bugs", &bug, None, &by).await?;
+    first_time(records, org, &made.id, &ev.id).await?;
+    Ok(())
 }
 
 fn result_source(id: &str) -> String {

@@ -5,6 +5,7 @@ use crate::{Tests, runs, settings, tokens};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use mongodb::bson::{DateTime, Document, doc};
+use portal_engine::events::Envelope;
 use portal_engine::extension::Extension;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Value, json};
@@ -1793,4 +1794,54 @@ fn the_extension_names_its_parts() {
     let t = Arc::new(Tests);
     assert_eq!(t.clone().schedules().len(), 1);
     assert_eq!(t.mcp_tools().len(), 23);
+}
+
+#[tokio::test]
+async fn an_error_of_an_app_becomes_one_bug() {
+    let w = world().await;
+    let ask = |app: &str, print: &str| {
+        Envelope::new(
+            "tech.bug-requests.created",
+            "tech",
+            ORG,
+            "olga@acme.com",
+            0,
+            json!({ "id": "b1", "title": "Cart is empty", "values": { "title": "Cart is empty", "description": "TypeError at cart.ts",
+                "severity": "high", "app": app, "page": "/cart", "release": "1.4.0", "fingerprint": print, "reportedBy": "olga@acme.com" } }),
+        )
+    };
+    let first = ask("Shop", "f1");
+    for ev in [first.clone(), first, ask("shop", "f1"), ask("", "f2")] {
+        w.h.send(ev).await;
+    }
+    let all = |module: &'static str| async {
+        let mut found =
+            w.h.records
+                .all(ORG, module, &serde_json::Map::new())
+                .await
+                .unwrap();
+        found.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        found
+    };
+    let projects = all("projects").await;
+    let names: Vec<_> = projects
+        .iter()
+        .map(|p| p.values["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Shop", "Apps"]);
+    let bugs = all("bugs").await;
+    assert_eq!(bugs.len(), 2);
+    let b = &bugs[0].values;
+    assert_eq!(b["project"], projects[0].id);
+    assert_eq!(b["occurrences"], 2, "the same event twice counts once");
+    assert_eq!(
+        (&b["severity"], &b["build"], &b["status"]),
+        (&json!("high"), &json!("1.4.0"), &json!("open"))
+    );
+    let said = b["description"].as_str().unwrap();
+    assert!(
+        said.contains("TypeError at cart.ts") && said.contains("Page: /cart"),
+        "{said}"
+    );
+    w.h.drop().await;
 }

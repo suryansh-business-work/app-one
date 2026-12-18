@@ -1,8 +1,9 @@
 /**
  * Operations: runtime health (errors, crashes and warnings over a window, next to the releases that shipped), package
- * updates graded against the newest versions, and which environment keys each service has set.
+ * updates graded against the newest versions, which environment keys each service has set, and whether each of
+ * dashapp's own portals is well.
  */
-import { Card, formatDateTime, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, DayBars, DetailDrawer, formatDateTime, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,30 +15,27 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { environmentsPath, packagesPath, refreshPackages, runtimePath, str, type EnvMatrix, type PackageReport, type Runtime } from './api.ts';
-import { EmbeddedModule, Empty, Loading, message, Problem, Status } from './common.tsx';
+import {
+  environmentsPath, failuresPath, packagesPath, portalsPath, refreshPackages, runtimePath, str,
+  type EnvMatrix, type PackageReport, type PortalHealthRow, type RouteFailures, type Runtime,
+} from './api.ts';
+import { EmbeddedModule, Empty, Loaded, Loading, message, Problem, Rows, Stats, Status } from './common.tsx';
 import { ENVIRONMENT_LABELS } from './schemas.ts';
 
 export const WINDOWS: Array<[number, string]> = [[1, 'Last hour'], [6, 'Last 6 hours'], [24, 'Last 24 hours'], [72, 'Last 3 days'], [168, 'Last 7 days'], [720, 'Last 30 days']];
 
-/** Errors per hour (or day) as bars, tallest scaled to the box; crashes darker on top. */
+/** Errors per hour (or day) as bars; crashes darker at the foot. */
 function Trend({ trend }: Readonly<{ trend: Runtime['trend'] }>) {
-  const max = Math.max(1, ...trend.points.map((p) => p.errors + p.warnings));
   return (
-    <Box role="img" aria-label={`Errors per ${trend.bucket}`} sx={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: 120 }}>
-      {trend.points.map((p) => (
-        <Tooltip key={p.at} title={`${formatDateTime(p.at)}: ${p.errors} errors, ${p.crashes} crashes, ${p.warnings} warnings`}>
-          <Box sx={{ flex: 1, minWidth: 2, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
-            <Box sx={{ height: `${(p.warnings / max) * 100}%`, bgcolor: 'warning.light' }} />
-            <Box sx={{ height: `${((p.errors - p.crashes) / max) * 100}%`, bgcolor: 'error.light' }} />
-            <Box sx={{ height: `${(p.crashes / max) * 100}%`, bgcolor: 'error.dark' }} />
-          </Box>
-        </Tooltip>
-      ))}
-    </Box>
+    <DayBars
+      label={`Errors per ${trend.bucket}`} height={120}
+      bars={trend.points.map((p) => ({
+        key: p.at, text: `${formatDateTime(p.at)}: ${p.errors} errors, ${p.crashes} crashes, ${p.warnings} warnings`,
+        parts: [{ value: p.warnings, color: 'warning.light' }, { value: p.errors - p.crashes, color: 'error.light' }, { value: p.crashes, color: 'error.dark' }],
+      }))}
+    />
   );
 }
 
@@ -75,55 +73,119 @@ export function RuntimeHealth({ title }: Readonly<{ title: string }>) {
       </Card>
       <Card title="By app">
         {r.apps.length === 0 ? <Empty>No app reported anything.</Empty> : (
-          <Table size="small" aria-label="By app">
-            <TableHead>
-              <TableRow>
-                <TableCell>App</TableCell>
-                <TableCell align="right">Crashes</TableCell>
-                <TableCell align="right">Errors</TableCell>
-                <TableCell align="right">Warnings</TableCell>
-                <TableCell>Last report</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {r.apps.map((a) => (
-                <TableRow key={a.app}>
-                  <TableCell>{a.app}</TableCell>
-                  <TableCell align="right">{a.crashes}</TableCell>
-                  <TableCell align="right">{a.errors}</TableCell>
-                  <TableCell align="right">{a.warnings}</TableCell>
-                  <TableCell>{formatDateTime(a.lastAt)}</TableCell>
+          <ScrollBox label="By app">
+            <Table size="small" aria-label="By app">
+              <TableHead>
+                <TableRow>
+                  <TableCell>App</TableCell>
+                  <TableCell align="right">Crashes</TableCell>
+                  <TableCell align="right">Errors</TableCell>
+                  <TableCell align="right">Warnings</TableCell>
+                  <TableCell>Last report</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {r.apps.map((a) => (
+                  <TableRow key={a.app}>
+                    <TableCell>{a.app}</TableCell>
+                    <TableCell align="right">{a.crashes}</TableCell>
+                    <TableCell align="right">{a.errors}</TableCell>
+                    <TableCell align="right">{a.warnings}</TableCell>
+                    <TableCell>{formatDateTime(a.lastAt)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
-        <Failures title="Failing routes" rows={r.routes.map((x) => ({ name: x.page, ...x }))} />
-        <Failures title="Failing operations" rows={r.operations.map((x) => ({ name: x.operation, ...x }))} />
+        <Failures title="Failing routes" hours={hours} of="page" rows={r.routes.map((x) => ({ name: x.page, ...x }))} />
+        <Failures title="Failing operations" hours={hours} of="operation" rows={r.operations.map((x) => ({ name: x.operation, ...x }))} />
       </Box>
       <EmbeddedModule module="runtime-errors" title="All reports" />
     </Stack>
   );
 }
 
-function Failures({ title, rows }: Readonly<{ title: string; rows: Array<{ name: string; failures: number; lastMessage: string }> }>) {
+type FailuresProps = Readonly<{ title: string; hours: number; of: 'page' | 'operation'; rows: Array<{ name: string; failures: number; lastMessage: string }> }>;
+
+function Failures({ title, hours, of, rows }: FailuresProps) {
+  const { org } = usePortal();
+  const [opened, setOpened] = useState<string | null>(null);
   return (
     <Card title={title}>
       {rows.length === 0 ? <Empty>None.</Empty> : (
-        <Table size="small" aria-label={title}>
-          <TableBody>
-            {rows.map((x) => (
-              <TableRow key={x.name}>
-                <TableCell sx={{ fontFamily: 'monospace' }}>{x.name}<Typography variant="caption" color="text.secondary" component="div">{x.lastMessage}</Typography></TableCell>
-                <TableCell align="right">{x.failures}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label={title}>
+          <Table size="small" aria-label={title}>
+            <TableBody>
+              {rows.map((x) => (
+                <TableRow key={x.name}>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{x.name}<Typography variant="caption" color="text.secondary" component="div">{x.lastMessage}</Typography></TableCell>
+                  <TableCell align="right">{x.failures}</TableCell>
+                  <TableCell align="right"><Button color="inherit" aria-label={`Details: ${x.name}`} onClick={() => setOpened(x.name)}>Details</Button></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
+      <DetailDrawer open={opened !== null} onClose={() => setOpened(null)} title={opened} subtitle={title}>
+        {opened && (
+          <Loaded<RouteFailures> path={failuresPath(org.slug, hours, of, opened)}>
+            {({ total, messages, latest }) => (
+              <Stack spacing={2}>
+                <Typography variant="body2">Failed {total === 1 ? 'once' : `${total} times`} in this window.</Typography>
+                <Rows label="What went wrong" head={['Message', 'Times', 'Last']} empty="Nothing in this window any more." rows={messages.map((m) => ({ key: m.message, cells: [m.message, m.failures, formatDateTime(m.lastAt)] }))} />
+                <Rows
+                  label="Latest reports" head={['When', 'App', 'Message']} empty="No report is kept."
+                  rows={latest.map(({ id, values: v }) => ({ key: id, cells: [formatDateTime(str(v.occurredAt)), str(v.app), str(v.message)] }))}
+                />
+              </Stack>
+            )}
+          </Loaded>
+        )}
+      </DetailDrawer>
     </Card>
+  );
+}
+
+const cacheText = (c: PortalHealthRow['cache']) => {
+  if (!c) return '—';
+  const hits = c.hits ?? 0;
+  const asked = hits + (c.misses ?? 0);
+  return asked ? `${c.status}, ${Math.round((hits / asked) * 100)}% of ${asked} answers` : c.status;
+};
+
+/** Every portal of dashapp as it answers right now: its database, its events and how much the cache saves. */
+export function PortalHealth({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Each portal is asked for its health when this page opens. One that limps still answers, without its events or its cache." />
+      <Loaded<{ items: PortalHealthRow[]; at: string }> path={portalsPath(org.slug)}>
+        {({ items, at }, reload) => {
+          const count = (state: string) => items.filter((p) => p.state === state).length;
+          return (
+            <>
+              <Stats items={[['Fine', count('ok')], ['Some trouble', count('degraded')], ['Down', count('down')], ['Portals', items.length]]} />
+              <Card title={`Asked ${formatDateTime(at)}`} action={<Button variant="outlined" color="inherit" onClick={reload}>Ask again</Button>}>
+                <Rows
+                  label="Portals" head={['Portal', 'State', 'Answered in', 'Database', 'Events', 'Cache']} empty="No portal is set up."
+                  rows={items.map((p) => ({
+                    key: p.id,
+                    cells: [
+                      p.name, <div key="s"><Status value={p.state} /><Typography variant="caption" color="text.secondary" component="div">{p.error}</Typography></div>,
+                      `${p.ms} ms`, p.database ?? '—', p.events ?? '—', cacheText(p.cache),
+                    ],
+                  }))}
+                />
+              </Card>
+            </>
+          );
+        }}
+      </Loaded>
+    </Stack>
   );
 }
 
@@ -163,43 +225,47 @@ export function PackageUpdates({ title }: Readonly<{ title: string }>) {
       </Box>
       <Card title="By project">
         {r.projects.length === 0 ? <Empty>No packages recorded yet.</Empty> : (
-          <Table size="small" aria-label="By project">
-            <TableBody>
-              {r.projects.map((p) => (
-                <TableRow key={p.project}>
-                  <TableCell>{p.project}</TableCell>
-                  <TableCell>{p.total} packages</TableCell>
-                  <TableCell>{p.outdated} behind{p.major > 0 && <> <StatusChip label={`${p.major} major`} tone="bad" /></>}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="By project">
+            <Table size="small" aria-label="By project">
+              <TableBody>
+                {r.projects.map((p) => (
+                  <TableRow key={p.project}>
+                    <TableCell>{p.project}</TableCell>
+                    <TableCell>{p.total} packages</TableCell>
+                    <TableCell>{p.outdated} behind{p.major > 0 && <> <StatusChip label={`${p.major} major`} tone="bad" /></>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Card title="Behind">
         {outdated.length === 0 ? <Empty>Everything is up to date.</Empty> : (
-          <Table size="small" aria-label="Behind">
-            <TableHead>
-              <TableRow>
-                <TableCell>Package</TableCell>
-                <TableCell>Project</TableCell>
-                <TableCell>Declared</TableCell>
-                <TableCell>Latest</TableCell>
-                <TableCell>Update</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {outdated.map((i) => (
-                <TableRow key={i.id}>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.package)}</TableCell>
-                  <TableCell>{str(i.values.project)}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.range)}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.latest)}</TableCell>
-                  <TableCell><Status value={i.grade} /></TableCell>
+          <ScrollBox label="Behind">
+            <Table size="small" aria-label="Behind">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Package</TableCell>
+                  <TableCell>Project</TableCell>
+                  <TableCell>Declared</TableCell>
+                  <TableCell>Latest</TableCell>
+                  <TableCell>Update</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {outdated.map((i) => (
+                  <TableRow key={i.id}>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.package)}</TableCell>
+                    <TableCell>{str(i.values.project)}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.range)}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{str(i.values.latest)}</TableCell>
+                    <TableCell><Status value={i.grade} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <EmbeddedModule module="package-updates" title="All packages" />
@@ -220,31 +286,33 @@ export function Environments({ title }: Readonly<{ title: string }>) {
       {m.missing > 0 && <Alert severity="warning">{m.missing === 1 ? '1 required key has' : `${m.missing} required keys have`} no value set.</Alert>}
       <Card>
         {m.rows.length === 0 ? <Empty>No keys recorded yet.</Empty> : (
-          <Table size="small" aria-label="Environment keys">
-            <TableHead>
-              <TableRow>
-                <TableCell>Service</TableCell>
-                <TableCell>Key</TableCell>
-                {m.environments.map((e) => <TableCell key={e}>{ENVIRONMENT_LABELS[e] ?? e}</TableCell>)}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {m.rows.map((row) => (
-                <TableRow key={`${row.service}/${row.name}`}>
-                  <TableCell>{row.service}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{row.name}</TableCell>
-                  {m.environments.map((e) => {
-                    const c = row.cells[e];
-                    return (
-                      <TableCell key={e}>
-                        {!c ? '—' : c.present ? <StatusChip label="Set" tone="good" /> : <StatusChip label={c.required ? 'Missing' : 'Not set'} tone={c.required ? 'bad' : 'neutral'} />}
-                      </TableCell>
-                    );
-                  })}
+          <ScrollBox label="Environment keys">
+            <Table size="small" aria-label="Environment keys">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Service</TableCell>
+                  <TableCell>Key</TableCell>
+                  {m.environments.map((e) => <TableCell key={e}>{ENVIRONMENT_LABELS[e] ?? e}</TableCell>)}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {m.rows.map((row) => (
+                  <TableRow key={`${row.service}/${row.name}`}>
+                    <TableCell>{row.service}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{row.name}</TableCell>
+                    {m.environments.map((e) => {
+                      const c = row.cells[e];
+                      return (
+                        <TableCell key={e}>
+                          {!c ? '—' : c.present ? <StatusChip label="Set" tone="good" /> : <StatusChip label={c.required ? 'Missing' : 'Not set'} tone={c.required ? 'bad' : 'neutral'} />}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <EmbeddedModule module="env-keys" title="All keys" />

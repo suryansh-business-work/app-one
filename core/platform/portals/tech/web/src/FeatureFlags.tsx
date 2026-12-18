@@ -1,8 +1,9 @@
 /**
  * Feature flags: groups with the flags inside them, an on/off switch on each, the editor (key, targeting, rollout),
- * export and import as a JSON file, and a check of what one person gets.
+ * a look-up by words, group or state, export and import as a JSON file (with a preview of what would change), and a
+ * check of what one person gets. A protected flag is changed and deleted by owners and admins only.
  */
-import { Card, check, FormDialog, SectionHeader, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -18,10 +19,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import {
-  createFlag, deleteFlag, evaluateFlags, exportFlags, flagsPath, importFlags, list, num, str, toggleFlag, updateFlag,
-  type Decision, type FlagRow,
+  createFlag, deleteFlag, evaluateFlags, exportFlags, flagsPath, importFlags, list, num, previewImport, str, toggleFlag, updateFlag,
+  type Decision, type FlagRow, type PlanRow,
 } from './api.ts';
-import { Empty, Loading, message, Problem } from './common.tsx';
+import { Empty, Loading, message, Problem, Rows as PlainTable, Status } from './common.tsx';
 import { ENVIRONMENT_LABELS, ENVIRONMENTS, evaluateSchema, flagSchema, type FlagDraft } from './schemas.ts';
 
 type Rows = { items: FlagRow[] };
@@ -40,6 +41,14 @@ export function ordered(items: FlagRow[]): Array<{ flag: FlagRow; depth: number 
   return out;
 }
 
+/** The flags to show: the words in the key, name, owner or description, and the state. A group stays with its flags. */
+export function found(items: FlagRow[], words: string, state: string): FlagRow[] {
+  const q = words.trim().toLowerCase();
+  const fits = (f: FlagRow) => ['key', 'name', 'owner', 'description'].some((k) => str(f.values[k]).toLowerCase().includes(q)) && (!state || f.effective === (state === 'live'));
+  const keep = new Set(items.filter(fits).flatMap((f) => [f.id, str(f.values.group)]));
+  return items.filter((f) => keep.has(f.id));
+}
+
 function download(name: string, data: unknown) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
@@ -52,12 +61,17 @@ function download(name: string, data: unknown) {
 export function FeatureFlags({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const flags = useApi<Rows>(flagsPath(org.slug));
+  const confirm = useConfirm();
   const [editing, setEditing] = useState<FlagRow | 'new' | null>(null);
+  const [plan, setPlan] = useState<{ file: unknown; rows: PlanRow[] } | null>(null);
+  const [words, setWords] = useState('');
+  const [state, setState] = useState('');
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   if (flags.loading && !flags.data) return <Loading />;
   if (flags.error && !flags.data) return <Problem error={flags.error} retry={flags.reload} />;
   const items = flags.data!.items;
+  const shown = found(items, words, state);
 
   const toggle = async (f: FlagRow, enabled: boolean) => {
     try {
@@ -68,6 +82,8 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
     flags.reload();
   };
   const remove = async (f: FlagRow) => {
+    const sure = await confirm({ title: `Delete ${str(f.values.key)}?`, message: 'Apps that ask for it get "off".', confirmLabel: 'Delete', destructive: true });
+    if (!sure) return;
     try {
       await deleteFlag(org.slug, f.id);
       setNotice({ tone: 'success', text: `Deleted ${str(f.values.key)}.` });
@@ -87,12 +103,16 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
     if (!file) return;
     try {
       const parsed: unknown = JSON.parse(await file.text());
-      const r = await importFlags(org.slug, parsed);
-      const skipped = r.skipped.length ? ` Not grouped: ${r.skipped.join(' ')}` : '';
-      setNotice({ tone: 'success', text: `Imported: ${r.created} new, ${r.updated} updated.${skipped}` });
+      setPlan({ file: parsed, rows: (await previewImport(org.slug, parsed)).plan });
     } catch (e) {
       setNotice({ tone: 'error', text: e instanceof SyntaxError ? 'That file is not JSON.' : message(e) });
     }
+  };
+  const importNow = async (file: unknown) => {
+    const r = await importFlags(org.slug, file);
+    const skipped = r.skipped.length ? ` Not grouped: ${r.skipped.join(' ')}` : '';
+    setPlan(null);
+    setNotice({ tone: 'success', text: `Imported: ${r.created} new, ${r.updated} updated.${skipped}` });
     flags.reload();
   };
 
@@ -106,7 +126,7 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
             <Button color="inherit" onClick={() => void runExport()}>Export</Button>
             <Button component="label" color="inherit">
               Import
-              <input hidden type="file" accept="application/json,.json" aria-label="Import file" onChange={(e) => void runImport(e.target.files?.[0])} />
+              <input hidden type="file" accept="application/json,.json" aria-label="Import file" onChange={(e) => { void runImport(e.target.files?.[0]); e.target.value = ''; }} />
             </Button>
             <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New flag</Button>
           </Stack>
@@ -114,46 +134,67 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
       />
       {notice && <Alert severity={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Alert>}
       <Card title="Flags">
-        {items.length === 0 ? <Empty>No feature flags yet.</Empty> : (
-          <Table size="small" aria-label="Feature flags">
-            <TableHead>
-              <TableRow>
-                <TableCell>Key</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell>Rollout</TableCell>
-                <TableCell>Environments</TableCell>
-                <TableCell>State</TableCell>
-                <TableCell align="right">On</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {ordered(items).map(({ flag: f, depth }) => (
-                <TableRow key={f.id}>
-                  <TableCell sx={{ pl: depth ? 4 : 2, fontFamily: 'monospace' }}>{str(f.values.key)}</TableCell>
-                  <TableCell>
-                    {str(f.values.name)}
-                    {f.children > 0 && <Typography variant="caption" color="text.secondary" component="div">Group of {f.children}</Typography>}
-                  </TableCell>
-                  <TableCell>{num(f.values.rolloutPercent) ?? 100}%</TableCell>
-                  <TableCell>{list(f.values.environments).map((e) => ENVIRONMENT_LABELS[e] ?? e).join(', ') || 'All'}</TableCell>
-                  <TableCell>
-                    {f.effective ? <StatusChip label="Live" tone="good" /> : <StatusChip label={f.values.enabled === true ? 'Group off' : 'Off'} tone="neutral" />}
-                  </TableCell>
-                  <TableCell align="right">
-                    <Switch checked={f.values.enabled === true} onChange={(_, v) => void toggle(f, v)} slotProps={{ input: { 'aria-label': `Switch ${str(f.values.key)}` } }} />
-                  </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    <Button size="small" color="inherit" onClick={() => setEditing(f)}>Edit</Button>
-                    <Button size="small" color="error" onClick={() => void remove(f)}>Delete</Button>
-                  </TableCell>
+        {items.length > 0 && (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }}>
+            <TextField label="Search flags" type="search" value={words} onChange={(e) => setWords(e.target.value)} sx={{ minWidth: { sm: 260 } }} />
+            <TextField select label="State" value={state} onChange={(e) => setState(e.target.value)} sx={{ minWidth: 160 }}>
+              <MenuItem value="">Any</MenuItem>
+              <MenuItem value="live">Live</MenuItem>
+              <MenuItem value="off">Off</MenuItem>
+            </TextField>
+          </Stack>
+        )}
+        {shown.length === 0 ? <Empty>{items.length === 0 ? 'No feature flags yet.' : 'No flag fits.'}</Empty> : (
+          <ScrollBox label="Feature flags">
+            <Table size="small" aria-label="Feature flags">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Key</TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Rollout</TableCell>
+                  <TableCell>Environments</TableCell>
+                  <TableCell>State</TableCell>
+                  <TableCell align="right">On</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {ordered(shown).map(({ flag: f, depth }) => (
+                  <TableRow key={f.id}>
+                    <TableCell sx={{ pl: depth ? 4 : 2, fontFamily: 'monospace' }}>{str(f.values.key)}</TableCell>
+                    <TableCell>
+                      {str(f.values.name)}
+                      {f.children > 0 && <Typography variant="caption" color="text.secondary" component="div">Group of {f.children}</Typography>}
+                    </TableCell>
+                    <TableCell>{num(f.values.rolloutPercent) ?? 100}%</TableCell>
+                    <TableCell>{list(f.values.environments).map((e) => ENVIRONMENT_LABELS[e] ?? e).join(', ') || 'All'}</TableCell>
+                    <TableCell>
+                      {f.effective ? <StatusChip label="Live" tone="good" /> : <StatusChip label={f.values.enabled === true ? 'Group off' : 'Off'} tone="neutral" />}
+                      {f.values.protected === true && <> <StatusChip label="Protected" tone="info" /></>}
+                    </TableCell>
+                    <TableCell align="right">
+                      <Switch checked={f.values.enabled === true} onChange={(_, v) => void toggle(f, v)} slotProps={{ input: { 'aria-label': `Switch ${str(f.values.key)}` } }} />
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      <Button size="small" color="inherit" onClick={() => setEditing(f)}>Edit</Button>
+                      <Button size="small" color="error" onClick={() => void remove(f)}>Delete</Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Evaluate />
+      {plan && (
+        <FormDialog title="Import these flags?" submitLabel="Import" maxWidth="md" onClose={() => setPlan(null)} onSubmit={() => importNow(plan.file)} disabled={plan.rows.every((r) => r.does === 'nothing')}>
+          <PlainTable
+            label="What the file changes" head={['Key', 'Name', 'What happens', 'Changes']} empty="The file has no flags."
+            rows={plan.rows.map((r) => ({ key: r.key, cells: [r.key, r.name, <Status key="s" value={r.does} />, r.changes.map((c) => CHANGES[c]).join(', ') || '—'] }))}
+          />
+        </FormDialog>
+      )}
       {editing && (
         <FlagDialog
           flag={editing === 'new' ? null : editing}
@@ -168,6 +209,8 @@ export function FeatureFlags({ title }: Readonly<{ title: string }>) {
     </Stack>
   );
 }
+
+const CHANGES: Record<string, string> = { name: 'Name', description: 'Description', enabled: 'On or off', rolloutPercent: 'Rollout', group: 'Group' };
 
 function draftOf(f: FlagRow | null): FlagDraft {
   const v = f?.values ?? {};
@@ -184,6 +227,7 @@ function draftOf(f: FlagRow | null): FlagDraft {
     excludeEmails: str(v.excludeEmails),
     owner: str(v.owner),
     removeBy: str(v.removeBy),
+    protected: v.protected === true,
   };
 }
 
@@ -252,6 +296,7 @@ export function FlagDialog({ flag, groups, onClose, onDone }: Readonly<{ flag: F
       {text('excludeEmails', 'Always off for', { multiline: true, minRows: 2, helperText: errors.excludeEmails ?? 'Wins over everything else.' })}
       {text('owner', 'Owner')}
       <TextField label="Remove by" type="date" value={draft.removeBy} onChange={(e) => set('removeBy', e.target.value)} error={Boolean(errors.removeBy)} helperText={errors.removeBy} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
+      <FormControlLabel control={<Switch checked={draft.protected} onChange={(_, v) => set('protected', v)} />} label="Protected: only owners and admins change or delete it" />
     </FormDialog>
   );
 }
@@ -287,17 +332,19 @@ function Evaluate() {
         <Button variant="outlined" color="inherit" onClick={() => void run()}>Check</Button>
       </Stack>
       {decisions && (decisions.length === 0 ? <Empty>No flags to check.</Empty> : (
-        <Table size="small" aria-label="Decisions">
-          <TableBody>
-            {decisions.map((d) => (
-              <TableRow key={d.key}>
-                <TableCell sx={{ fontFamily: 'monospace' }}>{d.key}</TableCell>
-                <TableCell>{d.on ? <StatusChip label="On" tone="good" /> : <StatusChip label="Off" />}</TableCell>
-                <TableCell>{d.reason}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Decisions">
+          <Table size="small" aria-label="Decisions">
+            <TableBody>
+              {decisions.map((d) => (
+                <TableRow key={d.key}>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{d.key}</TableCell>
+                  <TableCell>{d.on ? <StatusChip label="On" tone="good" /> : <StatusChip label="Off" />}</TableCell>
+                  <TableCell>{d.reason}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       ))}
     </Card>
   );

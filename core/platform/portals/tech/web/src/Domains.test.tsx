@@ -2,8 +2,8 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { Compare, Expiry } from './api.ts';
-import { Certificates, PortMapping, StagingHosts } from './Domains.tsx';
+import type { Compare, Expiry, Live } from './api.ts';
+import { Certificates, Domains, PortMapping, StagingHosts } from './Domains.tsx';
 import { emptyPage, M, options, TECH } from './fixtures.ts';
 
 const domains = [{ id: 'd1', domain: 'example.com' }];
@@ -62,6 +62,33 @@ describe('Certificates', () => {
     expect(screen.getByText('Expired 1 days ago')).toBeInTheDocument();
     expect(screen.getByText('10 days left')).toBeInTheDocument();
     expect(screen.getByText('Off: renew by hand')).toBeInTheDocument();
+  });
+});
+
+describe('Domains overview', () => {
+  it('shows what the internet says about each domain, and looks again', async () => {
+    const base = { level: 'healthy' as const, autoRenew: true, renewWarning: false };
+    const live: Live = { checkedAt: '2026-12-19T10:00:00Z', status: 200, error: null, certificate: { issuer: 'Example CA', validTo: '2027-03-01T00:00:00Z', daysLeft: 72 }, registryEnds: '2027-05-01', registrar: 'Example Names', registryError: null };
+    const expiry: Expiry = {
+      today: '2026-12-19', certificates: [],
+      domains: [
+        { ...base, id: 'd1', name: 'example.com', expiresOn: '2027-05-01', daysLeft: 133, live },
+        { ...base, id: 'd2', name: 'old.example', expiresOn: null, daysLeft: null, live: { ...live, status: null, error: 'It could not be found.', certificate: null, registryEnds: null, registrar: null, registryError: 'The registry does not answer.' } },
+        { ...base, id: 'd3', name: 'new.example', expiresOn: null, daysLeft: null },
+      ],
+    };
+    const api = mockApi({ [`GET ${TECH}/expiry`]: expiry, [`GET ${M}/domains`]: emptyPage, [`POST ${TECH}/domains/check`]: { checked: 3 } });
+    renderPage(<Domains title="Domains" />, options());
+    const row = async (name: string) => within((await screen.findByText(name)).closest('tr')!);
+    expect((await row('example.com')).getByText('Answers 200')).toBeInTheDocument();
+    expect((await row('example.com')).getByText('72 days left')).toBeInTheDocument();
+    expect((await row('old.example')).getByText('It could not be found.')).toBeInTheDocument();
+    expect((await row('old.example')).getByText('The registry does not answer.')).toBeInTheDocument();
+    expect((await row('old.example')).getByText('None seen')).toBeInTheDocument();
+    expect((await row('new.example')).getByText('Not checked yet')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText('Checked.')).toBeInTheDocument();
+    expect(api.to(`GET ${TECH}/expiry`)).toHaveLength(2);
   });
 });
 

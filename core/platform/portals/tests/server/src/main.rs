@@ -24,6 +24,7 @@ mod util;
 mod xml;
 
 use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
@@ -49,6 +50,25 @@ impl Extension for Tests {
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(desk::before_write(records, draft))
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == bugs::REQUESTED {
+                bugs::requested(records, ev)
+                    .await
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        vec![bugs::REQUESTED.into()]
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {

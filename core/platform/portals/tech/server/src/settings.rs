@@ -8,7 +8,13 @@ use crate::schedule::{Schedule, parse_offset, parse_time_of_day};
 use portal_engine::values::FieldErrors;
 use serde_json::{Map, Value, json};
 
-pub const SECTIONS: [&str; 4] = ["rate-limits", "authentication", "deletions", "backups"];
+pub const SECTIONS: [&str; 5] = [
+    "rate-limits",
+    "authentication",
+    "deletions",
+    "backups",
+    "status-page",
+];
 /// The sections about what dashapp runs for everyone: only its platform team sees and changes them.
 pub const PLATFORM: [&str; 3] = ["rate-limits", "authentication", "backups"];
 
@@ -44,6 +50,10 @@ pub fn defaults() -> Map<String, Value> {
     m.insert(
         "backups".into(),
         json!({ "enabled": false, "frequency": "daily", "timeOfDay": "03:00", "weekday": 0, "keepLast": 7, "utcOffset": "+00:00" }),
+    );
+    m.insert(
+        "status-page".into(),
+        json!({ "title": "Service status", "intro": "", "acceptReports": true }),
     );
     m
 }
@@ -233,6 +243,16 @@ pub fn check(section: &str, input: &Value) -> Result<Value, FieldErrors> {
                 "keepLast": whole(o, "keepLast", KEEP_MIN, KEEP_MAX, "Keep from 1 to 90 scheduled backups.", &mut e),
                 "utcOffset": offset,
             })
+        }
+        "status-page" => {
+            let (title, intro) = (string(o, "title"), string(o, "intro"));
+            if title.is_empty() || title.chars().count() > 80 {
+                e.insert("title".into(), "Use from 1 to 80 characters.".into());
+            }
+            if intro.chars().count() > 400 {
+                e.insert("intro".into(), "Use at most 400 characters.".into());
+            }
+            json!({ "title": title, "intro": intro, "acceptReports": boolean(o, "acceptReports", &mut e) })
         }
         _ => {
             e.insert(

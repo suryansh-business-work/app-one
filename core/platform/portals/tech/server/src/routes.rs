@@ -6,6 +6,7 @@ use crate::Tech;
 use crate::clock::{flag, format, now_ms, parse, text, today};
 use crate::deletions::{self, RequestInput};
 use crate::dns::{self, CERTIFICATE, DOMAIN, Rec};
+use crate::domains;
 use crate::flags::{self, Flag, FlagInput, Subject};
 use crate::packages;
 use crate::ratelimit::{self, Request, Rule, RuleInput};
@@ -69,6 +70,7 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
         .route(&format!("{t}/backups/summary"), get(backup_summary))
         .route(&format!("{t}/backups/prune"), post(prune_backups))
         .route(&format!("{t}/runtime"), get(runtime_health))
+        .route(&format!("{t}/runtime/failures"), get(route_failures))
         .route(&format!("{t}/packages"), get(package_report))
         .route(&format!("{t}/packages/refresh"), post(refresh_packages))
         .route(&format!("{t}/packages/check"), post(check_package))
@@ -95,7 +97,7 @@ fn views(rs: &[RecordView]) -> Vec<Value> {
     rs.iter().map(view).collect()
 }
 
-fn refuse(message: impl Into<String>) -> ApiError {
+pub fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
@@ -103,7 +105,7 @@ fn clash(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, message)
 }
 
-fn field_error(key: &str, message: impl Into<String>) -> ApiError {
+pub fn field_error(key: &str, message: impl Into<String>) -> ApiError {
     let mut e = FieldErrors::new();
     e.insert(key.into(), message.into());
     ApiError::invalid(e)
@@ -114,11 +116,15 @@ pub fn can_manage(user: &User, access: &OrgAccess) -> bool {
     user.admin || matches!(access.role.as_str(), "owner" | "admin")
 }
 
-async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<(User, OrgAccess)> {
+pub async fn member(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: &str,
+) -> ApiResult<(User, OrgAccess)> {
     state.org(headers, org).await
 }
 
-async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
+pub async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
     let (user, access) = state.org(headers, org).await?;
     if !can_manage(&user, &access) {
         return Err(ApiError::forbidden(
@@ -129,7 +135,7 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
 }
 
 /// What dashapp runs for everyone (servers, backups, rate limits, certificates, builds): the platform team's alone.
-async fn platform(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
+pub async fn platform(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
     let (user, _) = state.org(headers, org).await?;
     if user.admin {
         Ok(user)
@@ -138,11 +144,11 @@ async fn platform(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult
     }
 }
 
-async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
+pub async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
     records.all(org, module, &Map::new()).await
 }
 
-async fn one(
+pub async fn live_record(
     records: &Records,
     org: &str,
     module: &str,
@@ -161,7 +167,7 @@ fn changed_under_you() -> ApiError {
 }
 
 /// Writes `values` over `current` (all of them: the module API's full-record update).
-async fn write(
+pub async fn write(
     records: &Records,
     org: &str,
     module: &str,
@@ -188,7 +194,7 @@ async fn write(
 }
 
 /// Sets some values of `current`, at its own version.
-async fn set(
+pub async fn set(
     records: &Records,
     org: &str,
     module: &str,
@@ -264,6 +270,22 @@ async fn list_flags(
     Ok(Json(json!({ "items": items })))
 }
 
+/// Only owners and admins touch a protected flag, or say which flags are protected.
+fn may_change(
+    user: &User,
+    access: &OrgAccess,
+    current: Option<&RecordView>,
+    protect: Option<bool>,
+) -> ApiResult<()> {
+    let is = current.is_some_and(|c| flag(&c.values, "protected"));
+    if !can_manage(user, access) && (is || protect.is_some_and(|p| p != is)) {
+        return Err(ApiError::forbidden(
+            "This flag is protected: only the organization's owners and admins change it.",
+        ));
+    }
+    Ok(())
+}
+
 /// The input checked, with its group checked against every flag.
 fn checked_flag(
     input: &FlagInput,
@@ -305,7 +327,8 @@ async fn create_flag(
     Path(org): Path<String>,
     Json(input): Json<FlagInput>,
 ) -> ApiResult<Response> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let (user, access) = member(&state, &headers, &org).await?;
+    may_change(&user, &access, None, input.protected)?;
     let (_, fs) = flag_set(&state.records, &org).await?;
     let values = checked_flag(&input, None, &fs)?;
     let made = state
@@ -321,8 +344,9 @@ async fn update_flag(
     Path((org, id)): Path<(String, String)>,
     Json(body): Json<Versioned<FlagInput>>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, FLAGS, &id, "Feature flag not found").await?;
+    let (user, access) = member(&state, &headers, &org).await?;
+    let current = live_record(&state.records, &org, FLAGS, &id, "Feature flag not found").await?;
+    may_change(&user, &access, Some(&current), body.input.protected)?;
     let (_, fs) = flag_set(&state.records, &org).await?;
     let values = checked_flag(&body.input, Some(&current), &fs)?;
     let saved = write(
@@ -350,8 +374,9 @@ async fn toggle_flag(
     Path((org, id)): Path<(String, String)>,
     Json(body): Json<Toggle>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, FLAGS, &id, "Feature flag not found").await?;
+    let (user, access) = member(&state, &headers, &org).await?;
+    let current = live_record(&state.records, &org, FLAGS, &id, "Feature flag not found").await?;
+    may_change(&user, &access, Some(&current), None)?;
     let mut values = current.values.clone();
     values.insert("enabled".into(), json!(body.enabled));
     let saved = write(
@@ -373,7 +398,15 @@ async fn delete_flag(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let (user, _) = member(&state, &headers, &org).await?;
-    let (_, fs) = flag_set(&state.records, &org).await?;
+    let (rs, fs) = flag_set(&state.records, &org).await?;
+    if rs
+        .iter()
+        .any(|r| r.id == id && flag(&r.values, "protected"))
+    {
+        return Err(clash(
+            "This flag is protected. An owner or admin has to take the protection off first.",
+        ));
+    }
     flags::check_delete(&fs, &id).map_err(clash)?;
     match state
         .records
@@ -396,15 +429,23 @@ async fn export_flags(
     Ok(Json(flags::export(&fs, &rs, &format(now_ms()))))
 }
 
+#[derive(Deserialize)]
+struct ImportQuery {
+    #[serde(default)]
+    preview: bool,
+}
+
 /// An export file: new keys are created, known keys updated (their own rollout, targeting and owner stay), then
-/// groups are set by key. A file with any unreadable flag is refused whole.
+/// groups are set by key. A file with any unreadable flag is refused whole. `?preview=true` only says what would
+/// happen to each flag.
 async fn import_flags(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
+    Query(q): Query<ImportQuery>,
     Json(file): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let (user, access) = member(&state, &headers, &org).await?;
     let entries = flags::parse_import(&file).map_err(refuse)?;
     for e in &entries {
         flags::check_key(&e.key).map_err(|m| refuse(format!("\"{}\": {m}", e.key)))?;
@@ -412,28 +453,34 @@ async fn import_flags(
     }
     let records = &state.records;
     let actor = Actor::person(&user.email);
-    let (rs, _) = flag_set(records, &org).await?;
+    let (rs, fs) = flag_set(records, &org).await?;
+    let own = |e: &flags::ImportEntry| {
+        let key = e.key.trim().to_lowercase();
+        rs.iter()
+            .find(|r| text(&r.values, "key").as_deref() == Some(key.as_str()))
+    };
+    if q.preview {
+        let group_of = |r: &RecordView| {
+            let id = text(&r.values, "group")?;
+            fs.iter().find(|f| f.id == id).map(|f| f.key.as_str())
+        };
+        let plan: Vec<Value> = entries
+            .iter()
+            .map(|e| {
+                let mine = own(e);
+                flags::planned(e, mine.map(|r| &r.values), mine.and_then(group_of))
+            })
+            .collect();
+        return Ok(Json(json!({ "plan": plan })));
+    }
+    for e in &entries {
+        may_change(&user, &access, own(e), None)?;
+    }
     let (mut made, mut updated) = (0, 0);
     for e in &entries {
-        let key = e.key.trim().to_lowercase();
-        let existing = rs
-            .iter()
-            .find(|r| text(&r.values, "key").as_deref() == Some(key.as_str()));
-        let mut values = existing.map(|r| r.values.clone()).unwrap_or_default();
-        values.insert("key".into(), json!(key));
-        values.insert("name".into(), json!(e.name.trim()));
-        values.insert(
-            "description".into(),
-            if e.description.trim().is_empty() {
-                Value::Null
-            } else {
-                json!(e.description.trim())
-            },
-        );
-        values.insert("enabled".into(), json!(e.enabled));
-        if let Some(p) = e.rollout.filter(|p| (0.0..=100.0).contains(p)) {
-            values.insert("rolloutPercent".into(), json!(p));
-        }
+        let existing = own(e);
+        let mut values =
+            flags::imported(e, &existing.map(|r| r.values.clone()).unwrap_or_default());
         match existing {
             Some(r) => {
                 write(records, &org, FLAGS, r, &values, r.version, &user.email).await?;
@@ -512,25 +559,34 @@ async fn evaluate_flags(
 
 // ---- Domains, DNS and certificates ----
 
-fn days_left(values: &Map<String, Value>, key: &str, today: &str) -> Option<i64> {
-    text(values, key).and_then(|d| crate::clock::days_between(today, &d))
-}
-
 async fn expiry(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let (user, _) = member(&state, &headers, &org).await?;
+    Ok(Json(expiry_of(&state.records, &org, user.admin).await?))
+}
+
+/// When domains and certificates run out, soonest first. A domain also says what the internet answered last, and the
+/// registry's date counts before the typed one. The server's own certificates are the platform team's (`platform`).
+pub async fn expiry_of(records: &Records, org: &str, platform: bool) -> ApiResult<Value> {
     let today = today();
+    let live = domains::answers(records, org).await?;
     let row = |r: &RecordView, title: &str, t: dns::Thresholds| {
-        let days = days_left(&r.values, "expiresOn", &today);
+        let said = live.get(&r.id);
+        let ends = domains::ends_on(text(&r.values, "expiresOn"), said);
+        let days = ends
+            .as_deref()
+            .and_then(|d| crate::clock::days_between(&today, d));
         let level = dns::expiry_level(days, t);
         let auto = flag(&r.values, "autoRenew");
         json!({
             "id": r.id,
             "name": text(&r.values, title),
-            "expiresOn": text(&r.values, "expiresOn"),
+            "expiresOn": ends,
+            "typed": text(&r.values, "expiresOn"),
+            "live": said,
             "daysLeft": days,
             "level": level,
             "autoRenew": auto,
@@ -541,13 +597,13 @@ async fn expiry(
         let k = |v: &Value| v["daysLeft"].as_i64().unwrap_or(i64::MAX);
         k(a).cmp(&k(b))
     };
-    let mut domains: Vec<Value> = every(&state.records, &org, "domains")
+    let mut domains: Vec<Value> = every(records, org, "domains")
         .await?
         .iter()
         .map(|r| row(r, "domain", DOMAIN))
         .collect();
-    let held = if user.admin {
-        every(&state.records, &org, "ssl-certificates").await?
+    let held = if platform {
+        every(records, org, "ssl-certificates").await?
     } else {
         Vec::new()
     };
@@ -557,9 +613,7 @@ async fn expiry(
         .collect();
     domains.sort_by(by_days);
     certificates.sort_by(by_days);
-    Ok(Json(
-        json!({ "today": today, "domains": domains, "certificates": certificates }),
-    ))
+    Ok(json!({ "today": today, "domains": domains, "certificates": certificates }))
 }
 
 #[derive(Deserialize)]
@@ -624,7 +678,7 @@ async fn sync_staging(
 ) -> ApiResult<Json<Value>> {
     let user = platform(&state, &headers, &org).await?;
     let records = &state.records;
-    let d = one(records, &org, "domains", &input.domain, "Domain not found").await?;
+    let d = live_record(records, &org, "domains", &input.domain, "Domain not found").await?;
     let all = domain_records(records, &org, &d.id).await?;
     let recs: Vec<Rec> = all.iter().map(Rec::from_record).collect();
     let domain = text(&d.values, "domain").unwrap_or_default();
@@ -725,7 +779,7 @@ async fn update_rule(
     Json(body): Json<Versioned<RuleInput>>,
 ) -> ApiResult<Json<Value>> {
     let user = platform(&state, &headers, &org).await?;
-    let current = one(&state.records, &org, RULES, &id, "Rule not found").await?;
+    let current = live_record(&state.records, &org, RULES, &id, "Rule not found").await?;
     let values = ratelimit::check_rule(&body.input).map_err(ApiError::invalid)?;
     let saved = write(
         &state.records,
@@ -780,7 +834,7 @@ async fn simulate(
             "Request times run from 0 to 86400000 ms after the first.",
         ));
     }
-    let r = one(
+    let r = live_record(
         &state.records,
         &org,
         RULES,
@@ -822,7 +876,7 @@ async fn lift_block(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let user = platform(&state, &headers, &org).await?;
-    let r = one(
+    let r = live_record(
         &state.records,
         &org,
         "blocked-clients",
@@ -978,7 +1032,7 @@ async fn close_deletion(
     let user = manager(state, headers, org).await?;
     let note = deletions::check_note(input.note.as_deref(), status == "rejected")
         .map_err(ApiError::invalid)?;
-    let r = one(
+    let r = live_record(
         &state.records,
         org,
         DELETIONS,
@@ -1124,6 +1178,33 @@ async fn runtime_health(
         .collect();
     let releases = every(&state.records, &org, "releases").await?;
     Ok(Json(runtime::overview(&events, &releases, now_ms(), hours)))
+}
+
+#[derive(Deserialize)]
+struct FailuresQuery {
+    hours: Option<String>,
+    page: Option<String>,
+    operation: Option<String>,
+}
+
+/// The failures of one page or operation in the window: each message with how often and when, and the latest ones whole.
+async fn route_failures(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<FailuresQuery>,
+) -> ApiResult<Json<Value>> {
+    platform(&state, &headers, &org).await?;
+    let (key, wanted) = match (q.page, q.operation) {
+        (Some(p), _) => ("page", p),
+        (None, Some(o)) => ("operation", o),
+        (None, None) => return Err(field_error("page", "Say which page or operation.")),
+    };
+    let since = now_ms() - runtime::clamp_hours(q.hours.as_deref()) * crate::clock::HOUR_MS;
+    let mut matching = Map::new();
+    matching.insert(key.into(), json!(wanted));
+    let rows = state.records.all(&org, "runtime-errors", &matching).await?;
+    Ok(Json(runtime::failures(rows, since)))
 }
 
 // ---- Package updates ----
@@ -1273,7 +1354,7 @@ async fn decide_verification(
     if note.chars().count() > 300 {
         return Err(field_error("note", "Use at most 300 characters."));
     }
-    let r = one(
+    let r = live_record(
         &state.records,
         &org,
         VERIFICATIONS,

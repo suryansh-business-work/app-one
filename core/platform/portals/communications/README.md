@@ -70,6 +70,7 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `legal.notices` | an email in `messages` (category legal) |
 | `analytics.deliveries` | an email in `messages` (reports and alerts) |
 | `finance.alert-messages` | email, WhatsApp: `messages` (category billing); Slack: `slack-messages` |
+| `logs.alert-messages` | email, SMS, WhatsApp: `messages` (category internal); Slack: `slack-messages` |
 | `ai.limit-alerts` | an email in `messages` |
 | `crm.broadcast-messages` | `messages` on the broadcast's channel (category marketing, origin campaign) |
 | `marketing.tasks` (kind email or whatsapp, status queued: sequence steps) | `messages` to `toEmail` / `toPhone` (category marketing, origin automation); the result sets the task's status, `doneAt` and `note` |

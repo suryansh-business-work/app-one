@@ -2,7 +2,7 @@
 //! and the Monitoring figures from records, reactions and the event stream.
 
 use crate::Logs;
-use crate::routes::today;
+use crate::figures::today;
 use axum::http::{Method, StatusCode};
 use portal_engine::events::Envelope;
 use portal_engine::extension::Extension;
@@ -12,16 +12,16 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    owner: String,
-    member: String,
+pub struct World {
+    pub h: Harness,
+    pub owner: String,
+    pub member: String,
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -33,7 +33,7 @@ impl World {
             .await
     }
 
-    async fn seed(&self, module: &str, values: Value) {
+    pub async fn seed(&self, module: &str, values: Value) {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -43,7 +43,7 @@ impl World {
     }
 }
 
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Logs))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "olga@acme.com", "owner", &["logs"], 1))

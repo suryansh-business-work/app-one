@@ -1,8 +1,8 @@
 /**
  * Domains and hosts: which hosts production answers for that staging does not (and syncing staging to match), where
- * each host's traffic goes, and when registrations and certificates run out.
+ * each host's traffic goes, when registrations and certificates run out, and what the internet itself says about them.
  */
-import { Card, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,8 +15,8 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { expiryPath, routesPath, stagingPath, syncStaging, type Expiry, type ExpiryRow, type Pair, type Route, type Staging } from './api.ts';
-import { EmbeddedModule, Empty, Loading, message, Problem, Status } from './common.tsx';
+import { checkDomains, expiryPath, routesPath, stagingPath, syncStaging, type Expiry, type ExpiryRow, type Pair, type Route, type Staging } from './api.ts';
+import { EmbeddedModule, Empty, Loaded, Loading, message, Problem, Rows, Status, useAct } from './common.tsx';
 
 export function StagingHosts({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -63,32 +63,34 @@ export function StagingHosts({ title }: Readonly<{ title: string }>) {
           {c.inSync && <Alert severity="success">Staging matches production for every {c.pairedTypes.join(', ')} host.</Alert>}
           <Card title="Hosts">
             {c.pairs.length === 0 ? <Empty>This domain has no {c.pairedTypes.join(', ')} records.</Empty> : (
-              <Table size="small" aria-label="Hosts">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Type</TableCell>
-                    <TableCell>Production</TableCell>
-                    <TableCell>Staging</TableCell>
-                    <TableCell>State</TableCell>
-                    <TableCell />
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {c.pairs.map((p) => (
-                    <TableRow key={p.id}>
-                      <TableCell>{p.type}</TableCell>
-                      <TableCell>{p.host}<Box component="div" sx={{ color: 'text.secondary', fontSize: 12 }}>{p.productionValues.join(', ') || '—'}</Box></TableCell>
-                      <TableCell>{p.stagingHost}<Box component="div" sx={{ color: 'text.secondary', fontSize: 12 }}>{p.stagingValues.join(', ') || '—'}</Box></TableCell>
-                      <TableCell><Status value={p.state} /></TableCell>
-                      <TableCell align="right">
-                        {p.state !== 'matched' && p.fixable && (
-                          <Button size="small" color="inherit" disabled={busy !== null} onClick={() => void sync(p)}>Sync staging</Button>
-                        )}
-                      </TableCell>
+              <ScrollBox label="Hosts">
+                <Table size="small" aria-label="Hosts">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Type</TableCell>
+                      <TableCell>Production</TableCell>
+                      <TableCell>Staging</TableCell>
+                      <TableCell>State</TableCell>
+                      <TableCell />
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {c.pairs.map((p) => (
+                      <TableRow key={p.id}>
+                        <TableCell>{p.type}</TableCell>
+                        <TableCell>{p.host}<Box component="div" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>{p.productionValues.join(', ') || '—'}</Box></TableCell>
+                        <TableCell>{p.stagingHost}<Box component="div" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>{p.stagingValues.join(', ') || '—'}</Box></TableCell>
+                        <TableCell><Status value={p.state} /></TableCell>
+                        <TableCell align="right">
+                          {p.state !== 'matched' && p.fixable && (
+                            <Button size="small" color="inherit" disabled={busy !== null} onClick={() => void sync(p)}>Sync staging</Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             )}
           </Card>
         </>
@@ -109,62 +111,104 @@ export function PortMapping({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="Every DNS record with a proxy target: the host people open and the address the web server sends it to." />
       <Card>
         {routes.length === 0 ? <Empty>No DNS record has a proxy target yet.</Empty> : (
-          <Table size="small" aria-label="Port mapping">
-            <TableHead>
-              <TableRow>
-                <TableCell>Domain</TableCell>
-                <TableCell>Location</TableCell>
-                <TableCell>Goes to</TableCell>
-                <TableCell>Port</TableCell>
-                <TableCell>TLS</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {routes.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell>{r.domain}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.location}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{r.target}</TableCell>
-                  <TableCell>{r.port ?? '—'}</TableCell>
-                  <TableCell>{r.tls ? <StatusChip label="TLS" tone="good" /> : <StatusChip label="Plain" />}</TableCell>
+          <ScrollBox label="Port mapping">
+            <Table size="small" aria-label="Port mapping">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Domain</TableCell>
+                  <TableCell>Location</TableCell>
+                  <TableCell>Goes to</TableCell>
+                  <TableCell>Port</TableCell>
+                  <TableCell>TLS</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {routes.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>{r.domain}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{r.location}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{r.target}</TableCell>
+                    <TableCell>{r.port ?? '—'}</TableCell>
+                    <TableCell>{r.tls ? <StatusChip label="TLS" tone="good" /> : <StatusChip label="Plain" />}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
     </Stack>
   );
 }
 
+/** Each domain as the internet sees it: whether it answers, its certificate and its registration, beside the records. */
+export function Domains({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
+  const { busy, act } = useAct();
+  const cells = (d: ExpiryRow) => {
+    const { live } = d;
+    const c = live?.certificate;
+    const registration = <div key="r">{daysText(d)}<Box component="div" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>{d.expiresOn ?? live?.registryError}</Box></div>;
+    if (!live) return [d.name, <Status key="s" value="waiting" />, '—', registration, '—', '—'];
+    return [
+      d.name,
+      live.status ? `Answers ${live.status}` : live.error,
+      c ? <div key="c">{c.daysLeft} days left<Box component="div" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>{c.issuer}</Box></div> : 'None seen',
+      registration, live.registrar ?? '—', formatDateTime(live.checkedAt),
+    ];
+  };
+  return (
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Every domain is looked up once a day: does it answer, how long is its certificate good, and when does its registration end." />
+      <Loaded<Expiry> path={expiryPath(org.slug)} live={LIVE}>
+        {({ domains }, reload) => (
+          <Card
+            title="Seen from the internet"
+            action={<Button variant="outlined" color="inherit" disabled={busy || domains.length === 0} onClick={() => void act(() => checkDomains(org.slug).then(reload), 'Checked.')}>{busy ? 'Checking…' : 'Check now'}</Button>}
+          >
+            <Rows
+              label="Seen from the internet" head={['Domain', 'Website', 'Certificate', 'Registration', 'Registrar', 'Looked up']} empty="No domain yet. Add the first one below."
+              rows={domains.map((d) => ({ key: d.id, cells: cells(d) }))}
+            />
+          </Card>
+        )}
+      </Loaded>
+      <EmbeddedModule module="domains" title="All domains" />
+    </Stack>
+  );
+}
+
+const LIVE = ['domains'];
 const daysText = (r: ExpiryRow) =>
   r.daysLeft === null ? 'No date' : r.daysLeft < 0 ? `Expired ${-r.daysLeft} days ago` : r.daysLeft === 0 ? 'Expires today' : `${r.daysLeft} days left`;
 
 function ExpiryTable({ rows, label }: Readonly<{ rows: ExpiryRow[]; label: string }>) {
   if (rows.length === 0) return <Empty>Nothing to track yet.</Empty>;
   return (
-    <Table size="small" aria-label={label}>
-      <TableHead>
-        <TableRow>
-          <TableCell>Name</TableCell>
-          <TableCell>Expires on</TableCell>
-          <TableCell>Left</TableCell>
-          <TableCell>State</TableCell>
-          <TableCell>Auto-renew</TableCell>
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {rows.map((r) => (
-          <TableRow key={r.id}>
-            <TableCell>{r.name}</TableCell>
-            <TableCell>{r.expiresOn ?? '—'}</TableCell>
-            <TableCell>{daysText(r)}</TableCell>
-            <TableCell><Status value={r.level} /></TableCell>
-            <TableCell>{r.renewWarning ? <StatusChip label="Off: renew by hand" tone="bad" /> : r.autoRenew ? 'On' : 'Off'}</TableCell>
+    <ScrollBox label={label}>
+      <Table size="small" aria-label={label}>
+        <TableHead>
+          <TableRow>
+            <TableCell>Name</TableCell>
+            <TableCell>Expires on</TableCell>
+            <TableCell>Left</TableCell>
+            <TableCell>State</TableCell>
+            <TableCell>Auto-renew</TableCell>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={r.id}>
+              <TableCell>{r.name}</TableCell>
+              <TableCell>{r.expiresOn ?? '—'}</TableCell>
+              <TableCell>{daysText(r)}</TableCell>
+              <TableCell><Status value={r.level} /></TableCell>
+              <TableCell>{r.renewWarning ? <StatusChip label="Off: renew by hand" tone="bad" /> : r.autoRenew ? 'On' : 'Off'}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

@@ -2,6 +2,7 @@
 //! list of logs in the same shape, back into telemetry records. Logs keep the id they were stored under (`logId`),
 //! so loading the same file twice adds nothing the second time. A file with one unreadable log is refused whole.
 
+use crate::settings::LEVELS;
 use serde_json::{Map, Value, json};
 
 /// The export format this build writes and reads.
@@ -9,7 +10,6 @@ pub const EXPORT_VERSION: i64 = 1;
 /// The most logs one import call takes (the page sends bigger files in parts).
 pub const MAX_PER_CALL: usize = 500;
 
-const LEVELS: &[&str] = &["error", "warn", "info", "debug"];
 const ENVIRONMENTS: &[&str] = &["production", "staging", "development"];
 const PLATFORMS: &[&str] = &["web", "android", "ios", "desktop", "server", "other"];
 /// Plain text fields carried as they are (when they are text and not blank).

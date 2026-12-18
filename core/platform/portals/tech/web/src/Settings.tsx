@@ -18,12 +18,12 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import {
   revokeToken, rotateToken, saveSettings, settingsPath, tableUrl, tokenPath,
-  type AuthSettings, type BackupSettings, type DeletionSettings, type RateLimitSettings, type Settings as All, type SettingsAnswer, type TokenInfo,
+  type AuthSettings, type BackupSettings, type DeletionSettings, type RateLimitSettings, type Settings as All, type SettingsAnswer, type StatusPageSettings, type TokenInfo,
 } from './api.ts';
 import { Loading, message, Problem } from './common.tsx';
-import { authSettingsSchema, backupSettingsSchema, deletionSettingsSchema, rateLimitSettingsSchema } from './schemas.ts';
+import { authSettingsSchema, backupSettingsSchema, deletionSettingsSchema, rateLimitSettingsSchema, statusPageSettingsSchema } from './schemas.ts';
 
-const TABS = [['rate-limits', 'Rate limiting'], ['authentication', 'Authentication'], ['deletions', 'Account deletions'], ['backups', 'Backups'], ['table-api', 'Table API']] as const;
+const TABS = [['rate-limits', 'Rate limiting'], ['authentication', 'Authentication'], ['status-page', 'Status page'], ['deletions', 'Account deletions'], ['backups', 'Backups'], ['table-api', 'Table API']] as const;
 type TabId = (typeof TABS)[number][0];
 
 export function Settings({ title }: Readonly<{ title: string }>) {
@@ -44,6 +44,7 @@ export function Settings({ title }: Readonly<{ title: string }>) {
       {tab !== 'table-api' && !manage && <Alert severity="info">Only the organization&apos;s owners and admins change these settings.</Alert>}
       {tab === 'rate-limits' && <RateLimitForm initial={settings['rate-limits']!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'authentication' && <AuthForm initial={settings.authentication!} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'status-page' && <StatusPageForm initial={settings['status-page']!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'deletions' && <DeletionForm initial={settings.deletions!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'backups' && <BackupForm initial={settings.backups!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'table-api' && <TableApi />}
@@ -113,6 +114,21 @@ function RateLimitForm({ initial, disabled, onSaved }: Readonly<{ initial: RateL
       {text('allowIps', 'Always allowed', 'IP addresses or ranges, one per line.', true)}
       {text('blockIps', 'Always blocked', 'IP addresses or ranges, one per line.', true)}
       {text('defaultMessage', 'Message', 'What a blocked caller is told when the rule has no message of its own.')}
+    </SectionForm>
+  );
+}
+
+function StatusPageForm({ initial, disabled, onSaved }: Readonly<{ initial: StatusPageSettings; disabled: boolean; onSaved: () => void }>) {
+  const [draft, setDraft] = useState(initial);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const text = (key: 'title' | 'intro', label: string, help: string, minRows?: number) => (
+    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} multiline={Boolean(minRows)} minRows={minRows} disabled={disabled} fullWidth />
+  );
+  return (
+    <SectionForm section="status-page" title="Status page" draft={draft} schema={statusPageSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
+      {text('title', 'Title', 'The heading of the page your customers open.')}
+      {text('intro', 'Introduction', 'A line or two under the title. Leave it empty for none.', 2)}
+      <FormControlLabel control={<Switch checked={draft.acceptReports} disabled={disabled} onChange={(_, v) => setDraft((d) => ({ ...d, acceptReports: v }))} />} label="Visitors can report a problem" />
     </SectionForm>
   );
 }

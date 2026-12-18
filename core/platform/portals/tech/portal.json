@@ -142,6 +142,172 @@
       ]
     },
     {
+      "id": "error-groups",
+      "name": "Errors",
+      "singular": "Error",
+      "description": "The errors of your apps from the Logs portal, the same ones counted together.",
+      "titleField": "title",
+      "writes": "extension",
+      "unique": [
+        [
+          "fingerprint"
+        ]
+      ],
+      "boardField": "status",
+      "defaultSort": {
+        "field": "lastSeenAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "Error",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "open",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "open",
+              "label": "Open"
+            },
+            {
+              "value": "resolved",
+              "label": "Resolved"
+            },
+            {
+              "value": "ignored",
+              "label": "Ignored"
+            }
+          ]
+        },
+        {
+          "key": "count",
+          "label": "Times",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "platform",
+          "label": "Platform",
+          "type": "text"
+        },
+        {
+          "key": "page",
+          "label": "Page",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "component",
+          "label": "Component",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "environment",
+          "label": "Environment",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "lastSeenAt",
+          "label": "Last seen",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "firstSeenAt",
+          "label": "First seen",
+          "type": "datetime"
+        },
+        {
+          "key": "firstRelease",
+          "label": "First release",
+          "type": "text"
+        },
+        {
+          "key": "lastRelease",
+          "label": "Last release",
+          "type": "text"
+        },
+        {
+          "key": "regressions",
+          "label": "Came back",
+          "type": "number",
+          "help": "How often it happened again after it was resolved."
+        },
+        {
+          "key": "assignee",
+          "label": "Assignee",
+          "type": "email",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "resolvedAt",
+          "label": "Resolved",
+          "type": "datetime"
+        },
+        {
+          "key": "resolvedBy",
+          "label": "Resolved by",
+          "type": "email"
+        },
+        {
+          "key": "issue",
+          "label": "Issue",
+          "type": "ref",
+          "module": "issues"
+        },
+        {
+          "key": "bugAt",
+          "label": "Bug asked for",
+          "type": "datetime",
+          "help": "When it was sent to the Tests portal."
+        },
+        {
+          "key": "message",
+          "label": "Message",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "stack",
+          "label": "Stack",
+          "type": "longtext"
+        },
+        {
+          "key": "logId",
+          "label": "Latest log",
+          "type": "text"
+        },
+        {
+          "key": "fingerprint",
+          "label": "Fingerprint",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
       "id": "releases",
       "name": "Releases",
       "singular": "Release",
@@ -353,6 +519,219 @@
           "key": "postmortemUrl",
           "label": "Post-mortem",
           "type": "url"
+        },
+        {
+          "key": "services",
+          "label": "Services",
+          "type": "tags",
+          "help": "The monitors it touches, by name. They read as affected on the status page while it is open."
+        },
+        {
+          "key": "public",
+          "label": "On the status page",
+          "type": "boolean",
+          "defaultValue": false,
+          "list": true,
+          "filter": true,
+          "help": "Visitors of the status page see the title, the customer impact and the updates."
+        }
+      ]
+    },
+    {
+      "id": "monitors",
+      "name": "Monitors",
+      "singular": "Monitor",
+      "description": "Websites and APIs that are checked around the clock, with their uptime.",
+      "titleField": "name",
+      "unique": [
+        [
+          "name"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "url",
+          "label": "Address",
+          "type": "url",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "A public https:// address that answers without signing in."
+        },
+        {
+          "key": "group",
+          "label": "Group",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Services of one group stand together on the status page."
+        },
+        {
+          "key": "interval",
+          "label": "Check every",
+          "type": "select",
+          "required": true,
+          "defaultValue": "5",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "1",
+              "label": "1 minute"
+            },
+            {
+              "value": "5",
+              "label": "5 minutes"
+            },
+            {
+              "value": "15",
+              "label": "15 minutes"
+            },
+            {
+              "value": "30",
+              "label": "30 minutes"
+            },
+            {
+              "value": "60",
+              "label": "1 hour"
+            }
+          ]
+        },
+        {
+          "key": "expectedStatus",
+          "label": "Expected answer",
+          "type": "number",
+          "help": "The HTTP status that means it works, such as 200. Empty: anything below 400."
+        },
+        {
+          "key": "enabled",
+          "label": "Checked",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "public",
+          "label": "On the status page",
+          "type": "boolean",
+          "defaultValue": false,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "autoIncident",
+          "label": "Open an incident when it is down",
+          "type": "boolean",
+          "defaultValue": true
+        },
+        {
+          "key": "description",
+          "label": "What it is",
+          "type": "text",
+          "help": "One line under its name on the status page."
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext",
+          "search": true
+        }
+      ]
+    },
+    {
+      "id": "maintenance",
+      "name": "Maintenance",
+      "singular": "Maintenance window",
+      "description": "Planned work: when it starts and ends, and which services it touches.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "startsAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "scheduled",
+          "list": true,
+          "filter": true,
+          "help": "It starts and completes by itself at the times below.",
+          "options": [
+            {
+              "value": "scheduled",
+              "label": "Scheduled"
+            },
+            {
+              "value": "in-progress",
+              "label": "In progress"
+            },
+            {
+              "value": "completed",
+              "label": "Completed"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ]
+        },
+        {
+          "key": "startsAt",
+          "label": "Starts",
+          "type": "datetime",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "endsAt",
+          "label": "Ends",
+          "type": "datetime",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "services",
+          "label": "Services",
+          "type": "tags",
+          "help": "The monitors it touches, by name. No incident opens for them meanwhile."
+        },
+        {
+          "key": "public",
+          "label": "On the status page",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "details",
+          "label": "What people will notice",
+          "type": "longtext",
+          "search": true
         }
       ]
     },
@@ -472,6 +851,14 @@
           "label": "Remove by",
           "type": "date",
           "list": true
+        },
+        {
+          "key": "protected",
+          "label": "Protected",
+          "type": "boolean",
+          "defaultValue": false,
+          "filter": true,
+          "help": "Only owners and admins can switch it, and nobody can delete it."
         }
       ]
     },
@@ -2497,6 +2884,22 @@
       ],
       "format": "number",
       "hint": "Required environment keys with no value set"
+    },
+    {
+      "id": "open-errors",
+      "label": "Open errors",
+      "module": "error-groups",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "open"
+        }
+      ],
+      "format": "number",
+      "hint": "Different errors that are not resolved yet",
+      "featured": true
     }
   ],
   "widgets": [
@@ -2588,24 +2991,17 @@
       "group": "Engineering"
     },
     {
+      "id": "errors",
+      "label": "Errors",
+      "kind": "custom",
+      "module": "error-groups",
+      "group": "Engineering"
+    },
+    {
       "id": "releases",
       "label": "Releases",
-      "kind": "module",
+      "kind": "custom",
       "module": "releases",
-      "group": "Engineering"
-    },
-    {
-      "id": "incidents",
-      "label": "Incidents",
-      "kind": "module",
-      "module": "incidents",
-      "group": "Engineering"
-    },
-    {
-      "id": "status-reports",
-      "label": "Status reports",
-      "kind": "module",
-      "module": "status-reports",
       "group": "Engineering"
     },
     {
@@ -2615,6 +3011,47 @@
       "module": "runtime-errors",
       "group": "Engineering",
       "admin": true
+    },
+    {
+      "id": "portal-health",
+      "label": "Portal health",
+      "kind": "custom",
+      "group": "Engineering",
+      "admin": true
+    },
+    {
+      "id": "status-page",
+      "label": "Status page",
+      "kind": "custom",
+      "group": "Status"
+    },
+    {
+      "id": "monitors",
+      "label": "Monitors",
+      "kind": "custom",
+      "module": "monitors",
+      "group": "Status"
+    },
+    {
+      "id": "incidents",
+      "label": "Incidents",
+      "kind": "custom",
+      "module": "incidents",
+      "group": "Status"
+    },
+    {
+      "id": "maintenance",
+      "label": "Maintenance",
+      "kind": "module",
+      "module": "maintenance",
+      "group": "Status"
+    },
+    {
+      "id": "status-reports",
+      "label": "Status reports",
+      "kind": "module",
+      "module": "status-reports",
+      "group": "Status"
     },
     {
       "id": "feature-flags",
@@ -2642,7 +3079,7 @@
     {
       "id": "domains",
       "label": "Domains",
-      "kind": "module",
+      "kind": "custom",
       "module": "domains",
       "group": "Domains"
     },
@@ -2734,6 +3171,12 @@
       "module": "payment-gateways",
       "group": "Security",
       "admin": true
+    },
+    {
+      "id": "api-keys",
+      "label": "API keys",
+      "kind": "custom",
+      "group": "Settings"
     },
     {
       "id": "settings",

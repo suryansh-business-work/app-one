@@ -38,6 +38,7 @@ export const flagSchema = z.object({
   excludeEmails: emailList,
   owner: z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter an email address.'),
   removeBy: z.string().trim().refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Use a date.'),
+  protected: z.boolean(),
 });
 export type FlagDraft = z.input<typeof flagSchema>;
 
@@ -151,3 +152,29 @@ export const deletionRequestSchema = z.object({
 export const rejectSchema = z.object({ note: z.string().trim().min(1, 'Say why the request is rejected.').max(500, tooLong(500)) });
 export const completeSchema = z.object({ note: z.string().trim().max(500, tooLong(500)), purgeLog: z.string().trim().max(10_000, tooLong(10_000)) });
 export const decideSchema = z.object({ approve: z.boolean(), note: z.string().trim().max(300, tooLong(300)) });
+
+// ---- Status page, incidents and keys ----
+
+export const statusPageSettingsSchema = z.object({
+  title: z.string().trim().min(1, 'Use from 1 to 80 characters.').max(80, 'Use from 1 to 80 characters.'),
+  intro: z.string().trim().max(400, tooLong(400)),
+  acceptReports: z.boolean(),
+});
+
+const SUMMARY = 'Say what is wrong in one line, at most 150 characters.';
+/** What a visitor of the status page reports. */
+export const reportSchema = z.object({
+  summary: z.string().trim().min(1, SUMMARY).max(150, SUMMARY),
+  details: z.string().trim().max(4000, tooLong(4000)),
+  email: z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter an email address like name@example.com.'),
+  service: z.string(),
+  website: z.string(),
+});
+
+export const INCIDENT_STEPS = ['investigating', 'identified', 'monitoring', 'resolved'] as const;
+const NEWS = 'Say what is known, in at most 2000 characters.';
+export const updateSchema = z.object({ status: z.string(), message: z.string().trim().min(1, NEWS).max(2000, NEWS) });
+
+export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases' };
+const KEY_NAME = 'Say what it is for, in at most 80 characters.';
+export const keySchema = z.object({ name: z.string().trim().min(1, KEY_NAME).max(80, KEY_NAME), use: z.string() });

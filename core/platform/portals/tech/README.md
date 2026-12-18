@@ -8,8 +8,10 @@ Engineering issues, releases and incidents, plus the technical records an organi
 
 | Module | What it holds |
 | --- | --- |
-| `issues`, `releases`, `incidents` | Engineering work, versions shipped, outages (Support bug tickets become issues by reaction). |
-| `status-reports` | Reports of something not working, with screenshots. |
+| `issues`, `releases` | Engineering work and versions shipped (Support bug tickets become issues by reaction). |
+| `monitors`, `incidents`, `maintenance` | Addresses checked around the clock, outages with their updates, planned work. `public` puts each on the status page. |
+| `error-groups` | The errors of the organization's own apps, the same one counted together (written by the extension, from the Logs portal's events). |
+| `status-reports` | Reports of something not working, with screenshots; visitors of the status page write them too. |
 | `runtime-errors` | Errors, crashes and warnings the apps report. |
 | `feature-flags` | Flags with a group (one level deep), rollout share, environments and email/domain targeting. |
 | `package-updates` | Declared dependency ranges against the newest published version. |
@@ -23,31 +25,83 @@ Engineering issues, releases and incidents, plus the technical records an organi
 **The server itself is for dashapp's platform admins only.** Runtime health, package updates, environments, staging
 hosts, port mapping, certificates, rate limits (with systems and blocked clients), backups and server keys describe the
 one server every organization shares, so an organization's owners and admins do not see those sections and get 403 from
-their routes and records. Of the settings they see and change only their own (deletions).
+their routes and records. Of the settings they see and change only their own (deletions and the status page). Portal health is for platform admins too.
+
+## Status page and monitors
+
+- The schedule `tech.monitors` runs every minute and asks each monitor that is due (every 1 to 60 minutes, at most 50
+  monitors per organization). Only public internet addresses are asked: an address that leads to a private network is
+  refused, also after a redirect or a changed DNS answer. Two failed checks in a row are an outage: it opens an
+  incident (`autoIncident`) unless planned work covers the service, and the first good check resolves that incident.
+- Results stay in `tech_monitor_state`, `tech_monitor_days` (uptime per day) and `tech_monitor_checks`, so a check
+  writes no record version. Going down and coming back publish `tech.monitor-changes.created`.
+- The same schedule starts and completes `maintenance` at its times.
+- The page itself is an engine link (`/s/<token>`, kind `status`), without sign-in. Owners and admins publish it, give
+  it a new address or take it offline. It shows public monitors, incidents and planned work only, and no internal
+  addresses, names of people or error texts. Visitors may report a problem when Settings allows it.
+
+## Errors and releases
+
+`logs.error-reports.created` (one event per kind of error and batch, with a `fingerprint` and `count`) feeds
+`error-groups`. A resolved error that comes again opens by itself and counts as a regression; an ignored one stays
+ignored. "Create an issue" writes an issue here. "Create a bug" publishes `tech.bug-requests.created` with `title`,
+`description`, `severity`, `reportedBy`, `app`, `page`, `component`, `environment`, `release`, `fingerprint` and
+`error` (the group's id): the Tests portal can make its bug from it. dashapp's own `runtime-errors` stay apart.
+
+## Domains from the internet
+
+Once a day (`tech.domains`), and on "Check now", each domain is asked for its website and certificate, and the public
+registry service `rdap.org` for the end of its registration. Only the domain name is sent there.
+
+## API keys
+
+`dtk_…` keys, made by owners and admins, stored hashed and shown once. A key opens one thing:
+
+| Route | Use | Does |
+| --- | --- | --- |
+| `POST /api/tech/v1/flags` | `flags` | `{email?, environment?}` → `{flags: {key: true or false}}`. |
+| `POST /api/tech/v1/releases` | `releases` | `{release, environment?, status?, name?, notes?, releaseDate?}`: makes or updates that release. |
+
+Send it as `Authorization: Bearer dtk_…`. Keep it on a server, not in a page.
 
 ## Extension API (`/api/o/{org}/tech/...`)
 
 | Route | Does |
 | --- | --- |
 | `GET/POST flags`, `PUT/DELETE flags/{id}`, `POST flags/{id}/toggle` | Flags with their effective state; key rules, one-level groups, a group with children cannot be deleted. |
-| `GET flags/export`, `POST flags/import`, `POST flags/evaluate` | JSON file matched on keys; what one person gets and why (exclusions, targeting, stable rollout bucket). |
-| `GET expiry` | Days left and level for domains (30/90 days) and certificates (14/30 days); warns when auto-renew is off. |
+| `GET flags/export`, `POST flags/import`, `POST flags/evaluate` | JSON file matched on keys (`?preview=true` only says what would change); what one person gets and why (exclusions, targeting, stable rollout bucket). A `protected` flag is changed by owners and admins only. |
+| `GET status`, `POST/DELETE status/link` | The status page as visitors see it, its address and the open incidents; publishing and taking it offline (owners and admins). |
+| `GET monitors`, `GET monitors/{id}`, `POST monitors/{id}/check` | State, uptime and 90 days per monitor; one with its last checks and incidents; a check now (20 a minute). |
+| `GET/POST incidents/{id}/updates`, `PUT/DELETE incidents/{id}/updates/{update}` | The updates of an incident; posting one also moves the incident. |
+| `GET errors/summary`, `GET/PUT errors/{id}`, `POST errors/{id}/issue`, `POST errors/{id}/bug` | Errors per day and what is new; one error with its days; assigning, resolving, ignoring; an issue or a bug from it. |
+| `GET releases/compare` | Errors three days before and after each release, and which errors began with it. |
+| `POST domains/check` | Looks every domain up now (once a minute). |
+| `GET/POST keys`, `DELETE keys/{id}` | API keys (owners and admins make and revoke them). |
+| `GET portals` | Platform admins: every portal's `/health` with its database, events and cache. |
+| `GET expiry` | What the last look-up found, and days left and level for domains (30/90 days) and certificates (14/30 days); warns when auto-renew is off. |
 | `GET dns/staging?domain=`, `POST dns/staging/sync` | Production/staging host pairs; makes one host's staging records equal production's. |
 | `GET dns/routes` | Hosts with a proxy target, as host, location, address and port. |
 | `POST rate-limits/rules`, `PUT rate-limits/rules/{id}` | The rule editor's checks. |
 | `POST rate-limits/test`, `POST rate-limits/simulate`, `GET rate-limits/systems`, `POST blocked/{id}/lift` | Which rules count a request; a rule played against request times (fixed window, sliding window, token bucket, cool-off); systems; lifting a block. |
-| `GET settings`, `PUT settings/{rate-limits,authentication,deletions,backups}` | Organization settings (owners and admins change them). |
+| `GET settings`, `PUT settings/{rate-limits,authentication,deletions,backups,status-page}` | Organization settings (owners and admins change them). |
 | `GET/POST deletions`, `POST deletions/{id}/complete`, `POST deletions/{id}/reject` | Requests scheduled by the retention days, with days remaining; closing them. |
 | `GET backups/summary`, `POST backups/prune` | Last and next scheduled run at the organization's UTC offset, whether one is owed; expiring old scheduled backups. |
-| `GET runtime?hours=` | Totals, per app, failing routes and operations, hourly or daily trend and releases in the window (1 to 720 hours). |
+| `GET runtime?hours=` | Totals, per app, failing routes and operations, hourly or daily trend and releases in the window (1 to 720 hours). `GET runtime/failures?page=` or `?operation=` opens one failing route. |
 | `GET packages`, `POST packages/refresh`, `POST packages/check` | npm range grading (major, minor, patch, up to date, internal, unknown). |
 | `GET verifications`, `POST verifications/{id}/decide` | Exception requests; decided once, never by the person who asked. |
 | `GET environments` | Keys by service and environment: set, missing or not used. |
 | `GET/POST/DELETE table-token`, `GET /api/tech/table/{org}/{module}?token=` | A personal token (stored hashed, shown once) that reads a module's records as its owner. |
-
 | `GET secrets`, `POST secrets/{id}/reveal` | The server's keys (Server keys page): name, service, file, fingerprint; the value only on reveal. Platform admins only. |
 
 Settings live in `tech_settings` (one document per organization) and tokens in `tech_table_tokens`.
+
+## MCP tools
+
+Besides the engine's record tools: `status_page`, `publish_status_page` (confirmed), `monitors_now`,
+`check_monitor`, `post_incident_update`, `errors_summary`, `error_details`, `triage_error`,
+`create_issue_from_error`, `create_bug_from_error`, `releases_compared`, `domains_expiry`,
+`check_domains`, `check_flags`, `api_keys`, `create_api_key` and `revoke_api_key` (both
+confirmed). Each asks for the same rights as its page.
 
 ## Server keys
 

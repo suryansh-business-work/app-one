@@ -8,24 +8,42 @@
 
 mod clock;
 mod deletions;
+mod desk;
 mod dns;
+mod domains;
+mod errors;
 mod flags;
+mod incidents;
+mod keys;
+mod mcp;
+mod monitors;
 mod packages;
 mod payments;
+mod portals;
+mod probe;
 mod ratelimit;
 mod routes;
 mod runtime;
 mod schedule;
 mod secrets;
 mod settings;
+mod status;
+#[cfg(test)]
+mod status_tests;
 mod store;
 #[cfg(test)]
 mod tests;
 
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Draft, Extension};
+use portal_engine::links::PublicPage;
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// `secrets`: the server's keys file (`TECH_SECRETS_FILE`), when the deployment mounts one.
 #[derive(Default)]
@@ -33,19 +51,95 @@ pub struct Tech {
     pub secrets: secrets::SecretsFile,
     /// `PAYMENTS_KEY`: seals the Razorpay secrets for the Client portal.
     pub payments: payments::Payments,
+    /// How monitors and domain checks reach the internet.
+    pub net: probe::Net,
 }
 
 impl Extension for Tech {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(store::ensure_indexes(&records.db))
+        Box::pin(async {
+            let db = &records.db;
+            store::ensure_indexes(db).await?;
+            let said = |e: mongodb::error::Error| e.to_string();
+            monitors::ensure_indexes(db).await.map_err(said)?;
+            incidents::ensure_indexes(db).await.map_err(said)?;
+            errors::ensure_indexes(db).await.map_err(said)?;
+            keys::ensure_indexes(db).await.map_err(said)
+        })
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        vec![errors::HEARD.to_owned()]
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == errors::HEARD {
+                errors::heard(records, ev).await.map_err(|e| e.message)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            match draft.module.as_str() {
+                monitors::MONITORS => monitors::before_write(records, draft).await,
+                incidents::INCIDENTS | incidents::MAINTENANCE => {
+                    incidents::before_write(records, draft).await
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let (checks, domains) = (self.net.clone(), self.net.clone());
+        let day = Duration::from_secs(86_400);
+        vec![
+            Schedule::every("tech.monitors", Duration::from_secs(60), move |records| {
+                let net = checks.clone();
+                async move {
+                    incidents::keep_time(&records).await?;
+                    monitors::sweep(&records, &net).await
+                }
+            }),
+            Schedule::every("tech.domains", day, move |records| {
+                let net = domains.clone();
+                async move { domains::sweep(&records, &net).await }
+            })
+            .lease(Duration::from_secs(3600)),
+        ]
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        vec![status::page()]
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools(&self.net)
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        keys::public_router()
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         let secrets = self.secrets.clone();
         let payments = self.payments.clone();
+        let net = self.net.clone();
         routes::router(self)
             .merge(secrets::router(secrets))
             .merge(payments::router(payments))
+            .merge(desk::router(net))
     }
 }
 
@@ -55,6 +149,7 @@ fn main() -> ExitCode {
     let tech = Tech {
         secrets: secrets::SecretsFile(std::env::var_os("TECH_SECRETS_FILE").map(Into::into)),
         payments: payments::Payments::from_env(),
+        net: probe::Net::default(),
     };
     portal_engine::run_with(DEFINITION, Some(Arc::new(tech)))
 }
