@@ -72,7 +72,7 @@ export const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 
 const MESSAGE_TONE: Record<string, Tone> = {
   sent: 'good', delivered: 'good', read: 'good', verified: 'good', completed: 'good',
-  queued: 'info', draft: 'neutral', initiated: 'info', ringing: 'info', 'in-progress': 'info',
+  queued: 'info', scheduled: 'info', draft: 'neutral', initiated: 'info', ringing: 'info', 'in-progress': 'info',
   held: 'warn', skipped: 'warn', warn: 'warn', error: 'bad', info: 'neutral', expired: 'warn', busy: 'warn', 'no-answer': 'warn', cancelled: 'neutral',
   failed: 'bad',
 };

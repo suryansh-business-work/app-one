@@ -1,7 +1,9 @@
 //! MCP tools of this portal's own features, next to the engine's generic record tools. They run the same functions
 //! as the routes, so opt-outs, pauses and limits hold here too.
 
-use crate::{library, logs, outbox, preferences, routes, rules, traffic};
+use crate::{
+    catalogue, compose, library, logs, notices, outbox, preferences, routes, rules, traffic,
+};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars::{self, JsonSchema};
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -44,6 +46,36 @@ struct MessageArgs {
 struct RetryArgs {
     /// The messages to send again, at most 200.
     message_ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CancelArgs {
+    /// The messages to stop, at most 200.
+    message_ids: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MessageDraft {
+    /// The message and who gets it.
+    message: compose::Compose,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoticeArgs {
+    /// The notice's kind, from get_notice_rules.
+    kind: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoticeChange {
+    /// The notice's kind, from get_notice_rules.
+    kind: String,
+    /// false stops these emails, true sends them.
+    enabled: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -254,6 +286,34 @@ fn reads() -> Vec<McpTool> {
             },
         ),
         McpTool::read(
+            "check_message",
+            "Checks an email, SMS or WhatsApp message before it is sent: who it reaches, who opted out, wrong addresses, missing variables, limits, what it costs, and how it looks. Nothing is saved or sent.",
+            |call: ToolCall, a: MessageDraft| async move {
+                compose::check(&call.state.records, &call.org, &a.message).await
+            },
+        ),
+        McpTool::read(
+            "list_provider_templates",
+            "The WhatsApp templates as the provider has them: approval, language, text, buttons and the variables each needs.",
+            |call: ToolCall, a: catalogue::CatalogueQuery| async move {
+                catalogue::list(&call.state.records, &call.org, &a).await
+            },
+        ),
+        McpTool::read(
+            "get_notice_rules",
+            "Which notices of the other portals (leave, salary, access, approvals, provider connections) are sent by email, and the template of each.",
+            |call: ToolCall, _: NoArgs| async move {
+                notices::list(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::read(
+            "preview_notice",
+            "What one kind of notice email looks like, with sample values.",
+            |call: ToolCall, a: NoticeArgs| async move {
+                notices::preview(&call.state.records, &call.org, &a.kind).await
+            },
+        ),
+        McpTool::read(
             "list_starter_templates",
             "The ready-made templates, which ones the organization has, and which it changed.",
             |call: ToolCall, _: NoArgs| async move {
@@ -309,9 +369,34 @@ fn writes() -> Vec<McpTool> {
     vec![
         McpTool::write(
             "retry_messages",
-            "Sends failed or skipped messages again (never sign-in codes). Opt-outs, pauses and limits still hold; each id comes back with what became of it. Ask the user first.",
+            "Sends failed, skipped or cancelled messages again (never sign-in codes). Opt-outs, pauses and limits still hold; each id comes back with what became of it. Ask the user first.",
             |call: ToolCall, a: RetryArgs| async move {
                 logs::retry(&call.state.records, &call.org, &a.message_ids, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "send_message",
+            "Sends an email, SMS or WhatsApp message to up to 200 people, now or at sendAt; each gets a message of their own. Run check_message first and show the user what it says. Ask the user first.",
+            |call: ToolCall, a: MessageDraft| async move {
+                compose::send(&call.state.records, &call.org, &a.message, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "cancel_messages",
+            "Stops messages that have not gone out yet (scheduled, on hold, queued or waiting for another try). Ask the user first.",
+            |call: ToolCall, a: CancelArgs| async move {
+                logs::cancel(&call.state.records, &call.org, &a.message_ids, &call.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "update_notice_rule",
+            "Switches one kind of notice email on or off for the whole organization. Ask the user first.",
+            |call: ToolCall, a: NoticeChange| async move {
+                let r = &call.state.records;
+                notices::save(r, &call.org, &a.kind, a.enabled, None, &call.actor).await
             },
         )
         .confirmed(),

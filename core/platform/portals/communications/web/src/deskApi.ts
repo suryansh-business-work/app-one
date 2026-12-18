@@ -1,6 +1,7 @@
 /** The logs, dashboards, sending rules and ready-made templates (server/src/desk.rs) and the shapes they answer with. */
-import { moduleListQuery, orgApi, recordApi, request, withQuery, type PortalRecord, type TableQuery } from '@dashapp/platform-ui';
+import { moduleListQuery, orgApi, recordApi, request, withQuery, type FileValue, type PortalRecord, type TableQuery } from '@dashapp/platform-ui';
 import type { Variable } from './api.ts';
+import type { WaButton } from './WhatsappBubble.tsx';
 
 const enc = encodeURIComponent;
 
@@ -26,10 +27,104 @@ export const deleteRows = (org: string, module: string, body: { ids?: string[]; 
 export type RetryAnswer = { queued: number; held: number; refused: number; items: Array<{ id: string; status: string; reason: string }> };
 export const retryMessages = (org: string, ids: string[]) => request<RetryAnswer>(`${orgApi(org)}/messages/retry`, { method: 'POST', body: { ids } });
 
+export type CancelAnswer = { cancelled: number; refused: number; items: Array<{ id: string; status: string; reason: string }> };
+/** Stops messages that did not go out yet. */
+export const cancelMessages = (org: string, ids: string[]) => request<CancelAnswer>(`${orgApi(org)}/messages/cancel`, { method: 'POST', body: { ids } });
+
 export type Step = { state: string; label: string; at: string | null; detail: string };
 export type Advice = { code: string; title: string; advice: string };
 export type Delivery = { timeline: Step[]; failure: Advice | null; retryBlock: string | null; message: PortalRecord };
 export const deliveryPath = (org: string, id: string) => `${orgApi(org)}/messages/${enc(id)}/delivery`;
+
+// ---- Writing a message ----
+
+export type Channel = 'email' | 'sms' | 'whatsapp';
+export type TemplateOffer = { id: string; name: string; channel: string; language: string; category: string; header: string; variables: Array<{ key: string; sample: string; description: string }> };
+export type ComposeOptions = { templates: TemplateOffer[]; fragments: Array<{ id: string; name: string; general: boolean }> };
+/** What the server takes (compose.rs); what is left out is empty. */
+export type ComposeBody = {
+  channel: Channel;
+  to: string;
+  template?: string;
+  approved?: string;
+  vars?: Record<string, string>;
+  category?: string;
+  subject?: string;
+  body?: string;
+  fragment?: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
+  files?: FileValue[];
+  mediaUrl?: string;
+  sendAt?: string;
+};
+export type EmailLook = { subject: string; html: string };
+export type ChatLook = { text: string; header: string; headerText: string; footer: string; buttons: WaButton[]; mediaUrl: string };
+export type ComposeCheck = {
+  ready: boolean;
+  errors: Record<string, string>;
+  warnings: string[];
+  /** How many people were named, and how many of them have not opted out. */
+  people: number;
+  reach: number;
+  duplicates: number;
+  wrong: string[];
+  optedOut: string[];
+  category: string;
+  cost: number | null;
+  /** How many more fit in the daily limit; null without one. */
+  room: number | null;
+  sendAt: string | null;
+  preview: EmailLook | ChatLook;
+};
+export const composePath = (org: string) => `${orgApi(org)}/compose`;
+export const checkMessage = (org: string, body: ComposeBody) => request<ComposeCheck>(`${composePath(org)}/check`, { method: 'POST', body });
+export const sendMessage = (org: string, body: ComposeBody) =>
+  request<{ ids: string[]; counts: Record<string, number>; sendAt: string | null }>(`${composePath(org)}/send`, { method: 'POST', body });
+
+/** A template as the WhatsApp provider has it. */
+export type ProviderTemplate = {
+  id: string;
+  name: string;
+  language: string;
+  category: string;
+  status: string;
+  reason: string;
+  header: string;
+  headerText: string;
+  body: string;
+  footer: string;
+  buttons: WaButton[];
+  variables: string[];
+  connection: string;
+  provider: string;
+  updatedAt: string;
+};
+export type Catalogue = { items: ProviderTemplate[]; counts: Record<string, number> };
+export const cataloguePath = (org: string, status: string, search: string) => withQuery(`${orgApi(org)}/whatsapp/catalogue`, new URLSearchParams({ status, q: search }).toString());
+
+// ---- Notices sent by email ----
+
+export type NoticeRule = {
+  kind: string;
+  group: string;
+  label: string;
+  about: string;
+  enabled: boolean;
+  version: number;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  template: string;
+  /** The organization's own template with that name, if it has one. */
+  templateId: string | null;
+  templateActive: boolean;
+};
+export type NoticePreview = { kind: string; label: string; template: string; own: boolean; subject: string; html: string; stopped: string | null };
+export const noticesPath = (org: string) => `${orgApi(org)}/notices`;
+export const noticePreviewPath = (org: string, kind: string) => `${noticesPath(org)}/${enc(kind)}/preview`;
+export const saveNotice = (org: string, kind: string, body: { version: number; enabled: boolean }) =>
+  request<{ items: NoticeRule[] }>(`${noticesPath(org)}/${enc(kind)}`, { method: 'PUT', body });
 
 // ---- Dashboards ----
 

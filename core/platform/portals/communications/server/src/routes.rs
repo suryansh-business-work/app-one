@@ -58,7 +58,7 @@ pub fn int(params: &HashMap<String, String>, key: &str) -> Option<i64> {
     params.get(key).and_then(|v| v.trim().parse().ok())
 }
 
-fn invalid(pairs: &[(&str, String)]) -> ApiError {
+pub fn invalid(pairs: &[(&str, String)]) -> ApiError {
     let fields: FieldErrors = pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.clone()))
@@ -116,7 +116,7 @@ pub async fn usage_of(records: &Records, org: &str) -> ApiResult<Value> {
 }
 
 /// The fragment a template names: Ok when it exists, Err(the id) when it is gone.
-async fn fragment(
+pub async fn fragment(
     records: &Records,
     org: &str,
     id: Option<&str>,
@@ -141,7 +141,7 @@ async fn fragment(
     ))
 }
 
-fn rendered(
+pub fn rendered(
     template: &Map<String, Value>,
     frag: Option<Result<Fragment, String>>,
     vars: &HashMap<String, String>,
@@ -203,7 +203,7 @@ pub struct TestBody {
 }
 
 /// A message record for one rendered email, queued for Integrations (or skipped / failed with the reason).
-fn message(
+pub fn message(
     to: &str,
     template: &Map<String, Value>,
     r: &rules::Rendered,
@@ -237,13 +237,46 @@ fn message(
     m
 }
 
-fn too_long(r: &rules::Rendered) -> Option<String> {
+pub fn too_long(r: &rules::Rendered) -> Option<String> {
     (r.html.chars().count() > BODY_MAX).then(|| {
         format!(
             "The rendered email is {} characters; messages keep at most {BODY_MAX}. Shorten the template or its fragment.",
             r.html.chars().count()
         )
     })
+}
+
+/// The organization's email templates.
+pub async fn email_templates(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
+    let matching = json!({ "channel": "email" });
+    records
+        .all(org, "templates", matching.as_object().expect("object"))
+        .await
+}
+
+/// The template of a name, in the language asked for or else any.
+pub fn pick_template<'a>(
+    all: &'a [RecordView],
+    name: &str,
+    language: &str,
+) -> Option<&'a RecordView> {
+    let named = || {
+        all.iter()
+            .filter(|t| rules::text(&t.values, "name") == name)
+    };
+    named()
+        .find(|t| rules::text(&t.values, "language") == language)
+        .or_else(|| named().next())
+}
+
+pub async fn email_template(
+    records: &Records,
+    org: &str,
+    name: &str,
+    language: &str,
+) -> ApiResult<Option<RecordView>> {
+    let all = email_templates(records, org).await?;
+    Ok(pick_template(&all, name, language).cloned())
 }
 
 pub async fn template(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
@@ -356,20 +389,10 @@ pub async fn send_email(
     } else {
         b.language.trim().to_owned()
     };
-    let candidates: Vec<RecordView> = every(records, org, "templates")
-        .await?
-        .into_iter()
-        .filter(|t| {
-            rules::text(&t.values, "name") == name && rules::text(&t.values, "channel") == "email"
-        })
-        .collect();
-    let found = candidates
-        .iter()
-        .find(|t| rules::text(&t.values, "language") == language)
-        .or_else(|| candidates.first());
+    let found = email_template(records, org, &name, &language).await?;
     let mut stub = Map::new();
     stub.insert("name".into(), json!(name));
-    let (tpl, status, reason, r) = match found {
+    let (tpl, status, reason, r) = match &found {
         None => (
             stub,
             "failed",

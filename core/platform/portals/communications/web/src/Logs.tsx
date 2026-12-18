@@ -31,7 +31,7 @@ export function EmailLogs({ title }: Page) {
     <LogPage title={title} description="Every email the organization sent or tried to send: what was skipped and why, what failed and the provider's reason.">
       <LogTable
         module={useModule('messages')} tableId="communications.email-logs" label="Emails" pinned={{ channel: 'email' }}
-        tabs={['queued', 'held', 'sent', 'delivered', 'skipped', 'failed']} filters={['category', 'origin']}
+        tabs={['scheduled', 'queued', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
         columns={['recipient', 'subject', 'template', 'status', 'category', 'sentAt']} retry
         detail={(r, refresh) => <MessageDetail key={r.id} record={r} onChanged={refresh} />} empty="No emails yet."
       />
@@ -44,7 +44,7 @@ export function WhatsappLogs({ title }: Page) {
     <LogPage title={title} description="Every WhatsApp message: the template, whether it was delivered and read, what it cost, and why one failed.">
       <LogTable
         module={useModule('messages')} tableId="communications.whatsapp-logs" label="WhatsApp messages" pinned={{ channel: 'whatsapp' }}
-        tabs={['queued', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed']} filters={['category', 'origin']}
+        tabs={['scheduled', 'queued', 'held', 'sent', 'delivered', 'read', 'skipped', 'failed', 'cancelled']} filters={['category', 'origin']}
         columns={['recipient', 'template', 'status', 'category', 'cost', 'sentAt', 'readAt']} retry
         detail={(r, refresh) => <MessageDetail key={r.id} record={r} onChanged={refresh} />} empty="No WhatsApp messages yet."
       />

@@ -112,7 +112,7 @@ pub struct Counts {
     pub read: u64,
     pub failed: u64,
     pub skipped: u64,
-    /// Queued or on hold.
+    /// Scheduled, queued or on hold.
     pub waiting: u64,
     pub cost: f64,
 }
@@ -126,7 +126,7 @@ impl Counts {
         self.read += u64::from(s == "read");
         self.failed += u64::from(s == "failed");
         self.skipped += u64::from(s == "skipped");
-        self.waiting += u64::from(matches!(s, "queued" | "held"));
+        self.waiting += u64::from(matches!(s, "scheduled" | "queued" | "held"));
         self.cost = ((self.cost + r.cost) * 100.0).round() / 100.0;
     }
 
@@ -175,7 +175,7 @@ fn failures(rows: &[&Row]) -> Vec<Value> {
 
 async fn rows(records: &Records, org: &str, channel: &str, range: &Range) -> ApiResult<Vec<Row>> {
     let mut filter = doc! {
-        "orgId": org, "deletedAt": Bson::Null, "values.status": { "$ne": "draft" }, "createdAt": range.window(),
+        "orgId": org, "deletedAt": Bson::Null, "values.status": { "$nin": ["draft", "cancelled"] }, "createdAt": range.window(),
     };
     if !channel.is_empty() {
         filter.insert("values.channel", channel);
@@ -305,6 +305,15 @@ pub async fn health(records: &Records, org: &str, channel: &str) -> ApiResult<Ve
         stuck.insert("values.status", "queued");
         let late = DateTime::from_millis(routes::now_ms() - STUCK_MS);
         stuck.insert("updatedAt", doc! { "$lt": late });
+        // One that Integrations tries again later is not stuck.
+        let soon = rules::iso(routes::now_ms() - STUCK_MS);
+        stuck.insert(
+            "$or",
+            vec![
+                doc! { "values.nextTryAt": Bson::Null },
+                doc! { "values.nextTryAt": { "$lt": soon } },
+            ],
+        );
         let waiting = coll.count_documents(stuck.clone()).await?;
         if waiting > 0 {
             let oldest = coll.find_one(stuck).sort(doc! { "updatedAt": 1 }).await?;

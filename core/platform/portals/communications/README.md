@@ -11,15 +11,18 @@ with status `queued`, Integrations sends it through the organization's connectio
 | --- | --- | --- | --- |
 | Messaging | Dashboard | custom (`dashboard`) | Everything sent on every channel over days someone chooses, against the period before: delivered, read, failed, cost, templates, why messages failed, monthly targets, and warnings about a channel that is stuck or keeps failing. Each person arranges the widgets. |
 | Messaging | Sending rules | custom (`sending-rules`) | Per channel: stop everything, the most messages in 24 hours and per person in 7 days, a monthly target, and what each kind of message costs when the provider does not say. Admins change them. |
+| Messaging | New message | custom (`compose`) | An email, SMS or WhatsApp message to up to 200 people, each with a message of their own: typed, from a template, or from a WhatsApp template the provider approved; copies, an answer address, files, a header picture, now or at a set time. The server checks it first: who gets it, who opted out, the cost and a preview. |
+| Messaging | Notices by email | custom (`notices`) | Which notices of the other portals are also emailed, a switch for each kind, with a preview. Admins change them. |
 | Messaging | Announcements, Outbox, All templates | module | Plain records; the Outbox is the `messages` module. |
 | Email | Email dashboard | custom (`email-dashboard`) | Attempts, recipients, sent, skipped and failed over 1, 7 or 30 days; why nothing went out; templates that did not deliver; addresses failing again and again; warnings about email that waits or fails. |
 | Email | Email templates | custom (`email-templates`) | HTML templates with a header/footer fragment, footer note, variables with samples, live preview, save while typing, an AI writer, test send to one address, use counted from the log. Ready-made templates can be added and put back as they were. |
 | Email | Fragments | custom (`fragments`) | Reusable headers and footers, with a preview and the templates that use each (and a dialog to choose them). One in use cannot be deleted. |
-| Email | Email logs | custom (`email-logs`) | Every email by status, with its steps, what a failure means and what to do, its HTML and values; failed, skipped and held ones can be queued again, one or many. |
+| Email | Email logs | custom (`email-logs`) | Every email by status, with its steps, what a failure means and what to do, its HTML and values; failed, skipped and cancelled ones can be queued again, and those that did not go out yet cancelled, one or many. |
 | Email | Mail preferences | custom (`mail-preferences`) | Opt-outs by category and source, one person's preferences today, a change recorded by hand, the change log. |
 | Email | Mail automation | module (`mailboxes`) | Mailboxes and the queue their mail opens; the mailbox itself is connected in Integrations. |
 | WhatsApp | WhatsApp dashboard | custom (`whatsapp-dashboard`) | The same dashboard for WhatsApp alone. |
 | WhatsApp | WhatsApp templates | custom (`whatsapp-templates`) | Header, message, footer and buttons with samples, seen as a phone shows them in light and dark; a test to one number. Approval happens at the provider. |
+| WhatsApp | Provider templates | custom (`whatsapp-approved`) | The templates as the provider has them, with the approval, the reason of a refusal and a preview; an approved one opens in New message. |
 | WhatsApp | WhatsApp logs | custom (`whatsapp-logs`) | Every message with its steps and cost, seen as the person saw it. |
 | Slack | Slack workspace | custom (`slack`) | Channels, each channel's messages and a composer that queues a post. |
 | Slack | Slack logs | custom (`slack-logs`) | Everything posted or tried, and where it came from. |
@@ -41,8 +44,16 @@ daily limit, and is skipped when the channel is stopped. A person over the weekl
 A message stays at the furthest step it reached (read never goes back to sent), and gets its cost from the rates when the
 provider gives none.
 
+A message can also be `scheduled` (it goes at `sendAt`) and `cancelled` (before it went out). While Integrations tries again after
+the provider could not be reached, the message stays `queued` with `nextTryAt` and shows as "Trying again". The moments the
+provider reports (`sentAt`, `deliveredAt`, `readAt`) are copied onto it and never taken away.
+
+An email may carry `cc`, `bcc`, `replyTo` and files; a WhatsApp message `templateLanguage` and `mediaUrl` (`envelope.rs` checks
+them for every sender). Copies obey the opt-outs too. Files are given to Integrations as addresses that work for 3 days.
+
 An email to one person gets that person's own unsubscribe link: where the template writes `{{unsubscribe_url}}`, and as a
-line at the end of a marketing email that has none. The link opens the public page below.
+line at the end of a marketing email that has none. The link opens the public page below. Every email of a kind people may
+switch off also gets `unsubscribeUrl`, the one-click address mail apps show as "Unsubscribe".
 
 Carrier, WhatsApp, MSG91 OTP and Slack credentials are connections in Integrations, not settings here.
 
@@ -62,6 +73,23 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `ai.limit-alerts` | an email in `messages` |
 | `crm.broadcast-messages` | `messages` on the broadcast's channel (category marketing, origin campaign) |
 | `marketing.tasks` (kind email or whatsapp, status queued: sequence steps) | `messages` to `toEmail` / `toPhone` (category marketing, origin automation); the result sets the task's status, `doneAt` and `note` |
+
+## Notices by email (`notices.rs`)
+
+| Event | Emailed to | Kinds |
+| --- | --- | --- |
+| `employee.notices.created` | the employee | leave, salary, bank, target, expense |
+| `admin.member-changes.created`, `.updated` | the person it is about | invited, access changed, suspended, restored, removed |
+| `admin.approvals.updated` | who asked (not when they decided it themselves) | approved or denied |
+| `integrations.alerts.created` | every owner and admin | a connection stopped, works again, has a low balance or expires soon |
+
+Each is sent once. The email uses the organization's template with the kind's name (`employee_notice`, `member_invited`,
+`member_access`, `member_suspended`, `member_restored`, `member_removed`, `approval_decided`, `connection_alert`) when it has
+one, else the ready-made text; a template switched off stops it. Reasons and review notes are never in the email, nor any
+amount the notice itself does not show.
+
+`integrations.templates.created`, `.updated` and `.deleted` keep the list of the provider's WhatsApp templates
+(`whatsapp-catalogue`, `catalogue.rs`).
 
 ## API (`server/src/routes.rs`, under `/api/o/{org}`)
 
@@ -87,7 +115,13 @@ The logs, dashboards, rules and ready-made templates (`desk.rs`):
 | --- | --- |
 | `GET logs/{module}` | A page of `messages`, `slack-messages`, `otp-logs`, `calls` or `call-events`: `q`, `f.<field>`, `eq.<text field>`, `from`, `to`, `sort`, `dir`, `page`, `pageSize`, with the count of each status. |
 | `POST logs/{module}/delete` | Owners and admins: `{ ids }` or `{ before, channel }`, at most 200 a call; answers `{ deleted, kept, remaining }`. |
-| `POST messages/retry` | `{ ids }`: queues failed, skipped and held messages again, and says why one cannot go. |
+| `POST messages/retry` | `{ ids }`: queues failed, skipped and cancelled messages again, and says why one cannot go. |
+| `POST messages/cancel` | `{ ids }`: stops messages that did not go out yet, and says why one cannot be. |
+| `GET compose` | What a message can start from: the templates in use with their variables, and the fragments. |
+| `POST compose/check` | A message (`compose.rs`): who gets it, errors by field, warnings, cost, preview; saves nothing. |
+| `POST compose/send` | Writes it, one message per person, queued or scheduled; 422 with the errors by field. |
+| `GET whatsapp/catalogue?status=&q=` | The provider's templates and how many there are of each approval. |
+| `GET notices`, `PUT notices/{kind}`, `GET notices/{kind}/preview` | The notices sent by email; admins switch one on or off with the version they read; what it looks like. |
 | `GET messages/{id}/delivery` | Its steps, what a failure means, and whether it can be queued again. |
 | `GET traffic?channel=&from=&to=` | The dashboard's numbers, the period before, and warnings. |
 | `GET sending-rules`, `PUT sending-rules/{channel}` | The rules; admins save them with the version they read. |
@@ -98,19 +132,23 @@ The logs, dashboards, rules and ready-made templates (`desk.rs`):
 | `POST library/templates/{id}/test-message` | A WhatsApp or SMS template to one number. |
 
 Public, without signing in: `GET` and `POST /api/t/{token}` (kind `preferences`, `preferences.rs`), shown at
-`/s/{token}` by `PublicPreferences.tsx`: a person switches each kind of email on or off and may say why.
+`/s/{token}` by `PublicPreferences.tsx`: a person switches each kind of email on or off and may say why. `GET
+/api/attachment/{token}` gives a file of an email for 3 days; `POST /api/unsubscribe/{token}?c=<category>` is the one-click
+unsubscribe of mail apps (opened in a browser, it shows the page instead).
 
 ## MCP tools (`mcp.rs`)
 
 Reads: `search_message_log`, `get_message_delivery`, `get_messaging_dashboard`, `get_email_deliverability`,
 `get_email_template_usage`, `preview_email`, `get_sending_rules`, `list_starter_templates`, `get_person_preferences`,
-`get_preference_summary`, `get_otp_analytics`, `get_call_statistics`, `get_slack_summary`.
+`get_preference_summary`, `get_otp_analytics`, `get_call_statistics`, `get_slack_summary`, `check_message`,
+`list_provider_templates`, `get_notice_rules`, `preview_notice`.
 
 Writes (with a reason): `install_starter_templates`, `connect_fragment`, `draft_email`, `record_preference_change`; and, only
 after the person confirms, `retry_messages`, `delete_log_rows`, `send_template_email`, `send_template_test`,
-`update_sending_rules`, `reset_to_original`. The records of every module have the engine's own tools.
+`update_sending_rules`, `reset_to_original`, `send_message`, `cancel_messages`, `update_notice_rule`. The records of every module have the engine's own tools.
 
-The calculations live in `rules.rs` with unit tests; `tests.rs` runs the routes end to end against MongoDB
+The calculations live in `rules.rs` with unit tests; `tests.rs`, `desk_tests.rs`, `compose_tests.rs` and `notices_tests.rs`
+run the routes end to end against MongoDB
 (`TEST_MONGODB_URI`).
 
 ## Web (`web/src`)

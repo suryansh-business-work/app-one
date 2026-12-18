@@ -3,10 +3,16 @@
 
 use crate::rules::{self, Change, text};
 use crate::{outbox, routes};
-use mongodb::bson::{Document, doc};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Redirect;
+use mongodb::bson::{Bson, Document, doc};
+use portal_engine::config::portal_url;
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::links::{NewLink, PageCtx, PublicPage};
+use portal_engine::http::AppState;
+use portal_engine::links::{LINKS, NewLink, PageCtx, PublicPage, token_hash};
 use portal_engine::mail::escape;
+use portal_engine::ratelimit::{Limit, client_ip};
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::values::FieldErrors;
 use serde::Deserialize;
@@ -15,6 +21,7 @@ use std::collections::BTreeMap;
 
 pub const PAGE: &str = "preferences";
 const PLACEHOLDER: &str = "{{unsubscribe_url}}";
+const ONE_CLICK: Limit = Limit::per_minute(30, 600);
 const REASONS: [&str; 5] = [
     "too-many",
     "not-relevant",
@@ -152,7 +159,7 @@ pub async fn record(
     Ok(made)
 }
 
-async fn org_name(records: &Records, org: &str) -> ApiResult<String> {
+pub async fn org_name(records: &Records, org: &str) -> ApiResult<String> {
     Ok(records
         .db
         .collection::<Document>(portal_engine::tenancy::ORGS)
@@ -204,19 +211,24 @@ async fn confirm(
 
 /// Puts the person's own link in an email: where the template asks for it ({{unsubscribe_url}}), and under every
 /// marketing email that has no unsubscribe link yet. An email to several people cannot carry one person's link.
+/// Every email of a kind people may switch off also gets the one-click address mail apps show as "Unsubscribe".
 pub async fn add_unsubscribe(
     records: &Records,
     org: &str,
     values: &mut Map<String, Value>,
 ) -> ApiResult<()> {
     let body = text(values, "body");
+    let category = text(values, "category");
     let asked = body.contains(PLACEHOLDER);
-    let missing =
-        text(values, "category") == "marketing" && !body.to_lowercase().contains("unsubscribe");
-    if body.is_empty() || !(asked || missing) {
+    let missing = category == "marketing" && !body.to_lowercase().contains("unsubscribe");
+    let one_click =
+        rules::is_optional_category(&category) && text(values, "unsubscribeUrl").is_empty();
+    if body.is_empty() || !(asked || missing || one_click) {
         return Ok(());
     }
-    let Some(to) = rules::single_email(&rules::bare_address(&text(values, "recipient"))) else {
+    let copied = ["cc", "bcc"].iter().any(|k| !text(values, k).is_empty());
+    let alone = rules::single_email(&rules::bare_address(&text(values, "recipient")));
+    let Some(to) = alone.filter(|_| !copied) else {
         if asked {
             values.insert("body".into(), json!(body.replace(PLACEHOLDER, "#")));
         }
@@ -227,8 +239,16 @@ pub async fn add_unsubscribe(
         .create(org, NewLink::new(PAGE, &to, "communications"))
         .await?;
     let url = link.url.unwrap_or_default();
+    let token = url.rsplit('/').next().unwrap_or_default();
+    let click = format!("{}{token}?c={category}", one_click_base());
+    // Integrations refuses an address that is not https, which is what a local setup has. Tests run on one too.
+    if one_click && (click.starts_with("https://") || cfg!(test)) {
+        values.insert("unsubscribeUrl".into(), json!(click));
+    }
     let with_link = if asked {
         body.replace(PLACEHOLDER, &url)
+    } else if !missing {
+        return Ok(());
     } else {
         let line = format!(
             "\n<p style=\"font-size:12px;color:#6b7280\"><a href=\"{url}\" style=\"color:#6b7280\">Unsubscribe or choose which emails you get</a></p>"
@@ -242,6 +262,64 @@ pub async fn add_unsubscribe(
         values.insert("body".into(), json!(with_link));
     }
     Ok(())
+}
+
+/// Where the one-click addresses start.
+pub fn one_click_base() -> String {
+    format!("{}/api/unsubscribe/", portal_url("communications"))
+}
+
+/// What a mail app posts to when a person presses its "Unsubscribe": that kind of email stops at once, with no
+/// question and no sign-in. Pressing it again changes nothing.
+pub async fn one_click(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Query(q): routes::Params,
+) -> ApiResult<(StatusCode, &'static str)> {
+    let ip = client_ip(&headers);
+    state
+        .limiter
+        .check("unsubscribe", ip.as_deref(), "-", ONE_CLICK)?;
+    let category = q.get("c").map_or("marketing", String::as_str);
+    if !rules::is_optional_category(category) {
+        return Err(ApiError::bad_request(
+            "This kind of email cannot be switched off.",
+        ));
+    }
+    let records = &state.records;
+    let link = records
+        .db
+        .collection::<Document>(LINKS)
+        .find_one(doc! { "tokenHash": token_hash(&token), "kind": PAGE, "revokedAt": Bson::Null })
+        .await?
+        .ok_or_else(|| ApiError::not_found("This link does not exist."))?;
+    let org = link.get_str("orgId").unwrap_or_default();
+    let email = link.get_str("subject").unwrap_or_default().to_lowercase();
+    if !choices(records, org, &email)
+        .await?
+        .iter()
+        .any(|c| c == category)
+    {
+        let input = ChangeInput {
+            email: email.clone(),
+            category: category.to_owned(),
+            origin: "email".into(),
+            trigger: "unsubscribe-link".into(),
+            ..ChangeInput::default()
+        };
+        record(records, org, &input, &Actor::person(&email)).await?;
+    }
+    Ok((StatusCode::OK, "You will not get these emails any more."))
+}
+
+/// The same address opened in a browser shows the person's choices.
+pub async fn open_choices(Path(token): Path<String>) -> Redirect {
+    let safe: String = token
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    Redirect::to(&format!("/s/{safe}"))
 }
 
 async fn choices(records: &Records, org: &str, email: &str) -> ApiResult<Vec<String>> {

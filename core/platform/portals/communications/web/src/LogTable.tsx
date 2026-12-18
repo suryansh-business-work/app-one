@@ -18,7 +18,7 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { count, statusTone } from './common.tsx';
-import { deleteRows, logPath, retryMessages, type LogPage, type LogScope, type RetryAnswer } from './deskApi.ts';
+import { cancelMessages, deleteRows, logPath, retryMessages, type CancelAnswer, type LogPage, type LogScope, type RetryAnswer } from './deskApi.ts';
 
 /** The start of a day in this browser's time, as an instant; '' for no day. */
 const startOf = (day: string) => (dates.isDay(day) ? new Date(`${day}T00:00:00`).toISOString() : '');
@@ -38,6 +38,13 @@ export function retryLine(a: RetryAnswer): string {
   if (a.refused) parts.push(`${a.refused} not sent: ${a.items.find((i) => i.status !== 'queued' && i.status !== 'held')?.reason ?? 'refused'}`);
   return parts.join(' · ');
 }
+
+/** What became of messages stopped before they went out, in one line. */
+export const cancelLine = (a: CancelAnswer) =>
+  `${a.cancelled} cancelled${a.refused ? ` · ${a.refused} not: ${a.items.find((i) => i.status === 'refused')?.reason ?? 'refused'}` : ''}`;
+
+/** A queued message that Integrations is trying again, because the provider could not be reached, says so. */
+const tryingAgain = (field: string, r: PortalRecord) => field === 'status' && r.values.status === 'queued' && Boolean(r.values.nextTryAt);
 
 const AGES: Array<[number, string]> = [[30, '30 days'], [90, '90 days'], [180, '6 months'], [365, 'One year']];
 
@@ -86,7 +93,7 @@ export type LogTableProps = Readonly<{
   columns: string[];
   /** More menus beside the filters. */
   extraFilters?: ReactNode;
-  /** Failed and skipped rows can be queued again. */
+  /** Failed and skipped rows can be queued again, and those still waiting can be cancelled. */
   retry?: boolean;
   /** The side panel's own part; `refresh` reloads the table and closes the panel. */
   detail?: (record: PortalRecord, refresh: () => void) => ReactNode;
@@ -135,6 +142,7 @@ export function LogTable({ module, tableId, label, pinned = {}, exact = {}, tabs
         // The menus above the table filter; a chip says the status.
         const chip = f?.type === 'select' ? { render: (r: PortalRecord) => {
           const v = r.values[c.field];
+          if (tryingAgain(c.field, r)) return <StatusChip label="Trying again" tone="warn" />;
           return typeof v === 'string' && v ? <StatusChip label={f.options?.find((o) => o.value === v)?.label ?? v} tone={statusTone(c.field, v) ?? 'neutral'} /> : '—';
         } } : {};
         return { ...c, hidden: !order.includes(c.field), filterable: false, ...chip };
@@ -153,6 +161,13 @@ export function LogTable({ module, tableId, label, pinned = {}, exact = {}, tabs
       run: async (s) => {
         const a = await retryMessages(org.slug, ids(s));
         notify(retryLine(a), a.queued ? 'success' : 'warning');
+      },
+    }, {
+      id: 'cancel', label: 'Cancel messages', destructive: true, scopes: ['rows'],
+      confirm: (n) => `Cancel ${n} ${n === 1 ? 'message' : 'messages'}? Those that went out already are not changed.`,
+      run: async (s) => {
+        const a = await cancelMessages(org.slug, ids(s));
+        notify(cancelLine(a), a.cancelled ? 'success' : 'warning');
       },
     });
   }

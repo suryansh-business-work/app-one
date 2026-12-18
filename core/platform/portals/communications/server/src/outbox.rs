@@ -4,7 +4,7 @@
 //! step happened and what it cost. The organization sets the limits and rates per channel in `sending-rules`.
 
 use crate::rules::{self, flag, number, text};
-use crate::{preferences, routes};
+use crate::{envelope, preferences, routes};
 use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
@@ -16,8 +16,12 @@ pub const RULES: &str = "sending-rules";
 pub const CHANNELS: [&str; 3] = ["email", "sms", "whatsapp"];
 /// The statuses of a message the provider took.
 pub const OUT: [&str; 3] = ["sent", "delivered", "read"];
-/// How many held messages one release lets go.
+/// The statuses of a message that can still be stopped.
+pub const STOPPABLE: [&str; 4] = ["draft", "scheduled", "held", "queued"];
+/// How many waiting messages one release lets go.
 const RELEASE_MAX: i64 = 200;
+/// The moments the provider reports.
+const REPORTED: [&str; 3] = ["sentAt", "deliveredAt", "readAt"];
 
 pub fn channel_name(channel: &str) -> &'static str {
     match channel {
@@ -152,9 +156,45 @@ pub async fn prepare(
     was: Option<&Map<String, Value>>,
     values: &mut Map<String, Value>,
 ) -> ApiResult<()> {
+    envelope::validate(records, org, was, values).await?;
     let before = was.map(|w| text(w, "status")).unwrap_or_default();
-    let status = text(values, "status");
+    let mut status = text(values, "status");
     let step = |s: &str| OUT.iter().position(|o| *o == s);
+    if let Some(was) = was {
+        // A report without a moment does not take away the one that is known.
+        if step(&status).is_some() {
+            for key in REPORTED {
+                if text(values, key).is_empty() && !text(was, key).is_empty() {
+                    put(values, key, text(was, key));
+                }
+            }
+        }
+        // The one-click address belongs to one person.
+        if text(was, "recipient") != text(values, "recipient")
+            && text(values, "unsubscribeUrl").starts_with(&preferences::one_click_base())
+        {
+            put(values, "unsubscribeUrl", Value::Null);
+        }
+    }
+    if status == "scheduled" {
+        match rules::millis(&text(values, "sendAt")) {
+            None => {
+                return Err(ApiError::invalid(FieldErrors::from([(
+                    "sendAt".to_owned(),
+                    "Choose when it is sent".to_owned(),
+                )])));
+            }
+            Some(at) if at <= routes::now_ms() => "queued".clone_into(&mut status),
+            Some(_) => {
+                put(values, "error", "");
+                return Ok(());
+            }
+        }
+        put(values, "status", "queued");
+    }
+    if status != "queued" && !text(values, "nextTryAt").is_empty() {
+        put(values, "nextTryAt", Value::Null);
+    }
     // A provider's reports can arrive out of order: read never goes back to delivered or sent.
     if let (Some(new), Some(old)) = (step(&status), step(&before))
         && new < old
@@ -163,9 +203,16 @@ pub async fn prepare(
         return Ok(());
     }
     if status == "queued" {
-        return queue(records, org, before == "queued", values).await;
+        return queue(records, org, was.filter(|_| before == "queued"), values).await;
     }
     if status == before {
+        return Ok(());
+    }
+    if status == "cancelled" {
+        if was.is_some() && !STOPPABLE.contains(&before.as_str()) {
+            return Err(routes::refuse(NOT_STOPPABLE));
+        }
+        put(values, "error", "");
         return Ok(());
     }
     let now = rules::iso(routes::now_ms());
@@ -198,11 +245,12 @@ pub async fn prepare(
     Ok(())
 }
 
-/// A message on its way out. `again`: it was queued already (someone edited it), so only who gets it is checked.
+/// A message on its way out. `was`: it was queued already (someone edited it, or the provider is tried again), so
+/// only who gets it and what is attached is checked.
 async fn queue(
     records: &Records,
     org: &str,
-    again: bool,
+    was: Option<&Map<String, Value>>,
     values: &mut Map<String, Value>,
 ) -> ApiResult<()> {
     let channel = text(values, "channel");
@@ -222,8 +270,18 @@ async fn queue(
             }
             Some(kept) => put(values, "recipient", kept.join(", ")),
         }
+        for key in ["cc", "bcc"] {
+            if let Some(kept) =
+                rules::still_wanted(&changes, &channel, &text(values, key), &category)
+            {
+                put(values, key, kept.join(", "));
+            }
+        }
     }
-    if again {
+    if let Some(was) = was {
+        if was.get("files") != values.get("files") {
+            envelope::link_files(records, org, values).await?;
+        }
         return Ok(());
     }
     let set = rules_of(records, org, &channel).await?;
@@ -282,12 +340,13 @@ async fn queue(
     }
     if channel == "email" {
         preferences::add_unsubscribe(records, org, values).await?;
+        envelope::link_files(records, org, values).await?;
     }
     put(values, "queuedAt", rules::iso(routes::now_ms()));
     let tries = number(values, "attempts").unwrap_or(0.0);
     put(values, "attempts", tries + 1.0);
     put(values, "error", "");
-    for key in ["sentAt", "deliveredAt", "readAt", "failedAt"] {
+    for key in ["sentAt", "deliveredAt", "readAt", "failedAt", "nextTryAt"] {
         put(values, key, Value::Null);
     }
     Ok(())
@@ -332,6 +391,57 @@ pub async fn requeue(
         Outcome::Done(r) => Ok(Some(r)),
         _ => Ok(None),
     }
+}
+
+pub const NOT_STOPPABLE: &str = "Only a message that has not gone out yet can be cancelled.";
+
+/// Stops a message that is scheduled, on hold or queued. Integrations hears it and gives up a try that waits.
+pub async fn cancel(
+    records: &Records,
+    org: &str,
+    message: &RecordView,
+    actor: &Actor,
+) -> ApiResult<Option<RecordView>> {
+    let mut values = message.values.clone();
+    put(&mut values, "status", "cancelled");
+    prepare(records, org, Some(&message.values), &mut values).await?;
+    let saved = records
+        .update(
+            org,
+            "messages",
+            &message.id,
+            &values,
+            message.version,
+            actor,
+        )
+        .await?;
+    Ok(match saved {
+        Outcome::Done(r) => Some(r),
+        _ => None,
+    })
+}
+
+/// Sends the scheduled messages whose moment has come, the earliest first. Answers how many left the schedule.
+pub async fn release_due(records: &Records, org: &str) -> ApiResult<usize> {
+    let actor = Actor::person("schedule@communications");
+    let mut due = records
+        .coll("messages")
+        .find(doc! {
+            "orgId": org, "deletedAt": Bson::Null, "values.status": "scheduled",
+            "values.sendAt": { "$lte": rules::iso(routes::now_ms()) },
+        })
+        .sort(doc! { "values.sendAt": 1, "_id": 1 })
+        .limit(RELEASE_MAX)
+        .await?;
+    let mut rows = Vec::new();
+    while due.advance().await? {
+        rows.push(RecordView::from_doc(&due.deserialize_current()?));
+    }
+    let mut gone = 0;
+    for m in rows {
+        gone += usize::from(requeue(records, org, &m, &actor).await?.is_some());
+    }
+    Ok(gone)
 }
 
 /// Lets messages on hold go when their channel is running and has room. Answers how many were queued.

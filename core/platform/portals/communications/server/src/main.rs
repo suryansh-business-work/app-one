@@ -3,14 +3,23 @@
 //! This crate adds the routes and MCP tools that work across them: rendering and sending templates, the logs with
 //! retry and clean-up, the dashboards, mail preferences with their public page, ready-made templates, the AI writer,
 //! OTP analytics and the calls dashboard. Sending itself stays with Integrations: a message saved as `queued` is
-//! what it sends, so every message obeys the mail preferences and the sending rules on its way to `queued`.
+//! what it sends, so every message obeys the mail preferences and the sending rules on its way to `queued`. Notices
+//! the other portals publish become emails here too (`notices`).
 
+mod catalogue;
+mod compose;
+#[cfg(test)]
+mod compose_tests;
 mod desk;
 #[cfg(test)]
 mod desk_tests;
+mod envelope;
 mod library;
 mod logs;
 mod mcp;
+mod notices;
+#[cfg(test)]
+mod notices_tests;
 mod outbox;
 mod preferences;
 mod routes;
@@ -38,6 +47,22 @@ pub struct Communications;
 impl Extension for Communications {
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router()
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        envelope::public_router()
+    }
+
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(envelope::ensure_indexes(records))
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        notices::EVENTS
+            .iter()
+            .chain(&[catalogue::DELETED])
+            .map(|e| (*e).to_owned())
+            .collect()
     }
 
     /// Whoever queues a message (a person, another portal's campaign, a retry), the sending rules hold: see
@@ -72,17 +97,24 @@ impl Extension for Communications {
         })
     }
 
-    /// What Integrations reports about a call becomes a line of the call's event log.
+    /// What Integrations reports about a call becomes a line of the call's event log, a notice of another portal an
+    /// email, and a template the provider dropped leaves the list.
     fn on_event<'a>(
         &'a self,
         records: &'a Records,
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            if !ev.kind.starts_with("integrations.deliveries.") {
-                return Ok(());
-            }
-            call_event(records, ev).await.map_err(|e| e.message)
+            let done = if ev.kind.starts_with("integrations.deliveries.") {
+                call_event(records, ev).await
+            } else if ev.kind == catalogue::DELETED {
+                catalogue::forget(records, ev).await
+            } else if notices::EVENTS.contains(&ev.kind.as_str()) {
+                notices::handle(records, ev).await
+            } else {
+                Ok(())
+            };
+            done.map_err(|e| e.message)
         })
     }
 
@@ -94,13 +126,16 @@ impl Extension for Communications {
         mcp::tools()
     }
 
-    /// Messages on hold go as soon as their channel runs and has room.
+    /// Scheduled messages go at their moment, messages on hold as soon as their channel runs and has room.
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
         vec![Schedule::every(
             "communications.release-held",
             Duration::from_secs(60),
             |records| async move {
                 for org in schedule::orgs(&records).await? {
+                    outbox::release_due(&records, &org)
+                        .await
+                        .map_err(|e| e.message)?;
                     outbox::release(&records, &org)
                         .await
                         .map_err(|e| e.message)?;

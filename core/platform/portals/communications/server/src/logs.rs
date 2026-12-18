@@ -22,7 +22,14 @@ const LOGS: [(&str, &str); 5] = [
     ("call-events", "level"),
 ];
 /// Rows still on their way are never deleted.
-const MOVING: [&str; 5] = ["queued", "held", "initiated", "ringing", "in-progress"];
+const MOVING: [&str; 6] = [
+    "scheduled",
+    "queued",
+    "held",
+    "initiated",
+    "ringing",
+    "in-progress",
+];
 /// How many rows one call deletes or sends again.
 pub const BATCH: usize = 200;
 
@@ -239,8 +246,8 @@ pub async fn delete(
 /// Why a message cannot be sent again, or None when it can.
 pub fn retry_block(values: &Map<String, Value>) -> Option<&'static str> {
     let status = rules::text(values, "status");
-    if !matches!(status.as_str(), "failed" | "skipped") {
-        return Some("Only a failed or skipped message can be sent again.");
+    if !matches!(status.as_str(), "failed" | "skipped" | "cancelled") {
+        return Some("Only a failed, skipped or cancelled message can be sent again.");
     }
     if rules::text(values, "category") == "authentication" {
         return Some("A sign-in code is not sent again: ask for a new one.");
@@ -295,6 +302,44 @@ pub async fn retry(
     )
 }
 
+/// Cancels messages that have not gone out, at most [`BATCH`]; each id comes back with what became of it.
+pub async fn cancel(
+    records: &Records,
+    org: &str,
+    ids: &[String],
+    actor: &Actor,
+) -> ApiResult<Value> {
+    if ids.is_empty() || ids.len() > BATCH {
+        return Err(ApiError::bad_request(format!(
+            "Choose 1 to {BATCH} messages."
+        )));
+    }
+    let (mut cancelled, mut items) = (0, Vec::new());
+    for id in ids {
+        let reason = match records.get(org, "messages", id).await? {
+            Some(m) if m.deleted_at.is_none() => {
+                let status = rules::text(&m.values, "status");
+                if !outbox::STOPPABLE.contains(&status.as_str()) {
+                    outbox::NOT_STOPPABLE
+                } else if outbox::cancel(records, org, &m, actor).await?.is_some() {
+                    ""
+                } else {
+                    "Someone changed this message meanwhile."
+                }
+            }
+            _ => "This message no longer exists.",
+        };
+        cancelled += usize::from(reason.is_empty());
+        let status = if reason.is_empty() {
+            "cancelled"
+        } else {
+            "refused"
+        };
+        items.push(json!({ "id": id, "status": status, "reason": reason }));
+    }
+    Ok(json!({ "cancelled": cancelled, "refused": ids.len() - cancelled, "items": items }))
+}
+
 // ---- One message's story ----
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -322,6 +367,10 @@ pub fn timeline(values: &Map<String, Value>, created_at: &str) -> Vec<Step> {
         out.push(step("queued", "Handed to Integrations", Some(t), ""));
     }
     match status.as_str() {
+        "scheduled" => out.push(step("scheduled", "Waits for its time", at("sendAt"), "")),
+        "queued" if at("nextTryAt").is_some() => {
+            out.push(step("retrying", "Trying again", at("nextTryAt"), &error));
+        }
         "held" => out.push(step("held", "On hold", None, &error)),
         "skipped" => out.push(step("skipped", "Not sent on purpose", None, &error)),
         _ => {}
@@ -338,6 +387,9 @@ pub fn timeline(values: &Map<String, Value>, created_at: &str) -> Vec<Step> {
     }
     if status == "failed" {
         out.push(step("failed", "Failed", at("failedAt"), &error));
+    }
+    if status == "cancelled" {
+        out.push(step("cancelled", "Cancelled before it went out", None, ""));
     }
     out
 }
@@ -569,6 +621,18 @@ mod tests {
             ["created", "queued", "failed"]
         );
         assert_eq!(states(json!({ "status": "held" })), ["created", "held"]);
+        assert_eq!(
+            states(json!({ "status": "scheduled", "sendAt": "z" })),
+            ["created", "scheduled"]
+        );
+        assert_eq!(
+            states(json!({ "status": "queued", "queuedAt": "a", "nextTryAt": "b" })),
+            ["created", "queued", "retrying"]
+        );
+        assert_eq!(
+            states(json!({ "status": "cancelled", "queuedAt": "a" })),
+            ["created", "queued", "cancelled"]
+        );
         assert_eq!(
             states(json!({ "status": "skipped" })),
             ["created", "skipped"]

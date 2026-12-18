@@ -3,6 +3,7 @@
 //! WhatsApp or SMS.
 
 use crate::routes::{BODY_MAX, refuse, template};
+use crate::rules::Fragment;
 use crate::{outbox, rules};
 use portal_engine::ai::{AiAsk, PromptDef};
 use portal_engine::error::{ApiError, ApiResult};
@@ -31,9 +32,11 @@ struct Starter {
 
 const COMPANY: (&str, &str) = ("company", "Your company");
 const NAME: (&str, &str) = ("name", "Asha");
+const ROLE: (&str, &str) = ("role", "admin");
+const PORTALS: (&str, &str) = ("portals", "Finance, HR");
 
 /// What any business sends. WhatsApp and SMS variables are numbered, the way the providers want them.
-const STARTERS: [Starter; 10] = [
+const STARTERS: [Starter; 18] = [
     Starter {
         name: "welcome",
         channel: "email",
@@ -147,6 +150,105 @@ const STARTERS: [Starter; 10] = [
         body: "Reminder: {{1}} on {{2}}.",
         vars: &[("1", "your visit"), ("2", "12 January, 4 pm")],
     },
+    // Notices of the other portals (`notices`); one of these names replaces the ready-made text of a notice.
+    Starter {
+        name: "employee_notice",
+        channel: "email",
+        category: "internal",
+        description: "A notice to an employee: leave, salary, bank, target or expense.",
+        subject: "{{subject}}",
+        body: "<p>{{text}}</p>\n<p><a href=\"{{link}}\">Open it</a></p>",
+        vars: &[
+            ("subject", "Your leave was approved"),
+            ("text", "Your leave from 12 to 14 January was approved."),
+            ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "member_invited",
+        channel: "email",
+        category: "transactional",
+        description: "Someone was added to the organization.",
+        subject: "You were added to {{company}}",
+        body: "<p>Hello {{name}},</p>\n<p>You can now sign in to {{company}} as {{role}}, with this email address. Your portals: {{portals}}.</p>\n<p><a href=\"{{link}}\">Sign in</a></p>",
+        vars: &[
+            NAME,
+            COMPANY,
+            ROLE,
+            PORTALS,
+            ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "member_access",
+        channel: "email",
+        category: "transactional",
+        description: "Someone has a new role or other portals.",
+        subject: "Your access at {{company}} changed",
+        body: "<p>Hello {{name}},</p>\n<p>You are now {{role}} at {{company}}. Your portals: {{portals}}.</p>\n<p><a href=\"{{link}}\">Sign in</a></p>",
+        vars: &[
+            NAME,
+            COMPANY,
+            ROLE,
+            PORTALS,
+            ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "member_suspended",
+        channel: "email",
+        category: "transactional",
+        description: "Someone's access is paused.",
+        subject: "Your access at {{company}} is paused",
+        body: "<p>Hello {{name}},</p>\n<p>Your access at {{company}} is paused for now. Ask an admin of {{company}} if you think this is a mistake.</p>",
+        vars: &[NAME, COMPANY],
+    },
+    Starter {
+        name: "member_restored",
+        channel: "email",
+        category: "transactional",
+        description: "A pause ended.",
+        subject: "Your access at {{company}} is back",
+        body: "<p>Hello {{name}},</p>\n<p>You can sign in to {{company}} again.</p>\n<p><a href=\"{{link}}\">Sign in</a></p>",
+        vars: &[NAME, COMPANY, ("link", "https://example.com")],
+    },
+    Starter {
+        name: "member_removed",
+        channel: "email",
+        category: "transactional",
+        description: "Someone no longer belongs to the organization.",
+        subject: "You no longer have access at {{company}}",
+        body: "<p>Hello {{name}},</p>\n<p>You were removed from {{company}} and can no longer open its portals. Ask an admin of {{company}} if you think this is a mistake.</p>",
+        vars: &[NAME, COMPANY],
+    },
+    Starter {
+        name: "approval_decided",
+        channel: "email",
+        category: "internal",
+        description: "A request was approved or denied.",
+        subject: "{{title}}: {{decision}}",
+        body: "<p>Your request <strong>{{title}}</strong> was {{decision}} by {{by}}.</p>\n<p><a href=\"{{link}}\">Open it</a></p>",
+        vars: &[
+            ("title", "Refund for REF-1001"),
+            ("decision", "approved"),
+            ("by", "asha@example.com"),
+            ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "connection_alert",
+        channel: "email",
+        category: "internal",
+        description: "A provider connection needs a look, or works again.",
+        subject: "{{title}}",
+        body: "<p>{{message}}</p>\n<p>Connection: {{connection}}</p>\n<p><a href=\"{{link}}\">Open Integrations</a></p>",
+        vars: &[
+            ("title", "Email: Main stopped working"),
+            ("message", "The provider refused the sign-in."),
+            ("connection", "Main"),
+            ("link", "https://example.com"),
+        ],
+    },
 ];
 
 const HEADER: &str = "<!doctype html>\n<html>\n<body style=\"margin:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2937\">\n<div style=\"max-width:600px;margin:0 auto;padding:24px;background:#ffffff\">\n<p style=\"font-size:18px;font-weight:bold;margin:0 0 24px\">{{company}}</p>";
@@ -204,6 +306,40 @@ async fn general(records: &Records, org: &str) -> ApiResult<Option<RecordView>> 
         .await?
         .into_iter()
         .find(|f| rules::text(&f.values, "key") == GENERAL))
+}
+
+/// The sample values of a ready-made template.
+pub fn samples(name: &str) -> HashMap<String, String> {
+    STARTERS
+        .iter()
+        .filter(|s| s.name == name)
+        .flat_map(|s| s.vars)
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+/// A ready-made email as it is sent when the organization has no template of that name: in the organization's
+/// general fragment, or else in the ready-made one.
+pub async fn ready_made(
+    records: &Records,
+    org: &str,
+    name: &str,
+) -> ApiResult<(Map<String, Value>, Option<Result<Fragment, String>>)> {
+    let starter = STARTERS
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| ApiError::not_found("There is no ready-made template of this name."))?;
+    let wrap = general(records, org)
+        .await?
+        .map_or_else(fragment_values, |f| f.values);
+    let text = |k: &str| rules::text(&wrap, k);
+    let fragment = Fragment {
+        name: text("name"),
+        header: text("header"),
+        footer: text("footer"),
+        active: wrap.get("active").and_then(Value::as_bool) != Some(false),
+    };
+    Ok((starter_values(starter), Some(Ok(fragment))))
 }
 
 fn made_from<'a>(mine: &'a [RecordView], s: &Starter) -> Option<&'a RecordView> {
@@ -378,6 +514,19 @@ pub async fn reset_fragment(
         actor,
     )
     .await
+}
+
+/// The fragments an email can be wrapped in, by name.
+pub async fn active_fragments(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
+    Ok(every(records, org, "fragments")
+        .await?
+        .iter()
+        .filter(|f| f.values.get("active").and_then(Value::as_bool) != Some(false))
+        .map(|f| {
+            let general = rules::text(&f.values, "key") == GENERAL;
+            json!({ "id": f.id, "name": rules::text(&f.values, "name"), "general": general })
+        })
+        .collect())
 }
 
 /// How many templates use a fragment.

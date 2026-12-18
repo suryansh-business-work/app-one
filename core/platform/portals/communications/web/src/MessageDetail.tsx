@@ -1,9 +1,9 @@
 /**
  * One message in the side panel: its steps from created to read, what a failure means and what to do about it, a way
- * to queue it again, the values it was filled with, and the email (as it looks, or its HTML to copy) or the WhatsApp
+ * to queue it again or to cancel it while it waits, who else got it, the values it was filled with, and the email (as it looks, or its HTML to copy) or the WhatsApp
  * bubble.
  */
-import { errorMessage, formatDateTime, formatMoney, HtmlPreview, KeyValues, notifyError, notifySuccess, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { errorMessage, formatDateTime, formatMoney, HtmlPreview, KeyValues, notifyError, notifySuccess, useApi, useConfirm, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import Box from '@mui/material/Box';
@@ -16,10 +16,13 @@ import { useState } from 'react';
 import { str, varsOf } from './api.ts';
 import { Loading, Problem } from './common.tsx';
 import { useWhatsappTemplate } from './whatsapp.ts';
-import { deliveryPath, retryMessages, type Delivery, type Step } from './deskApi.ts';
+import { cancelMessages, deliveryPath, retryMessages, type Delivery, type Step } from './deskApi.ts';
 import { buttonsOf, fillText, WhatsappBubble } from './WhatsappBubble.tsx';
 
-const DOT: Record<string, string> = { failed: 'error.main', skipped: 'warning.main', held: 'warning.main' };
+const DOT: Record<string, string> = { failed: 'error.main', skipped: 'warning.main', held: 'warning.main', retrying: 'warning.main', scheduled: 'info.main', cancelled: 'text.disabled' };
+/** What still waits here and can be cancelled (outbox.rs STOPPABLE). */
+const WAITING = ['draft', 'scheduled', 'queued', 'held'];
+const COPIES: Array<[string, string]> = [['cc', 'Copy to'], ['bcc', 'Hidden copy to'], ['replyTo', 'Answers go to']];
 
 export function Timeline({ steps }: Readonly<{ steps: Step[] }>) {
   return (
@@ -90,14 +93,16 @@ export function MessageDetail({ record, onChanged }: Readonly<{ record: PortalRe
   const vars = Object.entries(varsOf(record.values.variables));
   const body = str(record.values.body);
   const cost = record.values.cost;
-  const retry = async () => {
+  const confirm = useConfirm();
+  const copies = COPIES.filter(([k]) => str(record.values[k])).map(([k, l]): [string, string] => [l, str(record.values[k])]);
+  const change = async (ask: typeof retryMessages | typeof cancelMessages, wanted: string, said: string) => {
     setBusy(true);
     setProblem(null);
     try {
-      const { items } = await retryMessages(org.slug, [record.id]);
+      const { items } = await ask(org.slug, [record.id]);
       const done = items[0]!;
-      if (done.status === 'queued') {
-        notifySuccess('Queued again; Integrations sends it now.');
+      if (done.status === wanted) {
+        notifySuccess(said);
         onChanged();
       } else {
         setProblem(done.reason);
@@ -108,9 +113,14 @@ export function MessageDetail({ record, onChanged }: Readonly<{ record: PortalRe
       setBusy(false);
     }
   };
+  const retry = () => change(retryMessages, 'queued', 'Queued again; Integrations sends it now.');
+  const cancel = async () => {
+    const sure = await confirm({ title: 'Cancel this message?', message: 'It does not go out. You can queue it again later.', destructive: true, confirmLabel: 'Cancel message', cancelLabel: 'Keep it' });
+    if (sure) await change(cancelMessages, 'cancelled', 'Cancelled. It does not go out.');
+  };
   if (error) return <Problem error={error} retry={reload} />;
   if (!data) return <Loading />;
-  const stopped = data.timeline.some((s) => ['failed', 'skipped', 'held'].includes(s.state));
+  const stopped = data.timeline.some((s) => ['failed', 'skipped', 'held', 'cancelled'].includes(s.state));
   return (
     <Stack spacing={2}>
       {data.failure && (
@@ -125,9 +135,13 @@ export function MessageDetail({ record, onChanged }: Readonly<{ record: PortalRe
           {data.retryBlock && <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>{data.retryBlock}</Typography>}
         </Box>
       )}
+      {WAITING.includes(str(data.message.values.status)) && (
+        <Box><Button variant="outlined" color="error" onClick={() => void cancel()} disabled={busy}>Cancel message</Button></Box>
+      )}
       {problem && <Alert severity="error">{problem}</Alert>}
       <Timeline steps={data.timeline} />
       {typeof cost === 'number' && <Typography variant="body2">Cost: {formatMoney(cost)}</Typography>}
+      {copies.length > 0 && <KeyValues items={copies} />}
       {vars.length > 0 && (
         <Box>
           <Typography variant="caption" color="text.secondary" component="div" sx={{ fontWeight: 600, mb: 0.5 }}>Variables</Typography>

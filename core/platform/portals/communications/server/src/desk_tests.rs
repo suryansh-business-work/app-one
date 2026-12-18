@@ -13,7 +13,12 @@ const HOUR_MS: i64 = 3_600_000;
 
 impl World {
     /// The same call as an admin of the organization.
-    async fn boss(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn boss(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         self.h
             .send(member_event(
                 ORG,
@@ -30,7 +35,7 @@ impl World {
     }
 
     /// Queues a message through the module API, the way any sender does.
-    async fn queue(&self, channel: &str, category: &str, to: &str) -> Value {
+    pub async fn queue(&self, channel: &str, category: &str, to: &str) -> Value {
         let values = json!({ "recipient": to, "channel": channel, "category": category, "subject": "Hello", "body": "Hi there", "status": "queued", "origin": "manual" });
         let (s, r) = self.post("/m/messages", json!({ "values": values })).await;
         assert_eq!(s, StatusCode::CREATED, "{r}");
@@ -38,7 +43,7 @@ impl World {
     }
 
     /// Integrations' answer about a message.
-    async fn answer(&self, module: &str, id: &str, version: i64, values: Value) {
+    pub async fn answer(&self, module: &str, id: &str, version: i64, values: Value) {
         let data = json!({ "id": format!("d-{id}"), "title": "x", "values": values, "source": format!("communications.{module}:{id}") });
         let kind = "integrations.deliveries.updated";
         let ev = Envelope::new(kind, "integrations", ORG, "integrations@events", 1, data);
@@ -46,14 +51,14 @@ impl World {
         self.h.send(ev).await;
     }
 
-    async fn message(&self, id: &str) -> Value {
+    pub async fn message(&self, id: &str) -> Value {
         let (s, r) = self.get(&format!("/m/messages/{id}")).await;
         assert_eq!(s, StatusCode::OK, "{r}");
         r["values"].clone()
     }
 
     /// Makes every row of a module look `hours` old.
-    async fn age(&self, module: &str, hours: i64) {
+    pub async fn age(&self, module: &str, hours: i64) {
         let at = DateTime::from_millis(routes::now_ms() - hours * HOUR_MS);
         self.h
             .records
@@ -67,11 +72,11 @@ impl World {
     }
 }
 
-fn id(r: &Value) -> String {
+pub fn id(r: &Value) -> String {
     r["id"].as_str().unwrap().to_owned()
 }
 
-fn at(hours_ago: i64) -> String {
+pub fn at(hours_ago: i64) -> String {
     rules::iso(routes::now_ms() - hours_ago * HOUR_MS)
 }
 
@@ -505,7 +510,7 @@ async fn ready_made_templates_install_reset_and_share_a_fragment() {
     assert_eq!(s, StatusCode::CREATED, "{r}");
     assert_eq!(r["added"], json!(["reminder"]), "what exists stays");
     let (_, r) = w.post("/library", json!({})).await;
-    assert_eq!(r["added"].as_array().unwrap().len(), 8);
+    assert_eq!(r["added"].as_array().unwrap().len(), 16);
     let (s, _) = w.post("/library", json!({ "names": ["nope"] })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (_, page) = w.get("/m/templates?pageSize=100").await;
@@ -888,7 +893,13 @@ async fn the_tools_do_what_the_pages_do() {
     }
     // SMS is paused, so its test waits.
     let (_, r) = w.get("/library").await;
-    let sms = r["items"].as_array().unwrap().last().unwrap()["id"].clone();
+    let sms = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "sms_reminder")
+        .unwrap()["id"]
+        .clone();
     let r = mcp
         .call(
             "send_template_test",
