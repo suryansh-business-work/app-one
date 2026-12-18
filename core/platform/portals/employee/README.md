@@ -13,14 +13,17 @@ Self-service for every member: their record, leave, payslips, bank details, targ
 | targets | owner | HR (`hr.targets.*`). The person reports progress. |
 | expense-claims | employee | The person. Finance's status comes back from `finance.expenses.updated`. |
 | holidays, leave-types, work-rules | — | HR (`hr.holidays.*`, `hr.leave-types.*`, `hr.settings.*`). A deleted holiday is marked cancelled. |
-| requests | — | Generic requests |
+| notices | to | This portal, when HR, Finance or a manager decided something. Queued for an email too. |
+| requests | owner | Generic requests. A person sees and changes only their own; owners and admins see all of them |
 
 Every module except `expense-claims` and `requests` is `"writes": "extension"`: the generic records API and MCP
 refuse to write them (403). People change them only through the routes below, and HR's records arrive through
 reactions, so a member cannot forge a payslip, a leave decision or a bank change.
 
 An expense claim is its owner's only until Finance decides: nobody sets its status here, and a claim that Finance
-approved, rejected or paid cannot be edited or deleted (409).
+approved, rejected or paid cannot be edited (409). The portal gives it a number (`EXP-00001`, per organization), keeps
+Finance's fields as Finance set them, and fills `receipt` with the address of the uploaded `bill`. A claim is never
+deleted, because Finance has a copy: its owner withdraws it, and Finance's copy then says not to pay.
 
 A new bank account number is not kept here. The record holds its last four digits (`•••• 7777`) and `accountSealed`, the
 number encrypted with `BANK_TRANSIT_KEY` (32 random bytes, base64), which only this portal and HR hold; `deploy.sh`
@@ -30,16 +33,22 @@ creates it. The portal does not start without it; `PORTAL_DEV=1` uses a developm
 
 | Route | What it does |
 | --- | --- |
-| `GET me` | My record, balances, work rules, leave types and number of reports |
-| `PUT me/contact` | Update my contact details |
-| `POST me/leave/preview` | Count the working days a leave request would take |
+| `GET me` | My record, manager, balances, work rules, leave types and number of reports |
+| `GET me/home` | The home page: balances, latest payslip, this month's targets, coming leave, next holiday, notices and what waits |
+| `PUT me/contact` | Update my contact details. The emergency contact is a name, relation and phone; HR gets them as one line. With `version`, a stale form answers 409. |
+| `GET me/notices` | My notices and how many are unread |
+| `POST me/notices/read`, `POST me/notices/{id}/read` | Mark all or one as read |
+| `POST me/leave/preview` | The working days a request would take, what is left after it and why it would be refused |
 | `POST me/leave` | Apply for leave |
 | `POST me/leave/{id}/cancel` | Cancel my leave |
 | `GET me/records/{module}` | My own records of an owned module |
-| `GET me/team` | Managers only: their team's pending leave |
+| `GET me/team` | The people who report to me and their leave |
+| `POST me/team/leave/{id}/decision` | A manager's answer (`approved` or `declined` with a `note`) on a report's pending leave. HR has the last word. |
 | `GET me/calendar` | Team calendar |
-| `POST me/targets/{id}/submit` | Report on a target |
-| `POST me/bank-changes` | Ask HR to change my bank details |
+| `POST me/targets/{id}/submit` | Report on a target, or correct the report until HR reviews it |
+| `POST me/bank-changes` | Ask HR to change my bank details, one request at a time |
+| `POST me/bank-changes/{id}/withdraw` | Take back a change HR has not decided |
+| `POST me/expense-claims/{id}/withdraw` | Take back a claim Finance has not decided |
 
 Leave checks:
 
@@ -49,19 +58,48 @@ Leave checks:
 - The request must not overlap other leave.
 - The person must have enough balance.
 
-Weekly offs and holidays are skipped.
+Weekly offs and holidays are skipped. One person's requests are saved one at a time, so two quick ones cannot take the same
+day.
+
+## Notices
+
+A notice is written for the employee when HR decides on leave or a bank change, releases a payslip, sets or reviews a
+target, and when Finance decides on or pays a claim. The manager and the organization's owners and admins are told about
+leave that is asked for or cancelled; owners and admins also about bank changes and a manager's answer. Texts never carry an
+amount or an account number. An event that arrives twice tells once (`_notice_keys`).
+
+Each notice has `channel: email`, `status: queued`, `to`, `subject` and `body`, for a Communications reaction on
+`employee.notices.created`. Until Communications has it, notices show only in the portal.
+
+## Events other portals can use
+
+| Event | What it means |
+| --- | --- |
+| `employee.leave-requests.updated` with `managerDecision` changed | The manager answered; HR does not show it yet |
+| `employee.bank-changes.updated` with `status` `withdrawn` | The person took the change back; HR does not close its copy yet |
+| `employee.expense-claims.updated` with `status` `withdrawn` | The person took the claim back; Finance only sees the note yet |
+
+## MCP tools
+
+Every tool acts for the signed-in person (the operator's token is refused) and leaves out salaries, bank accounts and
+contact details: `get_my_home`, `list_my_leave`, `preview_my_leave`, `apply_for_leave`, `cancel_my_leave`,
+`list_team_leave`, `decide_team_leave`, `get_my_calendar`, `list_my_targets`, `report_my_target`,
+`list_my_expense_claims`, `file_expense_claim`, `withdraw_expense_claim`, `list_my_payslips`, `list_my_notices`,
+`mark_notices_read` and `withdraw_bank_change`. Cancelling, withdrawing and a manager's answer need `confirm: true`.
 
 ## Web (`web/src`)
 
 Custom pages:
 
+- home (the overview), with cards each person can arrange; owners and admins also see the organization's numbers
+- notices
 - my record
 - leave (mine and my team's)
 - team calendar
 - targets
 - payslips
 - bank change
-- expenses (editable while a draft)
+- expenses (editable until Finance decides)
 
 Each page has a Vitest file.
 
@@ -69,5 +107,3 @@ Each page has a Vitest file.
 
 - `expense-claims` now has a required `employee` email field (the owner), so older records without it need that field filled in.
 - Finance has a new reaction, `employee.expense-claims.updated` with `submitted`, so a draft that is submitted later still reaches Finance.
-- Expense editing is gated only in the UI: a member can still change a submitted claim through the generic module API
-  (expense claims stay generic until the extension has routes for them).

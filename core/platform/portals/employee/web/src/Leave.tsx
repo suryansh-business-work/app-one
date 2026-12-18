@@ -2,43 +2,51 @@
  * Leave: my requests with my balances, asking for leave (the days it costs shown as you pick the dates), taking a
  * request back, and, for a manager, the team's leave.
  */
-import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useChoices, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useChoices, useDebounced, usePortal, UrlTabs } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FieldOption, PortalRecord } from '@dashapp/platform-ui';
-import { applyLeave, cancelLeave, mePath, minePath, num, previewLeave, str, teamPath, type LeaveInput, type Me, type Mine, type Preview, type Team } from './api.ts';
+import { applyLeave, cancelLeave, decideTeamLeave, mePath, minePath, num, previewLeave, str, teamPath, type LeaveInput, type Me, type Mine, type Preview, type Team } from './api.ts';
 import { BalanceTable, daysText, Empty, HALF_DAYS, Loading, NoRecord, Problem, Status } from './common.tsx';
-import { leaveSchema } from './schemas.ts';
+import { leaveSchema, teamDecisionSchema } from './schemas.ts';
 
 /** Pending leave, and approved leave that has not started, can be taken back here; anything else only by HR. */
 export const canCancel = (r: PortalRecord, today = dates.todayKey()): boolean =>
   r.values.status === 'pending' || (r.values.status === 'approved' && str(r.values.startDate) > today);
 
-const range = (r: PortalRecord) => {
+/** "1 Dec 2026 – 3 Dec 2026", with the half day. */
+export const leaveRange = (r: PortalRecord): string => {
   const from = str(r.values.startDate);
   const to = str(r.values.endDate);
   const half = HALF_DAYS[str(r.values.halfDay)];
   return `${formatDate(from)}${to && to !== from ? ` – ${formatDate(to)}` : ''}${half ? ` (${half.toLowerCase()})` : ''}`;
 };
 
+/** Leave that is on or ahead and still stands, soonest first. */
+export const comingUp = (rows: PortalRecord[], today = dates.todayKey()): PortalRecord[] =>
+  rows
+    .filter((r) => (r.values.status === 'pending' || r.values.status === 'approved') && str(r.values.endDate) >= today)
+    .sort((a, b) => str(a.values.startDate).localeCompare(str(b.values.startDate)));
+
+/** A team request that still waits for the manager's answer. */
+const waits = (r: PortalRecord) => r.values.status === 'pending' && !str(r.values.managerDecision);
+
 export function Leave({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const kinds = useChoices('leave-requests', 'leaveType');
   const me = useApi<Me>(mePath(org.slug));
   const mine = useApi<Mine>(minePath(org.slug, 'leave-requests'));
-  const [tab, setTab] = useState<'mine' | 'team'>('mine');
+  const team = useApi<Team>(me.data && me.data.reports > 0 ? teamPath(org.slug) : null);
   const [asking, setAsking] = useState(false);
   const [cancelling, setCancelling] = useState<PortalRecord | null>(null);
 
@@ -46,10 +54,42 @@ export function Leave({ title }: Readonly<{ title: string }>) {
   if (me.error && !me.data) return <Problem error={me.error} retry={me.reload} />;
   const data = me.data!;
   const exited = data.profile?.values.status === 'exited';
+  const coming = comingUp(mine.data?.items ?? []);
   const reload = () => {
     me.reload();
     mine.reload();
   };
+
+  const myLeave = !data.profile ? (
+    <NoRecord />
+  ) : (
+    <Stack spacing={2}>
+      {exited && <Alert severity="info">Your employment has ended, so you cannot ask for leave.</Alert>}
+      <Card title="Balances">
+        <BalanceTable balances={data.balances?.balances ?? []} />
+      </Card>
+      {coming.length > 0 && (
+        <Card title="Coming up">
+          {coming.slice(0, 5).map((r) => (
+            <Stack key={r.id} direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center', py: 0.5 }}>
+              <Typography variant="body2">{`${leaveRange(r)} · ${kinds.label(r.values.leaveType)}`}</Typography>
+              <Status value={r.values.status} />
+            </Stack>
+          ))}
+        </Card>
+      )}
+      <Card title="My requests">
+        {mine.error && <Problem error={mine.error} retry={mine.reload} />}
+        {mine.loading && !mine.data ? <Loading /> : (
+          <RequestTable
+            rows={mine.data?.items ?? []}
+            empty="You have not asked for leave yet."
+            action={(r) => canCancel(r) ? <Button size="small" color="inherit" onClick={() => setCancelling(r)}>Cancel</Button> : null}
+          />
+        )}
+      </Card>
+    </Stack>
+  );
 
   return (
     <Stack spacing={2}>
@@ -58,34 +98,15 @@ export function Leave({ title }: Readonly<{ title: string }>) {
         description="Ask for time off; HR decides and the status updates here."
         actions={data.profile && !exited ? <Button variant="contained" color="inherit" onClick={() => setAsking(true)}>Ask for leave</Button> : undefined}
       />
-      {data.reports > 0 && (
-        <Tabs value={tab} onChange={(_, v: 'mine' | 'team') => setTab(v)}>
-          <Tab value="mine" label="My leave" />
-          <Tab value="team" label="My team" />
-        </Tabs>
-      )}
-      {tab === 'team' ? (
-        <TeamLeave />
-      ) : !data.profile ? (
-        <NoRecord />
-      ) : (
-        <>
-          {exited && <Alert severity="info">Your employment has ended, so you cannot ask for leave.</Alert>}
-          <Card title="Balances">
-            <BalanceTable balances={data.balances?.balances ?? []} />
-          </Card>
-          <Card title="My requests">
-            {mine.error && <Problem error={mine.error} retry={mine.reload} />}
-            {mine.loading && !mine.data ? <Loading /> : (
-              <RequestTable
-                rows={mine.data?.items ?? []}
-                empty="You have not asked for leave yet."
-                action={(r) => canCancel(r) ? <Button size="small" color="inherit" onClick={() => setCancelling(r)}>Cancel</Button> : null}
-              />
-            )}
-          </Card>
-        </>
-      )}
+      {data.reports > 0 ? (
+        <UrlTabs
+          label="Leave"
+          items={[
+            { value: 'mine', label: 'My leave', content: myLeave },
+            { value: 'team', label: 'My team', count: team.data?.leave.filter(waits).length || null, content: <TeamLeave team={team} /> },
+          ]}
+        />
+      ) : myLeave}
       {asking && (
         <ApplyLeaveDialog
           me={data}
@@ -99,7 +120,7 @@ export function Leave({ title }: Readonly<{ title: string }>) {
       {cancelling && (
         <FormDialog
           title="Cancel this leave?"
-          description={`${kinds.label(cancelling.values.leaveType)}, ${range(cancelling)}. HR sees it cancelled.`}
+          description={`${kinds.label(cancelling.values.leaveType)}, ${leaveRange(cancelling)}. HR sees it cancelled.`}
           submitLabel="Cancel leave"
           busyLabel="Cancelling…"
           danger
@@ -137,11 +158,16 @@ function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecor
         {rows.map((r) => (
           <TableRow key={r.id}>
             {who && <TableCell>{str(r.values.employeeName) || str(r.values.employee)}</TableCell>}
-            <TableCell>{range(r)}</TableCell>
+            <TableCell>{leaveRange(r)}</TableCell>
             <TableCell>{kinds.label(r.values.leaveType)}</TableCell>
             <TableCell align="right">{num(r.values.days) ?? '—'}</TableCell>
             <TableCell>
               {str(r.values.summary)}
+              {str(r.values.managerDecision) && (
+                <Typography variant="caption" color="text.secondary" component="div">
+                  {`${str(r.values.managerBy)} ${str(r.values.managerDecision)} it${str(r.values.managerNote) ? `: ${str(r.values.managerNote)}` : ''}`}
+                </Typography>
+              )}
               {str(r.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(r.values.hrNote)}</Typography>}
             </TableCell>
             <TableCell><Status value={r.values.status} /></TableCell>
@@ -153,12 +179,11 @@ function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecor
   );
 }
 
-function TeamLeave() {
-  const { org } = usePortal();
-  const team = useApi<Team>(teamPath(org.slug));
-  if (team.loading && !team.data) return <Loading />;
+function TeamLeave({ team }: Readonly<{ team: { data: Team | null; error: Error | null; loading: boolean; reload: () => void } }>) {
+  const [answering, setAnswering] = useState<{ request: PortalRecord; decision: 'approved' | 'declined' } | null>(null);
   if (team.error && !team.data) return <Problem error={team.error} retry={team.reload} />;
-  const data = team.data!;
+  if (!team.data) return <Loading />;
+  const data = team.data;
   return (
     <Stack spacing={2}>
       <Card title="People who report to you">
@@ -167,9 +192,56 @@ function TeamLeave() {
         )}
       </Card>
       <Card title="Their leave">
-        <RequestTable rows={data.leave} who empty="Nobody in your team has asked for leave." />
+        <RequestTable
+          rows={data.leave}
+          who
+          empty="Nobody in your team has asked for leave."
+          action={(r) => r.values.status === 'pending' ? (
+            <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
+              {r.values.managerDecision !== 'approved' && <Button size="small" onClick={() => setAnswering({ request: r, decision: 'approved' })}>Approve</Button>}
+              {r.values.managerDecision !== 'declined' && <Button size="small" color="inherit" onClick={() => setAnswering({ request: r, decision: 'declined' })}>Decline</Button>}
+            </Stack>
+          ) : null}
+        />
       </Card>
+      {answering && (
+        <DecisionDialog
+          {...answering}
+          onClose={() => setAnswering(null)}
+          onDone={() => {
+            setAnswering(null);
+            team.reload();
+          }}
+        />
+      )}
     </Stack>
+  );
+}
+
+function DecisionDialog({ request, decision, onClose, onDone }: Readonly<{ request: PortalRecord; decision: 'approved' | 'declined'; onClose: () => void; onDone: () => void }>) {
+  const { org } = usePortal();
+  const [note, setNote] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const yes = decision === 'approved';
+  return (
+    <FormDialog
+      title={yes ? 'Approve this leave?' : 'Decline this leave?'}
+      description={`${str(request.values.employeeName) || str(request.values.employee)}, ${leaveRange(request)}. HR sees your answer and has the last word.`}
+      submitLabel={yes ? 'Approve leave' : 'Decline leave'}
+      busyLabel="Sending…"
+      danger={!yes}
+      onClose={onClose}
+      onFieldErrors={setErrors}
+      onSubmit={async () => {
+        const checked = check(teamDecisionSchema, { decision, note });
+        if (!checked.ok) return { fields: checked.errors };
+        setErrors({});
+        await decideTeamLeave(org.slug, request.id, checked.value);
+        onDone();
+      }}
+    >
+      <TextField label={yes ? 'Note (optional)' : 'Why'} value={note} onChange={(e) => setNote(e.target.value)} error={Boolean(errors.note)} helperText={errors.note} size="small" fullWidth multiline minRows={2} />
+    </FormDialog>
   );
 }
 
@@ -252,8 +324,9 @@ export function ApplyLeaveDialog({ me, onClose, onDone }: Readonly<{ me: Me; onC
       )}
       {errors.halfDay && !oneDay && <Alert severity="error">{errors.halfDay}</Alert>}
       {preview && (
-        <Alert severity={preview.days === 0 ? 'warning' : 'info'} role="status">
-          {preview.days === 0 ? 'Every date you picked is a weekly off or a holiday.' : `This costs ${daysText(preview.days)}.`}
+        <Alert severity={preview.problem ? 'warning' : 'info'} role="status">
+          {preview.problem ? `${preview.problem}.` : `This costs ${daysText(preview.days)}.`}
+          {!preview.problem && preview.after !== null && ` ${daysText(preview.after)} left after it.`}
           {preview.holidays.length > 0 && ` Holidays inside: ${preview.holidays.map((h) => `${h.name} (${formatDate(h.date)})`).join(', ')}.`}
         </Alert>
       )}

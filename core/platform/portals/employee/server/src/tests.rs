@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use portal_engine::calendar::add_days;
 use portal_engine::events::Envelope;
 use portal_engine::extension::Extension;
-use portal_engine::records::Actor;
+use portal_engine::records::{Actor, RecordView};
 use portal_engine::seal::{BANK_TRANSIT_VAR, DEV_KEY, Sealer, bank_transit_place};
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
@@ -41,6 +41,61 @@ impl World {
         self.h
             .call(method, &format!("/api/o/{ORG}{path}"), body, Some(who))
             .await
+    }
+
+    /// The one record of `module` whose `field` holds `value`.
+    async fn only(&self, module: &str, field: &str, value: &str) -> RecordView {
+        let matching: Map<String, Value> = [(field.to_owned(), json!(value))].into_iter().collect();
+        let mut all = self
+            .h
+            .records
+            .all(ORG, module, &matching)
+            .await
+            .unwrap_or_default();
+        assert_eq!(all.len(), 1, "{module} of {value}");
+        all.remove(0)
+    }
+
+    /// An admin of the organization.
+    async fn boss(&self) -> String {
+        self.h
+            .send(member_event(ORG, "boss@acme.com", "admin", &[], 1))
+            .await;
+        sso("boss@acme.com", false)
+    }
+
+    /// The subjects of a person's notices, oldest first.
+    async fn told(&self, email: &str) -> Vec<String> {
+        let matching: Map<String, Value> = [("to".to_owned(), json!(email))].into_iter().collect();
+        self.h
+            .records
+            .all(ORG, "notices", &matching)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .map(|n| n.values["subject"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// An event of another portal about a record that came from one of ours.
+    async fn event(
+        &self,
+        kind: &str,
+        changed: &[&str],
+        source: Option<String>,
+        values: Value,
+    ) -> Envelope {
+        let portal = kind.split('.').next().unwrap();
+        let ev = Envelope::new(
+            kind,
+            portal,
+            ORG,
+            "hr@acme.com",
+            0,
+            json!({ "id": "x1", "title": values["title"], "changed": changed, "source": source, "values": values }),
+        );
+        self.h.send(ev.clone()).await;
+        ev
     }
 
     /// A record as a reaction (from HR) would write it.
@@ -163,11 +218,54 @@ async fn contact_details_change_only_on_the_own_record() {
         "Enter a valid personal email"
     );
     let (s, ok) = w
-        .call(&w.asha, Method::PUT, "/me/contact", Some(json!({ "phone": "+91 98765 43210", "address": "12 MG Road", "emergencyContact": "Ravi 98765 00000" })))
+        .call(&w.asha, Method::PUT, "/me/contact", Some(json!({ "phone": "+91 98765 43210", "address": "12 MG Road", "emergencyName": "Ravi", "emergencyRelation": "brother", "emergencyPhone": "+91 98765 00000" })))
         .await;
     assert_eq!(s, StatusCode::OK, "{ok}");
     assert_eq!(ok["profile"]["values"]["phone"], "+91 98765 43210");
     assert!(ok["profile"]["values"]["contactUpdatedAt"].is_string());
+    assert_eq!(
+        ok["profile"]["values"]["emergencyContact"],
+        "Ravi (brother), +91 98765 00000"
+    );
+    // A form opened before that change is refused; then HR's own wording wins over the parts typed here.
+    let (s, _) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            "/me/contact",
+            Some(json!({ "phone": "+91 1", "version": 1 })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let mut p = w.only("profiles", "email", "asha@acme.com").await;
+    p.values
+        .insert("emergencyContact".into(), json!("Her mother"));
+    w.h.records
+        .update(
+            ORG,
+            "profiles",
+            &p.id,
+            &p.values,
+            p.version,
+            &Actor::person("hr@events"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let (_, seen) = w.call(&w.asha, Method::GET, "/me", None).await;
+    assert_eq!(seen["profile"]["values"]["emergencyName"], Value::Null);
+    let (s, kept) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            "/me/contact",
+            Some(json!({ "phone": "+91 98765 43210" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        kept["profile"]["values"]["emergencyContact"], "Her mother",
+        "what HR wrote is not wiped by an empty form"
+    );
     let (_, ravi) = w.call(&w.ravi, Method::GET, "/me", None).await;
     assert_eq!(
         ravi["profile"]["values"]["phone"],
@@ -391,7 +489,7 @@ async fn managers_see_their_team_and_the_calendar_shows_colleagues() {
 }
 
 #[tokio::test]
-async fn targets_are_reported_once_by_their_owner() {
+async fn targets_are_reported_by_their_owner_until_reviewed() {
     let w = world().await;
     let id = w
         .seed("targets", json!({ "title": "Close 10 deals", "employee": "asha@acme.com", "month": "2026-12", "status": "assigned" }))
@@ -424,6 +522,38 @@ async fn targets_are_reported_once_by_their_owner() {
     assert_eq!(t["target"]["values"]["status"], "submitted");
     assert_eq!(t["target"]["values"]["selfPercent"], 80);
     assert!(t["target"]["values"]["submittedAt"].is_string());
+    assert_eq!(t["target"]["values"]["submissions"], 1);
+
+    // Until HR reviews it the report can be corrected, but not from a form opened before the last change.
+    let mut again = json!({ "selfPercent": 90, "version": 1, "selfComment": "Nine deals",
+        "achievements": [{ "title": "Big client", "details": "signed for a year" }] });
+    let (s, _) = w
+        .call(&w.asha, Method::POST, &path, Some(again.clone()))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    again["version"] = t["target"]["version"].clone();
+    let (s, t) = w.call(&w.asha, Method::POST, &path, Some(again)).await;
+    assert_eq!(s, StatusCode::OK, "{t}");
+    let v = &t["target"]["values"];
+    assert_eq!(v["submissions"], 2);
+    assert_eq!(
+        v["selfComment"],
+        "Nine deals\n1. Big client: signed for a year"
+    );
+
+    let mut reviewed = w.only("targets", "employee", "asha@acme.com").await;
+    reviewed.values.insert("status".into(), json!("reviewed"));
+    w.h.records
+        .update(
+            ORG,
+            "targets",
+            &id,
+            &reviewed.values,
+            reviewed.version,
+            &Actor::person("hr@events"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     let (s, e) = w.call(&w.asha, Method::POST, &path, Some(body)).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(e["error"], "This target is no longer open for a report");
@@ -453,18 +583,18 @@ async fn a_bank_change_waits_for_hr_one_at_a_time() {
         "Upload a cancelled cheque or the first page of your passbook"
     );
     let (s, e) = w
-        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "123456789012", "ifsc": "HDFC0001234", "proof": proof("a") })))
+        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "123456789012", "confirmNumber": "123456789012", "ifsc": "HDFC0001234", "proof": proof("a") })))
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(e["error"], "This is already your salary account");
     // A proof that was never uploaded is refused by the engine; with a real upload the change is saved.
     let (s, _) = w
-        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "999988887777", "ifsc": "ICIC0004321", "proof": proof("0123456789abcdef0123456789abcdef") })))
+        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "999988887777", "confirmNumber": "999988887777", "ifsc": "ICIC0004321", "proof": proof("0123456789abcdef0123456789abcdef") })))
         .await;
     assert!(s.is_client_error(), "{s}");
     w.seed("bank-changes", json!({ "accountName": "Asha Rao", "employee": "asha@acme.com", "accountNumber": "999988887777", "ifsc": "ICIC0004321", "status": "pending" })).await;
     let (s, e) = w
-        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "111122223333", "ifsc": "SBIN0000001", "proof": proof("b") })))
+        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "111122223333", "confirmNumber": "111122223333", "ifsc": "SBIN0000001", "proof": proof("b") })))
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(e["error"], "You already have a bank change waiting for HR");
@@ -474,9 +604,7 @@ async fn a_bank_change_waits_for_hr_one_at_a_time() {
 #[tokio::test]
 async fn own_records_come_back_for_any_role_in_their_order() {
     let w = world().await;
-    w.h.send(member_event(ORG, "boss@acme.com", "admin", &[], 1))
-        .await;
-    let boss = sso("boss@acme.com", false);
+    let boss = w.boss().await;
     for (who, month) in [
         ("asha@acme.com", "2026-10"),
         ("asha@acme.com", "2026-11"),
@@ -508,15 +636,16 @@ async fn own_records_come_back_for_any_role_in_their_order() {
         "an admin sees only their own here"
     );
     let (s, _) = w
-        .call(&w.asha, Method::GET, "/me/records/requests", None)
+        .call(&w.asha, Method::GET, "/me/records/leave-types", None)
         .await;
-    assert_eq!(s, StatusCode::NOT_FOUND, "requests have no owner");
+    assert_eq!(s, StatusCode::NOT_FOUND, "leave types have no owner");
     w.h.drop().await;
 }
 
 #[tokio::test]
 async fn a_bank_change_keeps_the_tail_and_seals_the_number_for_hr() {
     let w = world().await;
+    w.boss().await;
     let png = [
         0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
     ];
@@ -535,7 +664,7 @@ async fn a_bank_change_keeps_the_tail_and_seals_the_number_for_hr() {
         file
     };
     let (s, made) = w
-        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "999988887777", "ifsc": "ICIC0004321", "proof": proof })))
+        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "999988887777", "confirmNumber": "999988887777", "ifsc": "ICIC0004321", "proof": proof })))
         .await;
     assert_eq!(s, StatusCode::CREATED, "{made}");
     assert!(!made.to_string().contains("999988887777"));
@@ -544,6 +673,46 @@ async fn a_bank_change_keeps_the_tail_and_seals_the_number_for_hr() {
     let key = test_employee().transit;
     let place = bank_transit_place(ORG, "asha@acme.com");
     assert_eq!(key.open_text(sealed, &place).unwrap(), "999988887777");
+
+    // HR is told without the number; the owner, and nobody else, takes it back.
+    assert_eq!(
+        w.told("boss@acme.com").await,
+        ["Asha Rao: salary account change asked"]
+    );
+    let id = made["change"]["id"].as_str().unwrap();
+    let path = format!("/me/bank-changes/{id}/withdraw");
+    let (s, _) = w.call(&w.ravi, Method::POST, &path, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, back) = w.call(&w.asha, Method::POST, &path, None).await;
+    assert_eq!(s, StatusCode::OK, "{back}");
+    assert_eq!(back["change"]["values"]["status"], "withdrawn");
+    let (s, _) = w.call(&w.asha, Method::POST, &path, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(w.told("boss@acme.com").await.len(), 2);
+
+    // HR turning down the withdrawn change leaves it withdrawn and says nothing.
+    let source = Some(format!("employee.bank-changes:{id}"));
+    w.event(
+        "hr.bank-requests.updated",
+        &["status"],
+        source.clone(),
+        json!({ "status": "rejected" }),
+    )
+    .await;
+    let now = w.only("bank-changes", "employee", "asha@acme.com").await;
+    assert_eq!(now.values["status"], "withdrawn");
+    assert!(w.told("asha@acme.com").await.is_empty());
+    w.event(
+        "hr.bank-requests.updated",
+        &["status"],
+        source,
+        json!({ "status": "approved" }),
+    )
+    .await;
+    assert_eq!(
+        w.told("asha@acme.com").await,
+        ["Your bank account change was approved"]
+    );
     w.h.drop().await;
 }
 
@@ -628,5 +797,501 @@ async fn an_expense_claim_is_the_employees_only_until_finance_decides() {
     assert_eq!(s, StatusCode::CONFLICT, "{e}");
     let (s, _) = w.call(&w.asha, Method::DELETE, &path, None).await;
     assert_eq!(s, StatusCode::CONFLICT);
+    w.h.drop().await;
+}
+
+const PDF: &[u8] = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF";
+
+fn cab() -> Value {
+    json!({ "description": "Cab", "employee": "x@acme.com", "amount": 400, "category": "travel", "date": "2026-12-01",
+        "merchant": "City Cabs", "paymentMethod": "cash", "status": "submitted" })
+}
+
+#[tokio::test]
+async fn a_claim_gets_a_number_a_receipt_link_and_can_be_withdrawn() {
+    let w = world().await;
+    let (s, file) =
+        w.h.upload(
+            &format!("/api/o/{ORG}/files?module=expense-claims&field=bill"),
+            "bill.pdf",
+            PDF,
+            Some(&w.asha),
+        )
+        .await;
+    assert!(s.is_success(), "{file}");
+    let bill = if file["file"].is_object() {
+        file["file"].clone()
+    } else {
+        file
+    };
+    let mut first = cab();
+    first["bill"] = bill.clone();
+    first["claimNumber"] = json!("EXP-99999");
+    first["paidOn"] = json!("2026-12-02");
+    let send = |values: Value| {
+        let w = &w;
+        async move {
+            w.call(
+                &w.asha,
+                Method::POST,
+                "/m/expense-claims",
+                Some(json!({ "values": values })),
+            )
+            .await
+        }
+    };
+    let (s, made) = send(first).await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    let v = &made["values"];
+    assert_eq!(v["employee"], "asha@acme.com", "never who the form says");
+    assert_eq!(v["claimNumber"], "EXP-00001", "the portal numbers claims");
+    assert_eq!(v["paidOn"], Value::Null);
+    assert!(v["receipt"].as_str().unwrap().ends_with(&format!(
+        "/api/o/{ORG}/files/{}",
+        bill["id"].as_str().unwrap()
+    )));
+    let (_, second) = send(cab()).await;
+    assert_eq!(second["values"]["claimNumber"], "EXP-00002");
+    let mut bad = cab();
+    bad["amount"] = json!(0);
+    bad["date"] = json!(add_days(&today(), 5));
+    let (s, e) = send(bad).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["fields"]["amount"], "Enter an amount greater than 0");
+    assert_eq!(
+        e["fields"]["date"],
+        "The spend date cannot be in the future"
+    );
+
+    // Without its bill the claim loses the link; its number stays.
+    let id = made["id"].as_str().unwrap();
+    let path = format!("/m/expense-claims/{id}");
+    let mut edited = v.clone();
+    edited["bill"] = Value::Null;
+    edited["claimNumber"] = json!("mine");
+    let (s, edited) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            &path,
+            Some(json!({ "values": edited, "version": made["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{edited}");
+    assert_eq!(edited["values"]["receipt"], Value::Null);
+    assert_eq!(edited["values"]["claimNumber"], "EXP-00001");
+
+    let (s, _) = w.call(&w.asha, Method::DELETE, &path, None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "Finance has it already");
+    let back = format!("/me/expense-claims/{id}/withdraw");
+    let (s, _) = w.call(&w.ravi, Method::POST, &back, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, gone) = w.call(&w.asha, Method::POST, &back, None).await;
+    assert_eq!(s, StatusCode::OK, "{gone}");
+    assert_eq!(gone["claim"]["values"]["status"], "withdrawn");
+    assert!(
+        gone["claim"]["values"]["notes"]
+            .as_str()
+            .unwrap()
+            .ends_with("Do not pay.")
+    );
+    let (s, e) = w.call(&w.asha, Method::POST, &back, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        e["error"],
+        "You withdrew this claim, so it cannot change. Send a new claim instead."
+    );
+
+    // Finance turning the withdrawn one down changes nothing; a decision on the other one is told once.
+    let source = |id: &str| Some(format!("employee.expense-claims:{id}"));
+    w.event(
+        "finance.expenses.updated",
+        &["status"],
+        source(id),
+        json!({ "status": "rejected" }),
+    )
+    .await;
+    let (_, now) = w.call(&w.asha, Method::GET, &path, None).await;
+    assert_eq!(now["values"]["status"], "withdrawn");
+    let paid = w
+        .event("finance.expenses.updated", &["status"], source(second["id"].as_str().unwrap()),
+            json!({ "status": "paid", "reviewNote": "Thanks", "paidOn": "2026-12-05", "paymentReference": "UTR1" }))
+        .await;
+    w.h.send(paid).await;
+    assert_eq!(
+        w.told("asha@acme.com").await,
+        ["Your expense claim was paid: Cab"]
+    );
+    let (_, now) = w
+        .call(
+            &w.asha,
+            Method::GET,
+            &format!("/m/expense-claims/{}", second["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(now["values"]["reviewNote"], "Thanks");
+    assert_eq!(now["values"]["paidOn"], "2026-12-05");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_manager_answers_only_their_own_team_and_everybody_is_told() {
+    let w = world().await;
+    let boss = w.boss().await;
+    let monday = next_monday();
+    let (_, p) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            "/me/leave/preview",
+            Some(leave(&monday, &monday, "casual")),
+        )
+        .await;
+    assert_eq!(
+        (&p["available"], &p["after"], &p["problem"]),
+        (&json!(2.0), &json!(1.0), &Value::Null)
+    );
+    let (_, p) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            "/me/leave/preview",
+            Some(leave(&monday, &add_days(&monday, 4), "casual")),
+        )
+        .await;
+    assert_eq!(
+        p["problem"],
+        "Not enough Casual left: 2 day(s) available, this needs 5"
+    );
+
+    let (s, made) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            "/me/leave",
+            Some(leave(&monday, &monday, "casual")),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    for to in ["meera@acme.com", "boss@acme.com"] {
+        assert_eq!(w.told(to).await, ["Asha Rao asked for leave"], "{to}");
+    }
+    assert!(w.told("ravi@acme.com").await.is_empty());
+
+    let id = made["request"]["id"].as_str().unwrap();
+    let path = format!("/me/team/leave/{id}/decision");
+    let yes = json!({ "decision": "approved" });
+    for who in [&w.asha, &w.ravi, &boss] {
+        let (s, _) = w.call(who, Method::POST, &path, Some(yes.clone())).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "not their report");
+    }
+    let (s, e) = w
+        .call(
+            &w.meera,
+            Method::POST,
+            &path,
+            Some(json!({ "decision": "declined" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["fields"]["note"], "Say why you decline it");
+    let (_, h) = w.call(&w.meera, Method::GET, "/me/home", None).await;
+    assert_eq!(h["teamWaiting"], 1);
+    let (s, r) = w
+        .call(&w.meera, Method::POST, &path, Some(yes.clone()))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let v = &r["request"]["values"];
+    assert_eq!(v["managerDecision"], "approved");
+    assert_eq!(v["managerBy"], "Meera Iyer");
+    assert_eq!(v["status"], "pending", "HR still decides");
+    assert_eq!(
+        w.told("asha@acme.com").await,
+        ["Your manager approved your leave"]
+    );
+    assert_eq!(w.told("boss@acme.com").await.len(), 2);
+
+    // HR decides: the request closes, Asha is told once, and the manager can no longer answer.
+    let ev = w
+        .event(
+            "hr.leave.updated",
+            &["status"],
+            Some(format!("employee.leave-requests:{id}")),
+            json!({ "status": "rejected", "decisionNote": "Stock taking" }),
+        )
+        .await;
+    w.h.send(ev).await;
+    assert_eq!(w.told("asha@acme.com").await.len(), 2);
+    let (s, _) = w.call(&w.meera, Method::POST, &path, Some(yes)).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn two_quick_leave_requests_cannot_take_the_same_day() {
+    let w = world().await;
+    let monday = next_monday();
+    let ask = || {
+        w.call(
+            &w.asha,
+            Method::POST,
+            "/me/leave",
+            Some(leave(&monday, &monday, "unpaid")),
+        )
+    };
+    let (a, b, c) = futures::join!(ask(), ask(), ask());
+    let made = [&a, &b, &c]
+        .iter()
+        .filter(|r| r.0 == StatusCode::CREATED)
+        .count();
+    assert_eq!(made, 1, "{a:?} {b:?} {c:?}");
+    for r in [a, b, c] {
+        assert!(
+            r.0 == StatusCode::CREATED || r.0 == StatusCode::CONFLICT,
+            "{r:?}"
+        );
+    }
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn notices_and_home_are_the_persons_own() {
+    let w = world().await;
+    let boss = w.boss().await;
+    let month = today()[..7].to_owned();
+    w.event("hr.targets.created", &[], None, json!({ "title": "Ten deals", "employee": "asha@acme.com", "month": month, "status": "assigned" }))
+        .await;
+    let line = json!({ "title": "Asha Rao", "month": month, "employeeEmail": "asha@acme.com", "published": true, "gross": 50000, "net": 45000, "payOn": today() });
+    w.event(
+        "hr.payroll-lines.updated",
+        &["published"],
+        None,
+        line.clone(),
+    )
+    .await;
+    // A later change of a released line is not a new payslip.
+    w.event("hr.payroll-lines.updated", &["net"], None, line)
+        .await;
+    w.seed("holidays", json!({ "name": "New office day", "date": add_days(&today(), 3), "optional": false, "cancelled": false })).await;
+
+    let (s, mine) = w.call(&w.asha, Method::GET, "/me/notices", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(mine["unread"], 2);
+    assert!(!mine.to_string().contains("45000"), "no amounts in notices");
+    let first = &mine["items"][0]["values"];
+    assert_eq!(
+        (&first["channel"], &first["status"]),
+        (&json!("email"), &json!("queued"))
+    );
+    let id = mine["items"][0]["id"].as_str().unwrap();
+    for who in [&w.ravi, &boss] {
+        let (_, none) = w.call(who, Method::GET, "/me/notices", None).await;
+        assert_eq!(none["items"], json!([]));
+        let (s, _) = w
+            .call(who, Method::POST, &format!("/me/notices/{id}/read"), None)
+            .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    let (s, h) = w.call(&w.asha, Method::GET, "/me/home", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    assert_eq!(h["unread"], 2);
+    assert_eq!(h["targets"][0]["values"]["title"], "Ten deals");
+    assert_eq!(h["payslip"]["values"]["net"], 45000);
+    assert_eq!(h["nextHoliday"]["name"], "New office day");
+    assert_eq!(h["balances"]["balances"][0]["available"], 2);
+    let (_, other) = w.call(&w.ravi, Method::GET, "/me/home", None).await;
+    assert_eq!(
+        (&other["payslip"], &other["targets"]),
+        (&Value::Null, &json!([]))
+    );
+
+    let (_, r) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            &format!("/me/notices/{id}/read"),
+            None,
+        )
+        .await;
+    assert_eq!(r["unread"], 1);
+    let (_, r) = w
+        .call(&w.asha, Method::POST, "/me/notices/read", None)
+        .await;
+    assert_eq!(r["unread"], 0);
+    w.event("hr.targets.updated", &["status"], None, json!({ "title": "Ten deals", "employee": "asha@acme.com", "month": month, "status": "reviewed" }))
+        .await;
+    assert_eq!(w.told("asha@acme.com").await.len(), 3);
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn ai_apps_do_a_persons_own_work_and_see_no_salary() {
+    let w = world().await;
+    let monday = next_monday();
+    w.seed("payslips", json!({ "month": "2026-11", "employee": "asha@acme.com", "net": 45123, "gross": 50123, "breakdown": "[45123]" })).await;
+    let target = w
+        .seed("targets", json!({ "title": "Ten deals", "employee": "asha@acme.com", "month": "2026-12", "status": "assigned" }))
+        .await;
+    w.h.send(Envelope::new(
+        "mcp.access.snapshot",
+        "mcp",
+        "platform",
+        "system",
+        0,
+        json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] }),
+    ))
+    .await;
+    let mut asha = w.h.mcp_as(ORG, "asha@acme.com", true).await;
+    let ask = json!({ "org": ORG, "leaveType": "casual", "startDate": monday });
+    let p = asha.call("preview_my_leave", ask).await.unwrap();
+    assert_eq!(p["after"], 1.0);
+    let made = asha
+        .call("apply_for_leave", json!({ "org": ORG, "reason": "Asked to", "summary": "Wedding", "leaveType": "casual", "startDate": monday }))
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        asha.call("list_my_leave", json!({ "org": ORG }))
+            .await
+            .unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let cal = asha
+        .call(
+            "get_my_calendar",
+            json!({ "org": ORG, "month": &monday[..7] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cal["leave"][0]["mine"], true);
+    let slips = asha
+        .call("list_my_payslips", json!({ "org": ORG }))
+        .await
+        .unwrap()
+        .to_string();
+    let home = asha
+        .call("get_my_home", json!({ "org": ORG }))
+        .await
+        .unwrap()
+        .to_string();
+    for text in [slips, home] {
+        assert!(
+            text.contains("2026-11") && !text.contains("45123") && !text.contains("9012"),
+            "{text}"
+        );
+    }
+    asha.call("report_my_target", json!({ "org": ORG, "reason": "Asked to", "id": target, "percent": 70, "comment": "Seven deals", "achievements": [{ "title": "Big client" }] }))
+        .await
+        .unwrap();
+    assert_eq!(
+        asha.call("list_my_targets", json!({ "org": ORG }))
+            .await
+            .unwrap()["targets"][0]["values"]["status"],
+        "submitted"
+    );
+    let claim = asha
+        .call("file_expense_claim", json!({ "org": ORG, "reason": "Asked to", "description": "Cab", "amount": 400, "category": "travel", "date": "2026-12-01" }))
+        .await
+        .unwrap();
+    assert_eq!(claim["values"]["claimNumber"], "EXP-00001");
+    let back = json!({ "org": ORG, "reason": "Asked to", "id": claim["id"] });
+    assert!(
+        asha.call("withdraw_expense_claim", back.clone())
+            .await
+            .is_err(),
+        "needs a yes"
+    );
+    let mut sure = back;
+    sure["confirm"] = json!(true);
+    asha.call("withdraw_expense_claim", sure).await.unwrap();
+    assert_eq!(
+        asha.call("list_my_expense_claims", json!({ "org": ORG }))
+            .await
+            .unwrap()["claims"][0]["values"]["status"],
+        "withdrawn"
+    );
+    let change = w.seed("bank-changes", json!({ "accountName": "Asha Rao", "employee": "asha@acme.com", "accountNumber": "•••• 7777", "ifsc": "ICIC0004321", "status": "pending" })).await;
+    let gone = asha
+        .call(
+            "withdraw_bank_change",
+            json!({ "org": ORG, "reason": "Asked to", "id": change, "confirm": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gone["values"]["status"], "withdrawn");
+    assert!(!gone.to_string().contains("7777"));
+
+    let mut meera = w.h.mcp_as(ORG, "meera@acme.com", true).await;
+    assert_eq!(
+        meera
+            .call("list_team_leave", json!({ "org": ORG }))
+            .await
+            .unwrap()["requests"][0]["id"],
+        json!(id)
+    );
+    let yes = json!({ "org": ORG, "reason": "Asked to", "id": id, "decision": "approved", "confirm": true });
+    let mut ravi = w.h.mcp_as(ORG, "ravi@acme.com", true).await;
+    assert!(ravi.call("decide_team_leave", yes.clone()).await.is_err());
+    meera.call("decide_team_leave", yes).await.unwrap();
+    assert_eq!(
+        asha.call("list_my_notices", json!({ "org": ORG }))
+            .await
+            .unwrap()["unread"],
+        1
+    );
+    assert_eq!(
+        asha.call(
+            "mark_notices_read",
+            json!({ "org": ORG, "reason": "Asked to" })
+        )
+        .await
+        .unwrap()["unread"],
+        0
+    );
+    asha.call(
+        "cancel_my_leave",
+        json!({ "org": ORG, "reason": "Asked to", "id": id, "confirm": true }),
+    )
+    .await
+    .unwrap();
+    let nobody =
+        w.h.mcp()
+            .await
+            .call("get_my_home", json!({ "org": ORG }))
+            .await;
+    assert!(
+        nobody
+            .unwrap_err()
+            .contains("acts for the signed-in employee")
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_request_is_seen_only_by_who_asked_and_by_admins() {
+    let w = world().await;
+    let boss = w.boss().await;
+    let ask = json!({ "values": { "title": "A quieter desk", "type": "hr", "priority": "high", "status": "open",
+        "details": "For health reasons", "employee": "ravi@acme.com" } });
+    let (s, made) = w
+        .call(&w.asha, Method::POST, "/m/requests", Some(ask))
+        .await;
+    assert!(s.is_success(), "{made}");
+    assert_eq!(
+        made["values"]["employee"], "asha@acme.com",
+        "nobody asks in another person's name"
+    );
+    let path = format!("/m/requests/{}", made["id"].as_str().unwrap());
+    for (who, sees) in [(&w.asha, true), (&boss, true), (&w.ravi, false)] {
+        let (_, list) = w.call(who, Method::GET, "/m/requests", None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), usize::from(sees));
+        let (s, _) = w.call(who, Method::GET, &path, None).await;
+        assert_eq!(s == StatusCode::OK, sees);
+    }
     w.h.drop().await;
 }

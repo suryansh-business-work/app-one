@@ -2,11 +2,12 @@
  * My record: the signed-in person's HR record. Job, pay account and dates change only through HR; the contact
  * details and the emergency contact are theirs to change (HR's record follows).
  */
-import { Card, check, formatDate, KeyValues, SectionHeader, StatusChip, FormDialog, useApi, useChoices, usePortal } from '@dashapp/platform-ui';
+import { Card, check, formatDate, KeyValues, SectionHeader, StatusChip, FormDialog, useApi, useChoices, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { mePath, saveContact, str, num, type ContactInput, type Me } from './api.ts';
 import { BalanceTable, Loading, NoRecord, Problem } from './common.tsx';
@@ -45,7 +46,7 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
             ['Work email', str(v.email)],
             ['Job title', str(v.jobTitle)],
             ['Department', str(v.department)],
-            ['Manager', str(v.managerEmail)],
+            ['Manager', me.data?.managerName ?? str(v.managerEmail)],
             ['Location', str(v.location)],
             ['Employment', employment.label(v.employmentType)],
             ['Joined', day(v.joinDate)],
@@ -60,7 +61,8 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
           items={[
             ['Phone', str(v.phone)],
             ['Personal email', str(v.personalEmail)],
-            ['Address', str(v.address)],
+            ['Current address', str(v.address)],
+            ['Permanent address', str(v.permanentAddress)],
             ['Emergency contact', str(v.emergencyContact)],
           ]}
         />
@@ -80,7 +82,7 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
       </Card>
       {editing && (
         <ContactDialog
-          initial={{ phone: str(v.phone), personalEmail: str(v.personalEmail), address: str(v.address), emergencyContact: str(v.emergencyContact) }}
+          profile={profile}
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
@@ -92,9 +94,15 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
   );
 }
 
-export function ContactDialog({ initial, onClose, onSaved }: Readonly<{ initial: ContactInput; onClose: () => void; onSaved: () => void }>) {
+export function ContactDialog({ profile, onClose, onSaved }: Readonly<{ profile: PortalRecord; onClose: () => void; onSaved: () => void }>) {
   const { org } = usePortal();
-  const [values, setValues] = useState<ContactInput>(initial);
+  const v = profile.values;
+  // What HR wrote in one line, before its parts were filled in here.
+  const hrLine = str(v.emergencyName) ? '' : str(v.emergencyContact);
+  const [values, setValues] = useState<ContactInput>(() => ({
+    phone: str(v.phone), personalEmail: str(v.personalEmail), address: str(v.address), permanentAddress: str(v.permanentAddress),
+    emergencyName: str(v.emergencyName), emergencyRelation: str(v.emergencyRelation), emergencyPhone: str(v.emergencyPhone),
+  }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (key: keyof ContactInput) => (e: { target: { value: string } }) => setValues((old) => ({ ...old, [key]: e.target.value }));
   const field = (key: keyof ContactInput, label: string, extra: object = {}) => (
@@ -111,14 +119,21 @@ export function ContactDialog({ initial, onClose, onSaved }: Readonly<{ initial:
         const checked = check(contactSchema, values);
         if (!checked.ok) return { fields: checked.errors };
         setErrors({});
-        await saveContact(org.slug, checked.value);
+        await saveContact(org.slug, { ...checked.value, version: profile.version });
         onSaved();
       }}
     >
       {field('phone', 'Phone', { type: 'tel' })}
       {field('personalEmail', 'Personal email', { type: 'email' })}
-      {field('address', 'Address', { multiline: true, minRows: 2 })}
-      {field('emergencyContact', 'Emergency contact', { helperText: errors.emergencyContact ?? 'Name and phone number.' })}
+      {field('address', 'Current address', { multiline: true, minRows: 2 })}
+      {field('permanentAddress', 'Permanent address', { multiline: true, minRows: 2 })}
+      <Typography variant="subtitle2">Emergency contact</Typography>
+      {hrLine && <Typography variant="caption" color="text.secondary">{`HR has: ${hrLine}. Fill in all three to replace it.`}</Typography>}
+      {field('emergencyName', 'Name')}
+      <Stack direction="row" spacing={1.5}>
+        {field('emergencyRelation', 'Relation')}
+        {field('emergencyPhone', 'Their phone', { type: 'tel' })}
+      </Stack>
     </FormDialog>
   );
 }

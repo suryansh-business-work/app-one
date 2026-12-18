@@ -17,6 +17,18 @@
       ]
     },
     {
+      "id": "claim-payment-methods", "name": "How claims were paid",
+      "description": "How an employee paid for something they claim back.",
+      "options": [
+        { "value": "cash", "label": "Cash" },
+        { "value": "card", "label": "Card" },
+        { "value": "bank-transfer", "label": "Bank transfer" },
+        { "value": "upi", "label": "UPI" },
+        { "value": "cheque", "label": "Cheque" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
       "id": "leave-kinds", "name": "Kinds of leave",
       "description": "The kinds of leave people can ask for. HR uses the same list.",
       "options": [
@@ -66,7 +78,11 @@
         { "key": "phone", "label": "Phone", "type": "phone", "private": true },
         { "key": "personalEmail", "label": "Personal email", "type": "email", "private": true },
         { "key": "address", "label": "Address", "type": "longtext", "private": true },
-        { "key": "emergencyContact", "label": "Emergency contact", "type": "text", "private": true },
+        { "key": "permanentAddress", "label": "Permanent address", "type": "longtext", "private": true },
+        { "key": "emergencyContact", "label": "Emergency contact", "type": "text", "private": true, "help": "The name, relation and phone in one line, as HR keeps it." },
+        { "key": "emergencyName", "label": "Emergency contact's name", "type": "text", "private": true },
+        { "key": "emergencyRelation", "label": "Emergency contact's relation", "type": "text", "private": true },
+        { "key": "emergencyPhone", "label": "Emergency contact's phone", "type": "phone", "private": true },
         { "key": "contactUpdatedAt", "label": "Contact details changed", "type": "datetime", "help": "Set when you change your contact details; HR's record follows." },
         { "key": "bankAccountName", "label": "Account holder", "type": "text", "private": true },
         { "key": "bankAccountMasked", "label": "Account", "type": "text", "private": true },
@@ -95,7 +111,11 @@
         { "key": "days", "label": "Days", "type": "number", "list": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "help": "Set by HR.", "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Declined" }, { "value": "cancelled", "label": "Cancelled" }] },
         { "key": "hrNote", "label": "Note from HR", "type": "longtext" },
-        { "key": "handover", "label": "Handover notes", "type": "longtext" }
+        { "key": "handover", "label": "Handover notes", "type": "longtext" },
+        { "key": "managerDecision", "label": "Manager's answer", "type": "select", "filter": true, "help": "What the reporting manager thinks; HR has the last word.", "options": [{ "value": "approved", "label": "Approved" }, { "value": "declined", "label": "Declined" }] },
+        { "key": "managerNote", "label": "Manager's note", "type": "longtext" },
+        { "key": "managerBy", "label": "Answered by", "type": "text" },
+        { "key": "managerAt", "label": "Answered at", "type": "datetime" }
       ]
     },
     {
@@ -111,15 +131,15 @@
         { "key": "employee", "label": "Employee", "type": "email", "required": true },
         { "key": "employeeName", "label": "Name", "type": "text" },
         { "key": "employeeCode", "label": "Code", "type": "text" },
-        { "key": "payOn", "label": "Paid on", "type": "date", "list": true },
+        { "key": "payOn", "label": "Pay date", "type": "date", "list": true },
         { "key": "daysInMonth", "label": "Days in month", "type": "number" },
         { "key": "payableDays", "label": "Days paid", "type": "number", "list": true },
         { "key": "lopDays", "label": "Unpaid days", "type": "number" },
         { "key": "gross", "label": "Gross", "type": "currency", "currency": "INR", "list": true, "private": true },
         { "key": "deductions", "label": "Deductions", "type": "currency", "currency": "INR", "private": true },
         { "key": "net", "label": "Net pay", "type": "number", "list": true, "private": true },
-        { "key": "breakdown", "label": "Breakdown", "type": "longtext" },
-        { "key": "adjustments", "label": "Adjustments", "type": "longtext" }
+        { "key": "breakdown", "label": "Breakdown", "type": "longtext", "private": true },
+        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "private": true }
       ]
     },
     {
@@ -141,7 +161,7 @@
         { "key": "bankName", "label": "Bank", "type": "text", "list": true, "private": true },
         { "key": "reason", "label": "Why it changes", "type": "longtext", "private": true },
         { "key": "proof", "label": "Proof", "type": "file", "accept": ["application/pdf", "image/*"], "maxSizeMb": 5, "help": "A cancelled cheque or a letter from the bank." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "help": "Set by HR.", "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "help": "Set by HR.", "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "withdrawn", "label": "Withdrawn" }] },
         { "key": "hrNote", "label": "Note from HR", "type": "longtext" }
       ]
     },
@@ -164,8 +184,11 @@
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "assigned", "list": true, "filter": true, "options": [{ "value": "assigned", "label": "Assigned" }, { "value": "submitted", "label": "Submitted" }, { "value": "reviewed", "label": "Reviewed" }, { "value": "missed", "label": "Missed" }] },
         { "key": "achievedValue", "label": "Achieved", "type": "number" },
         { "key": "selfPercent", "label": "My assessment (%)", "type": "number" },
-        { "key": "selfComment", "label": "My comment", "type": "longtext" },
+        { "key": "selfComment", "label": "My comment", "type": "longtext", "help": "The whole report as HR reads it." },
+        { "key": "reportNote", "label": "My report", "type": "longtext" },
+        { "key": "achievements", "label": "What I achieved", "type": "longtext", "help": "The achievements of the report, as JSON." },
         { "key": "submittedAt", "label": "Submitted at", "type": "datetime" },
+        { "key": "submissions", "label": "Times reported", "type": "number" },
         { "key": "completionPercent", "label": "Completion (%)", "type": "number" },
         { "key": "reviewNote", "label": "HR's note", "type": "longtext" }
       ]
@@ -181,12 +204,21 @@
       "defaultSort": { "field": "date", "dir": "desc" },
       "fields": [
         { "key": "description", "label": "Description", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "claimNumber", "label": "Claim number", "type": "text", "list": true, "search": true, "help": "Given when the claim is sent." },
         { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
         { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
         { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "expense-categories" },
         { "key": "date", "label": "Date spent", "type": "date", "required": true, "list": true },
-        { "key": "receipt", "label": "Receipt", "type": "url", "help": "Link to the bill or receipt." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "submitted", "list": true, "filter": true, "help": "Set by Finance.", "options": [{ "value": "submitted", "label": "Submitted" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }] },
+        { "key": "merchant", "label": "Paid to", "type": "text", "search": true, "help": "The shop, hotel or person who was paid." },
+        { "key": "paymentMethod", "label": "Paid with", "type": "select", "filter": true, "optionList": "claim-payment-methods" },
+        { "key": "billNumber", "label": "Bill number", "type": "text", "search": true },
+        { "key": "bill", "label": "Receipt", "type": "file", "accept": ["application/pdf", "image/*"], "maxSizeMb": 10, "help": "A photo or PDF of the bill." },
+        { "key": "receipt", "label": "Receipt link", "type": "url", "help": "Where the bill opens; filled from the uploaded receipt." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "submitted", "list": true, "filter": true, "help": "Set by Finance.", "options": [{ "value": "submitted", "label": "Submitted" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }, { "value": "withdrawn", "label": "Withdrawn" }] },
+        { "key": "reviewNote", "label": "Note from Finance", "type": "longtext" },
+        { "key": "reviewedAt", "label": "Decided at", "type": "datetime" },
+        { "key": "paidOn", "label": "Paid on", "type": "date" },
+        { "key": "paymentReference", "label": "Payment reference", "type": "text" },
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
@@ -194,6 +226,7 @@
       "id": "requests",
       "name": "Requests",
       "singular": "Request",
+      "owner": "employee",
       "description": "Ask IT, admin, HR or finance for anything else you need.",
       "titleField": "title",
       "boardField": "status",
@@ -205,7 +238,8 @@
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "declined", "label": "Declined" }] },
         { "key": "neededBy", "label": "Needed by", "type": "date", "list": true },
         { "key": "assignee", "label": "Handled by", "type": "text", "list": true, "search": true },
-        { "key": "details", "label": "Details", "type": "longtext", "search": true }
+        { "key": "details", "label": "Details", "type": "longtext", "search": true },
+        { "key": "employee", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true, "help": "Filled in with the person who asks." }
       ]
     },
     {
@@ -251,6 +285,26 @@
         { "key": "leaveYearStartMonth", "label": "Leave year starts in", "type": "select", "options": [{ "value": "1", "label": "January" }, { "value": "2", "label": "February" }, { "value": "3", "label": "March" }, { "value": "4", "label": "April" }, { "value": "5", "label": "May" }, { "value": "6", "label": "June" }, { "value": "7", "label": "July" }, { "value": "8", "label": "August" }, { "value": "9", "label": "September" }, { "value": "10", "label": "October" }, { "value": "11", "label": "November" }, { "value": "12", "label": "December" }] },
         { "key": "backdateDays", "label": "Leave can be backdated by (days)", "type": "number" }
       ]
+    },
+    {
+      "id": "notices",
+      "name": "Notices",
+      "singular": "Notice",
+      "description": "What happened with your leave, salary, claims, bank account and targets.",
+      "titleField": "subject", "writes": "extension",
+      "owner": "to",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "subject", "label": "Notice", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "to", "label": "For", "type": "email", "required": true, "list": true },
+        { "key": "kind", "label": "About", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "leave", "label": "Leave" }, { "value": "salary", "label": "Salary" }, { "value": "bank", "label": "Bank account" }, { "value": "target", "label": "Targets" }, { "value": "expense", "label": "Expenses" }] },
+        { "key": "text", "label": "Text", "type": "longtext", "search": true },
+        { "key": "link", "label": "Where to open it", "type": "url" },
+        { "key": "readAt", "label": "Read at", "type": "datetime" },
+        { "key": "channel", "label": "Also sent by", "type": "select", "defaultValue": "email", "options": [{ "value": "email", "label": "Email" }, { "value": "none", "label": "Not sent" }] },
+        { "key": "status", "label": "Email", "type": "select", "defaultValue": "queued", "help": "Communications sends queued notices as emails.", "options": [{ "value": "queued", "label": "Queued" }, { "value": "none", "label": "Not sent" }] },
+        { "key": "body", "label": "Email text", "type": "longtext" }
+      ]
     }
   ],
   "kpis": [
@@ -268,6 +322,7 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "notices", "label": "Notices", "kind": "custom", "module": "notices", "group": "Me" },
     { "id": "my-record", "label": "My record", "kind": "custom", "module": "profiles", "group": "Me" },
     { "id": "leave", "label": "Leave", "kind": "custom", "module": "leave-requests", "group": "Me" },
     { "id": "calendar", "label": "Team calendar", "kind": "custom", "module": "holidays", "group": "Me" },
@@ -404,7 +459,10 @@
       "when": [{ "field": "status", "op": "changed" }],
       "action": "update",
       "module": "expense-claims",
-      "set": { "status": "$values.status" }
+      "set": {
+        "status": "$values.status", "reviewNote": "$values.reviewNote", "reviewedAt": "$values.reviewedAt",
+        "paidOn": "$values.paidOn", "paymentReference": "$values.paymentReference"
+      }
     }
   ]
 }

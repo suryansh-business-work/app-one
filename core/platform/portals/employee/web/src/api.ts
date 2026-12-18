@@ -19,13 +19,23 @@ export type WorkRules = { weeklyOffs: number[]; leaveYearStartMonth: number; bac
 
 export type Me = {
   profile: PortalRecord | null;
+  managerName: string | null;
   balances: LeaveBalances | null;
   rules: WorkRules;
   leaveTypes: PortalRecord[];
   reports: number;
 };
 
-export type Preview = { days: number; dates: Array<[string, number]>; holidays: Array<{ date: string; name: string }> };
+export type Preview = {
+  days: number;
+  dates: Array<[string, number]>;
+  holidays: Array<{ date: string; name: string }>;
+  /** Days left of this type before and after the request; null when HR keeps no count for it. */
+  available: number | null;
+  after: number | null;
+  /** Why asking for these dates would be refused. */
+  problem: string | null;
+};
 export type Team = { members: Array<{ name: string | null; email: string | null; jobTitle: string | null }>; leave: PortalRecord[] };
 export type CalendarLeave = {
   id: string;
@@ -46,18 +56,44 @@ export type MonthView = {
 };
 
 export type LeaveInput = { summary: string; leaveType: string; startDate: string; endDate: string; halfDay: string | null; handover: string };
-export type ContactInput = { phone: string; personalEmail: string; address: string; emergencyContact: string };
-export type TargetReport = { selfPercent: number; achievedValue: number | null; selfComment: string };
+export type ContactInput = {
+  phone: string;
+  personalEmail: string;
+  address: string;
+  permanentAddress: string;
+  emergencyName: string;
+  emergencyRelation: string;
+  emergencyPhone: string;
+};
+export type Achievement = { title: string; details: string };
+export type TargetReport = { selfPercent: number; achievedValue: number | null; selfComment: string; achievements: Achievement[] };
 export type BankInput = {
   accountName: string;
   accountNumber: string;
+  confirmNumber: string;
   ifsc: string;
   bankName: string;
   reason: string;
   proof: { id: string; name: string; mime: string; size: number };
 };
 
+export type Notices = { items: PortalRecord[]; unread: number };
+export type Home = {
+  profile: PortalRecord | null;
+  balances: LeaveBalances | null;
+  unread: number;
+  notices: PortalRecord[];
+  targets: PortalRecord[];
+  payslip: PortalRecord | null;
+  upcoming: PortalRecord[];
+  teamWaiting: number;
+  nextHoliday: { date: string; name: string; optional: boolean } | null;
+  claims: { submitted: number; approved: number };
+};
+
 export const mePath = (org: string) => `${orgApi(org)}/me`;
+export const homePath = (org: string) => `${mePath(org)}/home`;
+export const noticesPath = (org: string) => `${mePath(org)}/notices`;
 export const teamPath = (org: string) => `${mePath(org)}/team`;
 export const calendarPath = (org: string, month: string) => `${mePath(org)}/calendar?month=${encodeURIComponent(month)}`;
 
@@ -67,9 +103,18 @@ export const applyLeave = (org: string, body: LeaveInput) =>
   request<{ request: PortalRecord }>(`${mePath(org)}/leave`, { method: 'POST', body });
 export const cancelLeave = (org: string, id: string) =>
   request<{ request: PortalRecord }>(`${mePath(org)}/leave/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-export const saveContact = (org: string, body: ContactInput) =>
+export const decideTeamLeave = (org: string, id: string, body: { decision: 'approved' | 'declined'; note: string }) =>
+  request<{ request: PortalRecord }>(`${teamPath(org)}/leave/${encodeURIComponent(id)}/decision`, { method: 'POST', body });
+/** Marks one notice as read, or all of them. */
+export const readNotices = (org: string, id?: string) =>
+  request<{ unread: number }>(`${noticesPath(org)}/${id ? `${encodeURIComponent(id)}/` : ''}read`, { method: 'POST' });
+export const withdrawClaim = (org: string, id: string) =>
+  request<{ claim: PortalRecord }>(`${mePath(org)}/expense-claims/${encodeURIComponent(id)}/withdraw`, { method: 'POST' });
+export const withdrawBankChange = (org: string, id: string) =>
+  request<{ change: PortalRecord }>(`${mePath(org)}/bank-changes/${encodeURIComponent(id)}/withdraw`, { method: 'POST' });
+export const saveContact = (org: string, body: ContactInput & { version: number }) =>
   request<{ profile: PortalRecord }>(`${mePath(org)}/contact`, { method: 'PUT', body });
-export const submitTarget = (org: string, id: string, body: TargetReport) =>
+export const submitTarget = (org: string, id: string, body: TargetReport & { version: number }) =>
   request<{ target: PortalRecord }>(`${mePath(org)}/targets/${encodeURIComponent(id)}/submit`, { method: 'POST', body });
 export const requestBankChange = (org: string, body: BankInput) =>
   request<{ change: PortalRecord }>(`${mePath(org)}/bank-changes`, { method: 'POST', body });

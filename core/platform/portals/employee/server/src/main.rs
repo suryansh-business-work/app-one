@@ -1,18 +1,28 @@
 //! The Employee portal (employee.dashapp.cloud): self-service for every employee. The definition (`../portal.json`)
-//! holds the records, which HR's events keep filled; this crate adds the routes that act on the signed-in person's
-//! own record across modules: asking for leave with the days counted, the team calendar, contact details, target
-//! reports and bank-account changes.
+//! holds the records, which HR's events keep filled; this crate adds what acts on the signed-in person's own records
+//! across modules: the home page, leave with the days counted and a manager's answer, the calendar, contact details,
+//! target reports, bank-account changes, expense claims, notices, and the same as MCP tools.
 
+mod bank;
+mod events;
+mod expenses;
+mod home;
+mod leave;
+mod mcp;
+mod notices;
 mod routes;
 mod rules;
+mod store;
+mod targets;
 #[cfg(test)]
 mod tests;
 
-use axum::http::StatusCode;
 use futures::{FutureExt, TryStreamExt};
 use mongodb::bson::{Document, doc};
-use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::extension::{BoxFuture, Draft, Extension, Via, WriteKind};
+use portal_engine::error::ApiResult;
+use portal_engine::events::Envelope;
+use portal_engine::extension::{BoxFuture, Draft, Extension, Via};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
 use portal_engine::seal::{self, Sealer};
 use std::process::ExitCode;
@@ -46,39 +56,52 @@ async fn mask_old_numbers(records: &Records) -> Result<usize, mongodb::error::Er
     Ok(old.len())
 }
 
-/// An expense claim is the employee's only until Finance decides: nobody sets its status here (Finance's event
-/// does), and a decided claim stays as it was decided.
-fn check_claim(draft: &Draft) -> ApiResult<()> {
-    if draft.module != "expense-claims" || draft.via == Via::Reaction {
-        return Ok(());
+/// What HR decides on a bank change that its owner took back: turning it down changes nothing here.
+fn keep_withdrawn(draft: &mut Draft) {
+    if draft.via == Via::Reaction
+        && draft.was("status") == "withdrawn"
+        && draft.text("status") == "rejected"
+    {
+        draft.values.insert("status".into(), "withdrawn".into());
     }
-    let locked = draft.current.is_some() && draft.was("status") != "submitted";
-    if locked {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "Finance has already decided this claim, so it cannot change. Send a new claim instead.",
-        ));
-    }
-    let writes = matches!(draft.kind, WriteKind::Create | WriteKind::Update);
-    if writes && !matches!(draft.text("status"), "" | "submitted") {
-        return Err(ApiError::forbidden(
-            "Only Finance decides an expense claim, on the Finance portal.",
-        ));
-    }
-    Ok(())
 }
 
 impl Extension for Employee {
     fn before_write<'a>(
         &'a self,
-        _records: &'a Records,
+        records: &'a Records,
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
-        async move { check_claim(draft) }.boxed()
+        async move {
+            match draft.module.as_str() {
+                "expense-claims" => expenses::before_write(records, draft).await,
+                "bank-changes" => {
+                    keep_withdrawn(draft);
+                    Ok(())
+                }
+                _ => Ok(()),
+            }
+        }
+        .boxed()
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        events::on_event(records, ev).boxed()
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools()
     }
 
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         async move {
+            notices::ensure_indexes(records)
+                .await
+                .map_err(|e| e.to_string())?;
             let masked = mask_old_numbers(records).await.map_err(|e| e.to_string())?;
             if masked > 0 {
                 tracing::info!(masked, "masked stored bank account numbers");

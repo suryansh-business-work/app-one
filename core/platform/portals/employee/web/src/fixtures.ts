@@ -21,6 +21,7 @@ export const profile: PortalRecord = record({
 export function meAnswer(over: Partial<Me> = {}): Me {
   return {
     profile,
+    managerName: 'Meera Iyer',
     balances: {
       year: 2026, from: '2026-01-01', to: '2026-12-31', balances: [
         { code: 'casual', name: 'Casual', paid: true, granted: 12, carried: 1, adjusted: 0, taken: 4, pending: 1, available: 8, closing: 9 },

@@ -54,6 +54,6 @@ describe('Shared pieces', () => {
 
   it('has a page for every custom section of the portal', () => {
     const ids = (portal as unknown as { sections: Array<{ id: string; kind: string }> }).sections.filter((s) => s.kind === 'custom').map((s) => s.id);
-    expect(Object.keys(custom).sort()).toEqual([...ids].sort());
+    expect(Object.keys(custom).sort()).toEqual([...ids, 'overview'].sort());
   });
 });
