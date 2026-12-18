@@ -9,6 +9,7 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-
 import { t } from './i18n/texts.ts';
 import { ApiError, useApi } from './api.ts';
 import { PortalContext, sectionPath, type PortalContextValue } from './context.ts';
+import { PanelBoundary } from './layout/SideDrawer.tsx';
 import { ActivitySection } from './sections/ActivitySection.tsx';
 import { EventsSection } from './sections/EventsSection.tsx';
 import { ListsSection } from './sections/ListsSection.tsx';
@@ -129,7 +130,9 @@ function OpenOrg({ org, wanted, definition: shared, session, custom, reload }: S
   return (
     <PortalContext.Provider value={context}>
       <Shell definition={definition} session={session} org={org} section={section.id}>
-        <SectionBody key={`${org.slug}/${section.id}`} section={section} definition={definition} custom={custom} />
+        <PanelBoundary key={`${org.slug}/${section.id}`}>
+          <SectionBody section={section} definition={definition} custom={custom} />
+        </PanelBoundary>
       </Shell>
     </PortalContext.Provider>
   );

@@ -42,7 +42,13 @@ export function InvoiceEditor({ record, settings, onClose, onSaved }: Readonly<{
   const typed = useDebounced(draft, 400);
   useEffect(() => {
     let live = true;
-    priceInvoice(org.slug, typed).then((t) => live && setTotals(t), () => live && setTotals(null));
+    // A line still being written is left out: the server refuses one without a description or a price.
+    const lines = typed.lines.filter((l) => l.description.trim() && l.unitPrice);
+    if (!lines.length) {
+      setTotals(null);
+      return undefined;
+    }
+    priceInvoice(org.slug, { ...typed, lines }).then((t) => live && setTotals(t), () => live && setTotals(null));
     return () => { live = false; };
   }, [org.slug, typed]);
   const set = <K extends keyof InvoiceDraft>(key: K, value: InvoiceDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));

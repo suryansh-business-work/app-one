@@ -1,5 +1,6 @@
 import Box, { type BoxProps } from '@mui/material/Box';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useForkRef } from '@mui/material/utils';
+import { useEffect, useRef, useState, type ComponentPropsWithRef, type RefObject } from 'react';
 
 const REACHABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
 
@@ -30,6 +31,16 @@ export function useScrollStop(ref: RefObject<HTMLElement | null>): boolean {
     };
   }, [ref]);
   return stop;
+}
+
+/** The scrolling part of every dialog (the theme puts it into MUI's `DialogContent`): a tab stop while only a pointer could scroll it. */
+export function DialogArea({ ref, ...div }: Readonly<ComponentPropsWithRef<'div'>>) {
+  const own = useRef<HTMLDivElement>(null);
+  const both = useForkRef(own, ref);
+  const stop = useScrollStop(own);
+  const [title, setTitle] = useState<string | null>();
+  useEffect(() => setTitle(own.current!.closest('[role="dialog"]')?.getAttribute('aria-labelledby')), []);
+  return <div ref={both} {...div} {...(stop && { role: 'group', tabIndex: 0, 'aria-labelledby': title ?? undefined })} />;
 }
 
 /**

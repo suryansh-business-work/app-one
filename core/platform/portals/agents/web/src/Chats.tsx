@@ -1,6 +1,6 @@
 /** Live chats: who wrote, the whole conversation as it goes on, and taking it over from the bot and giving it back. */
 import {
-  Empty, errorMessage, KeyValues, Loading, notifyError, Problem, SectionHeader, sectionPath, StatusChip, useApi, useDebounced, useOrgStream, usePortal,
+  Empty, errorMessage, KeyValues, Loading, notifyError, Problem, ScrollBox, SectionHeader, sectionPath, StatusChip, useApi, useDebounced, useOrgStream, usePortal,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Badge from '@mui/material/Badge';
@@ -12,7 +12,6 @@ import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
-import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -157,11 +156,11 @@ function Conversation({ id, beat, numbers, onBack }: Readonly<{ id: string; beat
           <Button size="small" color="warning" disabled={busy} onClick={() => void act(() => cancelRun(org.slug, r.id))}>{`Stop ${r.botName}`}</Button>
         </Stack>
       ))}
-      <Paper variant="outlined" sx={{ p: 1.5, maxHeight: '52vh', overflow: 'auto' }}>
+      <ScrollBox label={`Messages with ${nameOf(chat)}`} sx={{ p: 1.5, maxHeight: '52vh', overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper' }}>
         {more && <Button size="small" color="inherit" disabled={busy} onClick={() => void readOlder()}>Older messages</Button>}
         {lines.length === 0 ? <Empty>No messages yet.</Empty> : <Transcript lines={lines} label={`Chat with ${nameOf(chat)}`} />}
         <div ref={end} />
-      </Paper>
+      </ScrollBox>
       {data.refused ? <Alert severity="warning">{data.refused}</Alert> : <Composer chat={chat} quietHours={data.quietHours} busy={busy} act={act} />}
     </Stack>
   );

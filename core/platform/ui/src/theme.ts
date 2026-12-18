@@ -1,4 +1,5 @@
 import { createTheme, type Theme } from '@mui/material/styles';
+import { DialogArea } from './kit/ScrollBox.tsx';
 
 export type Mode = 'light' | 'dark';
 /** How much room controls, tables and cards get: comfortable unless the person chose Compact. */
@@ -108,6 +109,9 @@ export const tokens: ColorTokens & FrameTokens & { radius: number; font: string;
   font: "'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
   mono: "ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace",
 };
+
+/** `sx` of text that only screen readers get. */
+export const hiddenText = { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' } as const;
 
 /** The concrete colours of the theme's mode. */
 export function paletteOf(theme: Theme): Palette {
@@ -248,7 +252,6 @@ export function makeTheme(mode: Mode, density: Density = 'comfortable'): Theme {
         styleOverrides: {
           root: {
             borderColor: p.border, padding: d.cellPadding, height: d.row, fontSize: d.body2, lineHeight: 1.5,
-            '& a.MuiLink-root': { display: 'inline-block', minHeight: 24, lineHeight: '24px' },
             variants: [{ props: { padding: 'checkbox' }, style: { padding: '0 0 0 4px' } }],
           },
           head: { color: p.textSecondary, fontWeight: 600, fontSize: d.headSize, backgroundColor: p.card, whiteSpace: 'nowrap' },
@@ -265,13 +268,28 @@ export function makeTheme(mode: Mode, density: Density = 'comfortable'): Theme {
       MuiCheckbox: { styleOverrides: { root: { [TOUCH]: square(TAP) } } },
       MuiSlider: { styleOverrides: { thumb: { [TOUCH]: { width: 24, height: 24 } } } },
       MuiRadio: { styleOverrides: { root: { [TOUCH]: square(TAP) } } },
-      MuiLink: { styleOverrides: { root: { '&.MuiLink-button': { minHeight: 24 }, variants: [{ props: { color: 'primary' }, style: { color: p.accentText } }] } } },
-      MuiChip: { defaultProps: { size: 'small' }, styleOverrides: { root: { borderRadius: tokens.radius, fontWeight: 500, height: d.chip } } },
+      // A link inside a sentence stays text. One that stands alone (a cell, a value, or with its own text style) is at least 24px to tap.
+      MuiLink: {
+        styleOverrides: {
+          root: {
+            '&.MuiLink-button': { minHeight: 24 },
+            'td &, th &, dd &, &:not(.MuiTypography-inherit)': { display: 'inline-block', minHeight: 24, minWidth: 24, lineHeight: '24px' },
+            variants: [{ props: { color: 'primary' }, style: { color: p.accentText } }],
+          },
+        },
+      },
+      MuiChip: {
+        defaultProps: { size: 'small' },
+        styleOverrides: { root: { borderRadius: tokens.radius, fontWeight: 500, height: d.chip, '&.MuiChip-clickable': { [TOUCH]: square(TAP) } } },
+      },
       MuiAvatar: { styleOverrides: { rounded: { borderRadius: tokens.radius } } },
       MuiAlert: { styleOverrides: { root: { padding: d.alert, alignItems: 'center', fontSize: d.body2 } } },
       MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: p.button, color: p.onButton, fontSize: d.caption } } },
       MuiDialogTitle: { styleOverrides: { root: { fontSize: d.dialogTitleSize, fontWeight: 700, lineHeight: 1.35, padding: d.dialogTitle } } },
-      MuiDialogContent: { styleOverrides: { root: { padding: d.dialogContent } } },
+      MuiDialogContent: {
+        defaultProps: { as: DialogArea } as object,
+        styleOverrides: { root: { padding: d.dialogContent, '&:focus-visible': { outlineOffset: -2 } } },
+      },
       MuiDialogActions: { styleOverrides: { root: { padding: d.dialogActions } } },
     },
   });

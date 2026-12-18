@@ -1,4 +1,4 @@
-import { canManage, Card, check, errorMessage, moduleApi, request, usePortal, useApi, z, ApiError, ScrollBox, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { canManage, Card, check, errorMessage, moduleApi, request, usePortal, useApi, z, ApiError, ScrollBox, SectionHeader, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -103,7 +103,8 @@ export function Mails({ title }: Readonly<{ title: string }>) {
 
   return (
     <Stack spacing={2}>
-      <Card title={title}>
+      <SectionHeader title={title} description="Dashboards by email, for people who want the figures without opening them." />
+      <Card title="When they go out">
         <Loaded state={schedule}>
           {(s) => <ScheduleForm initial={s.offset === 0 && !s.enabled ? { ...s, offset: viewerOffset() } : s} manager={manager} />}
         </Loaded>

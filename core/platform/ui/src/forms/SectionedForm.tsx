@@ -52,6 +52,8 @@ export type SectionedFormProps = Readonly<{
    */
   onSubmit: (intent: SubmitIntent) => Promise<unknown> | unknown;
   onFieldErrors?: (fields: Record<string, string>) => void;
+  /** Someone tries to save: from now on the page may show its errors at the fields (a fresh form opens without red). */
+  onAttempt?: () => void;
   onCancel?: () => void;
   saveLabel?: string;
   /** "Save & Continue" keeps the page open; null hides it. */
@@ -71,7 +73,7 @@ export type SectionedFormProps = Readonly<{
  * Cancel, "Save & Continue" (stays on the page) and Save, with Expand all / Collapse all above the sections.
  * Fields find their way from the summary by `name` or `id` equal to the error key.
  */
-export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErrors, onCancel, saveLabel = t('Save'), continueLabel = t('Save & Continue'), busyLabel = t('Saving…'), showErrors = false, disabled, status }: SectionedFormProps) {
+export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErrors, onAttempt, onCancel, saveLabel = t('Save'), continueLabel = t('Save & Continue'), busyLabel = t('Saving…'), showErrors = false, disabled, status }: SectionedFormProps) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(sections.filter((s, i) => s.defaultExpanded ?? i === 0).map((s) => s.id)));
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<SubmitIntent | null>(null);
@@ -97,6 +99,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
   const submit = async (intent: SubmitIntent, event?: FormEvent) => {
     event?.preventDefault();
     setAttempted(true);
+    onAttempt?.();
     setProblem(null);
     const keys = Object.keys(errors);
     if (keys.length > 0) {
@@ -180,7 +183,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
                     {bad && <Chip size="small" color="error" label={errorCount === 1 ? '1 error' : `${errorCount} errors`} sx={{ fontWeight: 700 }} />}
                   </Stack>
                 </AccordionSummary>
-                <AccordionDetails id={`${id}-${section.id}-body`} sx={{ pt: 1 }}>{section.content}</AccordionDetails>
+                <AccordionDetails id={`${id}-${section.id}-body`} sx={{ pt: 2 }}>{section.content}</AccordionDetails>
               </Accordion>
             );
           })}

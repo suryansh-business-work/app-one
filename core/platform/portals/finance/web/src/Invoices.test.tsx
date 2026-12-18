@@ -49,9 +49,9 @@ describe('The invoice draft', () => {
   it.each([200, 422])('drops a price that answers (%i) after the form is closed', async (status) => {
     const view = { unmount: () => {} };
     const api = mockApi({ [`POST ${I}/preview`]: () => { queueMicrotask(() => view.unmount()); return { status, body: totals }; } });
-    view.unmount = renderPage(<InvoiceEditor record={null} settings={docAnswer} onClose={() => {}} onSaved={() => {}} />, { session: admin, definition }).unmount;
+    view.unmount = renderPage(<InvoiceEditor record={invoice()} settings={docAnswer} onClose={() => {}} onSaved={() => {}} />, { session: admin, definition }).unmount;
     await waitFor(() => expect(api.to(`POST ${I}/preview`)).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByText('New invoice')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Edit the draft')).not.toBeInTheDocument());
   });
 });
 
@@ -76,7 +76,7 @@ describe('Invoices', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'GST 18 (18%)' }));
     await userEvent.click(within(form).getByLabelText('Prices include tax'));
     await press(form, 'Add line');
-    await waitFor(() => expect((api.to(`POST ${I}/preview`).at(-1)?.body as { lines: unknown[] }).lines).toHaveLength(2));
+    await waitFor(() => expect((api.to(`POST ${I}/preview`).at(-1)?.body as { lines: unknown[] }).lines).toEqual([expect.objectContaining({ description: 'Consulting', unitPrice: 400, tax: 'r1' })]));
     expect(within(form).getByText('₹1,180.00')).toBeInTheDocument();
     api.set(`POST ${I}`, { status: 201, body: { record: invoice({ status: 'draft' }) } });
     await press(form, 'Save draft');
@@ -92,6 +92,10 @@ describe('Invoices', () => {
     await waitFor(() => expect(make).toBeEnabled());
     await userEvent.click(make);
     const form = await screen.findByRole('dialog', { name: 'New invoice' });
+    expect(await within(form).findByText('Fill in the lines to see the total.')).toBeInTheDocument();
+    put(within(form).getByLabelText('Price (₹)'), '400');
+    expect(api.to(`POST ${I}/preview`)).toHaveLength(0);
+    put(within(form).getByLabelText('Description'), 'Consulting');
     await waitFor(() => expect(api.to(`POST ${I}/preview`)).not.toHaveLength(0));
     expect(await within(form).findByText('Fill in the lines to see the total.')).toBeInTheDocument();
     await press(form, 'Cancel');

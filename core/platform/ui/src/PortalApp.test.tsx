@@ -150,6 +150,16 @@ describe('PortalApp sections and loading states', () => {
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
+  it('keeps the menu when a page breaks, so people can go on', async () => {
+    mockServer();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    goTo('/o/acme/report');
+    render(<PortalApp definition={wide} custom={{ report: () => { throw new Error('odd data'); } }} />);
+    expect(await screen.findByText('This panel could not be shown: odd data')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Missing page' }));
+    expect(await screen.findByText('This portal has no page for “Missing page”.')).toBeInTheDocument();
+  });
+
   it('lets a portal draw its own overview', async () => {
     mockServer();
     render(<PortalApp definition={wide} custom={{ overview: ({ title }) => <h2>{`Own ${title}`}</h2> }} />);

@@ -52,10 +52,10 @@ export function thisMonth(): { from: string; to: string } {
 
 export function RangePicker({ from, to, onChange }: Readonly<{ from: string; to: string; onChange: (next: { from: string; to: string }) => void }>) {
   const day = (label: string, value: string, set: (v: string) => void) => (
-    <TextField label={label} type="date" size="small" value={value} onChange={(e) => set(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+    <TextField label={label} type="date" size="small" value={value} onChange={(e) => set(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} sx={{ flex: '1 1 150px', maxWidth: 220 }} />
   );
   return (
-    <Stack direction="row" spacing={1}>
+    <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap' }}>
       {day('From', from, (v) => onChange({ from: v, to }))}
       {day('To', to, (v) => onChange({ from, to: v }))}
     </Stack>

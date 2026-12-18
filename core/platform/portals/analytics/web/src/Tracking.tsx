@@ -1,4 +1,4 @@
-import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, ScrollBox, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
+import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, ScrollBox, SectionHeader, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -31,7 +31,7 @@ export function sample(origin: string, key: string): string {
 /** The tag a website puts on every page. */
 export const tag = (origin: string, key: string) => `<script defer src="${origin}/tracker.js" data-key="${key}"></script>`;
 
-const code = { m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 } as const;
+const code = { m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.8125rem' } as const;
 
 function NewKey({ sources, onDone, onClose }: Readonly<{ sources: RecordPage['items']; onDone: (key: IngestKey) => void; onClose: () => void }>) {
   const { org } = usePortal();
@@ -132,7 +132,8 @@ export function Tracking({ title }: Readonly<{ title: string }>) {
   const manager = canManage(session, org);
   return (
     <Stack spacing={2}>
-      <Card title={title}>
+      <SectionHeader title={title} description="The websites and apps that send events, and their keys." />
+      <Card title="How to send events">
         <Stack spacing={1}>
           <Typography variant="body2" component="div">
             <strong>Websites:</strong> add a source with the site’s domain, make a key, and put one tag on every page. It counts visits, pages, clicks and errors by itself, also in single-page apps.

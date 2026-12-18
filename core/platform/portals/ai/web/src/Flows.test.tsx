@@ -78,7 +78,7 @@ describe('Automation flows', () => {
     const body = api.to(`POST ${API}/flows/w1/graph`)[0]?.body as { graph: { nodes: unknown[] }; trigger: string };
     expect(body.graph.nodes).toHaveLength(3);
     expect(body.trigger).toBe('inbound-message');
-    expect(screen.getByRole('button', { name: /Send a message send_text-3, 1 problem/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send a message send_text-3 1 problem/ })).toBeInTheDocument();
   });
 
   it('refuses to switch on a flow with problems, listing them', async () => {

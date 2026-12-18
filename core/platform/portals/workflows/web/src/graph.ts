@@ -3,7 +3,7 @@ import type { Catalog, Config, Drawing, Edge, Kind, KindField, Step } from './ap
 
 export const WIDTH = 210;
 export const HEAD = 48;
-export const ROW = 22;
+export const ROW = 26;
 export const GRID = 10;
 
 export type Exit = { key: string; label: string };

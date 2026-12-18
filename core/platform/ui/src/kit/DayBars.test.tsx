@@ -18,6 +18,11 @@ it('draws each day from its parts, as high as the busiest day, and says the figu
   expect(heights(days[1]!)).toEqual(['100%']);
 });
 
+it('fits a quarter of a year on a phone', () => {
+  render(<DayBars label="Uptime" bars={Array.from({ length: 90 }, (_, i) => ({ key: `${i}`, text: `Day ${i}`, parts: [{ value: 1, color: 'success.main' }] }))} />);
+  expect(getComputedStyle(screen.getByRole('list', { name: 'Uptime' })).gap).toBe('1px');
+});
+
 it('stays empty for days without any figures', () => {
   render(<DayBars label="Cost" height={40} bars={[{ key: '1', text: '1 March: nothing', parts: [{ value: 0, color: 'primary.main' }] }]} />);
   expect(screen.getByRole('list', { name: 'Cost' })).toHaveStyle({ height: '40px' });

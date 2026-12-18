@@ -9,7 +9,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { t, tn } from '../i18n/texts.ts';
-import { tokens } from '../theme.ts';
+import { hiddenText, tokens } from '../theme.ts';
+import { ScrollBox } from './ScrollBox.tsx';
 
 /** One step of a flow, placed on the canvas at `x`, `y`. `config` is whatever the step kind needs. */
 export type FlowNode = { id: string; kind: string; x: number; y: number; config?: Record<string, unknown> };
@@ -164,7 +165,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
         </Alert>
       )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 320px' }, gap: 1.5, alignItems: 'start' }}>
-        <Paper variant="outlined" sx={{ overflow: 'auto', bgcolor: tokens.raised, maxHeight: 640 }}>
+        <ScrollBox label={t('Flow canvas')} sx={{ overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: tokens.raised, maxHeight: 640 }}>
           <Box
             ref={canvas}
             role="application"
@@ -207,7 +208,6 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  aria-label={`${label(node)} ${title}${problems.length ? `, ${tn(problems.length, '{{count}} problem', '{{count}} problems')}` : ''}`}
                   onPointerDown={(event) => pointerDown(event, node)}
                   onKeyDown={(event) => keyDown(event, node)}
                   sx={{
@@ -218,12 +218,15 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                   }}
                 >
                   <Typography variant="caption" color="text.secondary" component="div" noWrap>{label(node)}</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{title}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                    {title}
+                    {problems.length > 0 && <Box component="span" sx={hiddenText}>{tn(problems.length, '{{count}} problem', '{{count}} problems')}</Box>}
+                  </Typography>
                 </Paper>
               );
             })}
           </Box>
-        </Paper>
+        </ScrollBox>
         <Paper variant="outlined" sx={{ p: 1.5 }} aria-label={t('Step settings')} role="region">
           {!current ? (
             <Typography variant="body2" color="text.secondary">{t('Select a step to see its settings and where it leads.')}</Typography>

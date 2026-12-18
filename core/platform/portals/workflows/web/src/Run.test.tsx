@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { RunDetail } from './api.ts';
-import { admin, API, catalog, fill, question, run, runDetail, stepRow } from './fixtures.ts';
+import { admin, API, catalog, fill, drawn, question, run, runDetail, stepRow } from './fixtures.ts';
 import { actionsOf, marksOf, Run } from './Run.tsx';
 
 const RUN = `${API}/flow-runs/r1`;
@@ -70,7 +70,7 @@ describe('a run', () => {
     expect(screen.getByLabelText('Output of Is it urgent?')).toHaveTextContent('choice');
     expect(screen.getByText(/^Waiting for its time, until/)).toBeInTheDocument();
     expect(screen.getByText('900')).toBeInTheDocument();
-    await userEvent.click(button(/^Tell sales Failed/));
+    await userEvent.click(screen.getByRole('button', { name: /^Tell sales Failed/, expanded: false }));
     expect(screen.getByText('No such address.')).toBeInTheDocument();
     expect(screen.getByText('Waiting')).toBeInTheDocument();
   });
@@ -78,10 +78,10 @@ describe('a run', () => {
   it('shows one step when it is picked on the drawing', async () => {
     await show(runDetail({ test: true, trigger: 'hand' }));
     expect(screen.getByText(/^Test/)).toBeInTheDocument();
-    await userEvent.click(button('Is it urgent?'));
+    await userEvent.click(drawn('Is it urgent?'));
     expect(screen.getByText('Nothing has run here.')).toBeInTheDocument();
     await userEvent.click(button('Show every step'));
-    expect(button(/^Tell sales Succeeded/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Tell sales Succeeded/, expanded: false })).toBeInTheDocument();
   });
 
   it('is stopped after a question, and paused at once', async () => {
@@ -153,22 +153,22 @@ describe('a run', () => {
 
   it('is played again on the drawing', async () => {
     await show(runDetail());
-    const step = (name: string) => screen.getByRole('button', { name });
+    const step = drawn;
     expect(screen.getByText('All 2 steps')).toBeInTheDocument();
     vi.useFakeTimers();
     const wait = () => act(() => { vi.advanceTimersByTime(800); });
-    fireEvent.click(step('Replay'));
+    fireEvent.click(button('Replay'));
     expect(screen.getByText('0 of 2')).toBeInTheDocument();
     expect(step('Start')).toBeInTheDocument();
     wait();
     expect(screen.getByText('1 of 2: Start')).toBeInTheDocument();
-    expect(step('Start, Succeeded')).toBeInTheDocument();
-    fireEvent.click(step('Hold'));
+    expect(step('Start Succeeded')).toBeInTheDocument();
+    fireEvent.click(button('Hold'));
     wait();
     expect(step('Tell sales')).toBeInTheDocument();
-    fireEvent.click(step('Replay'));
+    fireEvent.click(button('Replay'));
     wait();
-    expect(step('Tell sales, Succeeded')).toBeInTheDocument();
+    expect(step('Tell sales Succeeded')).toBeInTheDocument();
     wait();
     expect(screen.getByText('All 2 steps')).toBeInTheDocument();
     const slider = screen.getByRole('slider', { name: 'Steps shown' });

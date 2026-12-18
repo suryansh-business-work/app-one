@@ -3,11 +3,11 @@ import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Drawing, Edge } from './api.ts';
 import { Canvas, type Mark } from './Canvas.tsx';
-import { catalog, drawing, step } from './fixtures.ts';
+import { catalog, drawing, drawn, step } from './fixtures.ts';
 
 const surface = () => screen.getByRole('group', { name: 'Drawing' });
 const world = () => surface().firstElementChild as HTMLElement;
-const card = (name: string) => screen.getByRole('button', { name }).parentElement!;
+const card = (name: string) => drawn(name).parentElement!;
 
 function show({ d = drawing(), edge = null, marks, selected = null, locked }: { d?: Drawing; edge?: Edge | null; marks?: Record<string, Mark>; selected?: string | null; locked?: boolean } = {}) {
   const edit = { onEdge: vi.fn(), onMove: vi.fn(), onConnect: vi.fn(), onCut: vi.fn() };
@@ -22,16 +22,16 @@ describe('looking at a drawing', () => {
       locked: true, selected: 'ask', marks: { mail: { tone: 'bad', note: 'Failed' } },
       d: drawing({ nodes: [...drawing().nodes, step('old', 'gone', { x: 60, y: 300 })], edges: [...drawing().edges, { from: 'ask', exit: 'maybe', to: 'mail' }, { from: 'ask', exit: 'no', to: 'lost' }, { from: 'lost', exit: 'next', to: 'mail' }] }),
     });
-    expect(screen.getByRole('button', { name: 'Tell sales, Failed' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Is it urgent?' })).toHaveAttribute('aria-pressed', 'true');
+    expect(drawn('Tell sales Failed')).toBeInTheDocument();
+    expect(drawn('Is it urgent?')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Yes')).toBeInTheDocument();
     // A line of an exit that is gone stays; lines of steps that are gone do not.
     expect(view.container.querySelectorAll('[data-edge]')).toHaveLength(3);
     expect(screen.queryByRole('button', { name: /^Connect/ })).not.toBeInTheDocument();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Start' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    fireEvent.pointerDown(drawn('Start'));
+    fireEvent.click(drawn('Start'));
     expect(onSelect).toHaveBeenCalledWith('start');
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Start' }), { key: 'ArrowLeft' });
+    fireEvent.keyDown(drawn('Start'), { key: 'ArrowLeft' });
     fireEvent.click(view.container.querySelector('[data-edge]')!);
     fireEvent.click(surface());
     expect(onSelect).toHaveBeenLastCalledWith(null);
@@ -53,14 +53,14 @@ describe('looking at a drawing', () => {
   it('zooms with the buttons and Ctrl + wheel, and leaves the plain wheel to the page', () => {
     show({ locked: true });
     const size = () => screen.getByText(/^\d+%$/).textContent;
-    expect(size()).toBe('30%');
+    expect(size()).toBe('75%');
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(size()).toBe('36%');
+    expect(size()).toBe('90%');
     fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
     fireEvent.wheel(surface(), { deltaY: -1, ctrlKey: true });
-    expect(size()).toBe('33%');
+    expect(size()).toBe('83%');
     fireEvent.wheel(surface(), { deltaY: 1, metaKey: true });
-    expect(size()).toBe('30%');
+    expect(size()).toBe('75%');
     expect(fireEvent.wheel(surface(), { deltaY: 5 })).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     fireEvent.click(screen.getByRole('button', { name: 'Show everything' }));
@@ -71,16 +71,16 @@ describe('looking at a drawing', () => {
 describe('drawing', () => {
   it('moves a step by dragging or with the arrow keys', () => {
     const { onMove } = show();
-    const mail = screen.getByRole('button', { name: 'Tell sales' });
+    const mail = drawn('Tell sales');
     fireEvent.pointerDown(mail, { clientX: 0, clientY: 0 });
     fireEvent.pointerUp(surface());
     expect(onMove).not.toHaveBeenCalled();
     fireEvent.pointerMove(surface(), { clientX: 5, clientY: 5 });
     fireEvent.pointerDown(mail, { clientX: 0, clientY: 0 });
     fireEvent.pointerMove(surface(), { clientX: 30, clientY: 15 });
-    expect(getComputedStyle(card('Tell sales')).left).toBe('700px');
+    expect(getComputedStyle(card('Tell sales')).left).toBe('630px');
     fireEvent.pointerUp(surface());
-    expect(onMove).toHaveBeenCalledWith('mail', 700, 130);
+    expect(onMove).toHaveBeenCalledWith('mail', 630, 95);
     fireEvent.keyDown(mail, { key: 'ArrowDown' });
     expect(onMove).toHaveBeenLastCalledWith('mail', 600, 90);
     fireEvent.keyDown(mail, { key: 'a' });
@@ -97,7 +97,7 @@ describe('drawing', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Connect "No" of Is it urgent?' }));
     fireEvent.pointerMove(surface(), { clientX: 10, clientY: 10 });
     expect(view.container.querySelector('path[stroke-dasharray]')).toBeInTheDocument();
-    fireEvent.pointerUp(screen.getByRole('button', { name: 'Tell sales' }));
+    fireEvent.pointerUp(drawn('Tell sales'));
     expect(onConnect).toHaveBeenCalledWith({ from: 'ask', exit: 'no', to: 'mail' });
   });
 
@@ -115,8 +115,8 @@ describe('drawing', () => {
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
     expect(onEdge).toHaveBeenCalledWith(null);
     fireEvent.click(exit);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Tell sales' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tell sales' }));
+    fireEvent.pointerDown(drawn('Tell sales'));
+    fireEvent.click(drawn('Tell sales'));
     expect(onConnect).toHaveBeenCalledWith({ from: 'ask', exit: 'no', to: 'mail' });
     expect(onSelect).toHaveBeenCalledTimes(1);
   });

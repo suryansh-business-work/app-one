@@ -72,7 +72,7 @@ function Harness({ onChange, start = graph }: Readonly<{ onChange?: (g: FlowGrap
 describe('FlowEditor', () => {
   it('shows the steps, their problems and the flow-wide ones', () => {
     renderPage(<Harness />);
-    expect(screen.getByRole('button', { name: 'Check c, 1 problem' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check c 1 problem' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send Hello' })).toBeInTheDocument();
     expect(screen.getByText('The flow is not on yet')).toBeInTheDocument();
     // A flow has one start: the palette offers no second one.
@@ -90,7 +90,7 @@ describe('FlowEditor', () => {
   it('edits the selected step, its exits and deletes it', async () => {
     const onChange = vi.fn();
     renderPage(<Harness onChange={onChange} />);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Check c, 1 problem' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Check c 1 problem' }));
     const panel = screen.getByRole('region', { name: 'Step settings' });
     expect(within(panel).getByText('Pick an operator')).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole('combobox', { name: /Then \(No\)/ }));
@@ -194,7 +194,7 @@ describe('FlowEditor details', () => {
     );
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     expect(screen.getByText('About a removed step')).toBeInTheDocument();
-    const card = screen.getByRole('button', { name: 'Check c, 2 problems' });
+    const card = screen.getByRole('button', { name: 'Check c 2 problems' });
     fireEvent.pointerDown(card, { clientX: 5, clientY: 5 });
     expect(onSelect).toHaveBeenCalledWith('c');
     fireEvent.keyDown(card, { key: 'ArrowDown' });

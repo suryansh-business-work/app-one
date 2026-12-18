@@ -1,7 +1,7 @@
 /** Sample answers of the Workflows API for the page tests. The kinds of step are the server's own. */
 import type { PortalDefinition } from '@dashapp/platform-ui';
 import { sessionAs } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import portal from '../../portal.json';
 import kinds from '../../server/src/kinds.json';
@@ -90,3 +90,8 @@ export async function pick(label: string | RegExp, option: string | RegExp) {
 }
 /** Replaces what a field holds in one go (`{{` is special to userEvent.type). */
 export const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+/** The button of a step on the drawing, by its name and maybe what stands below it: its kind, or how it went. */
+export const drawn = (name: string) =>
+  within(screen.getByRole('group', { name: 'Drawing' })).getByRole('button', { name: new RegExp(`^${name.replace(/[?.*()]/g, '\\$&')}( |$)`) });
+export const findDrawn = (name: string) => waitFor(() => drawn(name));

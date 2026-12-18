@@ -76,7 +76,7 @@ describe('the canvas', () => {
     expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back to 100%' })).toHaveTextContent('40%');
     await userEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    const step = screen.getByRole('button', { name: /^Buttons .*, 1 problem/ });
+    const step = screen.getByRole('button', { name: /^Buttons .* 1 problem/ });
     fireEvent.pointerDown(step, { clientX: 100, clientY: 100 });
     fireEvent.pointerMove(screen.getByRole('application'), { clientX: 150, clientY: 100 });
     fireEvent.pointerUp(step);

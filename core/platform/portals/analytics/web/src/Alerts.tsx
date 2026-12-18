@@ -1,4 +1,4 @@
-import { canManage, Card, errorMessage, moduleApi, request, ScrollBox, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
+import { canManage, Card, errorMessage, moduleApi, request, ScrollBox, SectionHeader, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -65,11 +65,9 @@ export function Alerts({ title }: Readonly<{ title: string }>) {
 
   return (
     <Stack spacing={2}>
-      <Card title={title}>
+      <SectionHeader title={title} description="Every active alert is checked once an hour. A tripped alert mails its recipients at once, then once a day while it stays tripped." />
+      <Card title="How they stand">
         <Stack spacing={1.5}>
-          <Typography variant="body2" color="text.secondary">
-            Every active alert is checked once an hour. A tripped alert mails its recipients at once, then once a day while it stays tripped.
-          </Typography>
           {note && <Alert severity={note.severity} onClose={() => setNote(null)}>{note.text}</Alert>}
           <Loaded state={alerts}>
             {(page) => page.items.length === 0 ? (

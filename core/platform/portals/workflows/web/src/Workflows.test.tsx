@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { Template } from './api.ts';
-import { admin, API, catalog, drawing, fill, flow, flowRow } from './fixtures.ts';
+import { admin, API, catalog, drawing, fill, flow, flowRow, findDrawn } from './fixtures.ts';
 import { Workflows } from './Workflows.tsx';
 
 const FLOWS = `${API}/flows`;
@@ -60,7 +60,7 @@ describe('a new workflow', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Follow up/ }));
     expect(button(/^Follow up/)).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('It needs: A CRM. An email provider.')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Tell sales' }));
+    fireEvent.click(await findDrawn('Tell sales'));
     await userEvent.click(button('Create'));
     await waitFor(() => expect(api.to(create)[0].body).toEqual({ name: '', template: 't2' }));
     expect(await screen.findByText('/o/acme/workflows/w1')).toBeInTheDocument();

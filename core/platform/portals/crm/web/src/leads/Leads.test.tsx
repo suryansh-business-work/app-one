@@ -211,6 +211,8 @@ describe('Lead form', () => {
     expect(screen.getByText('Contact 2')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await userEvent.type(screen.getAllByLabelText('Name').at(-1)!, 'Blog');
+    expect(screen.queryByText('Add the link for this name')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findAllByText('Add the link for this name')).not.toHaveLength(0);
     await userEvent.type(screen.getByLabelText('URL'), 'https://blue.in/blog');
     await userEvent.click(screen.getByRole('button', { name: 'Add service' }));

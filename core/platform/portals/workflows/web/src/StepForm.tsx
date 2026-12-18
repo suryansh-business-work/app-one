@@ -79,11 +79,11 @@ type RowsProps<T> = Readonly<{
 /** Rows that can be added and removed. */
 export function Rows<T>({ label, rows, blank, onChange, disabled, help, addLabel = 'Add a row', render }: RowsProps<T>) {
   return (
-    <Stack spacing={0.75} role="group" aria-label={label}>
+    <Stack spacing={1.5} role="group" aria-label={label}>
       <Typography variant="body2" sx={{ fontWeight: 600 }}>{label}</Typography>
       {rows.map((row, i) => (
         <Stack key={i} direction="row" spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-          <Stack sx={{ flexGrow: 1, minWidth: 0, gap: 0.5 }}>{render(row, (patch) => onChange(rows.map((r, n) => (n === i ? { ...r, ...patch } : r))), i)}</Stack>
+          <Stack sx={{ flexGrow: 1, minWidth: 0, gap: 1.5 }}>{render(row, (patch) => onChange(rows.map((r, n) => (n === i ? { ...r, ...patch } : r))), i)}</Stack>
           {!disabled && <IconButton size="small" aria-label={`Remove row ${i + 1} of ${label}`} onClick={() => onChange(rows.filter((_, n) => n !== i))}><Close fontSize="small" /></IconButton>}
         </Stack>
       ))}

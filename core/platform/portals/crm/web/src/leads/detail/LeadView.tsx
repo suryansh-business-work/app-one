@@ -17,6 +17,7 @@ import EmailOutlined from '@mui/icons-material/EmailOutlined';
 import WhatsApp from '@mui/icons-material/WhatsApp';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
 import ButtonGroup from '@mui/material/ButtonGroup';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -171,10 +172,10 @@ export function LeadView({ id, sectionPath, onEdit }: Readonly<{ id: string; sec
         </>
       )}
       aside={(
-        <Box component="button" type="button" onClick={() => openTab('quality')} aria-label="Open the quality tab" sx={{ all: 'unset', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5 }}>
+        <ButtonBase onClick={() => openTab('quality')} title="Open the quality tab" sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5, borderRadius: 1 }}>
           <ScoreRing score={view.quality?.score ?? null} max={view.quality?.maxScore ?? 100} size={72} label="Quality score" />
           <Typography variant="caption" color="text.secondary">{view.quality?.classificationLabel ?? 'Not scored'}</Typography>
-        </Box>
+        </ButtonBase>
       )}
       stats={(
         <>

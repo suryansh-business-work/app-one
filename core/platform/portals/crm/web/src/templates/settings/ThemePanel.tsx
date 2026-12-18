@@ -127,7 +127,7 @@ export function ThemePanel({ view, onSaved }: Readonly<{ view: EmailSettingsView
       <Typography variant="body2" color="text.secondary">
         The theme is applied when an email is rendered, so it reaches every template, the preview, test sends and lead emails at once.
       </Typography>
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
         <Stack spacing={2}>
           <Card title="Colours">
             <Typography variant="caption" color="text.secondary">Light-mode colours. Keep text colours readable on the card colour.</Typography>

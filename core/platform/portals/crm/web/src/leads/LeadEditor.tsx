@@ -216,7 +216,10 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
   const [leadId, setLeadId] = useState(id);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const saved = useMemo(() => (meta.lead ? valuesOf(meta.lead) : null), [meta.lead]);
-  const errors = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields, saved?.customValues) }), [v, meta.fields, saved, serverErrors]);
+  const found = useMemo(() => ({ ...serverErrors, ...leadErrors(v, meta.fields, saved?.customValues) }), [v, meta.fields, saved, serverErrors]);
+  // An empty form does not open in red: a new lead shows what is missing once someone tries to save it.
+  const [tried, setTried] = useState(Boolean(id));
+  const errors: typeof found = tried ? found : {};
   const set = (patch: Partial<LeadValues>) => {
     setServerErrors({});
     setV((old) => ({ ...old, ...patch }));
@@ -461,7 +464,7 @@ function EditorForm({ meta, id, sectionPath, onCancel, onSaved, onCreated }: Lea
   return (
     <Stack spacing={2}>
       {status}
-      <SectionedForm sections={sections} errors={errors} labelOf={errorLabel} onSubmit={submit} onFieldErrors={setServerErrors} onCancel={onCancel} showErrors={Boolean(id)} />
+      <SectionedForm sections={sections} errors={found} labelOf={errorLabel} onSubmit={submit} onFieldErrors={setServerErrors} onAttempt={() => setTried(true)} onCancel={onCancel} showErrors={Boolean(id)} />
     </Stack>
   );
 }

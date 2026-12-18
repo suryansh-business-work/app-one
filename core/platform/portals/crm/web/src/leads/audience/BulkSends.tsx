@@ -92,7 +92,7 @@ export function NewSend({ lists, initialList = '', onClose, onDone }: Readonly<{
       <TextField select size="small" label="Channel" value={d.channel} onChange={set('channel')}>
         {Object.entries(CHANNELS).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
       </TextField>
-      <Stack direction="row" spacing={1}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 2, sm: 1 }}>
         <TextField select size="small" label="Saved list" value={d.audienceList} onChange={set('audienceList')} sx={{ minWidth: 200 }}>
           <MenuItem value="">Every lead</MenuItem>
           {lists.map((l) => <MenuItem key={l.id} value={l.id}>{l.name} ({l.sendable})</MenuItem>)}

@@ -126,7 +126,7 @@ describe('lead page', () => {
     expect(screen.getByTitle('Map of Blue Cafe, Baner, Pune')).toBeInTheDocument();
     expect(screen.getByText('Met at the fair')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', 'https://wa.me/919876543210');
-    await userEvent.click(screen.getByRole('button', { name: 'Open the quality tab' }));
+    await userEvent.click(screen.getByTitle('Open the quality tab'));
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Quality' })).toHaveAttribute('aria-selected', 'true'));
   });
 

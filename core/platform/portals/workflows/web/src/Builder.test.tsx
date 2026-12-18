@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Drawing, Flow } from './api.ts';
 import { Builder } from './Builder.tsx';
-import { API, catalog, drawing, figures, fill, flow, pick, step } from './fixtures.ts';
+import { API, catalog, drawing, figures, fill, flow, drawn, pick, step } from './fixtures.ts';
 
 const SAVE = `PUT ${API}/flows/w1/drawing`;
-const card = (name: string | RegExp) => screen.getByRole('button', { name });
-const cards = () => within(screen.getByRole('group', { name: 'Drawing' })).getAllByRole('button').filter((b) => b.hasAttribute('aria-pressed')).map((b) => b.getAttribute('aria-label'));
+const card = (name: string | RegExp) => (typeof name === 'string' ? drawn(name) : screen.getByRole('button', { name }));
+const cards = () => within(screen.getByRole('group', { name: 'Drawing' })).getAllByRole('button').filter((b) => b.hasAttribute('aria-pressed')).map((b) => b.querySelector('p')!.textContent);
 const gone = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
 function show(f: Flow = flow(), routes: Record<string, unknown> = {}) {
@@ -162,7 +162,7 @@ describe('the builder', () => {
     ] }));
     expect(screen.getByText('Nothing starts it.')).toBeInTheDocument();
     expect(screen.getByText('2 more to look at elsewhere.')).toBeInTheDocument();
-    await userEvent.click(card('Tell sales, Say what to send.'));
+    await userEvent.click(card('Tell sales Say what to send.'));
     expect(screen.getAllByText('Say what to send.')).toHaveLength(2);
     await userEvent.click(screen.getByRole('button', { name: 'Tidy up' }));
     expect(screen.getByText('2 more to look at elsewhere. Save to check again.')).toBeInTheDocument();
@@ -171,8 +171,8 @@ describe('the builder', () => {
   it('shows the figures of the last month on the steps', async () => {
     const { api } = show(flow(), { [`GET ${API}/flows/w1/figures`]: figures() });
     await userEvent.click(screen.getByRole('button', { name: 'Show figures' }));
-    expect(await screen.findByRole('button', { name: 'Tell sales, 9 times, 2 failed' })).toBeInTheDocument();
-    expect(card('Is it urgent?, 12 times, 0 failed')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tell sales 9 times, 2 failed' })).toBeInTheDocument();
+    expect(card('Is it urgent? 12 times, 0 failed')).toBeInTheDocument();
     expect(api.calls[0].query.get('days')).toBe('30');
     await userEvent.click(screen.getByRole('button', { name: 'Hide figures' }));
     expect(card('Tell sales')).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe('the builder', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change with AI' }));
     fill('What should change', 'Also tell the owner');
     await userEvent.click(screen.getByRole('button', { name: 'Draw' }));
-    expect(await screen.findByRole('button', { name: 'Tell the owner, Say who.' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tell the owner Say who.' })).toBeInTheDocument();
     expect(api.to(path)[0].body).toMatchObject({ request: 'Also tell the owner', drawing: { nodes: [{ id: 'start' }, {}, {}] } });
     await gone();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));

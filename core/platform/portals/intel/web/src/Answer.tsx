@@ -51,7 +51,7 @@ function Claims({ message, onOpen }: Readonly<{ message: Message; onOpen: (at: R
           {message.sources.filter((s) => claim.refs.includes(s.n)).map((s) => (
             <ButtonBase
               key={s.n} onClick={() => onOpen(s)} aria-label={`Source ${s.n}: ${s.title}`} title={`${s.title} (${s.portalName})`}
-              sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: 'action.selected', fontSize: '0.75rem', fontWeight: 600, verticalAlign: 'baseline' }}
+              sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: 'action.selected', fontSize: '0.8125rem', fontWeight: 600, verticalAlign: 'baseline' }}
             >{s.n}</ButtonBase>
           ))}
         </Typography>

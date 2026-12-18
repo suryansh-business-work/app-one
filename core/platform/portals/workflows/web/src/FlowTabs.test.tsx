@@ -2,7 +2,7 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { API, catalog, drawing, figures, fill, flow, live, pick } from './fixtures.ts';
+import { API, catalog, drawing, figures, fill, flow, live, findDrawn, pick } from './fixtures.ts';
 import { Details, Insights, Versions } from './FlowTabs.tsx';
 
 const FLOW = `${API}/flows/w1`;
@@ -24,7 +24,7 @@ describe('versions', () => {
     expect(await screen.findByText('Asks first')).toBeInTheDocument();
     expect(screen.getByText('Live')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Look at 3' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Tell sales' }));
+    await userEvent.click(await findDrawn('Tell sales'));
     expect(screen.queryByRole('button', { name: 'Bring it back' })).not.toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByText('Version 3')).not.toBeInTheDocument());

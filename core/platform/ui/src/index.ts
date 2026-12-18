@@ -22,7 +22,7 @@ export { Wizard, type WizardStep } from './kit/Wizard.tsx';
 export { FieldInput } from './records/FieldInput.tsx';
 export { ModuleSection } from './sections/ModuleSection.tsx';
 export { SectionHeader } from './sections/SectionHeader.tsx';
-export { makeTheme, palettes, paletteOf, theme, themes, tokens, type Density, type Mode, type Palette } from './theme.ts';
+export { hiddenText, makeTheme, palettes, paletteOf, theme, themes, tokens, type Density, type Mode, type Palette } from './theme.ts';
 export { applyMode, ColorModeProvider, readChoice, resolveMode, useColorMode, type ColorChoice } from './colorMode.tsx';
 export { ThemeToggle } from './shell/ThemeToggle.tsx';
 export type * from './types.ts';

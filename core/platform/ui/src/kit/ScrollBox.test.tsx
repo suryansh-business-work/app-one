@@ -1,6 +1,10 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ScrollBox } from './ScrollBox.tsx';
+import Dialog from '@mui/material/Dialog';
+import DialogContent from '@mui/material/DialogContent';
+import { ThemeProvider } from '@mui/material/styles';
+import { theme } from '../theme.ts';
+import { DialogArea, ScrollBox } from './ScrollBox.tsx';
 
 /** jsdom has no layout: give every box this much content in this much room. */
 function layout(size: { scrollWidth?: number; scrollHeight?: number }) {
@@ -38,5 +42,22 @@ describe('ScrollBox', () => {
     layout({ scrollWidth: 300 });
     render(<ScrollBox label="Prices" sx={[{ p: 1 }]}><a href="/prices">Prices</a></ScrollBox>);
     expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+});
+
+describe('a dialog', () => {
+  it('can be scrolled with the arrow keys when it is long and holds nothing to tab to', () => {
+    layout({ scrollHeight: 300 });
+    const view = render(
+      <ThemeProvider theme={theme}>
+        <Dialog open aria-labelledby="t"><h2 id="t">Terms</h2><DialogContent dividers><p>Long</p></DialogContent></Dialog>
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole('group', { name: 'Terms' })).toHaveAttribute('tabindex', '0');
+    view.rerender(<DialogArea><p>Outside of a dialog</p></DialogArea>);
+    expect(screen.getByRole('group')).not.toHaveAttribute('aria-labelledby');
+    layout({});
+    render(<DialogArea><p>Short</p></DialogArea>);
+    expect(screen.getByText('Short').parentElement).not.toHaveAttribute('tabindex');
   });
 });

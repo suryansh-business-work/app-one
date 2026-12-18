@@ -98,7 +98,7 @@ export function useAct() {
 /** Anything a step got or gave, readable. */
 export function Data({ value, label }: Readonly<{ value: unknown; label: string }>) {
   return (
-    <Box component="pre" aria-label={label} tabIndex={0} sx={{ m: 0, p: 1, maxHeight: 280, overflow: 'auto', borderRadius: 1, bgcolor: 'var(--dash-sunken)', fontSize: '0.75rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    <Box component="pre" aria-label={label} tabIndex={0} sx={{ m: 0, p: 1, maxHeight: 280, overflow: 'auto', borderRadius: 1, bgcolor: 'var(--dash-sunken)', fontSize: '0.8125rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
       {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
     </Box>
   );

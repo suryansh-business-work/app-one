@@ -23,8 +23,8 @@ pub const LIMIT_INITIAL: u32 = 20;
 pub const MAX_CONTENT_CHARS: usize = 50_000;
 pub const TITLE_MAX: usize = 300;
 /// The CRM pages' Content-Security-Policy: the engine's default plus the Google Maps embed on the lead page and
-/// pictures from elsewhere: an email template's logo and banner are addresses.
-pub const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+/// what an email template shows from elsewhere: its logo and banner are addresses, its fonts come from Google.
+pub const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; \
 connect-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'self'; \
 form-action 'self'; object-src 'none'";
 

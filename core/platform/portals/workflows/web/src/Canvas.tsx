@@ -59,10 +59,11 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
   /** The background was dragged, so letting go of it is no press. */
   const panned = useRef(false);
 
-  const fit = () => {
+  /** Puts the drawing in sight: all of it, or at the size a finger can press when it opens (a phone shows its start). */
+  const fit = (least: number) => {
     const { clientWidth, clientHeight } = surface.current!;
     const b = bounds(drawing, catalog);
-    const z = Math.min(1, Math.max(LOW, Math.min((clientWidth - 48) / b.width, (clientHeight - 48) / b.height)));
+    const z = Math.min(1, Math.max(least, Math.min((clientWidth - 48) / b.width, (clientHeight - 48) / b.height)));
     setView({ z, x: Math.max(24, (clientWidth - b.width * z) / 2) - b.x * z, y: 24 - b.y * z });
   };
   const zoom = (by: number, at?: Point) => setView((v) => {
@@ -71,7 +72,7 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
     return { z, x: p.x - ((p.x - v.x) * z) / v.z, y: p.y - ((p.y - v.y) * z) / v.z };
   });
   const fitOnce = useRef(fit);
-  useLayoutEffect(() => fitOnce.current(), []);
+  useLayoutEffect(() => fitOnce.current(edit ? 1 : 0.75), []);
 
   const editable = Boolean(edit);
   useEffect(() => {
@@ -175,6 +176,7 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
             const exits = exitsOf(catalog, step);
             const mark = marks[step.id];
             const name = nameOf(catalog, step);
+            const note = mark?.note ?? kindOf(catalog, step.kind)?.label;
             const active = step.id === selected;
             return (
               <Box
@@ -185,7 +187,6 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
                 }}
               >
                 <ButtonBase
-                  aria-label={mark ? `${name}, ${mark.note}` : name}
                   aria-pressed={active}
                   onPointerDown={(e) => (edit && !link ? grab(e, step.id, { x: step.x, y: step.y }) : e.stopPropagation())}
                   onPointerUp={() => { if (link) choose(step.id); }}
@@ -196,7 +197,7 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
                   <Box sx={{ display: 'flex', color: COLOURS[kindOf(catalog, step.kind)?.group ?? ''] ?? tokens.textMuted }}><KindIcon kind={step.kind} /></Box>
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.25 }} noWrap>{name}</Typography>
-                    <Typography variant="caption" component="div" noWrap sx={{ lineHeight: 1.25, color: mark ? TONES[mark.tone] : tokens.textMuted }}>{mark?.note ?? kindOf(catalog, step.kind)?.label}</Typography>
+                    <Typography variant="caption" component="div" noWrap sx={{ lineHeight: 1.25, color: mark ? TONES[mark.tone] : tokens.textMuted }}>{note}</Typography>
                   </Box>
                 </ButtonBase>
                 {exits.map((exit) => {
@@ -240,7 +241,7 @@ export function Canvas({ drawing, catalog, selected, onSelect, marks = {}, edit,
         <IconButton size="small" aria-label="Zoom out" onClick={() => zoom(1 / 1.2)}><Remove fontSize="small" /></IconButton>
         <Typography variant="caption" aria-live="polite" sx={{ minWidth: 38, textAlign: 'center' }}>{`${Math.round(view.z * 100)}%`}</Typography>
         <IconButton size="small" aria-label="Zoom in" onClick={() => zoom(1.2)}><Add fontSize="small" /></IconButton>
-        <IconButton size="small" aria-label="Show everything" onClick={fit}><CenterFocusStrong fontSize="small" /></IconButton>
+        <IconButton size="small" aria-label="Show everything" onClick={() => fit(LOW)}><CenterFocusStrong fontSize="small" /></IconButton>
       </Stack>
       {link && <Typography variant="caption" sx={{ position: 'absolute', left: 8, bottom: 8, bgcolor: tokens.card, border: 1, borderColor: 'divider', borderRadius: 1, px: 1, py: 0.5 }}>Press the step it leads to. Escape cancels.</Typography>}
       {children}

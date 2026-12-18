@@ -11,6 +11,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import { Component, useEffect, useId, useRef, type ErrorInfo, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n/texts.ts';
+import { useScrollStop } from '../kit/ScrollBox.tsx';
 
 /** Catches a render error inside a panel so one broken drawer never blanks the page. */
 export class PanelBoundary extends Component<{ children: ReactNode; onReset?: () => void }, { error: Error | null }> {
@@ -35,7 +36,7 @@ type HeaderProps = Readonly<{ title: ReactNode; titleId: string; subtitle?: Reac
 
 function DrawerHeader({ title, titleId, subtitle, actions, onClose }: HeaderProps) {
   return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', px: { xs: 2, sm: 3 }, py: 1, borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <Typography id={titleId} variant="h2" component="h2" noWrap>{title}</Typography>
         {subtitle && <Typography variant="caption" color="text.secondary" component="div" noWrap>{subtitle}</Typography>}
@@ -135,6 +136,20 @@ export type DetailDrawerProps = Readonly<{
   children: ReactNode;
 }>;
 
+/** The part of a drawer that scrolls: a tab stop named after the drawer while there is nothing inside to tab to. */
+function DrawerBody({ titleId, children }: Readonly<{ titleId: string; children: ReactNode }>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stop = useScrollStop(ref);
+  return (
+    <Box
+      ref={ref} {...(stop && { role: 'group', tabIndex: 0, 'aria-labelledby': titleId })}
+      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: { xs: 2, sm: 3 }, '&:focus-visible': { outlineOffset: -2 } }}
+    >
+      <PanelBoundary>{children}</PanelBoundary>
+    </Box>
+  );
+}
+
 /** A record's details over the page from the right (a research candidate, a job): header, body, footer actions. */
 export function DetailDrawer({ open, onClose, title, subtitle, actions, footer, width = 'sm', children }: DetailDrawerProps) {
   const titleId = useId();
@@ -142,11 +157,11 @@ export function DetailDrawer({ open, onClose, title, subtitle, actions, footer, 
   return (
     <Drawer anchor="right" open={open} onClose={onClose} slotProps={{ paper: { sx: { width: '100%', maxWidth: px, display: 'flex', flexDirection: 'column' }, role: 'dialog', 'aria-labelledby': titleId } as object }}>
       <DrawerHeader title={title} titleId={titleId} subtitle={subtitle} actions={actions} onClose={onClose} />
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1.5 }}><PanelBoundary>{children}</PanelBoundary></Box>
+      <DrawerBody titleId={titleId}>{children}</DrawerBody>
       {footer && (
         <>
           <Divider />
-          <Stack direction="row" spacing={1} sx={{ p: 1.5, justifyContent: 'flex-end', flexShrink: 0, flexWrap: 'wrap', gap: 1 }}>{footer}</Stack>
+          <Stack direction="row" spacing={1} sx={{ px: { xs: 2, sm: 3 }, py: 1.5, justifyContent: 'flex-end', flexShrink: 0, flexWrap: 'wrap', gap: 1 }}>{footer}</Stack>
         </>
       )}
     </Drawer>

@@ -72,7 +72,7 @@ export function TemplatesList({ title }: Readonly<{ title: string }>) {
         </Box>
       ),
     },
-    { field: 'slug', header: 'Slug', render: (r) => <Box component="code" sx={{ fontSize: 12 }}>{r.slug}</Box> },
+    { field: 'slug', header: 'Slug', render: (r) => <Box component="code" sx={{ fontSize: '0.8125rem' }}>{r.slug}</Box> },
     { field: 'audience', header: 'For', type: 'enum', options: audiences.options, render: (r) => <StatusChip label={audiences.label(r.audience)} tone={r.audience === 'static' ? 'neutral' : 'info'} /> },
     { field: 'subject', header: 'Subject', minWidth: 220 },
     { field: 'active', header: 'Active', type: 'boolean', render: (r) => <StatusChip label={r.active ? 'Active' : 'Off'} tone={r.active ? 'good' : 'neutral'} /> },
