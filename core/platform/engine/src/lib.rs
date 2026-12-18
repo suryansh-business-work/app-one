@@ -19,6 +19,7 @@ mod it;
 pub mod jobs;
 pub mod links;
 pub mod live;
+pub mod lookups;
 pub mod mail;
 pub mod mcp;
 pub mod media;
@@ -224,6 +225,7 @@ pub async fn connect(
         hooks,
         live,
         jobs_wake: Arc::new(Notify::new()),
+        lookup_state: Arc::default(),
     };
     let mut attempt = 0_u32;
     loop {
@@ -234,6 +236,7 @@ pub async fn connect(
             files::ensure_indexes(&db).await?;
             jobs::ensure_indexes(&db).await?;
             ai::ensure_indexes(&db).await?;
+            lookups::ensure_indexes(&db).await?;
             views::ensure_indexes(&db).await?;
             sender::ensure_indexes(&db).await?;
             links::ensure_indexes(&db).await?;

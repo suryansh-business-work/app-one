@@ -5,6 +5,7 @@
 use crate::Integrations;
 use crate::adapters::{self, Outbound, Sent};
 use crate::ai::{self, Answer, Ask};
+use crate::lookups::{self, Fault};
 use crate::providers;
 use crate::store::{self, Status};
 use mongodb::bson::{Document, doc};
@@ -33,11 +34,17 @@ pub const AI_ANSWER: &str = "integrations.ai-answers.created";
 /// asked any more: it would cost money and nobody would read it.
 const AI_STALE_MS: i64 = 120_000;
 
+/// Every portal's questions to a search or checking service (`portal_engine::lookups`).
+pub const LOOKUPS: &str = "*.lookup-requests.created";
+pub const LOOKUP_ANSWER: &str = "integrations.lookup-answers.created";
+/// Portals wait 70 seconds for a lookup.
+const LOOKUP_STALE_MS: i64 = 65_000;
+
 pub fn bindings() -> Vec<String> {
     REQUESTS
         .iter()
         .flat_map(|(p, m)| [format!("{p}.{m}.created"), format!("{p}.{m}.updated")])
-        .chain([AI_REQUESTS.to_owned()])
+        .chain([AI_REQUESTS.to_owned(), LOOKUPS.to_owned()])
         .collect()
 }
 
@@ -383,6 +390,33 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     Ok(())
 }
 
+/// Sends an answer back to the portal that asked: `source` is its question.
+async fn reply(
+    records: &Records,
+    ev: &Envelope,
+    kind: &str,
+    source: &str,
+    title: &str,
+    values: Value,
+) -> Result<(), String> {
+    let back = Envelope::new(
+        kind,
+        "integrations",
+        &ev.org_id,
+        "integrations@events",
+        ev.hops + 1,
+        json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": title, "values": values, "changed": [], "source": source }),
+    );
+    records
+        .db
+        .collection::<Document>(OUTBOX)
+        .insert_one(back.outbox_doc())
+        .await
+        .map_err(|e| e.to_string())?;
+    records.outbox_ready.notify_one();
+    Ok(())
+}
+
 /// Is the event a portal's question to a model?
 pub fn is_ai_request(ev: &Envelope) -> bool {
     ev.kind == format!("{}.ai-requests.created", ev.source)
@@ -489,21 +523,126 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
         }
     };
     // The answer first: the person is waiting for it, the log entry is not.
-    let reply = Envelope::new(
-        AI_ANSWER,
-        "integrations",
-        org,
-        "integrations@events",
-        ev.hops + 1,
-        json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": feature, "values": back, "changed": [], "source": source }),
-    );
+    reply(records, ev, AI_ANSWER, &source, &feature, back).await?;
+    let actor = Actor {
+        email: "integrations@events".into(),
+        hops: ev.hops + 1,
+    };
     records
-        .db
-        .collection::<Document>(OUTBOX)
-        .insert_one(reply.outbox_doc())
+        .create(org, MODULE, &delivery, Some(source), &actor)
         .await
-        .map_err(|e| e.to_string())?;
-    records.outbox_ready.notify_one();
+        .map_err(|e| format!("{}: {:?}", e.message, e.extra))?;
+    Ok(())
+}
+
+/// Is the event a portal's question to a search or checking service?
+pub fn is_lookup(ev: &Envelope) -> bool {
+    ev.kind == format!("{}.lookup-requests.created", ev.source)
+}
+
+/// Answers one lookup on the organization's connection for it. The delivery keeps who asked and how it ended, never
+/// what was looked up or found. "What is connected?" (`status`) is answered at once and not logged.
+pub async fn look_up(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
+    let values = ev
+        .data
+        .get("values")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if s(&values, "status") != "queued" {
+        return Ok(());
+    }
+    let source = source_ref(ev).ok_or("the event has no record id")?;
+    let org = ev.org_id.as_str();
+    let kind = s(&values, "kind");
+    let requester = catalog()
+        .apps
+        .iter()
+        .find(|a| a.id == ev.source)
+        .map_or(ev.source.clone(), |a| a.name.clone());
+    if kind == portal_engine::lookups::STATUS {
+        let mut kinds = Vec::new();
+        for k in [
+            portal_engine::lookups::PLACES,
+            portal_engine::lookups::WEB,
+            portal_engine::lookups::EMAIL,
+        ] {
+            let Some((slot, _)) = lookups::slot(k) else {
+                continue;
+            };
+            if pick(records, org, &ev.source, &requester, slot)
+                .await
+                .is_ok()
+            {
+                kinds.push(k);
+            }
+        }
+        let back =
+            json!({ "channel": "lookup", "status": "completed", "data": { "kinds": kinds } });
+        return reply(records, ev, LOOKUP_ANSWER, &source, &kind, back).await;
+    }
+    let _turn = ext.asking.clone().acquire_owned().await;
+    if records
+        .find_by_source(org, MODULE, &source)
+        .await
+        .map_err(|e| e.message)?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    let mut via = (String::new(), String::new());
+    let outcome: Result<Value, Fault> = async {
+        if age_ms(ev) > LOOKUP_STALE_MS {
+            return Err("the question waited too long and was not asked. Try again."
+                .to_owned()
+                .into());
+        }
+        let (slot, _) =
+            lookups::slot(&kind).ok_or_else(|| format!("Unknown lookup \"{kind}\"."))?;
+        let doc = pick(records, org, &ev.source, &requester, slot).await?;
+        let conn = store::open(&ext.vault, &doc)?;
+        via = (conn.provider.name.clone(), conn.name.clone());
+        let limit = values.get("limit").and_then(Value::as_u64).unwrap_or(10);
+        lookups::run(
+            &ext.ctx,
+            &conn,
+            &kind,
+            &s(&values, "query"),
+            usize::try_from(limit).unwrap_or(10),
+        )
+        .await
+    }
+    .await;
+    let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let name = lookups::slot(&kind).map_or("Lookup", |(_, n)| n);
+    let mut delivery = Map::new();
+    for (k, v) in [
+        ("summary", json!(name)),
+        ("channel", json!("lookup")),
+        ("person", json!(s(&values, "person"))),
+        ("requestedBy", json!(requester)),
+        ("provider", json!(via.0)),
+        ("connection", json!(via.1)),
+        ("durationMs", json!(took)),
+        ("sentAt", json!(now_iso())),
+    ] {
+        delivery.insert(k.into(), v);
+    }
+    let back = match outcome {
+        Ok(data) => {
+            delivery.insert("status".into(), json!("completed"));
+            json!({ "channel": "lookup", "status": "completed", "data": data })
+        }
+        Err(f) => {
+            tracing::warn!(org, source = %source, error = %f.message, "a lookup failed");
+            let why = crate::http::truncate(&f.message, 400);
+            delivery.insert("status".into(), json!("failed"));
+            delivery.insert("error".into(), json!(why));
+            json!({ "channel": "lookup", "status": "failed", "error": why, "http": f.http })
+        }
+    };
+    reply(records, ev, LOOKUP_ANSWER, &source, name, back).await?;
     let actor = Actor {
         email: "integrations@events".into(),
         hops: ev.hops + 1,
@@ -592,6 +731,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 11);
+        assert_eq!(bindings().len(), 12);
     }
 }

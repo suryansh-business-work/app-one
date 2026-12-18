@@ -1,10 +1,17 @@
-//! The outside sources the external quality checks read: the lead's website, a maps listing through a web-search
-//! provider (Serper places, `CRM_SERPER_API_KEY`), and a social-profile provider (`CRM_SOCIAL_PROVIDER_URL`, which
-//! answers `{ name, followers, lastPostAt, url }` for `?profile=<link>`). A provider that is not set up, refuses, is
-//! rate limited or fails answers a diagnostic, never an outcome: API trouble is never counted against a lead.
+//! The outside sources the external quality checks read: the lead's website, a maps listing, and the public profile.
+//!
+//! Places and web pages come from the search provider the organization connected in Integrations
+//! (`portal_engine::lookups`); without one, from the server's own Serper key (`CRM_SERPER_API_KEY`) when it has one.
+//! A profile comes from a social-profile provider (`CRM_SOCIAL_PROVIDER_URL`, which answers
+//! `{ name, followers, lastPostAt, url }` for `?profile=<link>`), else from what the web search shows of it. A provider
+//! that is not set up, refuses, is rate limited or fails answers a diagnostic, never an outcome: API trouble is never
+//! counted against a lead.
 
+use portal_engine::lookups::{Lookup, PLACES, WEB};
+use portal_engine::records::Records;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// Diagnostic codes. The first group is API trouble (the provider's fault); the rest are about the evidence.
@@ -105,24 +112,120 @@ impl Providers {
     }
 }
 
+/// What the organization connected in Integrations.
+struct Connected {
+    records: Records,
+    org: String,
+    kinds: BTreeSet<String>,
+}
+
 /// The client (and DNS endpoint) and the providers the external checks use.
 pub struct Outside<'a> {
     pub crm: &'a crate::Crm,
     pub http: &'a reqwest::Client,
     pub providers: Providers,
+    connected: Option<Connected>,
 }
 
 impl<'a> Outside<'a> {
-    pub fn of(crm: &'a crate::Crm) -> Self {
-        Self::with(crm, crm.providers())
+    pub async fn of(crm: &'a crate::Crm, records: &Records, org: &str) -> Self {
+        Self {
+            connected: Some(Connected {
+                records: records.clone(),
+                org: org.to_owned(),
+                kinds: records.lookups().available(org).await,
+            }),
+            ..Self::with(crm, crm.providers())
+        }
     }
 
+    /// [`Outside::of`] when the outside checks are wanted.
+    pub async fn when(
+        wanted: bool,
+        crm: &'a crate::Crm,
+        records: &Records,
+        org: &str,
+    ) -> Option<Self> {
+        if wanted {
+            Some(Self::of(crm, records, org).await)
+        } else {
+            None
+        }
+    }
+
+    /// The server's own providers only.
     pub fn with(crm: &'a crate::Crm, providers: Providers) -> Self {
         Self {
             crm,
             http: &crm.http,
             providers,
+            connected: None,
         }
+    }
+
+    /// The organization's own connection for this kind of question.
+    fn own(&self, kind: &str) -> Option<&Connected> {
+        self.connected.as_ref().filter(|c| c.kinds.contains(kind))
+    }
+
+    /// Whether anyone answers places and web searches here.
+    pub fn searches(&self) -> bool {
+        self.providers.serper_key.is_some()
+            || (self.own(PLACES).is_some() && self.own(WEB).is_some())
+    }
+
+    /// Places (`places`) or pages (`web`) for a query, in the shape of `portal_engine::lookups`.
+    pub async fn find(&self, kind: &str, query: &str, limit: usize) -> Result<Vec<Value>, Trouble> {
+        if let Some(c) = self.own(kind) {
+            let l = Lookup::new(kind, query).limit(u32::try_from(limit).unwrap_or(10));
+            return match c.records.lookups().ask(&c.org, l).await {
+                Ok(v) => Ok(v["items"].as_array().cloned().unwrap_or_default()),
+                Err(e) => Err(Trouble::new(
+                    e.http.map_or(TEMPORARY_ERROR, code_for_status),
+                    e.message,
+                )),
+            };
+        }
+        let Some(key) = self.providers.serper_key.as_deref() else {
+            return Err(Trouble::new(
+                PERMISSION_MISSING,
+                "Connect a web search provider in Integrations to run this check.",
+            ));
+        };
+        let (url, list) = if kind == PLACES {
+            (&self.providers.serper_url, "places")
+        } else {
+            (&self.providers.search_url, "organic")
+        };
+        let res = self
+            .http
+            .post(url)
+            .header("X-API-KEY", key)
+            .json(&json!({ "q": query, "num": limit }))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| {
+                Trouble::new(TEMPORARY_ERROR, format!("The search did not answer ({e})."))
+            })?;
+        let status = res.status().as_u16();
+        if status >= 400 {
+            return Err(Trouble::new(
+                code_for_status(status),
+                format!("The search answered {status}."),
+            ));
+        }
+        let body: Value = res.json().await.map_err(|_| {
+            Trouble::new(TEMPORARY_ERROR, "The search answered something unreadable.")
+        })?;
+        let mut items = body[list].as_array().cloned().unwrap_or_default();
+        items.truncate(limit);
+        for p in &mut items {
+            if let Some(cid) = p["cid"].as_str() {
+                p["url"] = json!(format!("https://maps.google.com/?cid={cid}"));
+            }
+        }
+        Ok(items)
     }
 }
 
@@ -206,50 +309,17 @@ pub async fn maps_listing(
     name: &str,
     city: &str,
 ) -> Result<Option<Listing>, Trouble> {
-    let Some(key) = out.providers.serper_key.as_deref() else {
-        return Err(Trouble::new(
-            PERMISSION_MISSING,
-            "Maps checks need a web-search provider key (CRM_SERPER_API_KEY).",
-        ));
-    };
     let q = if city.is_empty() {
         name.to_owned()
     } else {
         format!("{name} {city}")
     };
-    let res = out
-        .http
-        .post(&out.providers.serper_url)
-        .header("X-API-KEY", key)
-        .json(&json!({ "q": q }))
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|e| {
-            Trouble::new(
-                TEMPORARY_ERROR,
-                format!("The maps search did not answer ({e})."),
-            )
-        })?;
-    let status = res.status().as_u16();
-    if status >= 400 {
-        return Err(Trouble::new(
-            code_for_status(status),
-            format!("The maps search answered {status}."),
-        ));
-    }
-    let body: Value = res.json().await.map_err(|_| {
-        Trouble::new(
-            TEMPORARY_ERROR,
-            "The maps search answered something unreadable.",
-        )
-    })?;
-    Ok(pick_listing(name, &body))
+    Ok(pick_listing(name, &out.find(PLACES, &q, 10).await?))
 }
 
-/// The first place of a Serper answer whose title matches the name.
-pub fn pick_listing(name: &str, body: &Value) -> Option<Listing> {
-    body.get("places")?.as_array()?.iter().find_map(|p| {
+/// The first place whose title matches the name.
+pub fn pick_listing(name: &str, places: &[Value]) -> Option<Listing> {
+    places.iter().find_map(|p| {
         let title = p.get("title")?.as_str()?.to_owned();
         if !names_match(name, &title) {
             return None;
@@ -266,11 +336,11 @@ pub fn pick_listing(name: &str, body: &Value) -> Option<Listing> {
                 .or_else(|| p.get("reviews"))
                 .and_then(Value::as_i64),
             url: p
-                .get("cid")
+                .get("url")
                 .and_then(Value::as_str)
-                .map(|c| format!("https://maps.google.com/?cid={c}"))
-                .or_else(|| p.get("website").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default(),
+                .or_else(|| p.get("website").and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_owned(),
             title,
         })
     })
@@ -287,12 +357,65 @@ pub struct Profile {
     pub url: String,
 }
 
+/// A link without its scheme, `www.`, query and closing slash: `instagram.com/bluecafe`.
+fn bare_link(link: &str) -> String {
+    let l = link.trim().to_lowercase();
+    let l = l
+        .strip_prefix("https://")
+        .or_else(|| l.strip_prefix("http://"))
+        .unwrap_or(&l);
+    let l = l.strip_prefix("www.").unwrap_or(l);
+    l.split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// "12.5K Followers" in a text → 12500.
+pub fn followers_in(text: &str) -> Option<i64> {
+    let re =
+        regex::Regex::new(r"(?i)(\d[\d,]*(?:\.\d+)?)\s*([KMB])?\+?\s+(?:followers|subscribers)\b")
+            .expect("followers pattern");
+    let m = re.captures(text)?;
+    let n: f64 = m[1].replace(',', "").parse().ok()?;
+    let times = match m.get(2).map(|s| s.as_str().to_ascii_uppercase()).as_deref() {
+        Some("K") => 1e3,
+        Some("M") => 1e6,
+        Some("B") => 1e9,
+        _ => 1.0,
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    Some((n * times).round() as i64)
+}
+
+/// A profile as the web search shows it: its own page among the results, with the follower count the result names.
+pub fn pick_profile(link: &str, pages: &[Value]) -> Option<Profile> {
+    let want = bare_link(link);
+    let page = pages
+        .iter()
+        .find(|p| p["link"].as_str().is_some_and(|l| bare_link(l) == want))?;
+    let (title, snippet) = (
+        page["title"].as_str().unwrap_or_default(),
+        page["snippet"].as_str().unwrap_or_default(),
+    );
+    Some(Profile {
+        name: crate::research::discovery::social_name(title),
+        followers: followers_in(snippet).or_else(|| followers_in(title)),
+        last_post_at: None,
+        url: link.to_owned(),
+    })
+}
+
 pub async fn social_profile(out: &Outside<'_>, link: &str) -> Result<Profile, Trouble> {
     let Some(url) = out.providers.social_url.as_deref() else {
-        return Err(Trouble::new(
-            PERMISSION_MISSING,
-            "Social checks need a social-profile provider (CRM_SOCIAL_PROVIDER_URL).",
-        ));
+        let pages = out.find(WEB, &bare_link(link), 10).await?;
+        return pick_profile(link, &pages).ok_or_else(|| {
+            Trouble::new(
+                UNVERIFIABLE_PROFILE,
+                "The web search does not show this profile.",
+            )
+        });
     };
     let mut req = out
         .http
@@ -390,14 +513,35 @@ mod tests {
 
     #[test]
     fn a_listing_is_picked_by_name() {
-        let body = json!({ "places": [
-            { "title": "Other Place", "address": "x" },
-            { "title": "Blue Cafe Koramangala", "address": "80 Ft Rd", "rating": 4.5, "ratingCount": 312, "cid": "42" },
-        ]});
+        let body = [
+            json!({ "title": "Other Place", "address": "x" }),
+            json!({ "title": "Blue Cafe Koramangala", "address": "80 Ft Rd", "rating": 4.5, "ratingCount": 312,
+                "url": "https://maps.google.com/?cid=42" }),
+        ];
         let l = pick_listing("Blue Cafe", &body).unwrap();
         assert_eq!(l.reviews, Some(312));
         assert_eq!(l.url, "https://maps.google.com/?cid=42");
         assert!(pick_listing("Green Bistro", &body).is_none());
+    }
+
+    #[test]
+    fn a_profile_is_read_from_the_search_result() {
+        let pages = [
+            json!({ "title": "Blue Cafe fans", "link": "https://www.instagram.com/bluecafefans/", "snippet": "9M followers" }),
+            json!({ "title": "Blue Cafe (@bluecafe) • Instagram photos", "link": "https://www.instagram.com/bluecafe/?hl=en",
+                "snippet": "12.5K Followers, 80 Following, 210 Posts" }),
+        ];
+        let p = pick_profile("instagram.com/BlueCafe", &pages).unwrap();
+        assert_eq!((p.name.as_str(), p.followers), ("Blue Cafe", Some(12_500)));
+        assert!(pick_profile("https://instagram.com/blue", &pages).is_none());
+        for (text, n) in [
+            ("1,234 followers", Some(1234)),
+            ("2M+ subscribers", Some(2_000_000)),
+            ("1.2b Followers", Some(1_200_000_000)),
+            ("Following 12", None),
+        ] {
+            assert_eq!(followers_in(text), n, "{text}");
+        }
     }
 
     #[test]

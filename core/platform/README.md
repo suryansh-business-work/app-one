@@ -328,6 +328,7 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Live push (server-sent events) | `live.rs` | always | `/api/o/:org/live` |
 | Scheduled jobs, one replica per tick | `schedule.rs` | `Extension::schedules` | none |
 | AI calls (prompt keys, strict JSON, usage limits) | `ai.rs` | `Extension::ai_prompts` | `/api/o/:org/ai/…` |
+| Web search, places search and email checks | `lookups.rs` | `Extension::lookups` | none |
 | Staff directory | `staff.rs` | always | `/api/o/:org/staff` |
 | Mail through the portal's outbox, @mention emails | `mail.rs` | `Extension::mail_outbox` | none |
 | Saved table views and dashboard layouts (per person) | `views.rs` | always | `/api/o/:org/views/…`, `/api/o/:org/layouts/…` |
@@ -604,6 +605,23 @@ let v: Verdict = records.ai().ask_json(&org, AiAsk::new("crm.score.user").system
     .var("lead", lead_json).by(&user.email)).await?;
 ```
 
+**Lookups** (`portal_engine::lookups`). A places search, a web search and an email check through the provider the
+organization connected in Integrations (Serper, SerpApi, Reacher, ZeroBounce). The portal holds no key: the question
+goes out as `<portal>.lookup-requests.created`, the answer comes back as `integrations.lookup-answers.created`.
+`available` (believed for a minute) says which kinds are connected; a refusal keeps the provider's HTTP status.
+
+```rust
+fn lookups(&self) -> bool { true }
+
+let l = records.lookups();
+if l.available(&org).await.contains(PLACES) {
+    let found = l.ask(&org, Lookup::new(PLACES, "Blue Cafe Pune").limit(8).by(&user.email)).await?;
+    for place in found["items"].as_array().into_iter().flatten() { /* title, address, phoneNumber, … */ }
+}
+```
+
+Tests: `harness.connect_lookups(org, &["places"])`, then `harness.lookup_reply(org, Ok(data))` or `Err((429, why))`.
+
 **Staff directory** (`portal_engine::staff`): `records.staff().search(&org, Some("asha"), &[], 20)`,
 `records.staff().is_staff(&org, email)` (an assignee or @mention must be a colleague), `records.staff().name_of(email)`.
 
@@ -752,6 +770,7 @@ with status `queued`, Integrations sends it through the organization's connectio
 | Email | Gmail / Google Workspace, Microsoft 365, SMTP, Mailflare, SendGrid, Resend |
 | Social | Facebook Pages, Instagram, Threads, LinkedIn, X, YouTube |
 | Maps | Google Maps, Leaflet (OpenStreetMap), Mapbox |
+| Search and checks | Serper, SerpApi (web and places search), Reacher, ZeroBounce (email checks) |
 
 | Request (portal.module) | Sends when | Result written back |
 | --- | --- | --- |

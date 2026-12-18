@@ -14,9 +14,9 @@ const STATUS: Record<Connection['status'], { label: string; color: 'success' | '
 };
 
 /** Kinds of connection that only answer a test: nothing is sent through them from here. */
-const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics']);
+const TEST_ONLY = new Set<Provider['category']>(['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify']);
 
-/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS and analytics only test. */
+/** The one thing a connection can do besides a test: send, ask or upload. Maps, stores, code, DNS, analytics, search and email checks only test. */
 export function primaryAction(provider: Provider): { action: RowAction; label: string } | null {
   if (provider.category === 'storage') return { action: 'upload', label: 'Upload' };
   if (provider.category === 'ai') return { action: 'send', label: 'Try a prompt' };

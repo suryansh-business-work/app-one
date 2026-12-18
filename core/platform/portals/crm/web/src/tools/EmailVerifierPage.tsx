@@ -27,8 +27,9 @@ const RESULT: Record<CheckResult['status'], { label: string; tone: Tone; meaning
   unknown: { label: 'Unknown', tone: 'neutral', meaning: 'The mail server did not say whether the address exists.' },
 };
 const METHOD: Record<CheckResult['method'], string> = {
+  provider: 'Checked by your email checking provider.',
   reacher: 'Checked with the mail server (SMTP).',
-  dns: 'Checked the format and the domain\'s mail server; the mailbox itself was not asked.',
+  dns: 'Checked the format and the domain\'s mail server; the mailbox itself was not asked. Connect an email checking provider in Integrations to check mailboxes.',
   syntax: 'The format is wrong, so nothing else was checked.',
 };
 const STATUS_OPTIONS = [

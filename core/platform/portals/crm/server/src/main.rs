@@ -105,6 +105,11 @@ impl Extension for Crm {
         kinds
     }
 
+    /// Places and web searches, and email checks, through the organization's connections in Integrations.
+    fn lookups(&self) -> bool {
+        true
+    }
+
     fn ai_prompts(&self) -> Vec<portal_engine::ai::PromptDef> {
         let mut prompts = Vec::new();
         prompts.extend(leads::ai_prompts());

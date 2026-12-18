@@ -1,6 +1,6 @@
 //! Lead discovery (Duncit `leadResearch.discovery.ts`, `leadResearch.discoveryStep.ts`, `leadResearch.ai.ts`): a
 //! background job that plans up to 6 searches (the AI prompt `crm.lead_research.plan`, else the typed words), runs
-//! each against each source (the maps search and the social-profile search, both through Serper), reads up to 8
+//! each against each source (the maps search and the social-profile search, through the organization's web search provider), reads up to 8
 //! results, optionally asks the AI for evidence quotes (kept only when they appear word for word), and saves the
 //! results as DISCOVERY candidates, until the target of qualifying candidates is reached or the searches run out.
 
@@ -9,13 +9,14 @@ use super::service::{self, SaveOpts, type_label};
 use crate::Crm;
 use crate::quality::engine::Decision;
 use crate::quality::events::Via;
-use crate::quality::providers::{Outside, Providers, code_for_status};
+use crate::quality::providers::Outside;
 use crate::quality::{self, model};
 use crate::store;
 use axum::http::StatusCode;
 use portal_engine::ai::{AiAsk, PromptDef};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::jobs::{JobCtx, JobKind, JobQuery, NewJob, Step};
+use portal_engine::lookups::{PLACES, WEB};
 use portal_engine::records::Records;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -346,14 +347,10 @@ pub async fn plan(
 fn not_configured() -> ApiError {
     ApiError {
         status: StatusCode::SERVICE_UNAVAILABLE,
-        message: "Lead discovery needs the web-search provider key (CRM_SERPER_API_KEY). Ask an admin to set it up."
+        message: "Lead discovery needs a web search provider. Ask an admin to connect one in Integrations."
             .into(),
         extra: Some(("code", json!("NOT_CONFIGURED"))),
     }
-}
-
-pub fn configured(p: &Providers) -> bool {
-    p.serper_key.is_some()
 }
 
 /// Starts a discovery: at most 2 running per person.
@@ -377,7 +374,7 @@ pub async fn start(
             extra: Some(("fields", Value::Object(fields))),
         });
     }
-    if !configured(&crm.providers()) {
+    if !Outside::of(crm, records, org).await.searches() {
         return Err(not_configured());
     }
     let running = records
@@ -465,11 +462,11 @@ fn listing_text(p: &Value) -> String {
 /// A maps result as a candidate.
 pub fn from_place(p: &Value, r: &Request) -> Input {
     let title = p["title"].as_str().unwrap_or_default().to_owned();
-    let url = p["cid"]
+    let url = p["url"]
         .as_str()
-        .map(|c| format!("https://maps.google.com/?cid={c}"))
-        .or_else(|| p["website"].as_str().map(str::to_owned))
-        .unwrap_or_default();
+        .or_else(|| p["website"].as_str())
+        .unwrap_or_default()
+        .to_owned();
     Input {
         name: title.clone(),
         lead_type: r.lead_type.clone(),
@@ -546,52 +543,22 @@ pub fn from_social(o: &Value, r: &Request) -> Input {
 
 /// Runs one search: up to 8 results as candidates.
 pub async fn run_search(
-    http: &reqwest::Client,
-    p: &Providers,
+    outside: &Outside<'_>,
     s: &Search,
     r: &Request,
 ) -> Result<Vec<Input>, String> {
-    let key = p
-        .serper_key
-        .as_deref()
-        .ok_or("The web-search provider key is not set.")?;
-    let (url, q) = if s.source == "maps" {
-        (p.serper_url.clone(), s.query.clone())
+    let maps = s.source == "maps";
+    let found = if maps {
+        outside.find(PLACES, &s.query, RESULTS_PER_SEARCH).await
     } else {
-        (
-            p.search_url.clone(),
-            format!("site:instagram.com {}", s.query),
-        )
+        let q = format!("site:instagram.com {}", s.query);
+        outside.find(WEB, &q, RESULTS_PER_SEARCH).await
     };
-    let res = http
-        .post(&url)
-        .header("X-API-KEY", key)
-        .json(&json!({ "q": q, "num": RESULTS_PER_SEARCH }))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("The search did not answer ({e})."))?;
-    let status = res.status().as_u16();
-    if status >= 400 {
-        return Err(format!(
-            "The search answered {status} ({}).",
-            code_for_status(status)
-        ));
-    }
-    let body: Value = res
-        .json()
-        .await
-        .map_err(|_| "The search answered something unreadable.".to_owned())?;
-    let rows = if s.source == "maps" {
-        body["places"].as_array().cloned().unwrap_or_default()
-    } else {
-        body["organic"].as_array().cloned().unwrap_or_default()
-    };
-    Ok(rows
+    Ok(found
+        .map_err(|t| format!("{} ({})", t.message, t.code))?
         .iter()
-        .take(RESULTS_PER_SEARCH)
         .map(|row| {
-            if s.source == "maps" {
+            if maps {
                 from_place(row, r)
             } else {
                 from_social(row, r)
@@ -673,8 +640,8 @@ async fn step(crm: Arc<Crm>, ctx: JobCtx) -> Result<Step, String> {
     if ctx.cancelled().await {
         return Ok(next.result(json!({ "cancelled": true })));
     }
-    let providers = crm.providers();
-    let found = match run_search(&crm.http, &providers, search, &p.request).await {
+    let outside = Outside::of(&crm, &ctx.records, &ctx.org).await;
+    let found = match run_search(&outside, search, &p.request).await {
         Ok(f) => f,
         Err(e) => {
             // A failed search fails that search, not the job.
@@ -704,7 +671,6 @@ async fn step(crm: Arc<Crm>, ctx: JobCtx) -> Result<Step, String> {
         }
         inputs.push(input);
     }
-    let outside = Outside::of(&crm);
     let job_id = ctx.id.clone();
     let report = if inputs.is_empty() {
         json!({ "saved": [], "duplicates": [], "alreadyQueued": [], "refused": [] })
@@ -859,7 +825,7 @@ mod tests {
             category: "Cafe".into(),
             ..Request::default()
         };
-        let p = json!({ "title": "Blue Cafe", "address": "FC Road", "phoneNumber": "+91 98765 43210", "rating": 4.4, "ratingCount": 120, "cid": "7" });
+        let p = json!({ "title": "Blue Cafe", "address": "FC Road", "phoneNumber": "+91 98765 43210", "rating": 4.4, "ratingCount": 120, "url": "https://maps.google.com/?cid=7" });
         let c = from_place(&p, &r);
         assert_eq!(c.phones, vec!["+91 98765 43210"]);
         assert_eq!(c.sources[0].url, "https://maps.google.com/?cid=7");

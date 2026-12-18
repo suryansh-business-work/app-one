@@ -84,7 +84,8 @@
       "slots": [
         "ai"
       ]
-    }
+    },
+    { "id": "lookups", "name": "Search and checks", "summary": "Where portals look up a business and check an email address.", "slots": ["search", "verify"] }
   ],
   "slots": [
     {
@@ -191,7 +192,9 @@
       "id": "ai",
       "name": "AI models",
       "summary": "The model portals ask for text."
-    }
+    },
+    { "id": "search", "name": "Web search", "summary": "Web and places search portals look facts up with." },
+    { "id": "verify", "name": "Email checks", "summary": "Checks whether an email address can receive mail." }
   ],
   "providers": [
     {
@@ -2796,6 +2799,96 @@
       "setup": [
         "Perplexity has no free key check: each test runs one small paid request."
       ]
+    },
+    {
+      "id": "serper",
+      "name": "Serper",
+      "category": "search",
+      "color": "#4A6CF7",
+      "icon": null,
+      "monogram": "SE",
+      "auth": "key",
+      "summary": "Google web and places search with a simple key.",
+      "docs": "https://serper.dev/playground",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "serper.dev → Dashboard → API Keys. New accounts get free searches."
+        }
+      ],
+      "setup": [
+        "Portals use it to look up a business: its maps listing, website and public profiles."
+      ]
+    },
+    {
+      "id": "serpapi",
+      "name": "SerpApi",
+      "category": "search",
+      "color": "#1A56DB",
+      "icon": null,
+      "monogram": "SA",
+      "auth": "key",
+      "summary": "Google search and Google Maps results as data.",
+      "docs": "https://serpapi.com/search-api",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "serpapi.com → Your account → Api Key."
+        }
+      ],
+      "setup": [
+        "Portals use it to look up a business: its maps listing, website and public profiles."
+      ]
+    },
+    {
+      "id": "reacher",
+      "name": "Reacher",
+      "category": "verify",
+      "color": "#6979F8",
+      "icon": null,
+      "monogram": "RE",
+      "auth": "key",
+      "summary": "Checks a mailbox without sending an email.",
+      "docs": "https://docs.reacher.email/getting-started/quickstart",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "app.reacher.email → Dashboard → API key."
+        }
+      ],
+      "setup": [
+        "Reacher has no free key check: each test checks one address."
+      ]
+    },
+    {
+      "id": "zerobounce",
+      "name": "ZeroBounce",
+      "category": "verify",
+      "color": "#F7B500",
+      "icon": null,
+      "monogram": "ZB",
+      "auth": "key",
+      "summary": "Email checks with catch-all, disposable and role address detection.",
+      "docs": "https://www.zerobounce.net/docs/email-validation-api-quickstart/",
+      "fields": [
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "zerobounce.net → API → API Keys & Info. Every check takes one credit."
+        }
+      ],
+      "setup": []
     }
   ]
 }

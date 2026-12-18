@@ -67,7 +67,7 @@ pub async fn verify_email(
     if !e.contains('@') || e.chars().count() > 254 {
         return Err(invalid("email", "Enter a valid email address"));
     }
-    let c = email::check(crm, e).await?;
+    let c = email::check(crm, records, org, by, e).await?;
     let saved = email::record(records, org, by, &c, "single", None).await?;
     Ok(json!({ "check": email::row(&saved), "result": c }))
 }

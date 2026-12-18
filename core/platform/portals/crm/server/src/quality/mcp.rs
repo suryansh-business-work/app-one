@@ -202,7 +202,13 @@ async fn score_lead(
     a: ScoreArgs,
 ) -> portal_engine::error::ApiResult<Value> {
     let l = engine::lead(&call.state.records, &call.org, &a.lead_id).await?;
-    let outside = (a.run_external_checks || a.deep).then(|| Outside::of(crm));
+    let outside = Outside::when(
+        a.run_external_checks || a.deep,
+        crm,
+        &call.state.records,
+        &call.org,
+    )
+    .await;
     let who = by(call);
     let mut run = Run::new(Trigger::Recalculate, Via::Mcp, &who);
     run.outside = outside.as_ref();

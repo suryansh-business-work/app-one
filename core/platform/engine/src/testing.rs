@@ -117,6 +117,11 @@ impl Harness {
             .await
             .expect("connect");
         let records = records.expect("records");
+        // Nobody answers as Integrations here unless a test does, so do not wait long for it.
+        records
+            .lookup_state
+            .status_wait_ms
+            .store(20, std::sync::atomic::Ordering::Relaxed);
         let state = AppState {
             records: records.clone(),
             cfg: Arc::new(cfg),
@@ -330,6 +335,71 @@ impl Harness {
         );
         self.send(ev).await;
         id
+    }
+
+    /// The lookups `org` has connected from now on (for a minute), as Integrations would answer.
+    pub fn connect_lookups(&self, org: &str, kinds: &[&str]) {
+        self.records
+            .lookup_state
+            .remember(org, kinds.iter().map(|k| (*k).to_owned()).collect());
+    }
+
+    /// Answers the newest waiting lookup of `org` as Integrations would: `Ok(data)`, or `Err((http status, why))`.
+    /// Waits up to five seconds for one; its values as Integrations saw them.
+    pub async fn lookup_reply(&self, org: &str, answer: Result<Value, (u16, &str)>) -> Value {
+        use mongodb::bson::{Document, doc};
+        let coll = self
+            .records
+            .db
+            .collection::<Document>(crate::lookups::REQUESTS);
+        let mut row = None;
+        for _ in 0..250 {
+            row = coll
+                .find_one(doc! { "orgId": org, "status": "queued", "kind": { "$ne": crate::lookups::STATUS } })
+                .sort(doc! { "createdAt": -1 })
+                .await
+                .expect("reading lookups");
+            if row.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let row = row.expect("no lookup is waiting");
+        let id = row.get_str("_id").expect("id").to_owned();
+        // The question is stored just before its event.
+        let mut sent = None;
+        for _ in 0..250 {
+            sent = self
+                .records
+                .db
+                .collection::<Document>(crate::events::OUTBOX)
+                .find_one(doc! { "routingKey": format!("{}.lookup-requests.created", self.records.def.id), "body": { "$regex": &id } })
+                .await
+                .expect("reading the outbox");
+            if sent.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let values = match answer {
+            Ok(data) => json!({ "channel": "lookup", "status": "completed", "data": data }),
+            Err((http, why)) => {
+                json!({ "channel": "lookup", "status": "failed", "error": why, "http": http })
+            }
+        };
+        let ev = Envelope::new(
+            "integrations.lookup-answers.created",
+            "integrations",
+            org,
+            "integrations@events",
+            1,
+            json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": "Lookup", "values": values, "changed": [],
+                "source": format!("{}.lookup-requests:{id}", self.records.def.id) }),
+        );
+        self.send(ev).await;
+        sent.and_then(|d| d.get_str("body").ok().map(str::to_owned))
+            .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+            .map_or(Value::Null, |e| e["data"]["values"].clone())
     }
 
     pub async fn drop(self) {

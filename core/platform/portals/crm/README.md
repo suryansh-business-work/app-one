@@ -132,8 +132,11 @@ from a copy of the shared stages, and can go back to them.
 | `GET/PUT broadcast-safety`, `POST broadcast-safety/pause-all`, `POST broadcasts-write` | Daily and hourly caps, the random gap, quiet hours and auto-pause on opt-outs (owners and admins); Pause all; the AI message writer. |
 | `GET leads/import-fields`, `GET leads/import-template`, `POST leads/import`, `GET leads/export`, `POST leads/parse` | Import from a file (≤2000 rows, an error per row), the Excel template, export to Excel or CSV, and Fill with AI (text ≤20 000 chars, ≤50 rows). |
 
-The email verifier asks a DNS-over-HTTPS endpoint (`CRM_DNS_URL`, default Cloudflare) whether the domain takes
-mail. It does not open an SMTP connection.
+The email verifier asks the email checking provider the organization connected in Integrations (Reacher, ZeroBounce;
+`records.lookups()`), else the server's own Reacher (`REACHER_INTERNAL_URL`), else a DNS-over-HTTPS endpoint
+(`CRM_DNS_URL`, default Cloudflare) whether the domain takes mail. Lead discovery and the maps and social quality
+checks use the connected web search provider (Serper, SerpApi) the same way, with the server's `CRM_SERPER_API_KEY` as
+the fallback; without `CRM_SOCIAL_PROVIDER_URL` a profile's followers are read from its web search result.
 
 ## Lead MCP tools
 

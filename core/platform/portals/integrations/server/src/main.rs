@@ -12,6 +12,9 @@ mod dispatch;
 mod domains;
 mod email;
 mod http;
+mod lookups;
+#[cfg(test)]
+mod lookups_tests;
 mod maps;
 mod messaging;
 #[cfg(test)]
@@ -37,7 +40,7 @@ use std::sync::Arc;
 pub struct Integrations {
     pub vault: vault::Vault,
     pub ctx: http::Ctx,
-    /// How many questions to models run at once; the rest wait their turn.
+    /// How many questions to models and lookups run at once; the rest wait their turn.
     pub asking: Arc<tokio::sync::Semaphore>,
 }
 
@@ -71,6 +74,16 @@ impl Extension for Integrations {
                     let _turn = ext.asking.clone().acquire_owned().await;
                     if let Err(e) = dispatch::answer(&ext, &records, &ev).await {
                         tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering an AI request failed");
+                    }
+                });
+                return Ok(());
+            }
+            if dispatch::is_lookup(ev) {
+                // On the side too: a mailbox's own server may keep an email check waiting for a minute.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = dispatch::look_up(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering a lookup failed");
                     }
                 });
                 return Ok(());

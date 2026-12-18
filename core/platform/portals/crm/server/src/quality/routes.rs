@@ -431,7 +431,7 @@ async fn recalculate_one(
     let w = who(&state, &headers, &org).await?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let l = engine::lead(&state.records, &org, &id).await?;
-    let outside = (b.external || b.deep).then(|| Outside::of(&crm));
+    let outside = Outside::when(b.external || b.deep, &crm, &state.records, &org).await;
     let mut run = Run::new(Trigger::Recalculate, Via::Manual, &w.email);
     run.outside = outside.as_ref();
     run.deep = b.deep;
@@ -484,7 +484,7 @@ pub async fn decide_as(
     let m = model::current(&state.records.db, org, &engine::lead_type(&l)).await?;
     let clean = engine::check_decisions(&quality::enabled_items(&m.config), decisions, via)
         .map_err(engine::refuse_problems)?;
-    let outside = external.then(|| Outside::of(crm));
+    let outside = Outside::when(external, crm, &state.records, org).await;
     let mut run = Run::new(Trigger::Evidence, via, by);
     run.decisions = clean;
     run.outside = outside.as_ref();
@@ -605,7 +605,7 @@ async fn run_checks(
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
     let l = engine::lead(&state.records, &org, &id).await?;
-    let outside = Outside::of(&crm);
+    let outside = Outside::of(&crm, &state.records, &org).await;
     let mut run = Run::new(Trigger::Recalculate, Via::Manual, &w.email);
     run.outside = Some(&outside);
     Ok(Json(

@@ -7,7 +7,7 @@ use crate::providers::Category;
 #[cfg(test)]
 use crate::providers::Provider;
 use crate::store::Conn;
-use crate::{ai, analytics, chat, code, domains, email, maps, messaging, storage, stores};
+use crate::{ai, analytics, chat, code, domains, email, lookups, maps, messaging, storage, stores};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use lettre::message::{Mailbox, header::ContentType};
@@ -92,6 +92,7 @@ pub fn supported(p: &Provider) -> bool {
         || code::supported(&p.id)
         || domains::supported(&p.id)
         || analytics::supported(&p.id)
+        || lookups::supported(&p.id)
 }
 
 async fn get(ctx: &Ctx, url: &str, token: &str) -> Result<Value, String> {
@@ -175,6 +176,7 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         Category::Code => return code::test(ctx, conn).await,
         Category::Domains => return domains::test(ctx, conn).await,
         Category::Analytics => return analytics::test(ctx, conn).await,
+        Category::Search | Category::Verify => return lookups::test(ctx, conn).await,
         Category::Chat if chat::supported(&conn.provider.id) => {
             return chat::test(ctx, conn).await;
         }
@@ -448,6 +450,9 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             _ => Err("AI connections only answer prompts.".into()),
         },
         Category::Storage => Err("Storage connections take uploads, not messages.".into()),
+        Category::Search | Category::Verify => {
+            Err("Search and checking connections answer questions, they send nothing.".into())
+        }
         Category::Store | Category::Code | Category::Domains | Category::Analytics => Err(format!(
             "{} connections are tested, not sent through.",
             conn.provider.name

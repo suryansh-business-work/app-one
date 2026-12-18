@@ -589,7 +589,9 @@ fn test_outbound(
         | Category::Store
         | Category::Code
         | Category::Domains
-        | Category::Analytics => {
+        | Category::Analytics
+        | Category::Search
+        | Category::Verify => {
             return Err(ApiError::bad_request(
                 "This connection does not send anything: use Test.",
             ));

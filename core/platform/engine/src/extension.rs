@@ -155,6 +155,11 @@ pub trait Extension: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// Whether this portal asks outside search and checking services (`records.lookups()`).
+    fn lookups(&self) -> bool {
+        false
+    }
+
     /// The module whose records Communications sends as emails (the portal's outbox), for `records.mail()`.
     fn mail_outbox(&self) -> Option<MailOutbox> {
         None
@@ -192,6 +197,7 @@ pub struct Hooks {
     pub(crate) senders: Vec<SenderKind>,
     pub(crate) pages: Vec<PublicPage>,
     pub(crate) media: Vec<MediaSpec>,
+    pub(crate) lookups: bool,
 }
 
 impl std::fmt::Debug for Hooks {
@@ -241,6 +247,7 @@ impl Hooks {
             senders: ext.clone().senders(),
             pages: ext.clone().public_pages(),
             media: ext.media(),
+            lookups: ext.lookups(),
         };
         crate::jobs::check(&hooks.jobs)?;
         crate::schedule::check(&hooks.schedules)?;

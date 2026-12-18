@@ -921,3 +921,96 @@ async fn mcp_tools_cover_the_model_and_the_lead() {
     assert_eq!(pv["saved"], false);
     w.h.drop().await;
 }
+
+/// The organization's own search provider (Integrations) answers before the server's key, and a profile is read from
+/// the web search when no social provider is set up.
+#[tokio::test]
+async fn outside_checks_ask_the_organizations_own_search_provider() {
+    let ext = Crm::new("http://127.0.0.1:1/dns").with_providers(Providers::default());
+    let h = Harness::with_ext(DEFINITION, true, true, Some(Arc::new(ext))).await;
+    h.send(org_event(ORG, 1, "Acme")).await;
+    let crm = Crm::new("http://127.0.0.1:1/dns").with_providers(Providers {
+        serper_key: Some("server".into()),
+        serper_url: "http://127.0.0.1:1/places".into(),
+        ..Providers::default()
+    });
+    let mut cfg = default_config();
+    cfg.criteria[3].sub_criteria[0].auto_check = "maps-reviews-min".into();
+    cfg.criteria[3].sub_criteria[0].threshold = Some(100.0);
+    cfg.criteria[3].sub_criteria[1].auto_check = "social-followers-min".into();
+    cfg.criteria[3].sub_criteria[1].threshold = Some(1000.0);
+    let values = json!({ "name": "Blue Cafe", "city": "Pune", "socialProfile": "https://www.instagram.com/bluecafe/" })
+        .as_object()
+        .unwrap()
+        .clone();
+
+    // Nothing connected: the server's key is what is left.
+    assert!(!Outside::with(&crm, Providers::default()).searches());
+    assert!(Outside::of(&crm, &h.records, ORG).await.searches());
+
+    h.connect_lookups(ORG, &["places", "web"]);
+    let outside = Outside::of(&crm, &h.records, ORG).await;
+    let facts = Facts::default();
+    let (got, sent) = tokio::join!(
+        engine::run_checks(&cfg, &values, &facts, Some(&outside), false),
+        async {
+            let places = h
+                .lookup_reply(
+                    ORG,
+                    Ok(json!({ "items": [{ "title": "Blue Cafe", "address": "FC Road", "ratingCount": 120, "url": "https://maps.example/1" }] })),
+                )
+                .await;
+            let web = h
+                .lookup_reply(
+                    ORG,
+                    Ok(json!({ "items": [{ "title": "Blue Cafe (@bluecafe)", "link": "https://instagram.com/bluecafe", "snippet": "12.5K Followers, 80 Following" }] })),
+                )
+                .await;
+            (places, web)
+        }
+    );
+    assert_eq!(
+        (&sent.0["kind"], &sent.0["query"]),
+        (&json!("places"), &json!("Blue Cafe Pune"))
+    );
+    assert_eq!(
+        (&sent.1["kind"], &sent.1["query"]),
+        (&json!("web"), &json!("instagram.com/bluecafe"))
+    );
+    let note = |k: &str| {
+        got.found
+            .iter()
+            .find(|f| f.key == k)
+            .map(|f| f.note.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        note("fit.need"),
+        "120 reviews on the maps listing (needs 100)."
+    );
+    assert_eq!(
+        note("fit.budget"),
+        "12500 followers on the social profile (needs 1000)."
+    );
+
+    // The provider's refusal is its trouble, and a profile the search does not show is not a failed check.
+    let (got, ()) = tokio::join!(
+        engine::run_checks(&cfg, &values, &facts, Some(&outside), false),
+        async {
+            h.lookup_reply(ORG, Err((429, "Serper answered 429 Slow down")))
+                .await;
+            h.lookup_reply(ORG, Ok(json!({ "items": [] }))).await;
+        }
+    );
+    let codes: Vec<(&str, bool)> = got.diagnostics.iter().map(|d| (d.code, d.api)).collect();
+    assert_eq!(
+        codes,
+        vec![("RATE_LIMITED", true), ("UNVERIFIABLE_PROFILE", false)]
+    );
+    assert!(
+        got.found
+            .iter()
+            .all(|f| f.key != "fit.need" && f.key != "fit.budget")
+    );
+    h.drop().await;
+}

@@ -13,7 +13,9 @@ export type CategoryId =
   | 'code'
   | 'domains'
   | 'analytics'
-  | 'ai';
+  | 'ai'
+  | 'search'
+  | 'verify';
 export type AuthKind = 'key' | 'oauth' | 'none';
 
 /** A tab: related slots, like Communications (team chat, email, SMS, WhatsApp, calls). */

@@ -59,7 +59,7 @@ describe('Lead research helpers', () => {
   });
 
   it('explains discovery errors', () => {
-    expect(discoveryError(new Error('Lead discovery needs the web-search provider key.'))).toBe('Lead discovery is not set up: an admin needs to add the web-search provider key.');
+    expect(discoveryError(new Error('Lead discovery needs a web search provider. Ask an admin.'))).toBe('Lead discovery is not set up: an admin needs to connect a web search provider in Integrations.');
     expect(discoveryError(new Error('That discovery is still running.'))).toBe('That discovery is still running. Cancel it first or wait for it to finish.');
     expect(discoveryError(new Error(''))).toBe('Something went wrong. Try again.');
   });
@@ -184,7 +184,7 @@ describe('Discoveries', () => {
     mockApi({ [`GET ${R}/discoveries`]: list({ configured: false }), [`GET ${R}/candidates`]: { rows: [], total: 0 } });
     discoveries();
     expect(await screen.findByText('No discoveries yet. Start one to fill the review queue.')).toBeInTheDocument();
-    expect(screen.getByText(/web-search provider key/)).toBeInTheDocument();
+    expect(screen.getByText(/connect a web search provider in Integrations/)).toBeInTheDocument();
   });
 
   it('shows a running discovery with its counts and cancels it', async () => {

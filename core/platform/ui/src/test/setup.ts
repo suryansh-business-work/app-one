@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+
+// A busy machine (CI, many workspaces at once) renders slower than the default one second allows.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();

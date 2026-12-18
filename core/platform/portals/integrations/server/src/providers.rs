@@ -28,6 +28,10 @@ pub enum Category {
     Analytics,
     /// Language models.
     Ai,
+    /// Web and places search: portals look up facts about a business.
+    Search,
+    /// Email address checks.
+    Verify,
 }
 
 impl Category {
@@ -47,6 +51,8 @@ impl Category {
             Self::Domains => "domains",
             Self::Analytics => "analytics",
             Self::Ai => "ai",
+            Self::Search => "search",
+            Self::Verify => "verify",
         }
     }
 }

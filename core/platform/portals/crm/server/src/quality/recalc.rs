@@ -146,7 +146,7 @@ async fn step(crm: Arc<Crm>, ctx: JobCtx) -> Result<Step, String> {
         "ai" => Via::Ai,
         _ => Via::System,
     };
-    let outside = (p.external || p.deep).then(|| Outside::of(&crm));
+    let outside = Outside::when(p.external || p.deep, &crm, &ctx.records, &ctx.org).await;
     let mut ok = 0;
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut last = after.clone();

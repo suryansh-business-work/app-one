@@ -619,7 +619,7 @@ describe('primaryAction', () => {
   it('uploads to storage, prompts AI, only tests the rest of the kinds without sends, and sends otherwise', () => {
     expect(primaryAction(bunny)).toEqual({ action: 'upload', label: 'Upload' });
     expect(primaryAction(anthropic)).toEqual({ action: 'send', label: 'Try a prompt' });
-    for (const category of ['maps', 'store', 'code', 'domains', 'analytics'] as const) expect(primaryAction({ ...github, category })).toBeNull();
+    for (const category of ['maps', 'store', 'code', 'domains', 'analytics', 'search', 'verify'] as const) expect(primaryAction({ ...github, category })).toBeNull();
     expect(primaryAction(resend)).toEqual({ action: 'send', label: 'Send test' });
   });
 });

@@ -14,7 +14,7 @@ export const MAX_REASON = 300;
 export type CheckResult = {
   email: string; status: 'valid' | 'risky' | 'invalid' | 'unknown'; validFormat: boolean; hasMailServer: boolean | null;
   canConnectSmtp: boolean | null; deliverable: boolean | null; catchAll: boolean | null; fullInbox: boolean | null; disabled: boolean | null;
-  disposable: boolean; roleAccount: boolean; suggestion: string | null; method: 'reacher' | 'dns' | 'syntax';
+  disposable: boolean; roleAccount: boolean; suggestion: string | null; method: 'provider' | 'reacher' | 'dns' | 'syntax';
 };
 export type CheckRow = {
   id: string; email: string; suggestion: string | null; status: EmailStatus; origin: 'single' | 'bulk'; job: string; checkedBy: string; checkedAt: string;

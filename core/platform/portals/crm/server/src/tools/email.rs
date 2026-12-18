@@ -1,7 +1,8 @@
 //! The email verifier (Duncit `emailVerification.*`): one address checked now, or a CSV/XLSX file checked by a
 //! background job (`email-verify`, waves of 5), each check kept as an `email-checks` record (the newest per address is
-//! its status). The SMTP check is a self-hosted Reacher (`REACHER_INTERNAL_URL`, `REACHER_HEADER_SECRET`, 60 seconds);
-//! without one, the DNS check (does the domain take mail) answers. A malformed address is INVALID without a call.
+//! its status). The mailbox is checked by the provider the organization connected in Integrations (Reacher, ZeroBounce),
+//! else by the server's own Reacher (`REACHER_INTERNAL_URL`, `REACHER_HEADER_SECRET`, 60 seconds); without either, the
+//! DNS check (does the domain take mail) answers. A malformed address is INVALID without a call.
 
 use crate::Crm;
 use crate::checks;
@@ -12,6 +13,7 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::jobs::{JobCtx, JobKind, JobQuery, NewJob, Step};
+use portal_engine::lookups::{EMAIL, Lookup};
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::sheets::Sheet;
 use serde::Serialize;
@@ -41,7 +43,7 @@ pub struct Checked {
     pub disposable: bool,
     pub role_account: bool,
     pub suggestion: Option<String>,
-    /// reacher | dns | syntax
+    /// provider (the organization's own) | reacher | dns | syntax
     pub method: String,
 }
 
@@ -73,6 +75,34 @@ pub fn from_reacher(email: &str, v: &Value) -> Checked {
             .map(str::to_owned)
             .or(facts.suggestion),
         method: "reacher".into(),
+    }
+}
+
+/// The organization's provider's answer (`portal_engine::lookups::EMAIL`) as a check.
+pub fn from_lookup(email: &str, v: &Value) -> Checked {
+    let facts = rules::email_facts(email);
+    let b = |k: &str| v[k].as_bool();
+    let status = match v["status"].as_str().unwrap_or_default() {
+        s @ ("valid" | "risky" | "invalid") => s,
+        _ => "unknown",
+    };
+    Checked {
+        email: facts.email.clone(),
+        status: status.into(),
+        valid_format: b("validFormat").unwrap_or(facts.valid_format),
+        has_mail_server: b("hasMailServer"),
+        can_connect_smtp: b("canConnectSmtp"),
+        deliverable: b("deliverable"),
+        catch_all: b("catchAll"),
+        full_inbox: b("fullInbox"),
+        disabled: b("disabled"),
+        disposable: b("disposable").unwrap_or(facts.disposable),
+        role_account: b("roleAccount").unwrap_or(facts.role_account),
+        suggestion: v["suggestion"]
+            .as_str()
+            .map(str::to_owned)
+            .or(facts.suggestion),
+        method: "provider".into(),
     }
 }
 
@@ -118,10 +148,25 @@ async fn reacher(http: &reqwest::Client, p: &Providers, email: &str) -> Result<V
         .map_err(|_| "The email verifier answered something unreadable.".into())
 }
 
-/// Checks one address: Reacher when set up (its trouble is a 502), else the DNS check.
-pub async fn check(crm: &Crm, email: &str) -> ApiResult<Checked> {
+/// Checks one address: the organization's provider, else the server's Reacher (the trouble of either is a 502), else
+/// the DNS check.
+pub async fn check(
+    crm: &Crm,
+    records: &Records,
+    org: &str,
+    by: &str,
+    email: &str,
+) -> ApiResult<Checked> {
     if let Some(m) = malformed(email) {
         return Ok(m);
+    }
+    let lookups = records.lookups();
+    if lookups.available(org).await.contains(EMAIL) {
+        return lookups
+            .ask(org, Lookup::new(EMAIL, &email.trim().to_lowercase()).by(by))
+            .await
+            .map(|v| from_lookup(email, &v))
+            .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.message));
     }
     let p = crm.providers();
     if p.reacher_url.is_some() {
@@ -367,7 +412,11 @@ async fn step(crm: Arc<Crm>, ctx: JobCtx) -> Result<Step, String> {
     if wave.is_empty() || ctx.cancelled().await {
         return Ok(Step::done());
     }
-    let results = futures::future::join_all(wave.iter().map(|e| check(&crm, e))).await;
+    let results = futures::future::join_all(
+        wave.iter()
+            .map(|e| check(&crm, &ctx.records, &ctx.org, &ctx.started_by, e)),
+    )
+    .await;
     let mut next = if at + wave.len() < emails.len() {
         Step::more(json!(at + wave.len()))
     } else {

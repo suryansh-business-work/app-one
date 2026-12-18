@@ -3,6 +3,7 @@
 // (or @dashapp/platform-ui) instead of the generated files.
 // A portal with its own pages keeps them in portals/<id>/web/src/custom.tsx (exporting `custom`, never generated)
 // and lists the packages they need in portals/<id>/web.json: { "dependencies": {...}, "devDependencies": {...} }.
+// "ownMain": true in web.json keeps a hand-written src/main.tsx (a portal with public pages outside the sign-in).
 // Such a portal also gets vitest: `npm test` runs its src/**/*.test.tsx with @dashapp/platform-ui/testing.
 //   node scripts/gen-web.mjs
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -134,7 +135,7 @@ export default defineConfig({
       },
       include: custom ? ['src', 'vite.config.ts', 'vitest.config.ts'] : ['src', 'vite.config.ts'],
     }),
-    'src/main.tsx': `import { PortalApp, type PortalDefinition } from '@dashapp/platform-ui';
+    ...(extra.ownMain ? {} : { 'src/main.tsx': `import { PortalApp, type PortalDefinition } from '@dashapp/platform-ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import portal from '../../portal.json';
@@ -144,7 +145,7 @@ createRoot(document.getElementById('root')!).render(
     <PortalApp definition={portal as PortalDefinition}${custom ? ' custom={custom}' : ''} />
   </StrictMode>,
 );
-`,
+` }),
   };
 }
 

@@ -847,7 +847,7 @@ pub async fn approve_one(
     };
     let items = s["items"].as_object().cloned().unwrap_or_default();
     carry_evidence(records, org, &created.id, id, &items, by).await?;
-    let outside = Outside::of(crm);
+    let outside = Outside::of(crm, records, org).await;
     let mut run = engine::Run::new(Trigger::Research, via, by);
     run.outside = Some(&outside);
     run.origin = Some("research");

@@ -158,7 +158,7 @@ async fn evidence(
     Json(b): Json<EvidenceBody>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
-    let outside = b.run_external_checks.then(|| Outside::of(&crm));
+    let outside = Outside::when(b.run_external_checks, &crm, &state.records, &org).await;
     Ok(Json(
         service::verify(
             &state.records,
@@ -276,7 +276,7 @@ pub async fn list_jobs(
         .await?;
     Ok(json!({
         "jobs": jobs.into_iter().map(job_json).collect::<Vec<_>>(), "total": total,
-        "configured": discovery::configured(&crm.providers()),
+        "configured": Outside::of(crm, records, org).await.searches(),
         "cities": cities(records, org).await?,
         "defaults": discovery::settings(records, org).await?["sources"],
     }))
@@ -675,7 +675,7 @@ pub fn mcp_tools(crm: Arc<Crm>) -> Vec<McpTool> {
             move |call: ToolCall, a: SaveArgs| {
                 let crm = c1.clone();
                 async move {
-                    let outside = a.external_checks.then(|| Outside::of(&crm));
+                    let outside = Outside::when(a.external_checks, &crm, &call.state.records, &call.org).await;
                     let opts = service::SaveOpts {
                         origin: "mcp",
                         job: None,
@@ -693,7 +693,7 @@ pub fn mcp_tools(crm: Arc<Crm>) -> Vec<McpTool> {
             move |call: ToolCall, a: VerifyArgs| {
                 let crm = c2.clone();
                 async move {
-                    let outside = a.run_external_checks.then(|| Outside::of(&crm));
+                    let outside = Outside::when(a.run_external_checks, &crm, &call.state.records, &call.org).await;
                     service::verify(&call.state.records, &call.org, &a.candidate_id, &a.decisions, Via::Mcp, &call.actor.email, outside.as_ref()).await
                 }
             },

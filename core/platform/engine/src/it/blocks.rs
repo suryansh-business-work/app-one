@@ -72,6 +72,10 @@ struct NoArgs {}
 pub(super) struct Blocks;
 
 impl Extension for Blocks {
+    fn lookups(&self) -> bool {
+        true
+    }
+
     fn jobs(self: Arc<Self>) -> Vec<JobKind> {
         vec![
             // Counts to params.total, one item per step; fails at params.failAt.

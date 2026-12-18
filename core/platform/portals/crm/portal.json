@@ -1666,6 +1666,10 @@
           "type": "select",
           "options": [
             {
+              "value": "provider",
+              "label": "Email checking provider"
+            },
+            {
               "value": "reacher",
               "label": "SMTP verifier"
             },

@@ -1283,7 +1283,10 @@ pub async fn auto(
     by: &str,
     trigger: Trigger,
 ) -> ApiResult<Scored> {
-    let outside = crm.map(Outside::of);
+    let outside = match crm {
+        Some(crm) => Some(Outside::of(crm, records, org).await),
+        None => None,
+    };
     let mut run = Run::new(trigger, Via::System, by);
     run.outside = outside.as_ref();
     score(records, org, lead, run).await

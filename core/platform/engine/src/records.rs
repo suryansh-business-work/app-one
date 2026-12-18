@@ -129,6 +129,8 @@ pub struct Records {
     pub live: crate::live::Live,
     /// Wakes the job workers when a job starts.
     pub(crate) jobs_wake: Arc<Notify>,
+    /// What each organization connected for lookups (`lookups.rs`), as last answered.
+    pub(crate) lookup_state: Arc<crate::lookups::State>,
 }
 
 /// Runs a MongoDB action inside the session when there is one.

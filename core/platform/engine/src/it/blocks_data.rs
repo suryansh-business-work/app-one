@@ -5,6 +5,7 @@ use super::blocks::{ASHA, BOSS, OUTSIDER, RAVI, cookie, harness, sso_named};
 use super::member_event;
 use crate::ai::AiAsk;
 use crate::auth::User;
+use crate::lookups::{Lookup, LookupError};
 use crate::mail::{Mail, Mention};
 use crate::records::Actor;
 use axum::body::Body;
@@ -935,5 +936,100 @@ async fn spreadsheets_are_read_and_written() {
         ["=Cafe Blue", "Lucknow", "7", "vip; new"]
     );
     assert_eq!(download("?format=pdf").await.0, StatusCode::BAD_REQUEST);
+    h.drop().await;
+}
+
+/// Lookups go out as `<portal>.lookup-requests.created` and come back as `integrations.lookup-answers.created`; what
+/// is connected is remembered for a minute.
+#[tokio::test]
+async fn lookups_go_through_integrations() {
+    let h = harness().await;
+    let records = h.records.clone();
+    assert!(
+        records.lookups().available("acme").await.is_empty(),
+        "Integrations did not answer"
+    );
+    h.connect_lookups("acme", &["places"]);
+    assert!(records.lookups().available("acme").await.contains("places"));
+    assert!(records.lookups().available("other").await.is_empty());
+
+    let ask = |query: &'static str| {
+        let r = records.clone();
+        tokio::spawn(async move {
+            r.lookups()
+                .ask("acme", Lookup::new("places", query).limit(99).by(ASHA))
+                .await
+        })
+    };
+    let task = ask("Blue Cafe Pune");
+    let sent = h
+        .lookup_reply("acme", Ok(json!({ "items": [{ "title": "Blue Cafe" }] })))
+        .await;
+    assert_eq!(
+        sent,
+        json!({ "status": "queued", "channel": "lookup", "kind": "places", "query": "Blue Cafe Pune", "limit": 20, "person": ASHA })
+    );
+    assert_eq!(
+        task.await.unwrap().unwrap()["items"][0]["title"],
+        "Blue Cafe"
+    );
+
+    let task = ask("Blue Cafe");
+    h.lookup_reply("acme", Err((401, "Wrong key"))).await;
+    let e = task.await.unwrap().unwrap_err();
+    assert_eq!(
+        e,
+        LookupError {
+            http: Some(401),
+            message: "Wrong key".into()
+        }
+    );
+    assert_eq!(e.to_string(), "Wrong key");
+    h.drop().await;
+}
+
+/// The whole way for "what is connected": the question is in the outbox and the answer event is believed.
+#[tokio::test]
+async fn what_is_connected_is_asked_once_a_minute() {
+    let h = harness().await;
+    h.records
+        .lookup_state
+        .status_wait_ms
+        .store(5_000, std::sync::atomic::Ordering::Relaxed);
+    let r = h.records.clone();
+    let task = tokio::spawn(async move { r.lookups().available("acme").await });
+    let coll = h
+        .records
+        .db
+        .collection::<Document>(crate::lookups::REQUESTS);
+    let mut id = None;
+    for _ in 0..250 {
+        if let Some(row) = coll.find_one(doc! { "kind": "status" }).await.unwrap() {
+            id = Some(row.get_str("_id").unwrap().to_owned());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let answer = |org: &str, from: &str| {
+        crate::events::Envelope::new(
+            "integrations.lookup-answers.created",
+            from,
+            org,
+            "integrations@events",
+            1,
+            json!({ "id": "a1", "values": { "status": "completed", "data": { "kinds": ["web", "email"] } },
+                "source": format!("crm.lookup-requests:{}", id.clone().unwrap()) }),
+        )
+    };
+    // Neither another organization's answer nor another portal's is believed.
+    h.send(answer("other", "integrations")).await;
+    h.send(answer("acme", "marketing")).await;
+    let row = coll.find_one(doc! {}).await.unwrap().unwrap();
+    assert_eq!(row.get_str("status").unwrap(), "queued");
+    h.send(answer("acme", "integrations")).await;
+    let kinds: Vec<String> = task.await.unwrap().into_iter().collect();
+    assert_eq!(kinds, ["email", "web"]);
+    h.records.lookups().available("acme").await;
+    assert_eq!(coll.count_documents(doc! {}).await.unwrap(), 1);
     h.drop().await;
 }

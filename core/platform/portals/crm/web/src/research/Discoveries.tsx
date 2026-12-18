@@ -198,7 +198,7 @@ export function DiscoveriesPanel({ org, onShow, onLoaded }: Readonly<{ org: stri
       </Stack>
       {data && !data.configured && (
         <Alert severity="warning">
-          Lead discovery is not set up: an admin needs to add the web-search provider key (CRM_SERPER_API_KEY).
+          Lead discovery is not set up: an admin needs to connect a web search provider in Integrations.
         </Alert>
       )}
       {error && <Alert severity="error">{error}</Alert>}
