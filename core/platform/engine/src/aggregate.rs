@@ -4,7 +4,7 @@ use crate::def::{
     ChartType, FieldType, Filter, Format, Kpi, KpiKind, Module, Op, Widget, WidgetKind,
 };
 use crate::error::{ApiError, ApiResult};
-use crate::records::Records;
+use crate::records::{Records, module_of};
 use crate::values::{civil_from_days, days_from_civil, parse_date};
 use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, doc};
@@ -142,7 +142,8 @@ pub async fn kpi(
     today: &str,
     viewer: Option<&str>,
 ) -> ApiResult<KpiValue> {
-    let module = records.module(&k.module)?;
+    let def = records.def_for(org);
+    let module = module_of(&def, &k.module)?;
     let coll = records.coll(&k.module);
     #[allow(clippy::cast_precision_loss)]
     let value = match k.kind {
@@ -194,7 +195,8 @@ pub async fn chart(
     today: &str,
     viewer: Option<&str>,
 ) -> ApiResult<ChartSpec> {
-    let module = records.module(&w.module)?;
+    let def = records.def_for(org);
+    let module = module_of(&def, &w.module)?;
     let field = module.field(&w.field);
     let value_expr: Bson = match &w.sum_field {
         Some(s) => doc! { "$sum": { "$ifNull": [format!("$values.{s}"), 0] } }.into(),
@@ -301,15 +303,26 @@ pub async fn chart(
             })
             .unzip()
     } else {
-        let data = keys
-            .iter()
-            .map(|k| {
-                rows.iter()
-                    .find(|r| r.get("_id") == Some(k))
-                    .map_or(0.0, |r| as_f64(r.get("v")))
+        // An option the organization hid shows only while records still have it.
+        let hidden = |k: &Bson| {
+            field.is_some_and(|f| {
+                f.options
+                    .iter()
+                    .any(|o| o.hidden && k.as_str() == Some(o.value.as_str()))
             })
-            .collect();
-        (labels, data)
+        };
+        keys.iter()
+            .zip(labels)
+            .map(|(k, label)| {
+                let v = rows
+                    .iter()
+                    .find(|r| r.get("_id") == Some(k))
+                    .map_or(0.0, |r| as_f64(r.get("v")));
+                (k, label, v)
+            })
+            .filter(|(k, _, v)| *v != 0.0 || !hidden(k))
+            .map(|(_, label, v)| (label, v))
+            .unzip()
     };
     let currency = w
         .sum_field

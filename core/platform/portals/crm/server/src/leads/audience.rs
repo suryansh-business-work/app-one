@@ -604,7 +604,7 @@ pub async fn facets(records: &Records, org: &str) -> ApiResult<Value> {
         }
     }
     let labelled = |field: &str| -> Option<Vec<Value>> {
-        let opts = service::labelled(records, field);
+        let opts = service::labelled(records, org, field);
         (!opts.is_empty()).then(|| {
             opts.into_iter()
                 .map(|(v, l)| json!({ "value": v, "label": l }))

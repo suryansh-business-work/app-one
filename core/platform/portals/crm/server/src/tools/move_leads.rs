@@ -287,7 +287,7 @@ pub async fn run(
     via: Via,
     input: &MoveInput,
 ) -> ApiResult<Value> {
-    let types = crate::research::service::lead_types(records);
+    let types = crate::research::service::lead_types(records, org);
     let (fields, _) = store::fields_of(&records.db, org).await?;
     let (eqs, _) = equivalents(records, org).await?;
     let (stages, _) = store::stages_of(&records.db, org).await?;

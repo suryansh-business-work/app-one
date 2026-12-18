@@ -20,32 +20,22 @@ pub const RESOLUTION_MAX: usize = 5000;
 /// How many other acceptances of the same person the acceptance detail shows.
 pub const PERSON_ACCEPTANCES: usize = 50;
 
-pub const DOCUMENT_CATEGORIES: &[&str] = &[
-    "business",
-    "website",
-    "employment",
-    "finance",
-    "ip",
-    "community",
-    "compliance",
-    "internal",
-    "other",
-];
-pub const POLICY_CATEGORIES: &[&str] = &[
-    "privacy",
-    "terms",
-    "cookies",
-    "acceptable-use",
-    "payments",
-    "refunds",
-    "community",
-    "partners",
-    "data",
-    "security",
-    "compliance",
-    "consent",
-    "other",
-];
+/// `(value, label)` choices of a field, as the organization has them (`Records::choices`).
+pub type Choices = [(String, String)];
+
+fn has(choices: &Choices, value: &str) -> bool {
+    choices.iter().any(|(v, _)| v == value)
+}
+
+/// The category sent when the organization has it, else "other".
+fn category_of(value: Option<&String>, categories: &Choices) -> String {
+    value
+        .map(|v| v.trim())
+        .filter(|v| has(categories, v))
+        .unwrap_or("other")
+        .to_owned()
+}
+
 pub const POLICY_STATUSES: &[&str] = &["draft", "in-review", "published", "retired"];
 pub const CONTRACT_STATUSES: &[&str] = &[
     "draft",
@@ -55,15 +45,6 @@ pub const CONTRACT_STATUSES: &[&str] = &[
     "expired",
     "terminated",
     "archived",
-];
-pub const CONTRACT_TYPES: &[&str] = &[
-    "customer",
-    "vendor",
-    "nda",
-    "employment",
-    "partnership",
-    "lease",
-    "other",
 ];
 pub const GRIEVANCE_STATUSES: &[&str] = &["received", "in-review", "resolved", "rejected"];
 pub const GRIEVANCE_CHANNELS: &[&str] = &["app", "website", "portal", "email"];
@@ -237,7 +218,10 @@ pub struct DocumentInput {
 pub const DESCRIPTION_MAX: usize = 1000;
 
 /// A new document's values: a name and a type are required; an unknown category files it under "other".
-pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, FieldErrors> {
+pub fn check_new_document(
+    input: &DocumentInput,
+    categories: &Choices,
+) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let title = trimmed(input.title.as_ref());
     let kind = trimmed(input.document_type.as_ref());
@@ -261,10 +245,7 @@ pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, F
         ("documentType".into(), json!(kind)),
         (
             "category".into(),
-            json!(
-                one_of(input.category.as_ref(), DOCUMENT_CATEGORIES)
-                    .unwrap_or_else(|| "other".into())
-            ),
+            json!(category_of(input.category.as_ref(), categories)),
         ),
         ("description".into(), json!(description)),
         (
@@ -275,7 +256,10 @@ pub fn check_new_document(input: &DocumentInput) -> Result<Map<String, Value>, F
 }
 
 /// An edit's changes: only the fields sent; a blank name is refused before anything is written.
-pub fn check_document_edit(input: &DocumentInput) -> Result<Map<String, Value>, FieldErrors> {
+pub fn check_document_edit(
+    input: &DocumentInput,
+    categories: &Choices,
+) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
     if let Some(t) = &input.title {
@@ -296,10 +280,7 @@ pub fn check_document_edit(input: &DocumentInput) -> Result<Map<String, Value>, 
     if input.category.is_some() {
         out.insert(
             "category".into(),
-            json!(
-                one_of(input.category.as_ref(), DOCUMENT_CATEGORIES)
-                    .unwrap_or_else(|| "other".into())
-            ),
+            json!(category_of(input.category.as_ref(), categories)),
         );
     }
     if let Some(d) = &input.description {
@@ -365,6 +346,7 @@ pub struct ContractInput {
 pub fn check_contract(
     input: &ContractInput,
     creating: bool,
+    types: &Choices,
 ) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
@@ -402,7 +384,7 @@ pub fn check_contract(
         None => {}
     }
     match &input.kind {
-        Some(k) if !CONTRACT_TYPES.contains(&k.as_str()) => {
+        Some(k) if !has(types, k) => {
             e.insert("type".into(), "Unknown contract type".into());
         }
         Some(k) => {
@@ -608,6 +590,7 @@ pub struct PolicyInput {
 pub fn check_policy(
     input: &PolicyInput,
     creating: bool,
+    categories: &Choices,
 ) -> Result<Map<String, Value>, FieldErrors> {
     let mut e = FieldErrors::new();
     let mut out = Map::new();
@@ -640,7 +623,7 @@ pub fn check_policy(
         e.insert("slug".into(), SLUG_MESSAGE.into());
     }
     match &input.category {
-        Some(c) if POLICY_CATEGORIES.contains(&c.as_str()) => {
+        Some(c) if has(categories, c) => {
             out.insert("category".into(), json!(c));
         }
         Some(_) => {
@@ -1150,6 +1133,13 @@ pub fn check_decision(
 mod tests {
     use super::*;
 
+    fn list(values: &[&str]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|v| ((*v).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
     fn wording(id: &str, created: &str, content: &str) -> Wording {
         Wording {
             id: id.into(),
@@ -1220,38 +1210,53 @@ mod tests {
 
     #[test]
     fn a_document_needs_a_name_and_a_type() {
-        let e = check_new_document(&DocumentInput {
-            title: Some("  ".into()),
-            ..Default::default()
-        })
+        let e = check_new_document(
+            &DocumentInput {
+                title: Some("  ".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["title"], "Document name is required");
-        let e = check_new_document(&DocumentInput {
-            title: Some("NDA".into()),
-            document_type: Some(String::new()),
-            ..Default::default()
-        })
+        let e = check_new_document(
+            &DocumentInput {
+                title: Some("NDA".into()),
+                document_type: Some(String::new()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["documentType"], "Document type is required");
-        let ok = check_new_document(&DocumentInput {
-            title: Some(" Mutual NDA ".into()),
-            document_type: Some("Non-Disclosure Agreement (NDA)".into()),
-            category: Some("nope".into()),
-            ..Default::default()
-        })
+        let ok = check_new_document(
+            &DocumentInput {
+                title: Some(" Mutual NDA ".into()),
+                document_type: Some("Non-Disclosure Agreement (NDA)".into()),
+                category: Some("nope".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap();
         assert_eq!(ok["title"], "Mutual NDA");
         assert_eq!(ok["category"], "other");
-        let e = check_document_edit(&DocumentInput {
-            title: Some(" ".into()),
-            ..Default::default()
-        })
+        let e = check_document_edit(
+            &DocumentInput {
+                title: Some(" ".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap_err();
         assert_eq!(e["title"], "Title is required");
-        let edit = check_document_edit(&DocumentInput {
-            content: Some("New words".into()),
-            ..Default::default()
-        })
+        let edit = check_document_edit(
+            &DocumentInput {
+                content: Some("New words".into()),
+                ..Default::default()
+            },
+            &list(&["website", "other"]),
+        )
         .unwrap();
         assert_eq!(edit.len(), 1);
     }
@@ -1274,7 +1279,12 @@ mod tests {
 
     #[test]
     fn contracts_check_their_status_and_dates() {
-        let e = check_contract(&ContractInput::default(), true).unwrap_err();
+        let e = check_contract(
+            &ContractInput::default(),
+            true,
+            &list(&["nda", "vendor", "customer", "other"]),
+        )
+        .unwrap_err();
         assert_eq!(e["title"], "Title is required");
         let e = check_contract(
             &ContractInput {
@@ -1284,6 +1294,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["status"], "Unknown contract status");
@@ -1294,6 +1305,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap();
         assert_eq!(ok["status"], "draft");
@@ -1304,6 +1316,7 @@ mod tests {
                 ..Default::default()
             },
             false,
+            &list(&["nda", "vendor", "customer", "other"]),
         )
         .unwrap();
         assert_eq!(edit["endDate"], Value::Null);
@@ -1403,6 +1416,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["title"], "Title is required");
@@ -1413,6 +1427,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap_err();
         assert_eq!(e["slug"], SLUG_MESSAGE);
@@ -1423,6 +1438,7 @@ mod tests {
                 ..Default::default()
             },
             true,
+            &list(&["privacy", "other"]),
         )
         .unwrap();
         assert_eq!(ok["slug"], "privacy-policy");
@@ -1434,6 +1450,7 @@ mod tests {
                 ..Default::default()
             },
             false,
+            &list(&["privacy", "other"]),
         )
         .unwrap();
         assert_eq!(edit["sortOrder"], 0.0);

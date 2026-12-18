@@ -100,6 +100,7 @@ characters.
 | Live push | `useOrgStream, useEventStream, subscribeStream` | `useOrgStream({ record: (e) => … }, { onResync: reload })`: one shared `EventSource` per URL; `onResync` runs on `resync` and after every reconnect |
 | Jobs | `useJobs, useJob, cancelJob, retryJob, dismissJob, dismissFinishedJobs` | `const jobs = useJobs({ kind: 'lead-rescore' })`; `const { job } = useJob(id, { onDone: reload })` |
 | Staff | `useStaffSearch, searchStaff, staffByEmails` | `const { items } = useStaffSearch(query)` (debounced 250 ms) |
+| The organization's lists | `useChoices` | `const types = useChoices('leads', 'type')` → `{ options, label(value), offered(current?), initial(preferred) }`, with the options this organization added, renamed or hid |
 | Organization | `useOrgSlug, asError` | the open organization's slug (or a given one) |
 
 ## Engine contract

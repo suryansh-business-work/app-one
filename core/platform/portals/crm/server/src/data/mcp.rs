@@ -137,7 +137,7 @@ pub fn tools() -> Vec<McpTool> {
             "list_service_titles_for_lead_type",
             "The active service titles a lead form of one lead type offers (optionally of one group), in catalogue order.",
             |call: ToolCall, a: TitlesArgs| async move {
-                services::check_lead_type(&call.state.records, &a.lead_type)?;
+                services::check_lead_type(&call.state.records, &call.org, &a.lead_type)?;
                 let titles = services::titles_for(&call.state.records, &call.org, &a.lead_type, a.group).await?;
                 Ok(json!({ "titles": titles }))
             },

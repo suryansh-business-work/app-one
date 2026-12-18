@@ -1,9 +1,6 @@
 import { formatValue } from '@dashapp/platform-ui';
 import type { FigureFormat, Tile } from './api.ts';
 
-/** The currency money figures are kept in. */
-export const CURRENCY = 'INR';
-
 const oneDecimal = (value: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value);
 
 /** A duration in the largest unit that keeps it short: 850 ms, 12.4 sec, 38.5 min, 2.5 h. */
@@ -20,7 +17,7 @@ export function formatFigure(value: number | null | undefined, format: FigureFor
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   switch (format) {
     case 'currency':
-      return formatValue(value, 'currency', CURRENCY);
+      return formatValue(value, 'currency');
     case 'percent':
       return `${oneDecimal(value)}%`;
     case 'duration':

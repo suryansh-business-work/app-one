@@ -244,7 +244,11 @@ async fn create_document(
     Json(input): Json<DocumentInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_new_document(&input).map_err(ApiError::invalid)?;
+    let mut values = rules::check_new_document(
+        &input,
+        &state.records.choices(&org, "documents", "category"),
+    )
+    .map_err(ApiError::invalid)?;
     values.insert("active".into(), json!(true));
     values.insert("signingStatus".into(), json!("unsigned"));
     values.insert("versionCount".into(), json!(0));
@@ -274,7 +278,11 @@ async fn edit_document(
     if is_signed(&current) {
         return Err(refuse(DOCUMENT_LOCKED));
     }
-    let mut set = rules::check_document_edit(&input).map_err(ApiError::invalid)?;
+    let mut set = rules::check_document_edit(
+        &input,
+        &state.records.choices(&org, "documents", "category"),
+    )
+    .map_err(ApiError::invalid)?;
     let before = rules::document_snapshot(&current.values);
     let mut after = current.values.clone();
     after.extend(set.clone());
@@ -441,7 +449,12 @@ async fn create_contract(
     Json(input): Json<ContractInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_contract(&input, true).map_err(ApiError::invalid)?;
+    let mut values = rules::check_contract(
+        &input,
+        true,
+        &state.records.choices(&org, "contracts", "type"),
+    )
+    .map_err(ApiError::invalid)?;
     values.insert("signingStatus".into(), json!("unsigned"));
     let c = create_numbered(
         &state.records,
@@ -467,7 +480,12 @@ async fn edit_contract(
     if is_signed(&current) {
         return Err(refuse(CONTRACT_LOCKED));
     }
-    let set = rules::check_contract(&input, false).map_err(ApiError::invalid)?;
+    let set = rules::check_contract(
+        &input,
+        false,
+        &state.records.choices(&org, "contracts", "type"),
+    )
+    .map_err(ApiError::invalid)?;
     Ok(Json(
         save(
             &state.records,
@@ -625,7 +643,12 @@ async fn create_policy(
     Json(input): Json<PolicyInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = viewer(&state, &headers, &org).await?;
-    let mut values = rules::check_policy(&input, true).map_err(ApiError::invalid)?;
+    let mut values = rules::check_policy(
+        &input,
+        true,
+        &state.records.choices(&org, "policies", "category"),
+    )
+    .map_err(ApiError::invalid)?;
     consent_errors(&values)?;
     let slug = text(&values, "slug").unwrap_or_default();
     if slug_taken(&state.records, &org, &slug, None).await? {
@@ -658,7 +681,12 @@ async fn edit_policy(
     let email = user.email.clone();
     let records = &state.records;
     let current = find(records, &org, "policies", &id, "Policy").await?;
-    let mut set = rules::check_policy(&input, false).map_err(ApiError::invalid)?;
+    let mut set = rules::check_policy(
+        &input,
+        false,
+        &state.records.choices(&org, "policies", "category"),
+    )
+    .map_err(ApiError::invalid)?;
     let mut after = current.values.clone();
     after.extend(set.clone());
     consent_errors(&after)?;

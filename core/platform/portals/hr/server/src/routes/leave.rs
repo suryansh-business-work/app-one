@@ -72,6 +72,12 @@ pub async fn adjust(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     let mut c = check_leave_adjustment(&a);
+    c.choice(
+        "leaveType",
+        &a.leave_type,
+        &records.choices(&org, "leave", "leaveType"),
+        "Choose a leave type",
+    );
     let emp = records
         .get(&org, "employees", a.employee_id.trim())
         .await?

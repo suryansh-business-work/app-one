@@ -74,7 +74,7 @@ The calculation rules are pure functions, each with unit tests that use the refe
   - Unpaid leave is taken out.
   - Target-linked pay is paid only after the target is reviewed.
   - Adjustments are added to a line.
-  - Issues: `no-compensation`, `no-bank`, `negative-net` and `unsupported-currency` block payment. `pending-leave` and `target-not-reviewed` are warnings.
+  - Issues: `no-compensation`, `no-bank`, `negative-net` and `unsupported-currency` (pay set in another currency than the organization's) block payment. `pending-leave` and `target-not-reviewed` are warnings.
   - The pay date depends on the pay timing and pay day. The drafting window opens a set number of days before the pay day.
   - A run moves draft → approved → released. Only a draft can be edited or deleted. An approved run can be sent back with a note. Releasing a run publishes the payable lines, and the Employee portal turns them into payslips.
 - **Exits:** a past last working day exits the person straight away; otherwise they serve notice. A scheduled exit can be cancelled. Only someone who has left can be rehired. An hourly sweep exits people whose last day has passed.

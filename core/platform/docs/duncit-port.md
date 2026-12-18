@@ -5,6 +5,9 @@ The 16 organization portals take their features from Duncit's internal consoles
 Duncit's own domain (pods, clubs, venues, hosts, its lead types, OpenWA, its mobile app builds, Duncit coin, gift
 cards, the pet store) does not.
 
+Where Duncit fixes a list or the rupee in code (lead types, expense categories, leave types, ticket categories, …),
+DashApp gives each organization its own: see "An organization's own setup" in the [README](../README.md).
+
 How a feature lands:
 
 1. **Records** become modules in `portals/<id>/portal.json`, with KPIs, widgets, boards and reactions. This needs

@@ -259,7 +259,7 @@ describe('Discovery dialog', () => {
     renderPage(<DiscoveryDialog org="acme" data={list({ defaults: { business: ['maps', 'web'] } })} onClose={vi.fn()} onStarted={vi.fn()} />, { session: member, definition });
     const dialog = screen.getByRole('dialog', { name: 'Discover leads' });
     expect(within(dialog).getByText("None ticked: this lead type's default (Maps search and web).")).toBeInTheDocument();
-    const types = definition.modules.find((m) => m.id === 'leads')!.fields.find((f) => f.key === 'leadType')!.options!;
+    const types = definition.optionLists!.find((l) => l.id === 'lead-types')!.options;
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Lead type' }));
     await userEvent.click(await screen.findByRole('option', { name: types[1]!.label }));
     expect(within(dialog).getByText("None ticked: this lead type's default (social profiles).")).toBeInTheDocument();
@@ -457,7 +457,7 @@ describe('Add candidate dialog', () => {
   });
 
   it('picks another lead type', async () => {
-    const types = definition.modules.find((m) => m.id === 'leads')!.fields.find((f) => f.key === 'leadType')!.options!;
+    const types = definition.optionLists!.find((l) => l.id === 'lead-types')!.options;
     const { api, dialog } = open({
       [`POST ${R}/check-duplicates`]: { duplicates: [], queued: [], isDuplicate: false },
       [`POST ${R}/candidates`]: { saved: [], duplicates: [], alreadyQueued: [], refused: [], counts: { saved: 0, duplicates: 0, alreadyQueued: 0, refused: 0 } },

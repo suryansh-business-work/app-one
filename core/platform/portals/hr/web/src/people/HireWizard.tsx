@@ -1,5 +1,5 @@
 /** Hire someone in steps: personal details, job, pay, bank and IDs, then a review. */
-import { KeyValues, SectionHeader, Wizard, check, formatMoney, type WizardStep } from '@dashapp/platform-ui';
+import { KeyValues, SectionHeader, Wizard, check, formatMoney, type WizardStep, useChoices } from '@dashapp/platform-ui';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
@@ -7,7 +7,6 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, type Rec } from '../api.ts';
 import { Field } from '../common.tsx';
-import { EMPLOYMENT, label } from '../labels.ts';
 import { BankFields, JobFields, PersonalFields, useEmployees, useSettings } from './fields.tsx';
 import { PayFields } from './PayLines.tsx';
 import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
@@ -15,10 +14,11 @@ import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay,
 type Props = Readonly<{ org: string; onDone: (employee: Rec) => void; onCancel: () => void }>;
 
 export function HireWizard({ org, onDone, onCancel }: Props) {
+  const employment = useChoices('employees', 'employmentType');
   const settings = useSettings(org);
   const employees = useEmployees(org);
   const [values, setValues] = useState<HireValues>(() => ({
-    employeeCode: '', personal: EMPTY_PERSONAL, job: emptyJob(30), includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
+    employeeCode: '', personal: EMPTY_PERSONAL, job: { ...emptyJob(30), employmentType: employment.initial('full-time') }, includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
   }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = <K extends keyof HireValues>(key: K, value: HireValues[K]) => setValues((v) => ({ ...v, [key]: value }));
@@ -107,6 +107,7 @@ export function HireWizard({ org, onDone, onCancel }: Props) {
 }
 
 function Review({ values, managerName }: Readonly<{ values: HireValues; managerName?: string }>) {
+  const employment = useChoices('employees', 'employmentType');
   const totals = payTotals(values.pay.lines);
   return (
     <Stack spacing={1.5}>
@@ -118,7 +119,7 @@ function Review({ values, managerName }: Readonly<{ values: HireValues; managerN
         ['Job title', values.job.jobTitle],
         ['Department', values.job.department],
         ['Reports to', managerName ?? ''],
-        ['Employment type', label(EMPLOYMENT, values.job.employmentType)],
+        ['Employment type', employment.label(values.job.employmentType)],
         ['Date of joining', values.job.joinDate],
         ['Pay', values.includePay ? `${formatMoney(totals.gross)} gross a month, from ${values.pay.effectiveFrom}` : 'No pay yet'],
         ['Bank account', values.bank.accountNumber ? `${values.bank.accountName} · ${values.bank.ifsc.toUpperCase()}` : 'No bank details yet'],

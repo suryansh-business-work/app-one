@@ -11,7 +11,7 @@ import { formatValue } from '../format.ts';
 import { tokens } from '../theme.ts';
 
 /** "₹1,234.50" (the engine's currency fields keep two decimals). */
-export const formatMoney = (amount: number | null | undefined, currency = 'INR'): string => formatValue(amount ?? null, 'currency', currency);
+export const formatMoney = (amount: number | null | undefined, currency?: string): string => formatValue(amount ?? null, 'currency', currency);
 
 /** Label and value pairs in a responsive grid (a profile's details). Empty values show a dash. */
 export function KeyValues({ items, columns = 2 }: Readonly<{ items: Array<[string, ReactNode]>; columns?: number }>) {

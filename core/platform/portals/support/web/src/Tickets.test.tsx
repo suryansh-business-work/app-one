@@ -3,11 +3,11 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { agent, API, M, page, ticket, ticketAnswer } from './fixtures.ts';
+import { definition, agent, API, M, page, ticket, ticketAnswer } from './fixtures.ts';
 import { Tickets } from './Tickets.tsx';
 
-const list = () => renderPage(<Tickets title="Tickets" />, { session: agent });
-const detail = () => renderPage(<Tickets title="Tickets" />, { session: agent, path: '/o/acme?ticket=t1' });
+const list = () => renderPage(<Tickets title="Tickets" />, { definition, session: agent });
+const detail = () => renderPage(<Tickets title="Tickets" />, { definition, session: agent, path: '/o/acme?ticket=t1' });
 
 describe('Tickets queue', () => {
   it('lists tickets and filters to the signed-in agent', async () => {

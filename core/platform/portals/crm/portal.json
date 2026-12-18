@@ -2,6 +2,98 @@
   "id": "crm",
   "name": "CRM",
   "description": "Capture leads, score their quality, move them through your pipeline and deals, and reach them by call, email or broadcast.",
+  "optionLists": [
+    {
+      "id": "lead-types", "name": "Lead types",
+      "description": "The kinds of lead your business works with, each with its own fields and stages.",
+      "options": [
+        { "value": "business", "label": "Business" },
+        { "value": "individual", "label": "Individual" },
+        { "value": "partner", "label": "Partner" },
+        { "value": "reseller", "label": "Reseller" },
+        { "value": "creator", "label": "Creator" },
+        { "value": "community", "label": "Community" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "lead-sources", "name": "Lead sources",
+      "description": "Where your leads come from.",
+      "options": [
+        { "value": "website", "label": "Website" },
+        { "value": "referral", "label": "Referral" },
+        { "value": "social", "label": "Social" },
+        { "value": "ads", "label": "Ads" },
+        { "value": "event", "label": "Event" },
+        { "value": "outbound", "label": "Outbound" },
+        { "value": "partner", "label": "Partner" },
+        { "value": "whatsapp", "label": "WhatsApp" },
+        { "value": "instagram", "label": "Instagram" },
+        { "value": "walk-in", "label": "Walk-in" },
+        { "value": "cold-outreach", "label": "Cold outreach" },
+        { "value": "research", "label": "Lead research" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "lead-platforms", "name": "Lead platforms",
+      "description": "Where a lead is active online.",
+      "options": [
+        { "value": "instagram", "label": "Instagram" },
+        { "value": "youtube", "label": "YouTube" },
+        { "value": "x-twitter", "label": "X (Twitter)" },
+        { "value": "linkedin", "label": "LinkedIn" },
+        { "value": "facebook", "label": "Facebook" },
+        { "value": "facebook-group", "label": "Facebook Group" },
+        { "value": "snapchat", "label": "Snapchat" },
+        { "value": "moj-josh", "label": "Moj / Josh" },
+        { "value": "blog-website", "label": "Blog / Website" },
+        { "value": "podcast", "label": "Podcast" },
+        { "value": "whatsapp", "label": "WhatsApp" },
+        { "value": "telegram", "label": "Telegram" },
+        { "value": "discord", "label": "Discord" },
+        { "value": "meetup", "label": "Meetup" },
+        { "value": "offline-only", "label": "Offline Only" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "lead-lost-reasons", "name": "Reasons a lead is lost",
+      "description": "What to pick when a lead goes nowhere.",
+      "options": [
+        { "value": "price", "label": "Price" },
+        { "value": "competitor", "label": "Competitor" },
+        { "value": "no-budget", "label": "No budget" },
+        { "value": "no-response", "label": "No response" },
+        { "value": "not-a-fit", "label": "Not a fit" },
+        { "value": "timing", "label": "Timing" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "deal-lost-reasons", "name": "Reasons a deal is lost",
+      "description": "What to pick when a deal is lost.",
+      "options": [
+        { "value": "price", "label": "Price" },
+        { "value": "competitor", "label": "Competitor" },
+        { "value": "no-budget", "label": "No budget" },
+        { "value": "no-decision", "label": "No decision" },
+        { "value": "timing", "label": "Timing" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "contact-types", "name": "Contact types",
+      "description": "How a contact relates to your business.",
+      "options": [
+        { "value": "customer", "label": "Customer" },
+        { "value": "prospect", "label": "Prospect" },
+        { "value": "partner", "label": "Partner" },
+        { "value": "vendor", "label": "Vendor" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "leads",
@@ -34,36 +126,7 @@
           "key": "leadType",
           "label": "Lead type",
           "type": "select",
-          "options": [
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ],
+          "optionList": "lead-types",
           "required": true,
           "defaultValue": "business",
           "list": true,
@@ -183,60 +246,7 @@
           "type": "select",
           "list": true,
           "filter": true,
-          "options": [
-            {
-              "value": "website",
-              "label": "Website"
-            },
-            {
-              "value": "referral",
-              "label": "Referral"
-            },
-            {
-              "value": "social",
-              "label": "Social"
-            },
-            {
-              "value": "ads",
-              "label": "Ads"
-            },
-            {
-              "value": "event",
-              "label": "Event"
-            },
-            {
-              "value": "outbound",
-              "label": "Outbound"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "whatsapp",
-              "label": "WhatsApp"
-            },
-            {
-              "value": "instagram",
-              "label": "Instagram"
-            },
-            {
-              "value": "walk-in",
-              "label": "Walk-in"
-            },
-            {
-              "value": "cold-outreach",
-              "label": "Cold outreach"
-            },
-            {
-              "value": "research",
-              "label": "Lead research"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "lead-sources"
         },
         {
           "key": "owner",
@@ -307,36 +317,7 @@
           "label": "Lost reason",
           "type": "select",
           "filter": true,
-          "options": [
-            {
-              "value": "price",
-              "label": "Price"
-            },
-            {
-              "value": "competitor",
-              "label": "Competitor"
-            },
-            {
-              "value": "no-budget",
-              "label": "No budget"
-            },
-            {
-              "value": "no-response",
-              "label": "No response"
-            },
-            {
-              "value": "not-a-fit",
-              "label": "Not a fit"
-            },
-            {
-              "value": "timing",
-              "label": "Timing"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "lead-lost-reasons"
         },
         {
           "key": "customFields",
@@ -390,72 +371,7 @@
           "label": "Platform",
           "type": "select",
           "filter": true,
-          "options": [
-            {
-              "value": "instagram",
-              "label": "Instagram"
-            },
-            {
-              "value": "youtube",
-              "label": "YouTube"
-            },
-            {
-              "value": "x-twitter",
-              "label": "X (Twitter)"
-            },
-            {
-              "value": "linkedin",
-              "label": "LinkedIn"
-            },
-            {
-              "value": "facebook",
-              "label": "Facebook"
-            },
-            {
-              "value": "facebook-group",
-              "label": "Facebook Group"
-            },
-            {
-              "value": "snapchat",
-              "label": "Snapchat"
-            },
-            {
-              "value": "moj-josh",
-              "label": "Moj / Josh"
-            },
-            {
-              "value": "blog-website",
-              "label": "Blog / Website"
-            },
-            {
-              "value": "podcast",
-              "label": "Podcast"
-            },
-            {
-              "value": "whatsapp",
-              "label": "WhatsApp"
-            },
-            {
-              "value": "telegram",
-              "label": "Telegram"
-            },
-            {
-              "value": "discord",
-              "label": "Discord"
-            },
-            {
-              "value": "meetup",
-              "label": "Meetup"
-            },
-            {
-              "value": "offline-only",
-              "label": "Offline Only"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ],
+          "optionList": "lead-platforms",
           "help": "Where the creator or community mostly is."
         },
         {
@@ -564,32 +480,7 @@
           "label": "Lost reason",
           "type": "select",
           "filter": true,
-          "options": [
-            {
-              "value": "price",
-              "label": "Price"
-            },
-            {
-              "value": "competitor",
-              "label": "Competitor"
-            },
-            {
-              "value": "no-budget",
-              "label": "No budget"
-            },
-            {
-              "value": "no-decision",
-              "label": "No decision"
-            },
-            {
-              "value": "timing",
-              "label": "Timing"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "deal-lost-reasons"
         },
         {
           "key": "notes",
@@ -661,28 +552,7 @@
           "defaultValue": "prospect",
           "list": true,
           "filter": true,
-          "options": [
-            {
-              "value": "customer",
-              "label": "Customer"
-            },
-            {
-              "value": "prospect",
-              "label": "Prospect"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "vendor",
-              "label": "Vendor"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "contact-types"
         },
         {
           "key": "lastContacted",
@@ -907,44 +777,7 @@
           "defaultValue": "any",
           "filter": true,
           "list": true,
-          "options": [
-            {
-              "value": "any",
-              "label": "Any lead type"
-            },
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            },
-            {
-              "value": "static",
-              "label": "Static, no variables"
-            }
-          ]
+          "optionList": "lead-types", "options": [{ "value": "any", "label": "Lead emails" }, { "value": "static", "label": "Static / no variables" }]
         },
         {
           "key": "subject",
@@ -1089,40 +922,7 @@
           "defaultValue": "any",
           "filter": true,
           "list": true,
-          "options": [
-            {
-              "value": "any",
-              "label": "Any lead type"
-            },
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "lead-types", "options": [{ "value": "any", "label": "Any lead type" }]
         },
         {
           "key": "script",
@@ -1284,40 +1084,7 @@
           "defaultValue": "any",
           "filter": true,
           "list": true,
-          "options": [
-            {
-              "value": "any",
-              "label": "Any lead type"
-            },
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ]
+          "optionList": "lead-types", "options": [{ "value": "any", "label": "Any lead type" }]
         },
         {
           "key": "audienceStage",
@@ -1589,36 +1356,7 @@
           "key": "leadType",
           "label": "Lead type",
           "type": "select",
-          "options": [
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ],
+          "optionList": "lead-types",
           "required": true,
           "defaultValue": "business",
           "list": true,
@@ -2008,36 +1746,7 @@
           "type": "multiselect",
           "list": true,
           "filter": true,
-          "options": [
-            {
-              "value": "business",
-              "label": "Business"
-            },
-            {
-              "value": "individual",
-              "label": "Individual"
-            },
-            {
-              "value": "partner",
-              "label": "Partner"
-            },
-            {
-              "value": "reseller",
-              "label": "Reseller"
-            },
-            {
-              "value": "creator",
-              "label": "Creator"
-            },
-            {
-              "value": "community",
-              "label": "Community"
-            },
-            {
-              "value": "other",
-              "label": "Other"
-            }
-          ],
+          "optionList": "lead-types",
           "help": "The lead types whose lead form offers this service."
         },
         {
@@ -2560,7 +2269,8 @@
       "label": "My profile",
       "kind": "custom",
       "group": "Settings"
-    }
+    },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [
     {

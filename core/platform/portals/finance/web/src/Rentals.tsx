@@ -3,7 +3,7 @@
  * the deposit) or never went out (released). Closing works out the refund, the owner's share and the commission
  * with the rental settings below.
  */
-import { formatDate, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -76,7 +76,7 @@ export function CloseDialog({ rental, onClose, onDone }: Readonly<{ rental: Port
         <MenuItem value="released">Never went out (cancelled)</MenuItem>
       </TextField>
       {draft.outcome === 'damaged' && (
-        <TextField label="Damage claim (₹)" type="number" value={draft.damageClaim} onChange={(e) => setDraft((d) => ({ ...d, damageClaim: e.target.value }))} error={Boolean(errors.damageClaim)}
+        <TextField label={moneyLabel('Damage claim ({currency})')} type="number" value={draft.damageClaim} onChange={(e) => setDraft((d) => ({ ...d, damageClaim: e.target.value }))} error={Boolean(errors.damageClaim)}
           helperText={errors.damageClaim ?? `Comes out of the deposit (at most ${formatMoney(deposit)}).`} size="small" fullWidth />
       )}
       <TextField label="Notes" value={draft.notes} onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))} multiline minRows={2} size="small" fullWidth />

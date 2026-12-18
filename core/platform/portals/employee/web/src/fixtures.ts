@@ -2,6 +2,11 @@
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
 import type { PortalRecord } from '@dashapp/platform-ui';
 import type { Me } from './api.ts';
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import portal from '../../portal.json';
+
+/** The portal's own definition: the choices its pages read (`useChoices`). */
+export const definition = portal as unknown as PortalDefinition;
 
 export const member = sessionAs('employee', 'member', 'asha@acme.com');
 export const ME = '/api/o/acme/me';

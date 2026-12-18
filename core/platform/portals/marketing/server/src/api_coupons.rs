@@ -84,10 +84,12 @@ async fn evaluate(
         None => 0,
     };
     let today = day_key(now_ms(), input.utc_offset_minutes.unwrap_or(330));
+    let currency = records.currency(org);
     let order = Order {
         amount: input.amount,
         today: &today,
         used_by_person: used,
+        currency: &currency,
     };
     let result = coupons::evaluate(coupon.as_ref().map(|c| &c.values), &order);
     Ok((coupon, result))

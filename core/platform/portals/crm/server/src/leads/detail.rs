@@ -22,8 +22,8 @@ fn field_error(field: &str, message: &str) -> ApiError {
     service::invalid(f)
 }
 
-fn label_of(records: &Records, field: &str, value: &str) -> String {
-    service::labelled(records, field)
+fn label_of(records: &Records, org: &str, field: &str, value: &str) -> String {
+    service::labelled(records, org, field)
         .into_iter()
         .find(|(v, _)| v == value)
         .map_or_else(|| value.to_owned(), |(_, l)| l)
@@ -60,7 +60,7 @@ pub async fn variables(
     let mut vars = rules::lead_variables(
         &l.values,
         &stage,
-        &label_of(records, "leadType", &kind),
+        &label_of(records, org, "leadType", &kind),
         &from,
     );
     if let Some(c) = contacts_of(&l.values).first() {
@@ -133,11 +133,11 @@ pub async fn view(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
         }).collect::<Vec<_>>(),
         "assignee": { "email": assignee_email, "name": assignee_name },
         "labels": {
-            "leadType": label_of(records, "leadType", &kind),
-            "priority": label_of(records, "priority", &text(&l.values, "priority").unwrap_or_default()),
-            "leadSource": label_of(records, "leadSource", &text(&l.values, "leadSource").unwrap_or_default()),
-            "platform": label_of(records, "platform", &text(&l.values, "platform").unwrap_or_default()),
-            "lostReason": label_of(records, "lostReason", &text(&l.values, "lostReason").unwrap_or_default()),
+            "leadType": label_of(records, org, "leadType", &kind),
+            "priority": label_of(records, org, "priority", &text(&l.values, "priority").unwrap_or_default()),
+            "leadSource": label_of(records, org, "leadSource", &text(&l.values, "leadSource").unwrap_or_default()),
+            "platform": label_of(records, org, "platform", &text(&l.values, "platform").unwrap_or_default()),
+            "lostReason": label_of(records, org, "lostReason", &text(&l.values, "lostReason").unwrap_or_default()),
         },
         "photoUrl": photo,
         "quality": quality_of(records, org, &l.id).await?,

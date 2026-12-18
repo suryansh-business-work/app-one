@@ -51,6 +51,20 @@ impl FieldType {
 pub struct FieldOption {
     pub value: String,
     pub label: String,
+    /// Hidden by the organization (`setup`): records keep it, forms no longer offer it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// Choices an organization may make its own (`"optionLists"`, README "An organization's own lists"): the options
+/// here are the ones it starts with. Portals that declare the same list id share what an organization made of it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionList {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub options: Vec<FieldOption>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -65,6 +79,12 @@ pub struct Field {
     pub required: bool,
     #[serde(default)]
     pub options: Vec<FieldOption>,
+    /// The list of the portal (`optionLists`) the choices come from. The field's own `options` are extra ones that
+    /// only this field has, before the list's (`any` in a filter); `parse` puts both in `options`.
+    pub option_list: Option<String>,
+    /// How many of `options` are the field's own.
+    #[serde(skip)]
+    pub own_options: usize,
     pub pattern: Option<String>,
     pub pattern_message: Option<String>,
     pub default_value: Option<Value>,
@@ -274,6 +294,8 @@ pub enum SectionKind {
     Members,
     Events,
     Activity,
+    /// The organization's own lists (`optionLists`), for its owners and admins.
+    Lists,
     /// A page the portal's web app supplies itself (`PortalApp` `custom` prop).
     Custom,
 }
@@ -343,6 +365,8 @@ pub struct PortalDef {
     pub name: String,
     pub description: String,
     pub modules: Vec<Module>,
+    #[serde(default, rename = "optionLists")]
+    pub option_lists: Vec<OptionList>,
     #[serde(default)]
     pub kpis: Vec<Kpi>,
     #[serde(default)]
@@ -353,7 +377,14 @@ pub struct PortalDef {
     pub store: Option<Store>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    /// The organization's currency, in the definition made for it ([`PortalDef::for_org`]).
+    #[serde(skip)]
+    pub currency: Option<String>,
 }
+
+/// The currency of an organization that chose none. A money field of this currency follows the organization's; one
+/// of any other currency (a provider's price list in USD) keeps its own.
+pub const DEFAULT_CURRENCY: &str = "INR";
 
 /// Names a record keeps outside its `values`; field keys may not use them.
 pub const RESERVED: &[&str] = &[
@@ -391,6 +422,7 @@ impl PortalDef {
         let mut def: PortalDef =
             serde_json::from_str(json).map_err(|e| format!("portal.json: {e}"))?;
         let mut problems = Vec::new();
+        def.fill_options(&mut problems);
         def.check(&mut problems);
         if problems.is_empty() {
             Ok(def)
@@ -401,6 +433,71 @@ impl PortalDef {
 
     pub fn module(&self, id: &str) -> Option<&Module> {
         self.modules.iter().find(|m| m.id == id)
+    }
+
+    pub fn option_list(&self, id: &str) -> Option<&OptionList> {
+        self.option_lists.iter().find(|l| l.id == id)
+    }
+
+    /// Checks the lists and gives the fields that use one its options.
+    fn fill_options(&mut self, p: &mut Vec<String>) {
+        for (i, l) in self.option_lists.iter().enumerate() {
+            if !slug_ok(&l.id) || l.name.trim().is_empty() || l.options.len() < 2 {
+                p.push(format!(
+                    "option list {}: use a lowercase-kebab id, a name and at least 2 options",
+                    l.id
+                ));
+            }
+            if self.option_lists[..i].iter().any(|o| o.id == l.id) {
+                p.push(format!("duplicate option list {}", l.id));
+            }
+            let used = self
+                .modules
+                .iter()
+                .flat_map(|m| &m.fields)
+                .any(|f| f.option_list.as_deref() == Some(&l.id));
+            if !used {
+                p.push(format!("option list {}: no field uses it", l.id));
+            }
+        }
+        let shown = self.sections.iter().any(|s| s.kind == SectionKind::Lists);
+        if shown == self.option_lists.is_empty() {
+            p.push("a lists section goes with optionLists".into());
+        }
+        let lists = std::mem::take(&mut self.option_lists);
+        for m in &mut self.modules {
+            for f in &mut m.fields {
+                let Some(id) = &f.option_list else { continue };
+                f.own_options = f.options.len();
+                match lists.iter().find(|l| l.id == *id) {
+                    Some(l) => f.options.extend(l.options.iter().cloned()),
+                    None => p.push(format!("{}.{}: unknown option list {id}", m.id, f.key)),
+                }
+            }
+        }
+        self.option_lists = lists;
+    }
+
+    /// The definition as one organization made it: its own lists (by id, the rest as defined) and its currency.
+    pub fn for_org(
+        &self,
+        lists: &std::collections::HashMap<String, Vec<FieldOption>>,
+        currency: Option<&str>,
+    ) -> Self {
+        let mut def = self.clone();
+        for f in def.modules.iter_mut().flat_map(|m| &mut m.fields) {
+            if let Some(own) = f.option_list.as_ref().and_then(|id| lists.get(id)) {
+                f.options.truncate(f.own_options);
+                f.options.extend(own.iter().cloned());
+            }
+            if let (Some(code), Some(c)) = (&mut f.currency, currency)
+                && code == DEFAULT_CURRENCY
+            {
+                c.clone_into(code);
+            }
+        }
+        def.currency = currency.map(str::to_owned);
+        def
     }
 
     fn check(&mut self, p: &mut Vec<String>) {

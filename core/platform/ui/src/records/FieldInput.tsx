@@ -8,7 +8,8 @@ import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import { fileList, LIMITS, type FormValue } from '../fields.ts';
-import { optionLabel } from '../format.ts';
+import { currencySymbol, optionLabel } from '../format.ts';
+import { offered } from '../setup.ts';
 import type { Field, FieldType, RefLink } from '../types.ts';
 import { FileInput } from './FileInput.tsx';
 import { RefPicker } from './RefPicker.tsx';
@@ -23,14 +24,6 @@ type Props = Readonly<{
 
 const INPUT_TYPE: Partial<Record<FieldType, string>> = { email: 'email', url: 'url', phone: 'tel', date: 'date', datetime: 'datetime-local' };
 const MAX_LENGTH: Partial<Record<FieldType, number>> = { text: LIMITS.text, email: LIMITS.text, phone: 30, url: LIMITS.url, longtext: LIMITS.longtext };
-
-function currencySymbol(code = 'USD'): string {
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).formatToParts(0).filter((part) => part.type === 'currency').map((part) => part.value).join('');
-  } catch {
-    return code;
-  }
-}
 
 /** One form control for a field, chosen by its type. Dates use the browser's own date inputs. */
 export function FieldInput({ field, value, onChange, error, org, module, link }: Props) {
@@ -57,7 +50,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
   }
 
   if (field.type === 'multiselect' || field.type === 'tags') {
-    const choices = field.type === 'multiselect' ? (field.options ?? []).map((option) => option.value) : [];
+    const choices = field.type === 'multiselect' ? offered(field, list).map((option) => option.value) : [];
     return (
       <Autocomplete
         multiple freeSolo={field.type === 'tags'} options={choices} value={list} size="small" filterSelectedOptions
@@ -85,7 +78,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
       }}
     >
       {field.type === 'select' && !field.required && <MenuItem value=""><em>None</em></MenuItem>}
-      {field.type === 'select' && (field.options ?? []).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+      {field.type === 'select' && offered(field, [text]).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
     </TextField>
   );
 }

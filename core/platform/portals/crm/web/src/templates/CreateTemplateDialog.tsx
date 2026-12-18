@@ -16,7 +16,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { audienceLabel, createTemplate, LEAD, slugify, STATIC, writeWithAi, type Template } from './api.ts';
+import { createTemplate, LEAD, slugify, STATIC, writeWithAi, type Template } from './api.ts';
 
 const CHOICES = [
   { value: LEAD, title: 'Lead emails', hint: 'Personal emails to leads, with {{ first_name }}, {{ company }}, {{ city }} and the other lead variables.' },
@@ -76,7 +76,7 @@ export function CreateTemplateDialog({ onClose, onCreated }: Readonly<{ onClose:
           <Stack spacing={2} sx={{ pt: 0.5 }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <Typography variant="body2" color="text.secondary">Type:</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>{audienceLabel(audience)}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{CHOICES.find((c) => c.value === audience)!.title}</Typography>
               <Button size="small" onClick={() => setAudience(null)} disabled={busy}>Change</Button>
             </Stack>
             {errors.form && <Alert severity="error">{errors.form}</Alert>}

@@ -3,7 +3,7 @@
  * part, or rejects; paying out more than was collected needs a note on who funds the gap. Approved releases are then
  * marked paid with the bank reference. The payout schedule sits alongside.
  */
-import { check, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { check, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -114,7 +114,7 @@ export function ReviewDialog({ release, onClose, onDone }: Readonly<{ release: P
         </TextField>
       )}
       {draft.status === 'approved' && draft.approvalType === 'partial' && (
-        <TextField label="Amount to release (₹)" type="number" value={draft.approvedAmount} onChange={set('approvedAmount')} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
+        <TextField label={moneyLabel('Amount to release ({currency})')} type="number" value={draft.approvedAmount} onChange={set('approvedAmount')} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
       )}
       <TextField label="Reason" value={draft.approvalReason} onChange={set('approvalReason')} error={Boolean(errors.approvalReason)} helperText={errors.approvalReason ?? 'Required to reject or release in part.'} multiline minRows={2} size="small" fullWidth />
       {shortfall > 0 && (

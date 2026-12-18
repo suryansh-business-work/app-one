@@ -5,6 +5,7 @@
 //! `GET home?range=&from=&to=&utcOffset=`, `GET leads-dashboard?type=&from=&to=&source=&city=&assignee=&priority=&utcOffset=`,
 //! `GET leads-funnel?…` (the same filters without priority), `POST leads-funnel/insights` (the filters as JSON).
 
+use crate::data::lead_types;
 use crate::leads::insights::{self, DashboardCtx, LeadFilter, RawInsight};
 use crate::leads::service;
 use crate::rules::{LeadFacts, text};
@@ -75,14 +76,10 @@ pub async fn facts(records: &Records, org: &str) -> ApiResult<Vec<LeadFacts>> {
     )
 }
 
-fn lead_types(records: &Records) -> Vec<(String, String)> {
-    service::labelled(records, "leadType")
-}
-
-fn type_label(records: &Records, f: &LeadFilter) -> Option<String> {
+fn scope_label(records: &Records, org: &str, f: &LeadFilter) -> Option<String> {
     let t = f.lead_type.trim();
     (!t.is_empty()).then(|| {
-        lead_types(records)
+        lead_types(records, org)
             .into_iter()
             .find(|(v, _)| v == t)
             .map_or_else(|| t.to_owned(), |(_, l)| l)
@@ -104,7 +101,7 @@ pub async fn home(
     let all = facts(records, org).await?;
     let picked: Vec<&LeadFacts> = all.iter().filter(|l| window.holds(l.created_ms)).collect();
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let mut v = insights::home(&picked, &stage_list, &lead_types(records));
+    let mut v = insights::home(&picked, &stage_list, &lead_types(records, org));
     v["range"] = json!(if range.is_empty() { "all" } else { range });
     v["from"] = json!(window.from.map(insights::iso));
     v["to"] = json!(window.to.map(insights::iso));
@@ -121,7 +118,7 @@ pub async fn dashboard(records: &Records, org: &str, f: &LeadFilter) -> ApiResul
         .filter(|l| window.holds(l.created_ms) && f.picks(l))
         .collect();
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
-    let mut types = lead_types(records);
+    let mut types = lead_types(records, org);
     if !f.lead_type.trim().is_empty() {
         types.retain(|(v, _)| v == f.lead_type.trim());
     }
@@ -182,7 +179,7 @@ async fn funnel_parts(
         .collect();
     let (stage_list, _) = store::stages_of(&records.db, org).await?;
     let history = store::history(&records.db, org, None).await?;
-    let mut types = lead_types(records);
+    let mut types = lead_types(records, org);
     if !f.lead_type.trim().is_empty() {
         types.retain(|(v, _)| v == f.lead_type.trim());
     }
@@ -202,7 +199,7 @@ pub async fn funnel_insights(
     by: &str,
 ) -> ApiResult<Value> {
     let (report, funnel) = funnel_parts(records, org, f).await?;
-    let label = type_label(records, f);
+    let label = scope_label(records, org, f);
     let by_type = label.is_none().then(|| report["byType"].clone());
     let now = store::now_ms();
     let ask = AiAsk::new(INSIGHTS_PROMPT)

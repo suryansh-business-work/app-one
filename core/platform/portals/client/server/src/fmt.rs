@@ -3,38 +3,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value};
 
-/// Rupees with Indian digit grouping and no paise when whole: ₹12,34,567 or ₹1,234.50.
-pub fn inr(amount: f64) -> String {
-    let negative = amount < 0.0;
-    let paise = (amount.abs() * 100.0).round();
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let paise = paise as u64;
-    let rupees = paise / 100;
-    let rest = paise % 100;
-    let digits = rupees.to_string();
-    let grouped = if digits.len() <= 3 {
-        digits
-    } else {
-        let (head, last3) = digits.split_at(digits.len() - 3);
-        let mut parts: Vec<String> = Vec::new();
-        let mut h = head.to_owned();
-        while h.len() > 2 {
-            parts.insert(0, h[h.len() - 2..].to_owned());
-            h.truncate(h.len() - 2);
-        }
-        if !h.is_empty() {
-            parts.insert(0, h);
-        }
-        format!("{},{last3}", parts.join(","))
-    };
-    let sign = if negative && paise > 0 { "-" } else { "" };
-    if rest == 0 {
-        format!("{sign}₹{grouped}")
-    } else {
-        format!("{sign}₹{grouped}.{rest:02}")
-    }
-}
-
 /// A fraction as a percentage with one decimal when it matters: 0.25 → "25%", 0.0345 → "3.5%".
 pub fn pct(fraction: f64) -> String {
     let p = fraction * 100.0;
@@ -105,19 +73,6 @@ pub fn label<'a>(options: &'a [(&'a str, &'a str)], value: &'a str) -> &'a str {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn rupees_use_indian_grouping() {
-        assert_eq!(inr(0.0), "₹0");
-        assert_eq!(inr(999.0), "₹999");
-        assert_eq!(inr(1000.0), "₹1,000");
-        assert_eq!(inr(123_456.0), "₹1,23,456");
-        assert_eq!(inr(1_234_567.5), "₹12,34,567.50");
-        assert_eq!(inr(10_000_000.0), "₹1,00,00,000");
-        assert_eq!(inr(-1500.25), "-₹1,500.25");
-        assert_eq!(inr(-0.001), "₹0");
-        assert_eq!(inr(0.005), "₹0.01");
-    }
 
     #[test]
     fn rates_multiples_and_dates() {

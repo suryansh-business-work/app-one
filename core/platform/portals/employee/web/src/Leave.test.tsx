@@ -3,7 +3,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { meAnswer, member, ME, profile } from './fixtures.ts';
+import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
 import { canCancel, Leave } from './Leave.tsx';
 
 const today = dates.todayKey();
@@ -15,7 +15,7 @@ const routes = (over: Record<string, unknown> = {}) => ({
   [`POST ${ME}/leave/preview`]: { days: 1, dates: [[today, 1]], holidays: [] },
   ...over,
 });
-const page = () => renderPage(<Leave title="Leave" />, { session: member });
+const page = () => renderPage(<Leave title="Leave" />, { definition, session: member });
 
 describe('Leave', () => {
   it('lets pending and future approved leave be taken back, nothing else', () => {

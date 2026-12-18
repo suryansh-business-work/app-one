@@ -2,6 +2,44 @@
   "id": "employee",
   "name": "Employee",
   "description": "Self-service for every employee: my record, leave, payslips, bank account, targets, expense claims and requests.",
+  "optionLists": [
+    {
+      "id": "expense-categories", "name": "Expense categories",
+      "description": "What employees claim money back for. Finance uses the same list.",
+      "options": [
+        { "value": "travel", "label": "Travel" },
+        { "value": "meals", "label": "Meals" },
+        { "value": "accommodation", "label": "Accommodation" },
+        { "value": "office-supplies", "label": "Office supplies" },
+        { "value": "software", "label": "Software" },
+        { "value": "training", "label": "Training" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "leave-kinds", "name": "Kinds of leave",
+      "description": "The kinds of leave people can ask for. HR uses the same list.",
+      "options": [
+        { "value": "casual", "label": "Casual" },
+        { "value": "sick", "label": "Sick" },
+        { "value": "earned", "label": "Earned" },
+        { "value": "comp-off", "label": "Comp off" },
+        { "value": "unpaid", "label": "Unpaid" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "employment-types", "name": "Employment types",
+      "description": "How people are employed. HR uses the same list.",
+      "options": [
+        { "value": "full-time", "label": "Full-time" },
+        { "value": "part-time", "label": "Part-time" },
+        { "value": "contract", "label": "Contract" },
+        { "value": "intern", "label": "Intern" },
+        { "value": "consultant", "label": "Consultant" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "profiles",
@@ -19,7 +57,7 @@
         { "key": "department", "label": "Department", "type": "text", "list": true },
         { "key": "managerEmail", "label": "Manager", "type": "email" },
         { "key": "location", "label": "Location", "type": "text" },
-        { "key": "employmentType", "label": "Employment", "type": "select", "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }, { "value": "consultant", "label": "Consultant" }] },
+        { "key": "employmentType", "label": "Employment", "type": "select", "optionList": "employment-types" },
         { "key": "status", "label": "Status", "type": "select", "list": true, "filter": true, "options": [{ "value": "onboarding", "label": "Onboarding" }, { "value": "active", "label": "Active" }, { "value": "on-notice", "label": "On notice" }, { "value": "exited", "label": "Exited" }] },
         { "key": "joinDate", "label": "Joined", "type": "date" },
         { "key": "probationEndDate", "label": "Probation ends", "type": "date" },
@@ -50,7 +88,7 @@
         { "key": "summary", "label": "Reason", "type": "text", "required": true, "list": true, "search": true, "help": "A few words, e.g. \"Sister's wedding in Jaipur\"." },
         { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
         { "key": "employeeName", "label": "Name", "type": "text" },
-        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "optionList": "leave-kinds" },
         { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
         { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
         { "key": "halfDay", "label": "Half day", "type": "select", "options": [{ "value": "first-half", "label": "First half" }, { "value": "second-half", "label": "Second half" }] },
@@ -145,7 +183,7 @@
         { "key": "description", "label": "Description", "type": "text", "required": true, "list": true, "search": true },
         { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
         { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "travel", "label": "Travel" }, { "value": "meals", "label": "Meals" }, { "value": "accommodation", "label": "Accommodation" }, { "value": "office-supplies", "label": "Office supplies" }, { "value": "software", "label": "Software" }, { "value": "training", "label": "Training" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "expense-categories" },
         { "key": "date", "label": "Date spent", "type": "date", "required": true, "list": true },
         { "key": "receipt", "label": "Receipt", "type": "url", "help": "Link to the bill or receipt." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "submitted", "list": true, "filter": true, "help": "Set by Finance.", "options": [{ "value": "submitted", "label": "Submitted" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "paid", "label": "Paid" }] },
@@ -193,7 +231,7 @@
       "defaultSort": { "field": "name", "dir": "asc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
-        { "key": "code", "label": "Code", "type": "select", "required": true, "list": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "code", "label": "Code", "type": "select", "required": true, "list": true, "optionList": "leave-kinds" },
         { "key": "paid", "label": "Paid", "type": "boolean", "list": true },
         { "key": "annualQuota", "label": "Days a year", "type": "number", "list": true },
         { "key": "allowHalfDay", "label": "Half days allowed", "type": "boolean" },
@@ -239,7 +277,8 @@
     { "id": "expenses", "label": "Expense claims", "kind": "custom", "module": "expense-claims", "group": "Money" },
     { "id": "requests", "label": "Requests", "kind": "module", "module": "requests", "group": "Help" },
     { "id": "leave-types", "label": "Leave types", "kind": "module", "module": "leave-types", "group": "Help" },
-    { "id": "work-rules", "label": "Work rules", "kind": "module", "module": "work-rules", "group": "Help" }
+    { "id": "work-rules", "label": "Work rules", "kind": "module", "module": "work-rules", "group": "Help" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Help" }
   ],
   "reactions": [
     {

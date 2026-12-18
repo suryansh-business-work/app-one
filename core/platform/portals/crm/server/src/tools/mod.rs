@@ -165,7 +165,7 @@ async fn picker(
 ) -> Res {
     who(&state, &headers, &org).await?;
     let from = q.get("from").cloned().unwrap_or_default();
-    let types = crate::research::service::lead_types(&state.records);
+    let types = crate::research::service::lead_types(&state.records, &org);
     if !types.iter().any(|(v, _)| *v == from) {
         return Err(invalid("from", "Pick the lead type to move them from."));
     }
@@ -209,7 +209,7 @@ pub async fn do_move(
     via: Via,
     a: &MoveArgs,
 ) -> ApiResult<Value> {
-    let types = crate::research::service::lead_types(records);
+    let types = crate::research::service::lead_types(records, org);
     let input = move_leads::check_input(&a.from, &a.to, &a.lead_ids, &a.reason, &types)
         .map_err(|m| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m))?;
     move_leads::run(records, org, by, via, &input).await
@@ -389,7 +389,7 @@ pub fn mcp_tools(crm: Arc<Crm>) -> Vec<McpTool> {
             "The leads of one lead type to pick from before moving them: name, area and city, stage, owner, quality score \
              and when added (no contact details).",
             |call: ToolCall, a: PickArgs| async move {
-                let types = crate::research::service::lead_types(&call.state.records);
+                let types = crate::research::service::lead_types(&call.state.records, &call.org);
                 if !types.iter().any(|(v, _)| *v == a.from) {
                     return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "Pick the lead type to move them from."));
                 }

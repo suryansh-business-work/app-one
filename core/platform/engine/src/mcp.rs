@@ -369,6 +369,37 @@ pub struct OrgArgs {
     pub org: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DescribeArgs {
+    /// Organization slug: with it, options and currencies are the ones this organization uses.
+    pub org: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OptionArgs {
+    /// The option's code; leave it out for a new option.
+    pub value: Option<String>,
+    /// What people see.
+    pub label: String,
+    /// true: kept on records that have it, no longer offered.
+    pub hidden: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveListArgs {
+    pub org: String,
+    /// List id (see get_org_lists).
+    pub list: String,
+    /// The whole list in its order: options left out are removed (only ones the organization added, unused).
+    pub options: Vec<OptionArgs>,
+    /// The list's current version, from get_org_lists.
+    pub expected_version: i64,
+    pub reason: String,
+}
+
 fn invalid(msg: impl Into<String>) -> McpError {
     McpError::invalid_params(msg.into(), None)
 }
@@ -399,7 +430,10 @@ fn reason(r: &str) -> Result<&str, McpError> {
 /// to, a `file` its accepted types, size limit and whether it holds several files.
 fn describe_field(f: &Field) -> Value {
     let mut d = json!({ "key": f.key, "label": f.label, "type": f.kind, "required": f.required,
-        "options": f.options.iter().map(|o| &o.value).collect::<Vec<_>>(), "help": f.help });
+        "options": f.options.iter().filter(|o| !o.hidden).map(|o| &o.value).collect::<Vec<_>>(), "help": f.help });
+    if let Some(list) = &f.option_list {
+        d["optionList"] = json!(list);
+    }
     match f.kind {
         FieldType::Ref => {
             d["module"] = json!(f.module);
@@ -593,8 +627,17 @@ impl PortalMcp {
         description = "Describe this portal: its modules and their fields (keys, types, options, required), and the \
                        portal's own tools beyond the generic ones (name, description, writes)."
     )]
-    async fn describe_portal(&self) -> Result<CallToolResult, McpError> {
-        let def = &self.state.records.def;
+    async fn describe_portal(
+        &self,
+        Parameters(a): Parameters<DescribeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let def = match &a.org {
+            Some(org) => {
+                self.known_org(org).await?;
+                self.state.records.def_for(org)
+            }
+            None => self.state.records.def.clone(),
+        };
         let modules: Vec<Value> = def
             .modules
             .iter()
@@ -620,6 +663,62 @@ impl PortalMcp {
             &json!({ "id": def.id, "name": def.name, "description": def.description, "modules": modules,
                 "tools": tools }),
         )
+    }
+
+    #[tool(
+        description = "The lists an organization may make its own (lead types, categories, …): every option with its \
+                       code, name, whether it is hidden, whether it comes with the portal and how many records use it."
+    )]
+    async fn get_org_lists(
+        &self,
+        Parameters(a): Parameters<OrgArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.known_org(&a.org).await?;
+        let lists = crate::setup::all(&self.state.records, &a.org)
+            .await
+            .map_err(api)?;
+        self.audit("get_org_lists", json!({ "org": a.org }), "ok")
+            .await;
+        json_result(&lists)
+    }
+
+    #[tool(
+        description = "Replace one list of an organization: rename, reorder, hide, add or remove options. Options that \
+                       come with the portal can be hidden, not removed. Show the user the old and the new list and ask \
+                       first."
+    )]
+    async fn save_org_list(
+        &self,
+        Parameters(a): Parameters<SaveListArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let why = reason(&a.reason)?.to_owned();
+        self.known_org(&a.org).await?;
+        let options: Vec<crate::setup::OptionInput> = a
+            .options
+            .into_iter()
+            .map(|o| crate::setup::OptionInput {
+                value: o.value,
+                label: o.label,
+                hidden: o.hidden.unwrap_or(false),
+            })
+            .collect();
+        let saved = crate::setup::save(
+            &self.state.records,
+            &a.org,
+            &a.list,
+            &options,
+            a.expected_version,
+            &self.actor(),
+        )
+        .await
+        .map_err(api)?;
+        self.audit(
+            "save_org_list",
+            json!({ "org": a.org, "list": a.list, "reason": why }),
+            "updated",
+        )
+        .await;
+        json_result(&saved)
     }
 
     #[tool(

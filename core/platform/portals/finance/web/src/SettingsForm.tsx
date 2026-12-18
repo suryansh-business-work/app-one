@@ -2,7 +2,7 @@
  * A card that edits some of the organization's finance settings (deductions, withdrawal minimums, payout schedule,
  * rentals, the startup dashboard's figures). Everyone sees the values; only owners and admins save them.
  */
-import { Card, check, useApi, usePortal, type z } from '@dashapp/platform-ui';
+import { Card, check, moneyLabel, useApi, usePortal, type z } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -87,14 +87,14 @@ export function SettingsForm({ title, fields, schema, saveLabel = 'Save' }: Read
               <FormControlLabel
                 key={f.key}
                 control={<Switch checked={value === true} disabled={!manager} onChange={(e) => set(f.key, e.target.checked)} />}
-                label={f.label}
+                label={moneyLabel(f.label)}
               />
             );
           }
           return (
             <TextField
               key={f.key}
-              label={f.label}
+              label={moneyLabel(f.label)}
               value={value}
               select={f.kind === 'select'}
               type={f.kind === 'number' ? 'number' : 'text'}

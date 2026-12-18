@@ -2,6 +2,54 @@
   "id": "hr",
   "name": "HR",
   "description": "People records from hire to exit, org chart, leave, payroll and bank-detail changes.",
+  "optionLists": [
+    {
+      "id": "leave-kinds", "name": "Kinds of leave",
+      "description": "The kinds of leave a leave policy can be made for. Employees ask for the same ones.",
+      "options": [
+        { "value": "casual", "label": "Casual" },
+        { "value": "sick", "label": "Sick" },
+        { "value": "earned", "label": "Earned" },
+        { "value": "comp-off", "label": "Comp off" },
+        { "value": "unpaid", "label": "Unpaid" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "employment-types", "name": "Employment types",
+      "description": "How people are employed.",
+      "options": [
+        { "value": "full-time", "label": "Full-time" },
+        { "value": "part-time", "label": "Part-time" },
+        { "value": "contract", "label": "Contract" },
+        { "value": "intern", "label": "Intern" },
+        { "value": "consultant", "label": "Consultant" }
+      ]
+    },
+    {
+      "id": "exit-types", "name": "Exit types",
+      "description": "Why someone leaves.",
+      "options": [
+        { "value": "resignation", "label": "Resignation" },
+        { "value": "termination", "label": "Termination" },
+        { "value": "end-of-contract", "label": "End of contract" },
+        { "value": "retirement", "label": "Retirement" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "candidate-sources", "name": "Candidate sources",
+      "description": "Where applicants find you.",
+      "options": [
+        { "value": "referral", "label": "Referral" },
+        { "value": "careers-page", "label": "Careers page" },
+        { "value": "linkedin", "label": "LinkedIn" },
+        { "value": "naukri", "label": "Naukri" },
+        { "value": "agency", "label": "Agency" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "employees",
@@ -23,14 +71,14 @@
         { "key": "manager", "label": "Manager", "type": "ref", "module": "employees", "filter": true },
         { "key": "managerEmail", "label": "Manager's email", "type": "email", "help": "Kept in step with the manager by the HR desk; the Employee portal uses it for teams." },
         { "key": "location", "label": "Location", "type": "text" },
-        { "key": "employmentType", "label": "Employment", "type": "select", "required": true, "defaultValue": "full-time", "list": true, "filter": true, "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }, { "value": "consultant", "label": "Consultant" }] },
+        { "key": "employmentType", "label": "Employment", "type": "select", "required": true, "defaultValue": "full-time", "list": true, "filter": true, "optionList": "employment-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "onboarding", "list": true, "filter": true, "options": [{ "value": "onboarding", "label": "Onboarding" }, { "value": "active", "label": "Active" }, { "value": "on-notice", "label": "On notice" }, { "value": "exited", "label": "Exited" }] },
         { "key": "joinDate", "label": "Joined", "type": "date", "list": true },
         { "key": "probationEndDate", "label": "Probation ends", "type": "date" },
         { "key": "noticePeriodDays", "label": "Notice period (days)", "type": "number" },
         { "key": "resignationDate", "label": "Resigned on", "type": "date" },
         { "key": "exitDate", "label": "Last working day", "type": "date" },
-        { "key": "exitType", "label": "Exit type", "type": "select", "filter": true, "options": [{ "value": "resignation", "label": "Resignation" }, { "value": "termination", "label": "Termination" }, { "value": "end-of-contract", "label": "End of contract" }, { "value": "retirement", "label": "Retirement" }, { "value": "other", "label": "Other" }] },
+        { "key": "exitType", "label": "Exit type", "type": "select", "filter": true, "optionList": "exit-types" },
         { "key": "exitReason", "label": "Exit reason", "type": "longtext" },
         { "key": "eligibleForRehire", "label": "Eligible for rehire", "type": "boolean" },
         { "key": "dateOfBirth", "label": "Date of birth", "type": "date" },
@@ -114,7 +162,7 @@
         { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "role", "list": true, "filter": true, "options": [{ "value": "head", "label": "Head" }, { "value": "department", "label": "Department" }, { "value": "role", "label": "Role" }, { "value": "ai-agent", "label": "AI agent" }] },
         { "key": "person", "label": "Person", "type": "ref", "module": "employees", "list": true },
         { "key": "department", "label": "Department", "type": "text", "search": true },
-        { "key": "employmentType", "label": "Employment", "type": "select", "options": [{ "value": "full-time", "label": "Full-time" }, { "value": "part-time", "label": "Part-time" }, { "value": "contract", "label": "Contract" }, { "value": "intern", "label": "Intern" }, { "value": "consultant", "label": "Consultant" }] },
+        { "key": "employmentType", "label": "Employment", "type": "select", "optionList": "employment-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "vacant", "list": true, "filter": true, "options": [{ "value": "filled", "label": "Filled" }, { "value": "vacant", "label": "Open" }, { "value": "optional", "label": "Optional" }] },
         { "key": "monthlyCost", "label": "Monthly cost", "type": "currency", "currency": "INR" },
         { "key": "sortOrder", "label": "Order", "type": "number" },
@@ -136,7 +184,7 @@
         { "key": "phone", "label": "Phone", "type": "phone", "search": true },
         { "key": "role", "label": "Role", "type": "text", "required": true, "list": true, "search": true },
         { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "applied", "list": true, "filter": true, "options": [{ "value": "applied", "label": "Applied" }, { "value": "screening", "label": "Screening" }, { "value": "interview", "label": "Interview" }, { "value": "offer", "label": "Offer" }, { "value": "hired", "label": "Hired" }, { "value": "rejected", "label": "Rejected" }] },
-        { "key": "sourcedFrom", "label": "Source", "type": "select", "list": true, "filter": true, "options": [{ "value": "referral", "label": "Referral" }, { "value": "careers-page", "label": "Careers page" }, { "value": "linkedin", "label": "LinkedIn" }, { "value": "naukri", "label": "Naukri" }, { "value": "agency", "label": "Agency" }, { "value": "other", "label": "Other" }] },
+        { "key": "sourcedFrom", "label": "Source", "type": "select", "list": true, "filter": true, "optionList": "candidate-sources" },
         { "key": "expectedCtc", "label": "Expected CTC", "type": "currency", "currency": "INR", "help": "Yearly cost to company." },
         { "key": "interviewDate", "label": "Next interview", "type": "date", "list": true },
         { "key": "recruiter", "label": "Recruiter", "type": "text", "list": true, "search": true },
@@ -197,7 +245,7 @@
       "fields": [
         { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true, "search": true },
         { "key": "employeeName", "label": "Name", "type": "text", "list": true, "search": true },
-        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "optionList": "leave-kinds" },
         { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
         { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
         { "key": "halfDay", "label": "Half day", "type": "select", "options": [{ "value": "first-half", "label": "First half" }, { "value": "second-half", "label": "Second half" }] },
@@ -218,7 +266,7 @@
       "defaultSort": { "field": "name", "dir": "asc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "code", "label": "Code", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "code", "label": "Code", "type": "select", "required": true, "list": true, "filter": true, "optionList": "leave-kinds" },
         { "key": "paid", "label": "Paid", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
         { "key": "annualQuota", "label": "Days a year", "type": "number", "defaultValue": 0, "list": true, "help": "0 to 365, in half days." },
         { "key": "accrual", "label": "Granted", "type": "select", "required": true, "defaultValue": "yearly", "list": true, "options": [{ "value": "yearly", "label": "At the start of the year" }, { "value": "monthly", "label": "Month by month" }] },
@@ -251,7 +299,7 @@
       "fields": [
         { "key": "note", "label": "Reason", "type": "text", "required": true, "list": true, "search": true },
         { "key": "employee", "label": "Employee", "type": "ref", "module": "employees", "required": true, "list": true, "filter": true },
-        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "casual", "label": "Casual" }, { "value": "sick", "label": "Sick" }, { "value": "earned", "label": "Earned" }, { "value": "comp-off", "label": "Comp off" }, { "value": "unpaid", "label": "Unpaid" }, { "value": "other", "label": "Other" }] },
+        { "key": "leaveType", "label": "Leave type", "type": "select", "required": true, "list": true, "filter": true, "optionList": "leave-kinds" },
         { "key": "leaveYear", "label": "Leave year", "type": "number", "required": true, "list": true, "help": "The year the leave year starts in." },
         { "key": "days", "label": "Days", "type": "number", "required": true, "list": true, "help": "Above zero adds, below zero takes away; half days allowed." }
       ]
@@ -398,7 +446,8 @@
     { "id": "payroll", "label": "Payroll runs", "kind": "custom", "module": "payroll-runs", "group": "Payroll" },
     { "id": "payroll-lines", "label": "Salary lines", "kind": "module", "module": "payroll-lines", "group": "Payroll" },
     { "id": "bank-requests", "label": "Bank changes", "kind": "custom", "module": "bank-requests", "group": "Payroll" },
-    { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" }
+    { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [
     {"on":"website.applications.created","action":"create","module":"candidates","set":{"name":"$title","email":"$values.email","phone":"$values.phone","role":"$values.role","stage":"applied","sourcedFrom":"careers-page","resumeUrl":"$values.resumeUrl"}},

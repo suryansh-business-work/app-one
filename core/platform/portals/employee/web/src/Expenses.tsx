@@ -2,7 +2,7 @@
  * Expense claims: money I spent for work, for Finance to approve and pay. A claim can be changed until Finance has
  * decided it. A receipt link is not required: Finance chases a missing one before deciding.
  */
-import { Card, check, dates, formatDate, formatMoney, FormDialog, moduleApi, recordApi, request, SectionHeader, Stat, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, dates, formatDate, formatMoney, FormDialog, moduleApi, recordApi, request, SectionHeader, Stat, useApi, useChoices, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -16,13 +16,13 @@ import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { minePath, num, str, type Mine } from './api.ts';
 import { Empty, Loading, Problem, Status } from './common.tsx';
-import { EXPENSE_CATEGORIES, expenseSchema } from './schemas.ts';
+import { expenseSchema } from './schemas.ts';
 
-const CATEGORY = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.value, c.label]));
 export const canEdit = (claim: PortalRecord): boolean => claim.values.status === 'submitted';
 
 export function Expenses({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
+  const categories = useChoices('expense-claims', 'category');
   const mine = useApi<Mine>(minePath(org.slug, 'expense-claims'));
   const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
 
@@ -62,7 +62,7 @@ export function Expenses({ title }: Readonly<{ title: string }>) {
                 <TableRow key={c.id}>
                   <TableCell>{formatDate(str(c.values.date))}</TableCell>
                   <TableCell>{str(c.values.description)}</TableCell>
-                  <TableCell>{CATEGORY[str(c.values.category)] ?? str(c.values.category)}</TableCell>
+                  <TableCell>{categories.label(c.values.category)}</TableCell>
                   <TableCell align="right">{formatMoney(num(c.values.amount))}</TableCell>
                   <TableCell>{str(c.values.receipt) ? <a href={str(c.values.receipt)} target="_blank" rel="noreferrer">Open</a> : 'Not attached'}</TableCell>
                   <TableCell><Status value={c.values.status} rejected="Rejected" /></TableCell>
@@ -89,7 +89,7 @@ export function Expenses({ title }: Readonly<{ title: string }>) {
 
 type Draft = { description: string; date: string; category: string; amount: string; receipt: string; notes: string };
 
-const draftOf = (claim: PortalRecord | null): Draft =>
+const draftOf = (claim: PortalRecord | null, category: string): Draft =>
   claim
     ? {
         description: str(claim.values.description),
@@ -99,11 +99,12 @@ const draftOf = (claim: PortalRecord | null): Draft =>
         receipt: str(claim.values.receipt),
         notes: str(claim.values.notes),
       }
-    : { description: '', date: dates.todayKey(), category: 'travel', amount: '', receipt: '', notes: '' };
+    : { description: '', date: dates.todayKey(), category, amount: '', receipt: '', notes: '' };
 
 export function ExpenseDialog({ claim, onClose, onDone }: Readonly<{ claim: PortalRecord | null; onClose: () => void; onDone: () => void }>) {
   const { org, session } = usePortal();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(claim));
+  const categories = useChoices('expense-claims', 'category');
+  const [draft, setDraft] = useState<Draft>(() => draftOf(claim, categories.initial('travel')));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((old) => ({ ...old, [key]: e.target.value }));
   const field = (key: keyof Draft, label: string, extra: object = {}) => (
@@ -139,10 +140,10 @@ export function ExpenseDialog({ claim, onClose, onDone }: Readonly<{ claim: Port
       {field('description', 'What was it for')}
       <Stack direction="row" spacing={1.5}>
         {field('date', 'Date spent', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-        {field('amount', 'Amount (₹)', { type: 'number' })}
+        {field('amount', moneyLabel('Amount ({currency})'), { type: 'number' })}
       </Stack>
       <TextField select label="Category" value={draft.category} onChange={set('category')} error={Boolean(errors.category)} helperText={errors.category} size="small" fullWidth>
-        {EXPENSE_CATEGORIES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+        {categories.offered(draft.category).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
       </TextField>
       {field('receipt', 'Receipt link', { helperText: errors.receipt ?? 'Link to the bill or receipt (optional).' })}
       {field('notes', 'Notes', { multiline: true, minRows: 2 })}

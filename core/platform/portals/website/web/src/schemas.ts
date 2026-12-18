@@ -2,7 +2,7 @@
  * The Website portal's form rules, checked on the field before sending. They match the server's (rules.rs), so a
  * form never sends what the server would refuse; the server checks again.
  */
-import { z } from '@dashapp/platform-ui';
+import { z, orgCurrency } from '@dashapp/platform-ui';
 
 export const JOB_LIMITS = {
   title: 160, slug: 180, department: 80, summary: 500, description: 10_000, location: 120, education: 160, email: 254,
@@ -40,7 +40,7 @@ export type JobForm = {
 
 export const emptyJob: JobForm = {
   title: '', slug: '', department: '', summary: '', description: '', employmentType: 'full-time', workMode: 'on-site', location: '',
-  experienceMin: '', experienceMax: '', education: '', openings: '', salaryMin: '', salaryMax: '', salaryCurrency: 'INR', salaryPeriod: 'year',
+  experienceMin: '', experienceMax: '', education: '', openings: '', salaryMin: '', salaryMax: '', salaryCurrency: '', salaryPeriod: 'year',
   showSalary: false, responsibilities: '', requirements: '', niceToHave: '', skills: '', benefits: '', applyBy: '', applicationsClosed: false,
   hrEmail: '', hrPhone: '', seoTitle: '', seoDescription: '', published: true, sortOrder: '',
 };
@@ -119,7 +119,7 @@ export function jobValues(f: JobForm): Record<string, unknown> {
 
 /** The form for a saved job (or an empty one with the settings' HR contact left to the default). */
 export function jobForm(values: Record<string, unknown> | null): JobForm {
-  if (!values) return { ...emptyJob };
+  if (!values) return { ...emptyJob, salaryCurrency: orgCurrency() };
   const s = (k: string) => (typeof values[k] === 'string' ? (values[k] as string) : typeof values[k] === 'number' ? String(values[k]) : '');
   const b = (k: string, d: boolean) => (typeof values[k] === 'boolean' ? (values[k] as boolean) : d);
   const out = { ...emptyJob };
@@ -128,7 +128,7 @@ export function jobForm(values: Record<string, unknown> | null): JobForm {
     else (out as Record<string, unknown>)[key] = s(key);
   }
   out.applyBy = s('applyBy').slice(0, 10);
-  if (!out.salaryCurrency) out.salaryCurrency = 'INR';
+  if (!out.salaryCurrency) out.salaryCurrency = orgCurrency();
   return out;
 }
 

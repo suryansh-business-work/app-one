@@ -7,6 +7,7 @@ mod blocks_send;
 mod guards;
 mod mcp;
 mod portals;
+mod setup;
 
 use crate::auth::Auth;
 use crate::events::{self, Envelope, EventStatus, OUTBOX};

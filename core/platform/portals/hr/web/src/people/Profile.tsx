@@ -1,5 +1,5 @@
 /** One employee: overview, job, pay, bank, leave, targets and history, with the actions HR takes on the record. */
-import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi, useChoices } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -18,7 +18,7 @@ import { Loaded } from '../common.tsx';
 import { RevealNumber } from '../bank/Reveal.tsx';
 import { AdjustDialog } from '../leave/AdjustDialog.tsx';
 import { BalanceTable } from '../leave/BalanceTable.tsx';
-import { EMPLOYMENT, EXIT_TYPE, HISTORY, LEAVE_STATUS, LEAVE_TONE, LEAVE_TYPE, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
+import { HISTORY, LEAVE_STATUS, LEAVE_TONE, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
 import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, PersonalDialog, RehireDialog } from './dialogs.tsx';
 import { useEmployees, useSettings } from './fields.tsx';
 
@@ -100,6 +100,7 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
 }
 
 function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const exits = useChoices('employees', 'exitType');
   const e = profile.employee;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
@@ -118,7 +119,7 @@ function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
       {text(e, 'exitDate') && (
         <Card title="Exit">
           <KeyValues items={[
-            ['Exit type', label(EXIT_TYPE, e.values.exitType)], ['Resignation date', text(e, 'resignationDate') && formatDate(text(e, 'resignationDate'))],
+            ['Exit type', exits.label(e.values.exitType)], ['Resignation date', text(e, 'resignationDate') && formatDate(text(e, 'resignationDate'))],
             ['Last working day', formatDate(text(e, 'exitDate'))], ['Reason', text(e, 'exitReason')],
             ['Eligible for rehire', e.values.eligibleForRehire === true ? 'Yes' : e.values.eligibleForRehire === false ? 'No' : ''],
           ]} />
@@ -129,12 +130,13 @@ function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
 }
 
 function JobTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const employment = useChoices('employees', 'employmentType');
   const e = profile.employee;
   return (
     <Card title="Job">
       <KeyValues items={[
         ['Job title', text(e, 'jobTitle')], ['Department', text(e, 'department')], ['Work location', text(e, 'location')],
-        ['Reports to', profile.manager?.name ?? ''], ['Employment type', label(EMPLOYMENT, e.values.employmentType)],
+        ['Reports to', profile.manager?.name ?? ''], ['Employment type', employment.label(e.values.employmentType)],
         ['Date of joining', text(e, 'joinDate') && formatDate(text(e, 'joinDate'))], ['Probation ends', text(e, 'probationEndDate') && formatDate(text(e, 'probationEndDate'))],
         ['Notice period (days)', num(e, 'noticePeriodDays') ?? ''],
       ]} />
@@ -220,6 +222,7 @@ function BankTab({ employee: e }: Readonly<{ employee: Rec }>) {
 }
 
 function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
+  const kinds = useChoices('leave', 'leaveType');
   return (
     <Stack spacing={1.5}>
       <Card title={profile.balances ? `Leave balances ${formatDate(profile.balances.from)} to ${formatDate(profile.balances.to)}` : 'Leave balances'}>
@@ -232,7 +235,7 @@ function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
               const d = num(a, 'days') ?? 0;
               return (
                 <ListItem key={a.id} disableGutters>
-                  <ListItemText primary={`${Math.abs(d)} ${Math.abs(d) === 1 ? 'day' : 'days'} of ${label(LEAVE_TYPE, a.values.leaveType)} ${d > 0 ? 'added' : 'taken away'}`}
+                  <ListItemText primary={`${Math.abs(d)} ${Math.abs(d) === 1 ? 'day' : 'days'} of ${kinds.label(a.values.leaveType)} ${d > 0 ? 'added' : 'taken away'}`}
                     secondary={`${text(a, 'note')} (${a.createdBy}, ${formatDateTime(a.createdAt)})`} />
                 </ListItem>
               );
@@ -245,7 +248,7 @@ function LeaveTab({ profile }: Readonly<{ profile: ProfileData }>) {
           <List dense disablePadding>
             {profile.leave.map((l) => (
               <ListItem key={l.id} disableGutters secondaryAction={<StatusChip label={label(LEAVE_STATUS, l.values.status)} tone={LEAVE_TONE[text(l, 'status')]} />}>
-                <ListItemText primary={`${label(LEAVE_TYPE, l.values.leaveType)} · ${num(l, 'days') ?? ''} days`} secondary={`${formatDate(text(l, 'startDate'))} to ${formatDate(text(l, 'endDate'))}`} />
+                <ListItemText primary={`${kinds.label(l.values.leaveType)} · ${num(l, 'days') ?? ''} days`} secondary={`${formatDate(text(l, 'startDate'))} to ${formatDate(text(l, 'endDate'))}`} />
               </ListItem>
             ))}
           </List>

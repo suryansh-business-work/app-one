@@ -3,7 +3,7 @@
  * from the amounts; only a rejection is chosen) and refunds received against it. Categories, payment methods and the
  * rest come from the expense settings.
  */
-import { Card, check, dates, formatDate, formatMoney, FormDialog, SectionHeader, Stat, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, dates, formatDate, formatMoney, FormDialog, SectionHeader, Stat, useApi, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -150,7 +150,7 @@ export function LedgerDialog({ entry, options, onClose, onDone }: Readonly<{ ent
       {text('description', 'What was it for')}
       <Stack direction="row" spacing={1.5}>
         {text('date', 'Spent on', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-        {text('amount', 'Amount (₹)')}
+        {text('amount', moneyLabel('Amount ({currency})'))}
       </Stack>
       <Stack direction="row" spacing={1.5}>
         {pick('category', 'Category', 'category')}
@@ -167,7 +167,7 @@ export function LedgerDialog({ entry, options, onClose, onDone }: Readonly<{ ent
       {text('paidBy', 'Paid by (if someone paid from their pocket)')}
       <Typography variant="subtitle2">Paying them back</Typography>
       <Stack direction="row" spacing={1.5}>
-        {text('compensatedAmount', 'Paid back so far (₹)')}
+        {text('compensatedAmount', moneyLabel('Paid back so far ({currency})'))}
         {pick('compensationMethod', 'How', 'compensation-method', true)}
       </Stack>
       <Stack direction="row" spacing={1.5}>
@@ -214,7 +214,7 @@ export function RefundsDialog({ entry, onClose, onChanged }: Readonly<{ entry: P
       )}
       <Stack direction="row" spacing={1.5}>
         <TextField label="Refund date" type="date" value={draft.date} onChange={(e) => setDraft((d) => ({ ...d, date: e.target.value }))} error={Boolean(errors.date)} helperText={errors.date} size="small" fullWidth slotProps={{ inputLabel: { shrink: true } }} />
-        <TextField label="Refund amount (₹)" value={draft.amount} onChange={(e) => setDraft((d) => ({ ...d, amount: e.target.value }))} error={Boolean(errors.amount)} helperText={errors.amount} size="small" fullWidth />
+        <TextField label={moneyLabel('Refund amount ({currency})')} value={draft.amount} onChange={(e) => setDraft((d) => ({ ...d, amount: e.target.value }))} error={Boolean(errors.amount)} helperText={errors.amount} size="small" fullWidth />
       </Stack>
       <TextField label="Note" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} size="small" fullWidth />
     </FormDialog>

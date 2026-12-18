@@ -39,7 +39,7 @@ export const NAV_ICON_WIDTH = 60;
 
 /** Sections this person sees: the members section only for organization owners and admins. */
 export function visibleSections(definition: PortalDefinition, session: Session, org: SessionOrg): Section[] {
-  return definition.sections.filter((section) => (section.kind !== 'members' || canManage(session, org)) && (!section.admin || session.user.admin));
+  return definition.sections.filter((section) => (!['members', 'lists'].includes(section.kind) || canManage(session, org)) && (!section.admin || session.user.admin));
 }
 
 type HeaderProps = Readonly<{ session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void }>;

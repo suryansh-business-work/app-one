@@ -2,7 +2,7 @@
  * Payments: every payment the business took, with its detail (the log below), and refunds against the successful
  * ones. A refund never goes without a reason and never exceeds what is left of the payment.
  */
-import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -61,7 +61,7 @@ export function RefundDialog({ payment, onClose, onDone }: Readonly<{ payment: P
         onDone();
       }}
     >
-      <TextField label="Amount (₹)" value={draft.amount} onChange={set('amount')} error={Boolean(errors.amount)} helperText={errors.amount} size="small" fullWidth />
+      <TextField label={moneyLabel('Amount ({currency})')} value={draft.amount} onChange={set('amount')} error={Boolean(errors.amount)} helperText={errors.amount} size="small" fullWidth />
       <Stack direction="row" spacing={1.5}>
         <TextField select label="For" value={draft.kind} onChange={set('kind')} size="small" fullWidth>
           <MenuItem value="order">The order</MenuItem>

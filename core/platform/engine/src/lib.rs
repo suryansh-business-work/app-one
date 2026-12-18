@@ -22,12 +22,14 @@ pub mod live;
 pub mod mail;
 pub mod mcp;
 pub mod media;
+pub mod money;
 pub mod ratelimit;
 pub mod reactions;
 pub mod records;
 pub mod schedule;
 pub mod seal;
 pub mod sender;
+pub mod setup;
 pub mod sheets;
 pub mod staff;
 pub mod tenancy;
@@ -153,6 +155,7 @@ pub async fn serve(
     tokio::spawn(sweep_files(records.clone()));
     tokio::spawn(jobs::run(records.clone()));
     tokio::spawn(schedule::run(records.clone()));
+    tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
@@ -213,6 +216,7 @@ pub async fn connect(
         db: db.clone(),
         client,
         def: Arc::new(def),
+        org_defs: setup::OrgDefs::default(),
         transactions: false,
         events: cfg.amqp_url.is_some(),
         outbox_ready: Arc::new(Notify::new()),
@@ -236,6 +240,7 @@ pub async fn connect(
             media::ensure_indexes(&db).await?;
             geo::ensure_indexes(&records).await?;
             schedule::ensure(&records).await?;
+            setup::load(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
         };
         match ready.await {

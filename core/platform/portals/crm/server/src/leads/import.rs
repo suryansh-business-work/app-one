@@ -232,9 +232,9 @@ impl Choices {
     pub async fn of(records: &Records, org: &str) -> ApiResult<Self> {
         let (stage_list, _) = store::stages_of(&records.db, org).await?;
         Ok(Self {
-            types: service::labelled(records, "leadType"),
-            priorities: service::labelled(records, "priority"),
-            sources: service::labelled(records, "leadSource"),
+            types: service::labelled(records, org, "leadType"),
+            priorities: service::labelled(records, org, "priority"),
+            sources: service::labelled(records, org, "leadSource"),
             stages: stage_list
                 .iter()
                 .map(|s| (s.key.clone(), s.name.clone()))
@@ -533,7 +533,7 @@ pub async fn parse(records: &Records, org: &str, text_in: &str, by: &str) -> Api
             ..ApiError::invalid(e)
         });
     }
-    let types = service::labelled(records, "leadType")
+    let types = service::labelled(records, org, "leadType")
         .iter()
         .map(|(v, l)| format!("{v} ({l})"))
         .collect::<Vec<_>>()

@@ -7,9 +7,9 @@ use crate::rules::input::{
     Check, LineAdjustmentInput, Said, check_line_adjustment, clean, is_month,
 };
 use crate::rules::payroll::{
-    BLOCKING, IssueFacts, NOTE_MAX, PAYOUT_CURRENCY, Revision, can_edit_run, can_release_run,
-    can_return_run, earn_month, employed_window, is_fixed, is_payable, is_target_linked,
-    issues_for, line_totals, months_due_for_draft, pay_date_for, variable_for,
+    BLOCKING, IssueFacts, NOTE_MAX, Revision, can_edit_run, can_release_run, can_return_run,
+    earn_month, employed_window, is_fixed, is_payable, is_target_linked, issues_for, line_totals,
+    months_due_for_draft, pay_date_for, variable_for,
 };
 use crate::rules::{now, to_paise, to_rupees, today};
 use crate::store::{
@@ -65,6 +65,8 @@ struct MonthInputs {
     /// email → reviewed targets not paid in another run
     reviewed: HashMap<String, Vec<RecordView>>,
     unreviewed: HashSet<String>,
+    /// What salaries are paid in: the organization's currency.
+    currency: String,
 }
 
 async fn load_inputs(
@@ -76,6 +78,7 @@ async fn load_inputs(
     data: &LeaveData,
 ) -> ApiResult<MonthInputs> {
     let none = Map::new();
+    let currency = records.currency(org);
     let (first, last) = (first_day_of(month), last_day_of(month));
     let people: Vec<RecordView> = records
         .all(org, "employees", &none)
@@ -99,8 +102,7 @@ async fn load_inputs(
                 id: c.id.clone(),
                 effective_from: s(&c.values, "effectiveFrom").to_owned(),
                 currency: opt(&c.values, "currency")
-                    .unwrap_or(PAYOUT_CURRENCY)
-                    .to_owned(),
+                    .map_or_else(|| currency.clone(), str::to_owned),
                 lines: lines_of(c.values.get("lines")),
             });
     }
@@ -168,6 +170,7 @@ async fn load_inputs(
         }
     }
     Ok(MonthInputs {
+        currency,
         people,
         revisions,
         unpaid,
@@ -220,13 +223,14 @@ fn line_for(
     let currency = fixed
         .last_revision
         .as_ref()
-        .map_or(PAYOUT_CURRENCY, |r| r.currency.as_str());
+        .map_or(inputs.currency.as_str(), |r| r.currency.as_str());
     let has_target_pay = revisions
         .iter()
         .any(|r| r.lines.iter().any(is_target_linked));
     let issues: Vec<&str> = issues_for(&IssueFacts {
         covered_days: fixed.covered_days,
         currency,
+        paid_in: &inputs.currency,
         has_bank: opt(v, "bankAccountMasked").is_some() && opt(v, "ifsc").is_some(),
         net_paise: totals.net,
         pending_leave: inputs.pending.contains(&email),

@@ -2,6 +2,7 @@
 //! currency units, within the coupon's dates, minimum order and usage limits.
 
 use crate::util::{flag, int, num, round2, text};
+use portal_engine::money::money;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -22,6 +23,8 @@ pub struct Order<'a> {
     pub today: &'a str,
     /// Earlier redemptions by the same person.
     pub used_by_person: i64,
+    /// The organization's currency, for what the customer is told.
+    pub currency: &'a str,
 }
 
 /// Upper-cased and trimmed, as codes are stored.
@@ -43,7 +46,10 @@ pub fn evaluate(coupon: Option<&Map<String, Value>>, order: &Order) -> Result<Qu
     }
     let min = num(c, "minOrder").unwrap_or(0.0);
     if min > 0.0 && original < min {
-        return Err(format!("Minimum order of {} required", money(min)));
+        return Err(format!(
+            "Minimum order of {} required",
+            money(min, order.currency)
+        ));
     }
     let used = int(c, "usedCount").unwrap_or(0);
     if int(c, "maxUses").is_some_and(|max| max > 0 && used >= max) {
@@ -91,14 +97,6 @@ pub fn check(values: &Map<String, Value>) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-fn money(n: f64) -> String {
-    if n.fract() == 0.0 {
-        format!("₹{n:.0}")
-    } else {
-        format!("₹{n:.2}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +111,7 @@ mod tests {
             amount,
             today: "2026-12-12",
             used_by_person: 0,
+            currency: "INR",
         }
     }
 

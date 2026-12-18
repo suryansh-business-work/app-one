@@ -264,7 +264,7 @@ pub async fn pay(
     let number_text = text(&inv.values, "number").unwrap_or_else(|| id.clone());
     let body = json!({
         "amount": due,
-        "currency": "INR",
+        "currency": s.records.currency(&org),
         "accept_partial": false,
         "reference_id": reference,
         "description": format!("Invoice {number_text}: {}", text(&inv.values, "title").unwrap_or_default()).chars().take(2048).collect::<String>(),

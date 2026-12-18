@@ -6,7 +6,9 @@ use crate::Admin;
 use crate::email::tests::Fake;
 use crate::email::{Rcpt, SmtpAnswer};
 use axum::http::{Method, StatusCode};
+use portal_engine::events::Envelope;
 use portal_engine::records::Actor;
+use portal_engine::setup;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -592,5 +594,35 @@ async fn admin_records_change_only_through_the_admin_api() {
     assert_eq!(raised["values"]["status"], "pending");
     assert_eq!(raised["values"]["requestedBy"], "member@acme.com");
     assert!(raised["values"]["reviewedBy"].is_null());
+    w.h.drop().await;
+}
+
+/// A portal that starts asks for a snapshot: it gets the currency of the organizations that chose their own.
+#[tokio::test]
+async fn a_portal_that_starts_hears_the_organizations_currency() {
+    let w = world().await;
+    let ask = || Envelope::new(setup::SNAPSHOT_REQUEST, "crm", "", "", 0, json!({}));
+    let outbox = w.h.records.coll("_outbox");
+    w.h.send(ask()).await;
+    assert!(outbox.find_one(Default::default()).await.unwrap().is_none());
+
+    let body = json!({ "values": { "name": "App settings", "dateFormat": "dd MMM yyyy", "timeFormat": "HH:mm",
+        "timeZone": "Asia/Dubai", "currency": "AED", "minSignupAge": 18 } });
+    let (s, v) = w
+        .call(&w.owner, Method::PUT, "/settings/app", Some(body))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    w.h.send(ask()).await;
+    w.h.send(ask()).await; // the same version of the settings is one event, however often portals ask
+    assert_eq!(outbox.count_documents(Default::default()).await.unwrap(), 1);
+    let row = outbox.find_one(Default::default()).await.unwrap().unwrap();
+    let ev: Envelope = serde_json::from_str(row.get_str("body").unwrap()).unwrap();
+    assert_eq!(ev.kind, "admin.app-settings.snapshot");
+    assert_eq!(
+        (ev.org_id.as_str(), &ev.data["values"]),
+        (ORG, &json!({ "currency": "AED" }))
+    );
+    w.h.send(ev).await;
+    assert_eq!(w.h.records.currency(ORG), "AED");
     w.h.drop().await;
 }

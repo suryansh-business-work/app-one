@@ -45,6 +45,7 @@ core/platform/
   "name": "CRM",                     // = catalog name
   "description": "One sentence shown under the portal name on the overview.",
   "modules": [Module, …],            // 1–20
+  "optionLists": [OptionList, …],    // optional: the choices each organization makes its own (needs a "lists" section)
   "kpis": [Kpi, …],                  // at least one "featured"
   "widgets": [Widget, …],
   "sections": [Section, …],          // first is { "id": "overview", "label": "Overview", "kind": "overview" }
@@ -84,12 +85,14 @@ the person it is about, unless the organization has no other owner or admin.
 its own key) and logs every look, and the record keeps `•••• 9012`. The event log masks one that still arrives in full.
 The shared web component is `RevealNumber`.
 
-**Field** `{ key, label, type, help?, required?, options?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple? }`
+**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple? }`
 - `key` camelCase; not `id orgId createdAt updatedAt createdBy updatedBy version deletedAt values source`.
 - `type`: `text longtext email phone url number currency date datetime select multiselect tags boolean ref file`.
 - `options` (select, multiselect only): `[{ "value": "in-progress", "label": "In progress" }]`, values lowercase-kebab.
+- `optionList` (select, multiselect) the id of one of the portal's `optionLists`: the field offers that list as the
+  organization keeps it, after the field's own `options` if it has any. See "An organization's own setup".
 - `list` table column and board card line; `search` matched by the search box (text-like types);
-  `filter` offered as a filter and indexed (select, multiselect, boolean, ref); `currency` ISO code, required for currency.
+  `filter` offered as a filter and indexed (select, multiselect, boolean, ref); `currency` ISO code, required for currency (`INR` means the organization's own currency).
 - Values: `date` is `YYYY-MM-DD`; `datetime` is an ISO 8601 instant; currency ≥ 0, 2 decimals; multiselect and tags are
   string lists (≤ 30 items, tags ≤ 40 chars each); text ≤ 500, url ≤ 2000, longtext ≤ 10 000 characters;
   phone matches `^\+?\d[\d ()-]{6,19}$`.
@@ -118,7 +121,7 @@ The shared web component is `RevealNumber`.
   (by its title, the 12 largest), or the sum of `sumField`.
 - `trend`: records per day for the last 30 days by `createdAt` or a date field.
 
-**Section** `{ id, label, kind: overview|module|members|events|activity|custom, module? }`
+**Section** `{ id, label, kind: overview|module|members|events|activity|lists|custom, module? }`
 - `module` sections list one module. `members` (admin only) lists the organization's members and their portal
   access, read from the super-admin. `events` (logs, `store: "audit"`) is the event stream. `activity`
   (analytics, `store: "stats"`) charts events per portal and per day. `custom` renders the page the portal's
@@ -140,6 +143,34 @@ source record (re-delivery and repeats update it instead); `update` changes, in 
 portal created earlier from the same source record (its `source` is `<portal>.<module>:<id>` of the event), or the
 record the event's own record came from (the event's `data.source` names this portal and module), and does nothing
 if there is neither. So HR approving a leave that Employee sent updates the employee's request.
+
+## An organization's own setup
+
+DashApp serves many kinds of business, so a definition never fixes what differs between them: lead types, expense
+categories, leave types, ticket categories, the currency. Each organization changes these itself, and records,
+summaries, sheets, MCP and the web app then work with that organization's definition.
+
+**Lists.** `"optionLists": [{ "id": "lead-sources", "name": "Lead sources", "description": "…", "options": [{ "value", "label" }] }]`
+gives the list every organization starts with. Owners and admins edit it in the `lists` section (rename, reorder, hide,
+add, remove) or an operator does over MCP.
+- A new option gets its code from its label. A code never changes, so records keep their value after a rename.
+- Options that come with the portal can be hidden, not removed (rules and reactions may name them). An option that
+  records use cannot be removed either; a hidden one stays readable and is no longer offered.
+- A list holds 2 to 100 options. Saves carry the version that was read; a stale one answers 409.
+- Portals that declare the same list id share it through `<portal>.option-lists.updated`. A portal keeps the options of
+  its own that the other one does not know.
+- Pipeline stages, statuses and anything else the code decides on stay plain `options`.
+
+**Currency.** It is set once, in Admin's App settings. Every field and figure defined in `INR` follows it; a field with
+another currency keeps its own. Amounts are not converted. A portal that starts asks for it with
+`platform.snapshot.requested`.
+
+**In code.** Use the organization's definition wherever choices or money are checked, named or shown:
+
+| Where | Use |
+| --- | --- |
+| Extension | `records.def_for(org)`; `records.choices(org, module, field)` (code and label, hidden ones included) to check and name; `records.offered(…)` for forms; `records.currency(org)`; `money::money(amount, &currency)` for text such as `₹12,34,567` |
+| Web | `useChoices(module, field)` → `{ options, label(value), offered(current?), initial(preferred) }`; `formatValue(amount, 'currency')`; `moneyLabel('Amount ({currency})')` |
 
 ## HTTP API (every portal)
 
@@ -172,6 +203,8 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 | POST | `/api/o/:org/files?module=&field=` multipart, one part `file` | 201 `FileValue`; 422 `{ fields: { file } }` when empty, too large or of a type the field (or the default list) does not take |
 | GET | `/api/o/:org/files/:id` (members of the org; see Files) | the file, with its stored type, `X-Content-Type-Options: nosniff`, inline for images and PDF, attachment otherwise |
 | GET | `/api/o/:org/members` (admin) | `{ items: [{ email, role, portals }] }` |
+| GET | `/api/o/:org/lists` (admin) | `{ items: [{ id, name, description, options: [{ value, label, hidden, builtIn, used }], fields, version, updatedAt, updatedBy }] }` |
+| PUT | `/api/o/:org/lists/:list` `{ options: [{ value?, label, hidden? }], version }` (admin) | the list; 409 on a stale version, 422 when an option is missing, repeated or in use |
 | GET | `/api/o/:org/events?q=&type=&source=&page=&pageSize=` (logs) | `{ items: EventRow[], total, page, pageSize }` |
 | GET | `/api/o/:org/activity?days=30` (analytics) | `{ charts: ChartSpec[], totals: [{ source, name, count }] }` |
 | POST | `/mcp` | MCP (streamable HTTP), `Authorization: Bearer <MCP_TOKEN>` |
@@ -182,7 +215,8 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 type Session = {
   user: { email: string; name: string; admin: boolean };
   portal: { id: string; name: string };
-  orgs: Array<{ slug: string; name: string; logo: string | null; role: 'owner' | 'admin' | 'member'; portals: string[] }>;
+  orgs: Array<{ slug: string; name: string; logo: string | null; role: 'owner' | 'admin' | 'member'; portals: string[];
+    setup: { lists: { [listId: string]: Option[] }; currency: string } | null }>;  // null: everything as defined
   apps: Array<{ id: string; name: string; group: string; summary: string; url: string }>;
   superadmin: { name: string; url: string };
   website: string;                       // https://dashapp.cloud/
@@ -210,7 +244,7 @@ type EventRow = { id: string; type: string; source: string; actor: string; occur
 With `MCP_TOKEN` set, every portal serves MCP (streamable HTTP) at `/mcp` for operators' AI clients
 (`Authorization: Bearer <MCP_TOKEN>`). The engine's tools work on any organization of the portal: `list_organizations`,
 `describe_portal` (modules, fields, and the portal's own tools), `list_records`, `get_record`, `create_record`,
-`update_record`, `delete_record` and `summary` (`engine/src/mcp.rs`). Writes need a `reason` (3 to 500 characters) and
+`update_record`, `delete_record`, `summary`, `get_org_lists` and `save_org_list` (`engine/src/mcp.rs`). Writes need a `reason` (3 to 500 characters) and
 the record's version, and modules with `"writes": "extension"` refuse them. They are written to `_mcp_audit` in the
 portal's database (tool, organization, reason, outcome, time).
 
@@ -696,10 +730,12 @@ applied once. Every event:
 | `superadmin.org.deleted` | super-admin | `{ slug }` |
 | `superadmin.member.upserted` | super-admin | `{ org, email, role, portals, version }` |
 | `superadmin.member.removed` | super-admin | `{ org, email }` |
-| `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member |
+| `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member, Admin the organizations' currencies |
+| `admin.app-settings.snapshot` | Admin, as that answer | `{ id, title, values: { currency } }`; not counted or logged as activity |
+| `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
 | `<portal>.<module>.created/updated/deleted/restored` | every portal | `{ id, title, values, changed: [keys], source }` |
 
-Every portal binds `superadmin.#` and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
+Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
 A portal writes events to `_outbox` in the same step as the record and a publisher sends them with confirms, so
 nothing is lost while RabbitMQ is down. Events made by a reaction carry `hops + 1`; reactions stop at 4 hops (enough for a record → its Communications message → the Integrations delivery → the result back).
 

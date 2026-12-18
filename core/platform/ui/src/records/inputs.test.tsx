@@ -90,11 +90,11 @@ describe('FieldInput', () => {
 
   it('shows the currency symbol, the code when the code is unknown', () => {
     const symbol = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' }).formatToParts(0).find((p) => p.type === 'currency')!.value;
-    const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).formatToParts(0).find((p) => p.type === 'currency')!.value;
+    const inr = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).formatToParts(0).find((p) => p.type === 'currency')!.value;
     const { rerender } = render(<FieldInput field={{ key: 'v', label: 'Value', type: 'currency', currency: 'EUR' }} value="5" onChange={vi.fn()} />);
     expect(screen.getByText(symbol)).toBeInTheDocument();
     rerender(<FieldInput field={{ key: 'v', label: 'Value', type: 'currency' }} value="5" onChange={vi.fn()} />);
-    expect(screen.getByText(usd)).toBeInTheDocument();
+    expect(screen.getByText(inr)).toBeInTheDocument();
     rerender(<FieldInput field={{ key: 'v', label: 'Value', type: 'currency', currency: 'nope!' }} value="5" onChange={vi.fn()} />);
     expect(screen.getByText('nope!')).toBeInTheDocument();
   });

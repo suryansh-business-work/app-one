@@ -25,6 +25,7 @@ function mockServer(current: Session = session) {
     if (path === '/api/o/acme/m/deals' && init.method === 'POST') return jsonResponse(record({ name: 'New one', stage: 'new' }), 201);
     if (path === '/api/o/acme/m/deals/r1' && init.method === 'DELETE') return new Response(null, { status: 204 });
     if (path === '/api/o/acme/m/deals/r1/restore') return jsonResponse(record({ name: 'Big deal' }));
+    if (path === '/api/o/acme/lists') return jsonResponse({ items: [] });
     return jsonResponse({ error: 'Not found' }, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -57,6 +58,19 @@ describe('PortalApp', () => {
     goTo('/o/umbrella/deals');
     render(<PortalApp definition={definition} />);
     expect(await screen.findByText('Organization not found')).toBeInTheDocument();
+  });
+
+  it('opens the lists for owners and admins only', async () => {
+    const withLists: PortalDefinition = { ...definition, sections: [...definition.sections, { id: 'lists', label: 'Lists', kind: 'lists' }] };
+    mockServer();
+    goTo('/o/acme/lists');
+    const { unmount } = render(<PortalApp definition={withLists} />);
+    expect(await screen.findByText(/The choices Acme Corp uses/)).toBeInTheDocument();
+    unmount();
+    goTo('/o/globex/lists');
+    render(<PortalApp definition={withLists} />);
+    expect(await screen.findByRole('button', { name: 'Switch organization' })).toHaveTextContent('Globex');
+    expect(screen.queryByText('Lists')).not.toBeInTheDocument();
   });
 
   it('lists records, creates one and deletes with undo', async () => {

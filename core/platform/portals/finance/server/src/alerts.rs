@@ -5,6 +5,7 @@
 
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
+use portal_engine::money::money;
 use portal_engine::records::{Actor, Records};
 use serde_json::{Map, Value, json};
 
@@ -58,7 +59,7 @@ fn changed_to(data: &Value, field: &str, value: &str) -> bool {
 }
 
 /// The alert a record event raises, if any.
-pub fn alert_of(kind: &str, data: &Value) -> Option<Alert> {
+pub fn alert_of(kind: &str, data: &Value, currency: &str) -> Option<Alert> {
     let mut parts = kind.splitn(3, '.');
     let (_, module, action) = (parts.next()?, parts.next()?, parts.next()?);
     let title = data
@@ -136,7 +137,7 @@ pub fn alert_of(kind: &str, data: &Value) -> Option<Alert> {
     let id = data.get("id").and_then(Value::as_str)?;
     let mut body = format!("{label}: {title}.");
     if let Some(a) = amount {
-        body.push_str(&format!("\nAmount: INR {a:.2}"));
+        body.push_str(&format!("\nAmount: {}", money(a, currency)));
     }
     if !detail.trim().is_empty() {
         body.push_str(&format!("\n{}", detail.trim()));
@@ -173,7 +174,7 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
     if ev.source != records.def.id || !EVENTS.contains(&ev.kind.as_str()) {
         return Ok(0);
     }
-    let Some(alert) = alert_of(&ev.kind, &ev.data) else {
+    let Some(alert) = alert_of(&ev.kind, &ev.data, &records.currency(&ev.org_id)) else {
         return Ok(0);
     };
     let org = &ev.org_id;
@@ -241,27 +242,28 @@ mod tests {
         let a = alert_of(
             "finance.withdrawals.created",
             &data(json!({ "amountRequested": 2500.5 }), &["amountRequested"]),
+            "INR",
         )
         .unwrap();
         assert_eq!(a.event, "withdrawal-requested");
         assert_eq!(a.amount, Some(2500.5));
         assert_eq!(a.record, "withdrawals:r1");
         assert_eq!(a.subject, "A withdrawal is requested: Asha");
-        assert!(a.body.contains("INR 2500.50"));
+        assert!(a.body.contains("₹2,500.50"));
 
         let failed = data(
             json!({ "status": "failed", "amount": 10, "failureReason": "Account closed" }),
             &["status"],
         );
-        let t = alert_of("finance.transfers.updated", &failed).unwrap();
+        let t = alert_of("finance.transfers.updated", &failed, "INR").unwrap();
         assert_eq!(t.event, "transfer-failed");
         assert!(t.body.ends_with("Account closed"));
         // Failed before, changed something else: no new alert.
         let still = data(json!({ "status": "failed", "amount": 10 }), &["notes"]);
-        assert!(alert_of("finance.transfers.updated", &still).is_none());
+        assert!(alert_of("finance.transfers.updated", &still, "INR").is_none());
         let reversed = data(json!({ "status": "reversed", "amount": 10 }), &["status"]);
         assert_eq!(
-            alert_of("finance.transfers.updated", &reversed)
+            alert_of("finance.transfers.updated", &reversed, "INR")
                 .unwrap()
                 .event,
             "payout-reversed"
@@ -271,16 +273,22 @@ mod tests {
             &["kind"],
         );
         assert_eq!(
-            alert_of("finance.refunds.created", &refund).unwrap().event,
+            alert_of("finance.refunds.created", &refund, "INR")
+                .unwrap()
+                .event,
             "cancellation-refund-due"
         );
         let goodwill = data(json!({ "kind": "goodwill", "status": "requested" }), &[]);
-        assert!(alert_of("finance.refunds.created", &goodwill).is_none());
-        assert!(alert_of("finance.invoices.created", &refund).is_none());
+        assert!(alert_of("finance.refunds.created", &goodwill, "INR").is_none());
+        assert!(alert_of("finance.invoices.created", &refund, "INR").is_none());
         assert_eq!(
-            alert_of("finance.payroll.created", &data(json!({ "net": 9 }), &[]))
-                .unwrap()
-                .event,
+            alert_of(
+                "finance.payroll.created",
+                &data(json!({ "net": 9 }), &[]),
+                "INR"
+            )
+            .unwrap()
+            .event,
             "payroll-approved"
         );
     }

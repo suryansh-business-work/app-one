@@ -3,6 +3,7 @@
 
 use crate::Crm;
 use crate::checks::{self, CheckInput};
+use crate::data::{default_lead_type, lead_types, type_label};
 use crate::quality::{self, Config, Statuses};
 use crate::rules::{self, CustomField, LeadFacts, text};
 use crate::stages::{self, Stage};
@@ -114,28 +115,6 @@ fn changed_under_you(current: &RecordView) -> ApiError {
 
 fn view(r: &RecordView) -> Value {
     r.json()
-}
-
-/// The lead-type options of the definition: `[(value, label)]`.
-fn lead_types(records: &Records) -> Vec<(String, String)> {
-    records
-        .def
-        .module("leads")
-        .and_then(|m| m.field("leadType"))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn type_label(records: &Records, value: &str) -> String {
-    lead_types(records)
-        .into_iter()
-        .find(|(v, _)| v == value)
-        .map_or_else(|| value.to_owned(), |(_, l)| l)
 }
 
 async fn leads_of(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
@@ -264,7 +243,7 @@ async fn get_fields(
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
     let (fields, revision) = store::fields_of(&state.records.db, &org).await?;
-    let types: Vec<Value> = lead_types(&state.records)
+    let types: Vec<Value> = lead_types(&state.records, &org)
         .into_iter()
         .map(|(v, l)| json!({ "value": v, "label": l }))
         .collect();
@@ -287,7 +266,7 @@ async fn put_fields(
     Json(body): Json<FieldsBody>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    let types: Vec<String> = lead_types(&state.records)
+    let types: Vec<String> = lead_types(&state.records, &org)
         .into_iter()
         .map(|(v, _)| v)
         .collect();
@@ -723,7 +702,7 @@ async fn pipeline(
         columns.push(json!({ "key": "", "name": "Not in a stage", "tone": "neutral", "outcome": "open", "targetDays": null, "total": total, "items": items }));
     }
     Ok(Json(
-        json!({ "columns": columns, "stages": list, "leadTypes": lead_types(&state.records).into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>() }),
+        json!({ "columns": columns, "stages": list, "leadTypes": lead_types(&state.records, &org).into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>() }),
     ))
 }
 
@@ -747,7 +726,7 @@ async fn dashboard(
         .filter(|l| matches(l, &f))
         .map(facts)
         .collect();
-    let mut types = lead_types(&state.records);
+    let mut types = lead_types(&state.records, &org);
     if let Some(k) = f.kind.as_deref().filter(|k| !k.is_empty()) {
         types.retain(|(v, _)| v == k);
     }
@@ -811,7 +790,7 @@ async fn quality_analytics(
         .iter()
         .map(|r| text(&r.values, "status").unwrap_or_default())
         .collect();
-    let mut types = lead_types(&state.records);
+    let mut types = lead_types(&state.records, &org);
     if let Some(k) = f.kind.as_deref().filter(|k| !k.is_empty()) {
         types.retain(|(v, _)| v == k);
     }
@@ -1034,7 +1013,7 @@ async fn move_leads(
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
     let records = &state.records;
-    if !lead_types(records).iter().any(|(v, _)| *v == b.to) {
+    if !lead_types(records, &org).iter().any(|(v, _)| *v == b.to) {
         return Err(refuse("Pick the lead type to move them to."));
     }
     if b.ids.is_empty() {
@@ -1047,7 +1026,7 @@ async fn move_leads(
         return Err(refuse("Keep the reason under 300 characters."));
     }
     let (fields, _) = store::fields_of(&records.db, &org).await?;
-    let to_label = type_label(records, &b.to);
+    let to_label = type_label(records, &org, &b.to);
     let today: String = store::now_iso().chars().take(10).collect();
     let mut rows = Vec::new();
     let (mut moved, mut skipped, mut failed) = (0, 0, 0);
@@ -1068,7 +1047,7 @@ async fn move_leads(
             rows.push(json!({ "id": id, "name": name, "outcome": "skipped", "reason": format!("Already a {} lead.", to_label.to_lowercase()), "carried": [] }));
             continue;
         }
-        let from_label = type_label(records, &from);
+        let from_label = type_label(records, &org, &from);
         let (kept, lines, labels) = rules::carry_custom(&fields, &b.to, &l.values);
         let note = rules::move_note(
             &from_label,
@@ -1140,10 +1119,12 @@ struct ImportBody {
 /// stage key or name, `custom.<key>` columns become custom field values.
 fn import_values(
     records: &Records,
+    org: &str,
     row: &Map<String, Value>,
     stage_list: &[Stage],
 ) -> Map<String, Value> {
-    let module = records.module("leads").ok();
+    let def = records.def_for(org);
+    let module = def.module("leads");
     let mut values = Map::new();
     let mut custom = Map::new();
     for (k, v) in row {
@@ -1187,7 +1168,7 @@ fn import_values(
         values.insert(k.clone(), value);
     }
     if !values.contains_key("leadType") {
-        values.insert("leadType".into(), json!("business"));
+        values.insert("leadType".into(), json!(default_lead_type(records, org)));
     }
     if !values.contains_key("leadSource") {
         values.insert("leadSource".into(), json!("other"));
@@ -1232,7 +1213,7 @@ async fn import(
     let (mut inserted, mut errors) = (0, Vec::new());
     for (i, row) in b.rows.iter().enumerate() {
         let n = i + 2;
-        let values = import_values(records, row, &stage_list);
+        let values = import_values(records, &org, row, &stage_list);
         if text(&values, "name").is_none() {
             errors.push(json!({ "row": n, "message": "name is required" }));
             continue;
@@ -1392,11 +1373,10 @@ async fn vars_for(
         .find(|s| s.key == stage_key)
         .map_or(stage_key.clone(), |s| s.name.clone());
     let kind = text(&lead.values, "leadType").unwrap_or_default();
-    let _ = org;
     rules::lead_variables(
         &lead.values,
         &stage_name,
-        &type_label(records, &kind),
+        &type_label(records, org, &kind),
         from_name,
     )
 }

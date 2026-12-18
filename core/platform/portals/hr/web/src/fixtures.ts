@@ -1,8 +1,13 @@
 /** Test data shared by the HR page tests: sessions, API paths and sample records. */
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
+import type { PortalDefinition } from '@dashapp/platform-ui';
+import portal from '../../portal.json';
 
-export const admin = { session: sessionAs('hr', 'admin') };
-export const member = { session: sessionAs('hr', 'member', 'ravi@acme.com') };
+/** The portal's own definition: the choices its pages read (`useChoices`). */
+export const definition = portal as unknown as PortalDefinition;
+
+export const admin = { definition, session: sessionAs('hr', 'admin') };
+export const member = { definition, session: sessionAs('hr', 'member', 'ravi@acme.com') };
 
 export const API = '/api/o/acme';
 export const HR = `${API}/hr`;

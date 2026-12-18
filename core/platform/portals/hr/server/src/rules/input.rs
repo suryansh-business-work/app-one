@@ -20,15 +20,6 @@ pub const COMPONENTS_MAX: usize = 20;
 pub const NOTICE_DAYS_MAX: f64 = 365.0;
 pub const ADJUST_MAX: f64 = 365.0;
 
-pub const EMPLOYMENT_TYPES: [&str; 5] =
-    ["full-time", "part-time", "contract", "intern", "consultant"];
-pub const EXIT_TYPES: [&str; 5] = [
-    "resignation",
-    "termination",
-    "end-of-contract",
-    "retirement",
-    "other",
-];
 pub const JOB_REASONS: [&str; 5] = [
     "promotion",
     "transfer",
@@ -37,7 +28,6 @@ pub const JOB_REASONS: [&str; 5] = [
     "correction",
 ];
 pub const PAY_REASONS: [&str; 4] = ["hire", "revision", "promotion", "correction"];
-pub const LEAVE_CODES: [&str; 6] = ["casual", "sick", "earned", "comp-off", "unpaid", "other"];
 
 /// Collects field messages; `done` answers 422 with all of them, or Ok.
 #[derive(Default)]
@@ -89,6 +79,12 @@ impl Check {
     }
     pub fn one_of(&mut self, key: &str, value: &str, options: &[&str], message: &str) {
         if !options.contains(&value) {
+            self.fail(key, message);
+        }
+    }
+    /// A choice from the organization's own list (`Records::choices`).
+    pub fn choice(&mut self, key: &str, value: &str, options: &[(String, String)], message: &str) {
+        if !options.iter().any(|(v, _)| v == value) {
             self.fail(key, message);
         }
     }
@@ -169,12 +165,6 @@ pub fn check_job(c: &mut Check, j: &JobInput, joining: &str) {
     c.required("jobTitle", &j.job_title, "Job title", TITLE_MAX);
     c.opt_max("department", j.department.as_ref(), DEPARTMENT_MAX);
     c.opt_max("location", j.location.as_ref(), LOCATION_MAX);
-    c.one_of(
-        "employmentType",
-        &j.employment_type,
-        &EMPLOYMENT_TYPES,
-        "Choose an employment type",
-    );
     c.opt_date(
         "probationEndDate",
         j.probation_end_date.as_ref(),
@@ -453,7 +443,6 @@ pub struct ExitInput {
 
 pub fn check_exit(e: &ExitInput) -> Check {
     let mut c = Check::default();
-    c.one_of("exitType", &e.exit_type, &EXIT_TYPES, "Choose an exit type");
     c.opt_date(
         "resignationDate",
         e.resignation_date.as_ref(),
@@ -526,12 +515,6 @@ pub fn check_leave_adjustment(a: &LeaveAdjustInput) -> Check {
     if a.employee_id.trim().is_empty() {
         c.fail("employeeId", "Choose the employee");
     }
-    c.one_of(
-        "leaveType",
-        &a.leave_type,
-        &LEAVE_CODES,
-        "Choose a leave type",
-    );
     match a.leave_year {
         Some(y) if y.fract() == 0.0 && (2000.0..=2100.0).contains(&y) => {}
         _ => c.fail("leaveYear", "Choose a leave year"),

@@ -14,9 +14,9 @@ import { startupSettingsSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
 const SETTINGS: SettingField[] = [
-  { key: 'cashInBank', label: 'Cash in the bank (₹)', kind: 'number', help: 'For runway.' },
-  { key: 'fixedExpensesMonthly', label: 'Fixed costs a month (₹)', kind: 'number' },
-  { key: 'adSpend', label: 'Ad spend this period (₹)', kind: 'number' },
+  { key: 'cashInBank', label: 'Cash in the bank ({currency})', kind: 'number', help: 'For runway.' },
+  { key: 'fixedExpensesMonthly', label: 'Fixed costs a month ({currency})', kind: 'number' },
+  { key: 'adSpend', label: 'Ad spend this period ({currency})', kind: 'number' },
   { key: 'manualMetrics', label: 'Other figures (JSON)', kind: 'longtext', help: 'Numbers no record holds, like {"nps": 42}.' },
 ];
 

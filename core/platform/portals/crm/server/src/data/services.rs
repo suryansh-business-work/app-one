@@ -72,7 +72,7 @@ fn applies_to(v: &Map<String, Value>) -> Vec<String> {
 
 /// One service as the list, the dialogs and the MCP tools show it: `for_<type>` is one flag per lead type (the
 /// hidden "For <type>" columns sort and filter those).
-pub fn row(records: &Records, r: &RecordView) -> Value {
+pub fn row(records: &Records, org: &str, r: &RecordView) -> Value {
     let v = &r.values;
     let on = applies_to(v);
     let mut out = json!({
@@ -88,15 +88,15 @@ pub fn row(records: &Records, r: &RecordView) -> Value {
         "createdAt": r.created_at,
         "updatedAt": r.updated_at,
     });
-    for (t, _) in lead_types(records) {
+    for (t, _) in lead_types(records, org) {
         out[format!("for_{t}")] = json!(on.contains(&t));
     }
     out
 }
 
 /// The lead types picked, in the leads' own order, or a field error.
-fn targets(records: &Records, picked: Option<&Vec<String>>) -> ApiResult<Vec<String>> {
-    let types = lead_types(records);
+fn targets(records: &Records, org: &str, picked: Option<&Vec<String>>) -> ApiResult<Vec<String>> {
+    let types = lead_types(records, org);
     let Some(picked) = picked else {
         return Ok(types.into_iter().map(|(v, _)| v).collect());
     };
@@ -161,7 +161,7 @@ pub async fn create_many(
     if titles.is_empty() {
         return Err(invalid_one("titles", NO_TITLES));
     }
-    let on = targets(records, input.applies_to.as_ref())?;
+    let on = targets(records, org, input.applies_to.as_ref())?;
     let existing = all(records, org).await?;
     // A group's spelling is kept from its first service, so "events" files under "Events".
     let group = existing
@@ -206,7 +206,7 @@ pub async fn create_many(
         let r = records
             .create(org, SERVICES, &values, None, &Actor::person(by))
             .await?;
-        created.push(row(records, &r));
+        created.push(row(records, org, &r));
     }
     Ok(json!({ "created": created, "skipped": skipped }))
 }
@@ -252,10 +252,10 @@ pub async fn update(
         values.insert("sortOrder".into(), json!(o));
     }
     if let Some(a) = &change.applies_to {
-        values.insert("appliesTo".into(), json!(targets(records, Some(a))?));
+        values.insert("appliesTo".into(), json!(targets(records, org, Some(a))?));
     }
     let r = super::save(records, org, SERVICES, &current, values, by, NOT_FOUND).await?;
-    Ok(row(records, &r))
+    Ok(row(records, org, &r))
 }
 
 pub async fn remove(records: &Records, org: &str, id: &str, by: &str) -> ApiResult<()> {
@@ -263,7 +263,11 @@ pub async fn remove(records: &Records, org: &str, id: &str, by: &str) -> ApiResu
 }
 
 /// Duncit's `SERVICE_OFFERED_TABLE_CONFIG` (with group and sub-group for the category names).
-fn allow(types: &[String]) -> Allow<'static> {
+fn run_table<T>(records: &Records, org: &str, run: impl FnOnce(&Allow<'_>) -> T) -> T {
+    let of_types: Vec<String> = lead_types(records, org)
+        .into_iter()
+        .map(|(v, _)| format!("for_{v}"))
+        .collect();
     let mut sort = vec!["title", "sortOrder", "active", "createdAt", "updatedAt"];
     let mut filter = vec![
         "title",
@@ -273,25 +277,13 @@ fn allow(types: &[String]) -> Allow<'static> {
         "sortOrder",
         "createdAt",
     ];
-    for t in types {
-        let key: &'static str = Box::leak(format!("for_{t}").into_boxed_str());
-        sort.push(key);
-        filter.push(key);
-    }
-    Allow {
+    sort.extend(of_types.iter().map(String::as_str));
+    filter.extend(of_types.iter().map(String::as_str));
+    run(&Allow {
         search: &["title", "slug"],
-        sort: Box::leak(sort.into_boxed_slice()),
-        filter: Box::leak(filter.into_boxed_slice()),
+        sort: &sort,
+        filter: &filter,
         default_sort: &[("sortOrder", false), ("title", false)],
-    }
-}
-
-/// The allowlist, built once per portal (the lead types come from the definition, which never changes).
-fn allowed(records: &Records) -> &'static Allow<'static> {
-    static ALLOW: std::sync::OnceLock<Allow<'static>> = std::sync::OnceLock::new();
-    ALLOW.get_or_init(|| {
-        let types: Vec<String> = lead_types(records).into_iter().map(|(v, _)| v).collect();
-        allow(&types)
     })
 }
 
@@ -299,13 +291,14 @@ async fn rows(records: &Records, org: &str) -> ApiResult<Vec<Value>> {
     Ok(all(records, org)
         .await?
         .iter()
-        .map(|r| row(records, r))
+        .map(|r| row(records, org, r))
         .collect())
 }
 
 /// `crmServicesOfferedTable`: search title or slug; filters; sort order, then title.
 pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
-    Ok(table::run(rows(records, org).await?, q, allowed(records)))
+    let all = rows(records, org).await?;
+    Ok(run_table(records, org, |a| table::run(all, q, a)))
 }
 
 /// `list`: by group, sub-group, active and lead type, with a title search; sort order, then title.
@@ -338,7 +331,8 @@ pub async fn list(records: &Records, org: &str, f: &ServiceFilter) -> ApiResult<
         });
     }
     let search = f.search.clone().unwrap_or_default().trim().to_lowercase();
-    let picked = table::select(rows(records, org).await?, &q, allowed(records));
+    let all = rows(records, org).await?;
+    let picked = run_table(records, org, |a| table::select(all, &q, a));
     Ok(picked
         .into_iter()
         .filter(|r| search.is_empty() || table::text(r, "title").contains(&search))
@@ -387,7 +381,7 @@ pub async fn groups(records: &Records, org: &str) -> ApiResult<Value> {
         .into_values()
         .map(|(name, subs)| json!({ "group": name, "subGroups": subs }))
         .collect();
-    let types: Vec<Value> = lead_types(records)
+    let types: Vec<Value> = lead_types(records, org)
         .into_iter()
         .map(|(value, label)| json!({ "value": value, "label": label }))
         .collect();
@@ -395,8 +389,8 @@ pub async fn groups(records: &Records, org: &str) -> ApiResult<Value> {
 }
 
 /// A 404 for a lead type the leads do not have.
-pub fn check_lead_type(records: &Records, t: &str) -> ApiResult<()> {
-    if lead_types(records).iter().any(|(v, _)| v == t) {
+pub fn check_lead_type(records: &Records, org: &str, t: &str) -> ApiResult<()> {
+    if lead_types(records, org).iter().any(|(v, _)| v == t) {
         Ok(())
     } else {
         Err(ApiError::not_found(format!("Unknown lead type \"{t}\"")))

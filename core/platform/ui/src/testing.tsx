@@ -12,6 +12,7 @@ import { ColorModeProvider, type ColorChoice } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
 import { ToastHost } from './feedback/notify.tsx';
 import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
+import { applySetup, withSetup } from './setup.ts';
 import type { OrgRole, PortalDefinition, Session } from './types.ts';
 
 export { jsonResponse, record };
@@ -27,16 +28,17 @@ export function sessionAs(portal: string, role: OrgRole = 'admin', email = 'asha
   };
 }
 
-type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice };
+type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice; reload?: () => void };
 
 /** Renders `ui` inside the theme, a router and the organization "acme" of `session`. */
-export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light' }: Options = {}) {
+export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light', reload }: Options = {}) {
   const org = session.orgs[0]!;
+  applySetup(org.setup);
   return render(
     <ColorModeProvider initial={mode}>
       <ConfirmProvider>
         <MemoryRouter initialEntries={[path]}>
-          <PortalContext.Provider value={{ definition, session, org }}>{ui}</PortalContext.Provider>
+          <PortalContext.Provider value={{ definition: withSetup(definition, org.setup), session, org, reload }}>{ui}</PortalContext.Provider>
         </MemoryRouter>
         <ToastHost />
       </ConfirmProvider>

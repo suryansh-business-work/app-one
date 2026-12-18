@@ -293,8 +293,8 @@ pub async fn suggest_stages(
 
 // ---- Dynamic fields ----
 
-fn lead_types(records: &Records) -> Vec<String> {
-    service::labelled(records, "leadType")
+fn lead_types(records: &Records, org: &str) -> Vec<String> {
+    service::labelled(records, org, "leadType")
         .into_iter()
         .map(|(v, _)| v)
         .collect()
@@ -315,7 +315,8 @@ pub async fn save_fields(
             f.key = String::new();
         }
     }
-    let clean = rules::clean_fields(&fields, &lead_types(records)).map_err(service::invalid)?;
+    let clean =
+        rules::clean_fields(&fields, &lead_types(records, org)).map_err(service::invalid)?;
     let revision =
         store::save_setting(&records.db, org, "fields", &json!(clean), revision, by).await?;
     Ok((clean, revision))

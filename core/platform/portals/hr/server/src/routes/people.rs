@@ -208,6 +208,12 @@ pub async fn hire(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     let mut c = check_hire(&h);
+    c.choice(
+        "employmentType",
+        &h.employment_type,
+        &records.choices(&org, "employees", "employmentType"),
+        "Choose an employment type",
+    );
     let manager = manager_of(records, &org, h.manager_id.as_ref(), None, &mut c).await?;
     if let Some(p) = &h.compensation {
         check_pay_start(&mut c, "compensation.effectiveFrom", p, h.join_date.trim());
@@ -373,6 +379,12 @@ pub async fn job(
     }
     let mut c = Check::default();
     check_job(&mut c, &j, s(&emp.values, "joinDate"));
+    c.choice(
+        "employmentType",
+        &j.employment_type,
+        &records.choices(&org, "employees", "employmentType"),
+        "Choose an employment type",
+    );
     c.date("effectiveDate", &j.effective_date, "Effective date");
     c.one_of("reason", &j.reason, &JOB_REASONS, "Choose a reason");
     let manager = manager_of(records, &org, j.manager_id.as_ref(), Some(&id), &mut c).await?;
@@ -486,6 +498,12 @@ pub async fn exit(
         ));
     }
     let mut c = check_exit(&e);
+    c.choice(
+        "exitType",
+        &e.exit_type,
+        &records.choices(&org, "employees", "exitType"),
+        "Choose an exit type",
+    );
     if c.ok("exitDate") && e.exit_date.trim() < s(&emp.values, "joinDate") {
         c.fail(
             "exitDate",
@@ -607,10 +625,10 @@ pub async fn rehire(
     c.opt_max("jobTitle", r.job_title.as_ref(), 120);
     c.opt_max("department", r.department.as_ref(), 80);
     if let Some(t) = clean(r.employment_type.as_ref()) {
-        c.one_of(
+        c.choice(
             "employmentType",
             &t,
-            &crate::rules::input::EMPLOYMENT_TYPES,
+            &records.choices(&org, "employees", "employmentType"),
             "Choose an employment type",
         );
     }

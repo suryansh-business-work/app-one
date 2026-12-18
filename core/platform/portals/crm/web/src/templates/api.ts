@@ -7,14 +7,9 @@ export const templatesPath = (org: string) => `${crm(org)}/email-templates`;
 export const templatePath = (org: string, id: string) => `${templatesPath(org)}/${enc(id)}`;
 export const settingsPath = (org: string) => `${crm(org)}/email-settings`;
 
-/** "Lead emails" (every lead variable) or "Static / no variables". Older values (business, partner, …) are kept. */
+/** "Lead emails" (every lead variable) or "Static / no variables"; a template kept for one lead type (business, …) stays so. */
 export const LEAD = 'any';
 export const STATIC = 'static';
-export const AUDIENCE_LABEL: Record<string, string> = {
-  any: 'Lead emails', static: 'Static / no variables', business: 'Business', individual: 'Individual', partner: 'Partner', reseller: 'Reseller',
-  creator: 'Creator', community: 'Community', other: 'Other',
-};
-export const audienceLabel = (value: string) => AUDIENCE_LABEL[value] ?? value;
 
 export type Variable = { key: string; description: string; sample: string };
 export type TemplateFile = FileValue & { url: string };

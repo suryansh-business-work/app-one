@@ -26,17 +26,6 @@ pub const MAX_FILES: usize = 10;
 pub const MAX_VARIABLES: usize = 40;
 /// The audience of a template without lead variables.
 pub const STATIC: &str = "static";
-pub const AUDIENCES: [&str; 9] = [
-    "any",
-    "business",
-    "individual",
-    "partner",
-    "reseller",
-    "creator",
-    "community",
-    "other",
-    STATIC,
-];
 /// The kinds of image the email library takes ("they do not show in every mail app" otherwise).
 pub const EMAIL_IMAGE_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/gif"];
 
@@ -935,7 +924,12 @@ async fn apply_input(
         }
     }
     if let Some(a) = &input.audience {
-        if AUDIENCES.contains(&a.as_str()) {
+        if state
+            .records
+            .choices(org, TEMPLATES, "audience")
+            .iter()
+            .any(|(v, _)| v == a)
+        {
             values.insert("audience".into(), a.as_str().into());
         } else {
             errors.insert("audience".into(), "Pick who the template is for.".into());

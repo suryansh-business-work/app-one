@@ -2,7 +2,7 @@
  * The employee forms' rules: the same ones the HR desk re-checks on every write, so anything it would refuse is marked
  * here first, on the field that is wrong. Each schema reads the form's strings and transforms into the API's input.
  */
-import { dates, z } from '@dashapp/platform-ui';
+import { dates, z, orgCurrency } from '@dashapp/platform-ui';
 import type { CompLine, CompTotals, LineKind } from '../api.ts';
 
 export const EMPLOYEE_LIMITS = {
@@ -124,7 +124,7 @@ export function jobSchema(withEmail = false) {
       department: text(L.departmentMax),
       location: text(L.locationMax),
       managerId: z.string(),
-      employmentType: z.enum(['full-time', 'part-time', 'contract', 'intern', 'consultant']),
+      employmentType: z.string().min(1, 'Choose an employment type'),
       joinDate: day,
       probationEndDate: optionalDay,
       noticePeriodDays: z.string().trim().refine((v) => /^\d+$/.test(v) && Number(v) <= L.noticeDaysMax, MSG.noticeInvalid),
@@ -152,7 +152,7 @@ export function jobSchema(withEmail = false) {
 export type PayLineValues = { label: string; kind: LineKind; amount: string; targetLinked: boolean };
 export type PayValues = { currency: string; effectiveFrom: string; reason: string; note: string; lines: PayLineValues[] };
 export const emptyPay = (effectiveFrom = '', reason = 'revision'): PayValues => ({
-  currency: 'INR', effectiveFrom, reason, note: '', lines: [{ label: 'Basic', kind: 'earning', amount: '', targetLinked: false }],
+  currency: orgCurrency(), effectiveFrom, reason, note: '', lines: [{ label: 'Basic', kind: 'earning', amount: '', targetLinked: false }],
 });
 
 const payLine = z
@@ -302,7 +302,7 @@ export type ExitValues = { exitType: string; resignationDate: string; exitDate: 
 export function exitSchema(joinDate: string) {
   return z
     .object({
-      exitType: z.enum(['resignation', 'termination', 'end-of-contract', 'retirement', 'other']),
+      exitType: z.string().min(1, 'Choose an exit type'),
       resignationDate: optionalDay,
       exitDate: day,
       reason: text(L.noteMax),
@@ -326,7 +326,7 @@ export function rehireSchema(lastWorkingDay: string | null) {
       joinDate: day,
       jobTitle: text(L.titleMax),
       department: text(L.departmentMax),
-      employmentType: z.union([z.literal(''), z.enum(['full-time', 'part-time', 'contract', 'intern', 'consultant'])]),
+      employmentType: z.string(),
       reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)),
     })
     .superRefine((v, ctx) => {

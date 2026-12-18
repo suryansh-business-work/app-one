@@ -2,6 +2,38 @@
   "id": "marketing",
   "name": "Marketing",
   "description": "Plan campaigns, build audiences, run outreach and social publishing, and see what each channel brings in.",
+  "optionLists": [
+    {
+      "id": "content-formats", "name": "Content formats",
+      "description": "What your team makes.",
+      "options": [
+        { "value": "blog-post", "label": "Blog post" },
+        { "value": "social-post", "label": "Social post" },
+        { "value": "carousel", "label": "Carousel" },
+        { "value": "video", "label": "Video" },
+        { "value": "reel", "label": "Reel" },
+        { "value": "newsletter", "label": "Newsletter" },
+        { "value": "case-study", "label": "Case study" },
+        { "value": "ebook", "label": "Ebook" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "contact-origins", "name": "Contact origins",
+      "description": "Where your marketing contacts come from.",
+      "options": [
+        { "value": "website", "label": "Website" },
+        { "value": "crm", "label": "CRM" },
+        { "value": "social", "label": "Social" },
+        { "value": "referral", "label": "Referral" },
+        { "value": "event", "label": "Event" },
+        { "value": "ads", "label": "Ads" },
+        { "value": "outreach", "label": "Outreach" },
+        { "value": "import", "label": "Import" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "campaigns",
@@ -40,7 +72,7 @@
       "defaultSort": { "field": "publishDate", "dir": "asc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "format", "label": "Format", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "blog-post", "label": "Blog post" }, { "value": "social-post", "label": "Social post" }, { "value": "carousel", "label": "Carousel" }, { "value": "video", "label": "Video" }, { "value": "reel", "label": "Reel" }, { "value": "newsletter", "label": "Newsletter" }, { "value": "case-study", "label": "Case study" }, { "value": "ebook", "label": "Ebook" }, { "value": "other", "label": "Other" }] },
+        { "key": "format", "label": "Format", "type": "select", "required": true, "list": true, "filter": true, "optionList": "content-formats" },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "website", "label": "Website" }, { "value": "linkedin", "label": "LinkedIn" }, { "value": "instagram", "label": "Instagram" }, { "value": "facebook", "label": "Facebook" }, { "value": "x", "label": "X" }, { "value": "youtube", "label": "YouTube" }, { "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }] },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "idea", "list": true, "filter": true, "options": [{ "value": "idea", "label": "Idea" }, { "value": "drafting", "label": "Drafting" }, { "value": "in-review", "label": "In review" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
         { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
@@ -141,7 +173,7 @@
         { "key": "company", "label": "Company", "type": "text", "list": true, "search": true },
         { "key": "city", "label": "City", "type": "text", "search": true },
         { "key": "handle", "label": "Social handle", "type": "text", "search": true },
-        { "key": "origin", "label": "Source", "type": "select", "defaultValue": "other", "list": true, "filter": true, "options": [{ "value": "website", "label": "Website" }, { "value": "crm", "label": "CRM" }, { "value": "social", "label": "Social" }, { "value": "referral", "label": "Referral" }, { "value": "event", "label": "Event" }, { "value": "ads", "label": "Ads" }, { "value": "outreach", "label": "Outreach" }, { "value": "import", "label": "Import" }, { "value": "other", "label": "Other" }] },
+        { "key": "origin", "label": "Source", "type": "select", "defaultValue": "other", "list": true, "filter": true, "optionList": "contact-origins" },
         { "key": "stage", "label": "Stage", "type": "select", "required": true, "defaultValue": "new", "list": true, "filter": true, "options": [{ "value": "new", "label": "New" }, { "value": "contacted", "label": "Contacted" }, { "value": "replied", "label": "Replied" }, { "value": "qualified", "label": "Qualified" }, { "value": "converted", "label": "Converted" }, { "value": "lost", "label": "Lost" }] },
         { "key": "audience", "label": "Added to list", "type": "ref", "module": "audiences", "filter": true },
         { "key": "tags", "label": "Tags", "type": "tags", "list": true },
@@ -441,7 +473,8 @@
     { "id": "banners", "label": "Banners", "kind": "custom", "module": "banners", "group": "Studio" },
     { "id": "media", "label": "Media library", "kind": "module", "module": "media", "group": "Studio" },
     { "id": "analytics", "label": "Analytics", "kind": "custom", "group": "Insights" },
-    { "id": "activity", "label": "Activity", "kind": "custom", "group": "Insights" }
+    { "id": "activity", "label": "Activity", "kind": "custom", "group": "Insights" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [
     {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"tasks","set":{"status":"$values.status","doneAt":"$values.sentAt","note":"$values.error"}},

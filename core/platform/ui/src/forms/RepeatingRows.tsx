@@ -75,6 +75,8 @@ export type RepeatingRowsProps<T extends object> = Readonly<{
   addLabel?: string;
   /** Fewest rows (the remove button hides at this count; default 0). */
   min?: number;
+  /** May this row go? (default: every row) */
+  canRemove?: (row: T) => boolean;
   /** Most rows (Add disables; default 20). */
   max?: number;
   /** Up/down buttons. */
@@ -89,7 +91,7 @@ export type RepeatingRowsProps<T extends object> = Readonly<{
  * `renderRow`) and its own errors; Add up to `max`, Remove down to `min`, optional move up/down. Rows keep their
  * identity (and focus) when another row is removed.
  */
-export function RepeatingRows<T extends object>({ label, rows, onChange, newRow, renderRow, prefix, errors = {}, rowTitle, addLabel = 'Add another', min = 0, max = 20, reorderable, error, disabled }: RepeatingRowsProps<T>) {
+export function RepeatingRows<T extends object>({ label, rows, onChange, newRow, renderRow, prefix, errors = {}, rowTitle, addLabel = 'Add another', min = 0, canRemove, max = 20, reorderable, error, disabled }: RepeatingRowsProps<T>) {
   const ids = useRef(new WeakMap<object, string>());
   const counter = useRef(0);
   const keyOf = (row: T) => {
@@ -135,7 +137,7 @@ export function RepeatingRows<T extends object>({ label, rows, onChange, newRow,
                   <Tooltip title="Move down"><span><IconButton aria-label={`Move ${title} down`} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}><ArrowDownward fontSize="small" /></IconButton></span></Tooltip>
                 </>
               )}
-              {rows.length > min && (
+              {rows.length > min && (canRemove?.(row) ?? true) && (
                 <Tooltip title="Remove">
                   <IconButton aria-label={`Remove ${title}`} disabled={disabled} onClick={() => onChange(rows.filter((_, i) => i !== index))}><DeleteOutline fontSize="small" /></IconButton>
                 </Tooltip>

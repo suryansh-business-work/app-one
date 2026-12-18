@@ -26,9 +26,6 @@ export function NoRecord() {
   );
 }
 
-export const LEAVE_TYPES: Record<string, string> = {
-  casual: 'Casual', sick: 'Sick', earned: 'Earned', 'comp-off': 'Comp off', unpaid: 'Unpaid', other: 'Other',
-};
 export const HALF_DAYS: Record<string, string> = { 'first-half': 'First half', 'second-half': 'Second half' };
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {

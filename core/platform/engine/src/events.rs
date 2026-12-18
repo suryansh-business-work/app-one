@@ -100,6 +100,11 @@ pub fn bindings(records: &Records) -> Vec<String> {
         keys.extend(ext.bindings());
     }
     keys.extend(crate::ai::bindings(records));
+    // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
+    keys.push("admin.app-settings.*".to_owned());
+    if !records.def.option_lists.is_empty() {
+        keys.push("*.option-lists.updated".to_owned());
+    }
     keys.sort();
     keys.dedup();
     keys
@@ -306,7 +311,7 @@ async fn session(records: &Records, url: &str, status: &EventStatus) -> Result<(
         .await
         .map_err(|e| e.to_string())?;
     let snapshot = Envelope::new(
-        "platform.snapshot.requested",
+        crate::setup::SNAPSHOT_REQUEST,
         &records.def.id,
         "",
         "",
@@ -420,6 +425,12 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?;
         }
+        k if k.starts_with("admin.app-settings.") => {
+            crate::setup::apply_settings(records, ev).await?
+        }
+        k if k.ends_with(".option-lists.updated") && ev.source != records.def.id => {
+            crate::setup::apply_list(records, ev).await?;
+        }
         _ => {}
     }
     if ev.source != records.def.id {
@@ -428,6 +439,10 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     crate::ai::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
+    }
+    // An answer to a portal that just started: nothing happened in the organization.
+    if ev.kind.ends_with(".snapshot") {
+        return Ok(());
     }
     match records.def.store {
         Some(Store::Audit) => store_audit(db, ev).await.map_err(|e| e.to_string())?,

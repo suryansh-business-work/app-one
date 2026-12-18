@@ -1,5 +1,5 @@
 /** Leave requests: the ones waiting first, approve with an optional note, decline with the reason. */
-import { FormDialog, SectionHeader, StatusChip, check, formatDate, listQuery, moduleApi, useApi, withQuery, type RecordPage } from '@dashapp/platform-ui';
+import { FormDialog, SectionHeader, StatusChip, check, formatDate, listQuery, moduleApi, useApi, useChoices, withQuery, type RecordPage } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -12,7 +12,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, num, text, type Rec } from '../api.ts';
 import { Choice, Field, Loaded, NoAccess, useHr } from '../common.tsx';
-import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, LEAVE_TYPE, label, options } from '../labels.ts';
+import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, label, options } from '../labels.ts';
 import { decisionSchema } from './schemas.ts';
 
 /** Waiting requests first, then the newest. */
@@ -23,6 +23,7 @@ const dayCount = (n: number | null) => (n === null ? '' : `${n} ${n === 1 ? 'day
 
 export function LeaveRequests({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
+  const kinds = useChoices('leave', 'leaveType');
   const [status, setStatus] = useState('');
   const state = useApi<RecordPage>(canAct ? withQuery(moduleApi(org, 'leave'), listQuery({ filters: status ? { status } : {}, sort: { field: 'startDate', dir: 'desc' }, pageSize: 100 })) : null);
   const [deciding, setDeciding] = useState<{ rec: Rec; approve: boolean } | null>(null);
@@ -40,7 +41,7 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
                 {pendingFirst(page.items).map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>{text(r, 'employeeName') || text(r, 'employee')}</TableCell>
-                    <TableCell>{label(LEAVE_TYPE, r.values.leaveType)}</TableCell>
+                    <TableCell>{kinds.label(r.values.leaveType)}</TableCell>
                     <TableCell>
                       {text(r, 'halfDay')
                         ? `${formatDate(text(r, 'startDate'))}, ${label(HALF_DAY, r.values.halfDay)}`
@@ -71,6 +72,7 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
 
 export function DecisionDialog({ org, rec, approve, onClose, onDone }: Readonly<{ org: string; rec: Rec; approve: boolean; onClose: () => void; onDone: () => void }>) {
   const [note, setNote] = useState('');
+  const kinds = useChoices('leave', 'leaveType');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const name = text(rec, 'employeeName') || text(rec, 'employee');
   const days = num(rec, 'days');
@@ -83,7 +85,7 @@ export function DecisionDialog({ org, rec, approve, onClose, onDone }: Readonly<
   };
   return (
     <FormDialog
-      title={approve ? `Approve ${dayCount(days)} of ${label(LEAVE_TYPE, rec.values.leaveType)} for ${name}` : `Decline leave for ${name}`}
+      title={approve ? `Approve ${dayCount(days)} of ${kinds.label(rec.values.leaveType)} for ${name}` : `Decline leave for ${name}`}
       description={approve ? 'The employee is told it is approved.' : 'The employee is told it is declined, with your reason.'}
       submitLabel={approve ? 'Approve' : 'Decline'} danger={!approve} onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
     >

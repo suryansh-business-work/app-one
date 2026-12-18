@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { details } from './api.ts';
 import { Approvals } from './Approvals.tsx';
-import { ADMIN, M, member, owner } from './fixtures.ts';
+import { definition, ADMIN, M, member, owner } from './fixtures.ts';
 
 const laptop = record(
   { title: 'New laptop', type: 'purchase', status: 'pending', requestedBy: 'ravi@acme.com', sourcePortal: 'finance', details: 'Amount: ₹82,000\nVendor: Dell' },
@@ -13,7 +13,7 @@ const laptop = record(
 const mine = record({ title: 'Access to HR', type: 'access', status: 'pending', requestedBy: 'owner@acme.com' }, { id: 'a2' });
 const denied = record({ title: 'Old request', type: 'other', status: 'denied', reviewedBy: 'owner@acme.com', reviewNotes: 'Over budget' }, { id: 'a3' });
 const pageOf = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
-const page = (session = owner) => renderPage(<Approvals title="Approvals" />, { session });
+const page = (session = owner) => renderPage(<Approvals title="Approvals" />, { definition, session });
 
 describe('Approvals', () => {
   it('parses detail lines', () => {

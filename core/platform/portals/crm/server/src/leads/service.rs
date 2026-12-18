@@ -34,37 +34,25 @@ pub fn invalid(errors: Errors) -> ApiError {
     }
 }
 
-fn options_of(records: &Records, field: &str) -> Vec<String> {
-    records
-        .def
-        .module(MODULE)
-        .and_then(|m| m.field(field))
-        .map(|f| f.options.iter().map(|o| o.value.clone()).collect())
-        .unwrap_or_default()
+fn options_of(records: &Records, org: &str, field: &str) -> Vec<String> {
+    labelled(records, org, field)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect()
 }
 
-/// `(value, label)` of a leads select field.
-pub fn labelled(records: &Records, field: &str) -> Vec<(String, String)> {
-    records
-        .def
-        .module(MODULE)
-        .and_then(|m| m.field(field))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// `(value, label)` of a leads select field, as the organization has it (hidden choices included).
+pub fn labelled(records: &Records, org: &str, field: &str) -> Vec<(String, String)> {
+    records.choices(org, MODULE, field)
 }
 
-pub fn choices(records: &Records, stage_list: &[Stage]) -> Choices {
+pub fn choices(records: &Records, org: &str, stage_list: &[Stage]) -> Choices {
     Choices {
-        lead_types: options_of(records, "leadType"),
-        priorities: options_of(records, "priority"),
-        sources: options_of(records, "leadSource"),
-        platforms: options_of(records, "platform"),
-        lost_reasons: options_of(records, "lostReason"),
+        lead_types: options_of(records, org, "leadType"),
+        priorities: options_of(records, org, "priority"),
+        sources: options_of(records, org, "leadSource"),
+        platforms: options_of(records, org, "platform"),
+        lost_reasons: options_of(records, org, "lostReason"),
         stages: stage_list.iter().map(|s| s.key.clone()).collect(),
     }
 }
@@ -106,7 +94,7 @@ async fn prepare(
     stage_list: &[Stage],
 ) -> ApiResult<(LeadInput, Map<String, Value>)> {
     let mut errors = Errors::new();
-    let checked = model::check(input, &choices(records, stage_list));
+    let checked = model::check(input, &choices(records, org, stage_list));
     let (fields, _) = store::fields_of(&records.db, org).await?;
     let custom = match rules::check_custom(
         &fields,
@@ -290,7 +278,7 @@ pub async fn create(
         input.priority = "medium".into();
     }
     if input.lead_type.trim().is_empty() {
-        input.lead_type = "business".into();
+        input.lead_type = crate::data::default_lead_type(records, org);
     }
     if input.contacts.is_empty() && !raw.contains_key("contacts") {
         input.contacts.push(model::Contact::default());
@@ -620,7 +608,7 @@ pub async fn duplicates_check(
         return Ok(Vec::new());
     }
     let all = records.all(org, MODULE, &Map::new()).await?;
-    let types: BTreeMap<String, String> = labelled(records, "leadType").into_iter().collect();
+    let types: BTreeMap<String, String> = labelled(records, org, "leadType").into_iter().collect();
     let by_id: HashMap<&str, &RecordView> = all.iter().map(|r| (r.id.as_str(), r)).collect();
     // One row per matching lead and value.
     let mut out = Vec::new();
@@ -726,8 +714,15 @@ pub async fn form_meta(records: &Records, org: &str, id: Option<&str>) -> ApiRes
     let (locations, _) = store::locations_of(&records.db, org).await?;
     let categories = crate::data::options::names(records, org, CATEGORY_LIST).await?;
     let opts = |f: &str| {
-        labelled(records, f)
+        // The ones it offers, and what the lead already has.
+        let has = lead_view
+            .as_ref()
+            .and_then(|l| l["values"][f].as_str())
+            .unwrap_or_default();
+        let offered = records.offered(org, MODULE, f);
+        labelled(records, org, f)
             .into_iter()
+            .filter(|(v, _)| v == has || offered.iter().any(|(o, _)| o == v))
             .map(|(value, label)| json!({ "value": value, "label": label }))
             .collect::<Vec<_>>()
     };

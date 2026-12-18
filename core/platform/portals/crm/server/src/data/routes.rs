@@ -133,7 +133,7 @@ async fn service_titles(
     Query(q): Query<GroupQuery>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    services::check_lead_type(&state.records, &lead_type)?;
+    services::check_lead_type(&state.records, &org, &lead_type)?;
     let titles = services::titles_for(&state.records, &org, &lead_type, q.group).await?;
     Ok(Json(json!({ "titles": titles })))
 }

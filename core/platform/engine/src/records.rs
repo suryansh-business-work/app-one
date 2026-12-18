@@ -112,7 +112,10 @@ pub enum Outcome {
 pub struct Records {
     pub db: Database,
     pub client: Client,
+    /// The definition every organization starts with; [`Records::def_for`] is the one an organization uses.
     pub def: Arc<PortalDef>,
+    /// The definitions of the organizations that made their own lists or chose a currency (`setup`).
+    pub(crate) org_defs: crate::setup::OrgDefs,
     /// MongoDB runs as a replica set, so a write and its event commit together.
     pub transactions: bool,
     /// Events are on (`AMQP_URL` set): writes queue events in `_outbox`.
@@ -138,6 +141,12 @@ macro_rules! in_tx {
     };
 }
 
+/// A module of a definition, or "No such module.".
+pub fn module_of<'a>(def: &'a PortalDef, id: &str) -> ApiResult<&'a Module> {
+    def.module(id)
+        .ok_or_else(|| ApiError::not_found("No such module."))
+}
+
 fn escape(s: &str) -> String {
     regex::escape(s)
 }
@@ -157,10 +166,9 @@ impl Records {
         self.db.collection(module)
     }
 
+    /// A module as defined. What checks or names choices needs the organization's own: [`Records::def_for`].
     pub fn module(&self, id: &str) -> ApiResult<&Module> {
-        self.def
-            .module(id)
-            .ok_or_else(|| ApiError::not_found("No such module."))
+        module_of(&self.def, id)
     }
 
     /// Indexes every module needs: by organization and time, by filter field, by source record.
@@ -366,7 +374,8 @@ impl Records {
         module_id: &str,
         q: &ListQuery,
     ) -> ApiResult<(Vec<RecordView>, u64)> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         if !PAGE_SIZES.contains(&q.page_size) {
             return Err(ApiError::bad_request("pageSize must be 10, 25, 50 or 100."));
         }
@@ -560,7 +569,8 @@ impl Records {
 
     /// Columns for the board field's options (≤ 50 cards each), and "Other" for records without a known option.
     pub async fn board(&self, org: &str, module_id: &str, q: &ListQuery) -> ApiResult<Vec<Value>> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         let board = module
             .board_field
             .as_deref()
@@ -575,7 +585,8 @@ impl Records {
         let coll = self.coll(module_id);
         let mut columns = Vec::new();
         let known: Vec<&str> = field.options.iter().map(|o| o.value.as_str()).collect();
-        let mut specs: Vec<(String, String, Bson)> = field
+        // Columns that show only when something is in them: hidden options, and "Other".
+        let mut specs: Vec<(String, String, Bson, bool)> = field
             .options
             .iter()
             .map(|o| {
@@ -583,6 +594,7 @@ impl Records {
                     o.value.clone(),
                     o.label.clone(),
                     Bson::String(o.value.clone()),
+                    o.hidden,
                 )
             })
             .collect();
@@ -590,12 +602,13 @@ impl Records {
             String::new(),
             "Other".into(),
             bson::bson!({ "$nin": known }),
+            true,
         ));
         let mut cards: Vec<RecordView> = Vec::new();
-        for (value, label, cond) in specs {
+        for (value, label, cond, when_used) in specs {
             let filter = doc! { "$and": [base.clone(), { &path: cond }] };
             let total = coll.count_documents(filter.clone()).await?;
-            if value.is_empty() && total == 0 {
+            if when_used && total == 0 {
                 continue;
             }
             let docs: Vec<Document> = coll
@@ -736,7 +749,8 @@ impl Records {
         source: Option<String>,
         actor: &Actor,
     ) -> ApiResult<RecordView> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         let mut values = normalize(module, input).map_err(ApiError::invalid)?;
         self.check_links(org, module, &mut values, None).await?;
         self.check_unique(org, module, &values, None).await?;
@@ -778,7 +792,8 @@ impl Records {
         version: i64,
         actor: &Actor,
     ) -> ApiResult<Outcome> {
-        let module = self.module(module_id)?;
+        let def = self.def_for(org);
+        let module = module_of(&def, module_id)?;
         let Some(current) = self
             .get(org, module_id, id)
             .await?

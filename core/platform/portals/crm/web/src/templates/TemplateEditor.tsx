@@ -2,7 +2,7 @@
  * One email template: its fields, the MJML source beside a live preview and the variables, the attachments, and
  * the actions bar (send a test, save). Duncit's `EditorPage` with `useEmailTemplateEditor`.
  */
-import { ApiError, Card, Loading, notifyError, notifySuccess, Problem, sectionPath, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { ApiError, Card, Loading, notifyError, notifySuccess, Problem, sectionPath, useChoices, useConfirm, usePortal } from '@dashapp/platform-ui';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -18,7 +18,7 @@ import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AttachmentsSection } from './AttachmentsSection.tsx';
-import { AUDIENCE_LABEL, deleteTemplate, getTemplate, updateTemplate, type Template, type TemplateChange, type Variable } from './api.ts';
+import { deleteTemplate, getTemplate, updateTemplate, type Template, type TemplateChange, type Variable } from './api.ts';
 import { MjmlPane } from './MjmlPane.tsx';
 import { PreviewPane } from './PreviewPane.tsx';
 import { SendTestDialog } from './SendTestDialog.tsx';
@@ -43,6 +43,7 @@ export function TemplateEditor({ id }: Readonly<{ id: string }>) {
   const { org } = usePortal();
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const choices = useChoices('email-templates', 'audience');
   const [template, setTemplate] = useState<Template | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -141,7 +142,7 @@ export function TemplateEditor({ id }: Readonly<{ id: string }>) {
   };
 
   const values = previewValues(draft.audience === 'static' ? [] : template.available, draft.variables);
-  const audiences = Object.entries(AUDIENCE_LABEL).filter(([v]) => ['any', 'static'].includes(v) || v === template.audience);
+  const audiences = choices.options.filter((o) => ['any', 'static', template.audience].includes(o.value));
 
   return (
     <Stack spacing={2} sx={{ pb: 10 }}>
@@ -157,7 +158,7 @@ export function TemplateEditor({ id }: Readonly<{ id: string }>) {
           <TextField size="small" label="Slug" value={draft.slug} disabled helperText="Used by code, cannot be edited" slotProps={{ htmlInput: { style: { fontFamily: 'monospace' } } }} />
           <TextField size="small" label="Subject" required value={draft.subject} onChange={(e) => set('subject', e.target.value)} error={Boolean(errors.subject)} helperText={errors.subject ?? 'Variables {{ name }} are interpolated.'} />
           <TextField size="small" select label="For" value={draft.audience} onChange={(e) => set('audience', e.target.value)}>
-            {audiences.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+            {audiences.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
           </TextField>
           <TextField size="small" label="Description" value={draft.description} onChange={(e) => set('description', e.target.value)} error={Boolean(errors.description)} helperText={errors.description} />
           <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => set('active', e.target.checked)} />} label="Active" />

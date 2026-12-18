@@ -51,16 +51,6 @@ export const bankSchema = z.object({
   reason: z.string().trim().max(1000, tooLong(1000)),
 });
 
-export const EXPENSE_CATEGORIES = [
-  { value: 'travel', label: 'Travel' },
-  { value: 'meals', label: 'Meals' },
-  { value: 'accommodation', label: 'Accommodation' },
-  { value: 'office-supplies', label: 'Office supplies' },
-  { value: 'software', label: 'Software' },
-  { value: 'training', label: 'Training' },
-  { value: 'other', label: 'Other' },
-] as const;
-
 export const expenseSchema = z.object({
   description: z.string().trim().min(1, 'Say what the money was spent on').max(1000, 'Too long'),
   date: dayKey.refine((v) => v <= dates.todayKey(), 'The spend date cannot be in the future'),

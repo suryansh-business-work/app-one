@@ -313,20 +313,6 @@ pub fn build(
     })
 }
 
-fn lead_types(records: &Records) -> Vec<(String, String)> {
-    records
-        .def
-        .module("leads")
-        .and_then(|m| m.field("leadType"))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub async fn load(records: &Records, org: &str, kind: Option<&str>) -> ApiResult<Value> {
     let recs = engine::summaries(&records.db, org).await?;
     let leads: Vec<Lead> = records
@@ -360,7 +346,7 @@ pub async fn load(records: &Records, org: &str, kind: Option<&str>) -> ApiResult
     let now = store::now_iso();
     Ok(build(
         &leads,
-        &lead_types(records),
+        &crate::data::lead_types(records, org),
         kind.filter(|k| !k.is_empty()),
         &stages,
         &research,

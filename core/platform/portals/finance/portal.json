@@ -2,6 +2,26 @@
   "id": "finance",
   "name": "Finance",
   "description": "Money in, money out and what is left: payments, refunds, payouts, withdrawals, payroll, expenses and the runway.",
+  "optionLists": [
+    {
+      "id": "expense-categories", "name": "Expense categories",
+      "description": "What your business spends money on. Employees pick from the same list in their claims.",
+      "options": [
+        { "value": "travel", "label": "Travel" },
+        { "value": "meals", "label": "Meals" },
+        { "value": "accommodation", "label": "Accommodation" },
+        { "value": "office-supplies", "label": "Office supplies" },
+        { "value": "software", "label": "Software" },
+        { "value": "training", "label": "Training" },
+        { "value": "rent", "label": "Rent" },
+        { "value": "utilities", "label": "Utilities" },
+        { "value": "marketing", "label": "Marketing" },
+        { "value": "salaries", "label": "Salaries" },
+        { "value": "taxes", "label": "Taxes" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "invoices",
@@ -36,7 +56,7 @@
       "fields": [
         { "key": "description", "label": "Description", "type": "text", "required": true, "list": true, "search": true },
         { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "travel", "label": "Travel" }, { "value": "meals", "label": "Meals" }, { "value": "accommodation", "label": "Accommodation" }, { "value": "office-supplies", "label": "Office supplies" }, { "value": "software", "label": "Software" }, { "value": "training", "label": "Training" }, { "value": "rent", "label": "Rent" }, { "value": "utilities", "label": "Utilities" }, { "value": "marketing", "label": "Marketing" }, { "value": "salaries", "label": "Salaries" }, { "value": "taxes", "label": "Taxes" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "expense-categories" },
         { "key": "date", "label": "Date spent", "type": "date", "required": true, "list": true },
         { "key": "vendor", "label": "Vendor", "type": "text", "search": true },
         { "key": "submittedBy", "label": "Submitted by", "type": "text", "list": true, "search": true },
@@ -465,7 +485,8 @@
     { "id": "profit-calculator", "label": "Profit calculator", "kind": "custom", "module": "profit-scenarios", "group": "Planning" },
     { "id": "deductions", "label": "Default deductions", "kind": "custom", "module": "settings", "group": "Settings" },
     { "id": "alerts", "label": "Alert settings", "kind": "module", "module": "alert-rules", "group": "Settings" },
-    { "id": "alert-messages", "label": "Alert messages", "kind": "module", "module": "alert-messages", "group": "Settings" }
+    { "id": "alert-messages", "label": "Alert messages", "kind": "module", "module": "alert-messages", "group": "Settings" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [
     {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"alert-messages","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}},

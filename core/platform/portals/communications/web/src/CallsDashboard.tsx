@@ -1,5 +1,5 @@
 /** Calls dashboard: each carrier's calls in a window (placed from the portal or by the AI agent) and the AI's speed. */
-import { Card, formatMoney, KeyValues, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatMoney, KeyValues, SectionHeader, Stat, useApi, usePortal, orgCurrency } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
@@ -11,7 +11,7 @@ export const answerRate = (p: ProviderStats): number | null => (p.calls ? Math.r
 
 function Carrier({ p }: Readonly<{ p: ProviderStats }>) {
   const rate = answerRate(p);
-  const currency = p.currency || 'INR';
+  const currency = p.currency || orgCurrency();
   return (
     <Card title={p.provider}>
       <KeyValues

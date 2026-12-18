@@ -1,5 +1,5 @@
 /** People: everyone on record, searchable by name and filtered by status; `?employee=<id>` opens a profile, `?hire=1` the hire. */
-import { SectionHeader, StatusChip, formatDate, useApi, useDebounced, type RecordPage } from '@dashapp/platform-ui';
+import { SectionHeader, StatusChip, formatDate, useApi, useChoices, useDebounced, type RecordPage } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { text } from '../api.ts';
 import { Choice, Loaded, NoAccess, useHr, useParam } from '../common.tsx';
-import { EMPLOYMENT, STATUS, STATUS_TONE, label, options } from '../labels.ts';
+import { STATUS, STATUS_TONE, label, options } from '../labels.ts';
 import { employeesPath } from './fields.tsx';
 import { HireWizard } from './HireWizard.tsx';
 import { Profile } from './Profile.tsx';
@@ -35,6 +35,7 @@ function EmployeeList({ title, org, onOpen, onHire }: Readonly<{ title: string; 
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const search = useDebounced(q, 250);
+  const employment = useChoices('employees', 'employmentType');
   const state = useApi<RecordPage>(employeesPath(org, search, status));
   return (
     <Stack spacing={2}>
@@ -62,7 +63,7 @@ function EmployeeList({ title, org, onOpen, onHire }: Readonly<{ title: string; 
                     </TableCell>
                     <TableCell>{text(e, 'jobTitle')}</TableCell>
                     <TableCell>{text(e, 'department')}</TableCell>
-                    <TableCell>{label(EMPLOYMENT, e.values.employmentType)}</TableCell>
+                    <TableCell>{employment.label(e.values.employmentType)}</TableCell>
                     <TableCell>{text(e, 'joinDate') && formatDate(text(e, 'joinDate'))}</TableCell>
                     <TableCell><StatusChip label={label(STATUS, e.values.status)} tone={STATUS_TONE[text(e, 'status')]} /></TableCell>
                   </TableRow>

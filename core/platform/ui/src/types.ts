@@ -9,7 +9,10 @@ export type FieldType =
   | 'select' | 'multiselect' | 'tags' | 'boolean'
   | 'ref' | 'file';
 
-export type FieldOption = { value: string; label: string };
+/** `hidden`: the organization no longer offers it; records that have it keep it. */
+export type FieldOption = { value: string; label: string; hidden?: boolean };
+/** Choices an organization may make its own; the options here are the ones it starts with. */
+export type OptionList = { id: string; name: string; description: string; options: FieldOption[] };
 
 export type Field = {
   key: string;
@@ -18,6 +21,8 @@ export type Field = {
   help?: string;
   required?: boolean;
   options?: FieldOption[];
+  /** The portal's list (`optionLists`) the options come from; `options` are then extra ones of this field, before the list's. */
+  optionList?: string;
   pattern?: string;
   patternMessage?: string;
   defaultValue?: string | number | boolean | string[];
@@ -89,7 +94,7 @@ export type Widget = {
   featured?: boolean;
 };
 
-export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'custom';
+export type SectionKind = 'overview' | 'module' | 'members' | 'events' | 'activity' | 'lists' | 'custom';
 /** `group`: the navigation heading the section sits under. */
 /** `admin`: shown only to platform admins (the DashApp team). */
 export type Section = { id: string; label: string; kind: SectionKind; module?: string; group?: string; admin?: boolean };
@@ -99,6 +104,7 @@ export type PortalDefinition = {
   name: string;
   description: string;
   modules: Module[];
+  optionLists?: OptionList[];
   kpis: Kpi[];
   widgets: Widget[];
   sections: Section[];
@@ -110,7 +116,10 @@ export type PortalDefinition = {
 // ---- HTTP API ----
 
 export type OrgRole = 'owner' | 'admin' | 'member';
-export type SessionOrg = { slug: string; name: string; logo: string | null; role: OrgRole; portals: string[] };
+/** What an organization changed: the lists it made its own, by id, and its currency. */
+export type OrgSetup = { lists: Record<string, FieldOption[]>; currency: string };
+/** `setup`: null when the organization uses everything as defined. */
+export type SessionOrg = { slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null };
 export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
 
 export type Session = {
@@ -160,6 +169,12 @@ export type ChartSpec = {
 };
 
 export type Summary = { kpis: KpiValue[]; charts: ChartSpec[] };
+/** One list in its editor (`GET /api/o/:org/lists`). `version` 0: never changed. */
+export type OrgListOption = { value: string; label: string; hidden: boolean; builtIn: boolean; used: number };
+export type OrgList = {
+  id: string; name: string; description: string; options: OrgListOption[]; fields: Array<{ module: string; field: string }>;
+  version: number; updatedAt: string | null; updatedBy: string | null;
+};
 export type Member = { email: string; role: OrgRole; portals: string[] };
 export type EventRow = { id: string; type: string; source: string; actor: string; occurredAt: string; title: string; data: unknown };
 export type EventPage = { items: EventRow[]; total: number; page: number; pageSize: number };

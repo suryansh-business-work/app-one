@@ -210,12 +210,11 @@ pub const BLOCKING: [&str; 4] = [
     "unsupported-currency",
 ];
 
-/// Salaries are paid in rupees only.
-pub const PAYOUT_CURRENCY: &str = "INR";
-
 pub struct IssueFacts<'a> {
     pub covered_days: u32,
     pub currency: &'a str,
+    /// What the organization pays salaries in: its own currency.
+    pub paid_in: &'a str,
     pub has_bank: bool,
     pub net_paise: i64,
     pub pending_leave: bool,
@@ -233,7 +232,7 @@ pub fn issues_for(f: &IssueFacts) -> Vec<Issue> {
     if f.net_paise < 0 {
         out.push(Issue::NegativeNet);
     }
-    if f.currency != PAYOUT_CURRENCY {
+    if f.currency != f.paid_in {
         out.push(Issue::UnsupportedCurrency);
     }
     if f.pending_leave {
@@ -567,6 +566,7 @@ mod tests {
         let all: Vec<&str> = issues_for(&IssueFacts {
             covered_days: 0,
             currency: "USD",
+            paid_in: "INR",
             has_bank: false,
             net_paise: -1,
             pending_leave: true,
@@ -598,6 +598,7 @@ mod tests {
         let clean = IssueFacts {
             covered_days: 30,
             currency: "INR",
+            paid_in: "INR",
             has_bank: true,
             net_paise: 5,
             pending_leave: false,

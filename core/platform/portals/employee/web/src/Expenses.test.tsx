@@ -3,14 +3,14 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { canEdit, Expenses } from './Expenses.tsx';
-import { member, ME } from './fixtures.ts';
+import { definition, member, ME } from './fixtures.ts';
 
 const MINE = `${ME}/records/expense-claims`;
 const MODULE = '/api/o/acme/m/expense-claims';
 const open = record({ description: 'Client lunch', employee: 'asha@acme.com', amount: 1200, category: 'meals', date: '2026-11-02', status: 'submitted' }, { id: 'e1', version: 3 });
 const approved = record({ description: 'Train to Pune', employee: 'asha@acme.com', amount: 800, category: 'travel', date: '2026-10-20', status: 'approved', receipt: 'https://bills.example/1' }, { id: 'e2' });
 const paid = record({ description: 'Course', employee: 'asha@acme.com', amount: 5000, category: 'training', date: '2026-09-01', status: 'paid' }, { id: 'e3' });
-const page = () => renderPage(<Expenses title="Expenses" />, { session: member });
+const page = () => renderPage(<Expenses title="Expenses" />, { definition, session: member });
 
 describe('Expenses', () => {
   it('can change a claim only until Finance decides it', () => {

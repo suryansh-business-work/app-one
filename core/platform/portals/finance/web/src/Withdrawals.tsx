@@ -3,7 +3,7 @@
  * unverified account needs an acknowledgement), then records what the bank did. Every step lands in the request's
  * log. The minimum a payee may withdraw is set here too.
  */
-import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { check, formatDateTime, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -26,10 +26,10 @@ import { minimumsSchema, withdrawalSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
 const MINIMUMS: SettingField[] = [
-  { key: 'minWithdrawalPartner', label: 'Partners (₹)', kind: 'number' },
-  { key: 'minWithdrawalSupplier', label: 'Suppliers (₹)', kind: 'number' },
-  { key: 'minWithdrawalAffiliate', label: 'Affiliates (₹)', kind: 'number' },
-  { key: 'minWithdrawalContractor', label: 'Contractors (₹)', kind: 'number' },
+  { key: 'minWithdrawalPartner', label: 'Partners ({currency})', kind: 'number' },
+  { key: 'minWithdrawalSupplier', label: 'Suppliers ({currency})', kind: 'number' },
+  { key: 'minWithdrawalAffiliate', label: 'Affiliates ({currency})', kind: 'number' },
+  { key: 'minWithdrawalContractor', label: 'Contractors ({currency})', kind: 'number' },
 ];
 
 export const accountText = (r: PortalRecord): string =>
@@ -126,7 +126,7 @@ export function DecideDialog({ withdrawal, onClose, onDone }: Readonly<{ withdra
         <MenuItem value="reject">Reject</MenuItem>
       </TextField>
       {draft.decision === 'partial' && (
-        <TextField label="Amount to approve (₹)" value={draft.approvedAmount} onChange={(e) => setDraft((d) => ({ ...d, approvedAmount: e.target.value }))} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
+        <TextField label={moneyLabel('Amount to approve ({currency})')} value={draft.approvedAmount} onChange={(e) => setDraft((d) => ({ ...d, approvedAmount: e.target.value }))} error={Boolean(errors.approvedAmount)} helperText={errors.approvedAmount} size="small" fullWidth />
       )}
       <TextField label="Reason" value={draft.reason} onChange={(e) => setDraft((d) => ({ ...d, reason: e.target.value }))} error={Boolean(errors.reason)} helperText={errors.reason ?? 'The payee reads this.'} multiline minRows={2} size="small" fullWidth />
       {!verified && draft.decision !== 'reject' && (

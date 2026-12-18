@@ -3,7 +3,7 @@
 //! that change projects, invoices and payments).
 
 use crate::analytics::{self, Insights, Metric};
-use crate::fmt::{day, inr, instant, label, number, text, today};
+use crate::fmt::{day, instant, label, number, text, today};
 use crate::lists::{invoice_state, payment_tone, project_tone, ticket_tone};
 use crate::store::{Viewer, all, live, ref_id, viewer};
 use crate::work::{
@@ -20,17 +20,24 @@ use dashapp_sdui::ui::{
 use dashapp_sdui::{Action, Condition, Node, Screen, check, signal, tone};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
+use portal_engine::money::money;
 use portal_engine::records::{RecordView, Records};
 use serde_json::{Value, json};
 
 pub struct Ctx {
     pub org: String,
     pub v: Viewer,
+    /// The organization's currency.
+    pub cur: String,
     /// Razorpay is set up and switched on (the Tech portal's Payments page).
     pub online: bool,
 }
 
 impl Ctx {
+    /// "Amount (INR)"
+    fn in_currency(&self, label: &str) -> String {
+        format!("{label} ({})", self.cur)
+    }
     fn api(&self, path: &str) -> String {
         format!("/api/o/{}/client/{path}", self.org)
     }
@@ -118,7 +125,13 @@ pub async fn screen(
     let parts: Vec<&str> = route.trim_matches('/').split('/').collect();
     let online = parts.first() == Some(&"invoice")
         && crate::razorpay::usable(&cl, &s.records.db).await?.is_some();
-    let c = Ctx { org, v, online };
+    let cur = s.records.currency(&org);
+    let c = Ctx {
+        org,
+        v,
+        cur,
+        online,
+    };
     let screen = match parts.as_slice() {
         ["dashboard"] | [""] => dashboard(&s.records, &c).await?,
         ["projects"] => projects(&c),
@@ -210,7 +223,7 @@ async fn dashboard(r: &Records, c: &Ctx) -> ApiResult<Screen> {
                     "{} invoice{} overdue: {}.",
                     overdue.len(),
                     if overdue.len() == 1 { " is" } else { "s are" },
-                    inr(overdue_sum)
+                    money(overdue_sum, &c.cur)
                 ),
                 tone::WARNING,
             )
@@ -236,7 +249,7 @@ async fn dashboard(r: &Records, c: &Ctx) -> ApiResult<Screen> {
         .on("onClick", vec![Action::navigate("projects")]),
         kpi(
             "Outstanding",
-            inr(outstanding),
+            money(outstanding, &c.cur),
             Some(format!(
                 "{} unpaid invoice{}",
                 unpaid.len(),
@@ -366,7 +379,7 @@ fn new_project(c: &Ctx) -> ApiResult<Screen> {
                 .set("wrap", true),
                 row([
                     field(f, "manager", "Project manager"),
-                    field(f, "budget", "Budget (₹)").set("inputType", "number"),
+                    field(f, "budget", &c.in_currency("Budget")).set("inputType", "number"),
                 ])
                 .set("wrap", true),
                 submit(
@@ -447,7 +460,7 @@ async fn project(r: &Records, c: &Ctx, id: &str) -> ApiResult<Screen> {
         details.push(("Project manager".into(), m));
     }
     if let Some(b) = number(v, "budget") {
-        details.push(("Budget".into(), inr(b)));
+        details.push(("Budget".into(), money(b, &c.cur)));
     }
 
     let mut milestones_panel = vec![if items.is_empty() {
@@ -662,10 +675,15 @@ async fn payments(r: &Records, c: &Ctx) -> ApiResult<Screen> {
             [
                 kpi(
                     "Outstanding",
-                    inr(outstanding),
+                    money(outstanding, &c.cur),
                     Some("Issued and not yet paid".into()),
                 ),
-                kpi("Overdue", inr(overdue), Some("Past the due day".into())).set(
+                kpi(
+                    "Overdue",
+                    money(overdue, &c.cur),
+                    Some("Past the due day".into()),
+                )
+                .set(
                     "tone",
                     if overdue > 0.0 {
                         tone::ERROR
@@ -673,7 +691,7 @@ async fn payments(r: &Records, c: &Ctx) -> ApiResult<Screen> {
                         tone::NEUTRAL
                     },
                 ),
-                kpi(&format!("Paid in {year}"), inr(paid_year), None),
+                kpi(&format!("Paid in {year}"), money(paid_year, &c.cur), None),
             ],
         ),
         section("Invoices", [lst]).set("actions", actions),
@@ -717,7 +735,8 @@ async fn new_invoice(r: &Records, c: &Ctx) -> ApiResult<Screen> {
             [
                 field(f, "title", "For"),
                 row([
-                    field(f, "amount", "Amount (₹, with GST)").set("inputType", "number"),
+                    field(f, "amount", &format!("Amount ({}, with tax)", c.cur))
+                        .set("inputType", "number"),
                     date_field(f, "dueDate", "Due"),
                 ])
                 .set("wrap", true),
@@ -770,7 +789,7 @@ async fn invoice(r: &Records, c: &Ctx, id: &str) -> ApiResult<Screen> {
     let (state, word, t) = invoice_state(v);
     let amount = number(v, "amount").unwrap_or(0.0);
     let payable = matches!(state, "issued" | "overdue" | "payment-submitted");
-    let mut details = vec![("Amount".to_owned(), inr(amount))];
+    let mut details = vec![("Amount".to_owned(), money(amount, &c.cur))];
     if let Some(n) = text(v, "number") {
         details.insert(0, ("Invoice no.".into(), n));
     }
@@ -811,7 +830,7 @@ async fn invoice(r: &Records, c: &Ctx, id: &str) -> ApiResult<Screen> {
     if payable && c.online && c.v.manager {
         nodes.push(
             button(
-                &format!("Pay {} with Razorpay", inr(amount)),
+                &format!("Pay {} with Razorpay", money(amount, &c.cur)),
                 "primary",
                 vec![
                     Action::request("POST", c.api(&format!("invoices/{id}/razorpay")), None).with(
@@ -844,7 +863,7 @@ async fn invoice(r: &Records, c: &Ctx, id: &str) -> ApiResult<Screen> {
         nodes.push(card(Some("Report a payment"), [
             txt("Paid by bank transfer, UPI or cheque? Tell us the reference and the team confirms it.", "caption"),
             row([field("pay", "reference", "Reference (UTR or transaction id)").set("grow", true), choice("pay", "method", "Method", &PAYMENT_METHODS)]).set("wrap", true),
-            row([field("pay", "amount", "Amount (₹)").set("inputType", "number"), date_field("pay", "paidOn", "Paid on")]).set("wrap", true),
+            row([field("pay", "amount", &c.in_currency("Amount")).set("inputType", "number"), date_field("pay", "paidOn", "Paid on")]).set("wrap", true),
             submit("Send for confirmation", "pay.busy", Some(Condition::not_empty("pay.reference")), vec![send(
                 "POST",
                 c.api(&format!("invoices/{id}/payments")),
@@ -905,7 +924,10 @@ async fn payment(r: &Records, c: &Ctx, id: &str) -> ApiResult<Screen> {
             "Reference".to_owned(),
             text(v, "reference").unwrap_or_default(),
         ),
-        ("Amount".to_owned(), inr(number(v, "amount").unwrap_or(0.0))),
+        (
+            "Amount".to_owned(),
+            money(number(v, "amount").unwrap_or(0.0), &c.cur),
+        ),
         (
             "Method".to_owned(),
             label(&ALL_PAYMENT_METHODS, &method).to_owned(),
@@ -1210,7 +1232,13 @@ pub async fn load_insights(r: &Records, org: &str) -> ApiResult<Insights> {
             unsubscribes: number(&x.values, "unsubscribes").unwrap_or(0.0),
         })
         .collect::<Vec<_>>();
-    Ok(analytics::compute(&deals, &leads, &campaigns, today()))
+    Ok(analytics::compute(
+        &deals,
+        &leads,
+        &campaigns,
+        today(),
+        &r.currency(org),
+    ))
 }
 
 const SOURCES: [(&str, &str); 8] = [
@@ -1242,7 +1270,7 @@ async fn insights(r: &Records, c: &Ctx) -> ApiResult<Screen> {
             vec![("Won".into(), i.won_by_month.iter().map(|m| m.1).collect())],
             "currency",
         )
-        .set("currency", "INR")],
+        .set("currency", c.cur.as_str())],
     ));
     sales.push(grid(
         320,
@@ -1348,6 +1376,7 @@ mod unit {
     fn ctx(staff: bool) -> Ctx {
         Ctx {
             org: "acme".into(),
+            cur: "INR".into(),
             online: false,
             v: Viewer {
                 email: "a@acme.com".into(),

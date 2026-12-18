@@ -113,6 +113,8 @@ async fn extension_tools_are_listed_described_and_called() {
     for name in [
         "list_organizations",
         "describe_portal",
+        "get_org_lists",
+        "save_org_list",
         "list_records",
         "get_record",
         "create_record",

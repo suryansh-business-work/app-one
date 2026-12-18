@@ -2,6 +2,46 @@
   "id": "support",
   "name": "Support",
   "description": "Customer tickets, callbacks and live chat with response times, the knowledge base and FAQs that answer questions first, and the learnings, problem reports and mail automation around them.",
+  "optionLists": [
+    {
+      "id": "ticket-categories", "name": "Ticket categories",
+      "description": "What customers write to you about.",
+      "options": [
+        { "value": "question", "label": "Question" },
+        { "value": "bug", "label": "Bug" },
+        { "value": "billing", "label": "Billing" },
+        { "value": "account", "label": "Account" },
+        { "value": "booking", "label": "Booking" },
+        { "value": "safety", "label": "Safety" },
+        { "value": "feature-request", "label": "Feature request" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "article-categories", "name": "Article categories",
+      "description": "How the help articles are grouped.",
+      "options": [
+        { "value": "getting-started", "label": "Getting started" },
+        { "value": "account", "label": "Account" },
+        { "value": "billing", "label": "Billing" },
+        { "value": "troubleshooting", "label": "Troubleshooting" },
+        { "value": "integrations", "label": "Integrations" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "faq-categories", "name": "FAQ categories",
+      "description": "How the questions and answers are grouped.",
+      "options": [
+        { "value": "general", "label": "General" },
+        { "value": "account", "label": "Account" },
+        { "value": "billing", "label": "Billing" },
+        { "value": "orders", "label": "Orders" },
+        { "value": "technical", "label": "Technical" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "tickets",
@@ -17,7 +57,7 @@
         { "key": "customer", "label": "Customer", "type": "text", "list": true, "search": true },
         { "key": "email", "label": "Email", "type": "email", "search": true },
         { "key": "phone", "label": "Phone", "type": "phone" },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "question", "list": true, "filter": true, "help": "Bugs are sent to Tech as issues.", "options": [{ "value": "question", "label": "Question" }, { "value": "bug", "label": "Bug" }, { "value": "billing", "label": "Billing" }, { "value": "account", "label": "Account" }, { "value": "booking", "label": "Booking" }, { "value": "safety", "label": "Safety" }, { "value": "feature-request", "label": "Feature request" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "question", "list": true, "filter": true, "help": "Bugs are sent to Tech as issues.", "optionList": "ticket-categories" },
         { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "urgent", "label": "Urgent" }] },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "waiting-on-customer", "label": "Waiting on customer" }, { "value": "resolved", "label": "Resolved" }, { "value": "closed", "label": "Closed" }] },
         { "key": "channel", "label": "Channel", "type": "select", "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "phone", "label": "Phone" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "chat", "label": "Chat" }, { "value": "web-form", "label": "Web form" }, { "value": "app", "label": "App" }] },
@@ -60,7 +100,7 @@
       "defaultSort": { "field": "updatedAt", "dir": "desc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "getting-started", "label": "Getting started" }, { "value": "account", "label": "Account" }, { "value": "billing", "label": "Billing" }, { "value": "troubleshooting", "label": "Troubleshooting" }, { "value": "integrations", "label": "Integrations" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "article-categories" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "archived", "label": "Archived" }] },
         { "key": "body", "label": "Article", "type": "longtext", "search": true },
         { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
@@ -101,7 +141,7 @@
       "fields": [
         { "key": "question", "label": "Question", "type": "text", "required": true, "list": true, "search": true },
         { "key": "answer", "label": "Answer", "type": "longtext", "required": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "general", "list": true, "filter": true, "options": [{ "value": "general", "label": "General" }, { "value": "account", "label": "Account" }, { "value": "billing", "label": "Billing" }, { "value": "orders", "label": "Orders" }, { "value": "technical", "label": "Technical" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "general", "list": true, "filter": true, "optionList": "faq-categories" },
         { "key": "active", "label": "Shown", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
         { "key": "sortOrder", "label": "Order", "type": "number", "defaultValue": 0, "list": true }
       ]
@@ -391,7 +431,8 @@
     { "id": "mail-automation", "label": "Mail automation", "kind": "custom", "module": "mailboxes", "group": "Automation" },
     { "id": "outbox", "label": "Outgoing messages", "kind": "module", "module": "outbox", "group": "Automation" },
     { "id": "alert-rules", "label": "Alert rules", "kind": "module", "module": "alert-rules", "group": "Automation" },
-    { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" }
+    { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [
     {

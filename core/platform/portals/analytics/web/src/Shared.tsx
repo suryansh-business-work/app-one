@@ -67,7 +67,7 @@ export function TrendCard({ trend, description = '' }: Readonly<{ trend: Trend; 
   const series = trend.series.map((s) => ({ key: s.key, label: s.label, data: chartData(s.values, trend.format).data }));
   const format = chartData([], trend.format).format;
   const unit = trend.format === 'duration' ? ' (minutes)' : '';
-  return <TrendChart title={`${trend.title}${unit}`} description={description} labels={trend.buckets} series={series} format={format} currency="INR" />;
+  return <TrendChart title={`${trend.title}${unit}`} description={description} labels={trend.buckets} series={series} format={format} />;
 }
 
 /** A ranked list of counts. */
@@ -110,7 +110,6 @@ export function BoardView({ board }: Readonly<{ board: Board }>) {
               labels={b.slices.map((s) => s.label)}
               series={[{ key: b.key, label: b.title, data }]}
               format={format}
-              currency="INR"
             />
           );
         })}

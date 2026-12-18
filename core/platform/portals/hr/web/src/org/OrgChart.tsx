@@ -1,7 +1,7 @@
 /** The org chart: pick a team structure, see its seats as a tree, add, move, edit and remove seats. */
 import {
   Card, FormDialog, KeyValues, SectionHeader, StatusChip, TreeEditor, check, errorMessage, formatMoney, listQuery,
-  moduleApi, useApi, withQuery, type RecordPage, type TreeNode,
+  moduleApi, useApi, useChoices, withQuery, type RecordPage, type TreeNode,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -11,7 +11,7 @@ import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 import { createRecord, deleteRecord, num, text, updateRecord, type Rec } from '../api.ts';
 import { Choice, Field, Loaded, NoAccess, Row, useHr, useParam } from '../common.tsx';
-import { EMPLOYMENT, SEAT_KIND, SEAT_STATUS, label, options } from '../labels.ts';
+import { SEAT_KIND, SEAT_STATUS, choicesOf, label, options } from '../labels.ts';
 import { useEmployees } from '../people/fields.tsx';
 import { ORG_LIMITS as L, emptySeat, seatSchema, structureSchema, type SeatValues, type StructureValues } from './schemas.ts';
 
@@ -171,6 +171,7 @@ function Summary({ label: name, value }: Readonly<{ label: string; value: string
 function SeatPanel({ seat, person, parent, hasChildren, onEdit, onRemove, onClose }: Readonly<{
   seat: Rec; person?: string; parent?: Rec; hasChildren: boolean; onEdit: () => void; onRemove: () => void; onClose: () => void;
 }>) {
+  const employment = useChoices('team-seats', 'employmentType');
   return (
     <Card>
       <Stack spacing={1.5} aria-label="Seat">
@@ -183,7 +184,7 @@ function SeatPanel({ seat, person, parent, hasChildren, onEdit, onRemove, onClos
           ['Person', person ?? '—'],
           ['Reports to', parent ? text(parent, 'title') : '—'],
           ['Department', text(seat, 'department') || '—'],
-          ['Employment', label(EMPLOYMENT, seat.values.employmentType) || '—'],
+          ['Employment', employment.label(seat.values.employmentType) || '—'],
           ['Monthly cost', num(seat, 'monthlyCost') === null ? '—' : formatMoney(num(seat, 'monthlyCost'))],
         ]} />
         {text(seat, 'responsibilities') && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{text(seat, 'responsibilities')}</Typography>}
@@ -214,6 +215,7 @@ function SeatDialog({ org, structure, editing, employees, onClose, onDone }: Rea
 }>) {
   const [value, setValue] = useState<SeatValues>(() => seatValues(editing.seat));
   const [errors, setErrors] = useState<Errors>({});
+  const employment = useChoices('team-seats', 'employmentType');
   const set = (patch: Partial<SeatValues>) => setValue({ ...value, ...patch });
   return (
     <FormDialog title={editing.seat ? 'Edit seat' : 'Add seat'} submitLabel={editing.seat ? 'Save' : 'Add seat'} onClose={onClose} onFieldErrors={setErrors}
@@ -236,7 +238,7 @@ function SeatDialog({ org, structure, editing, employees, onClose, onDone }: Rea
           options={employees.map((e) => [e.id, text(e, 'name')])} />
         <Row>
           <Field label="Department" value={value.department} onChange={(department) => set({ department })} error={errors.department} maxLength={L.departmentMax} />
-          <Choice label="Employment" value={value.employmentType} onChange={(employmentType) => set({ employmentType })} allowEmpty="Not set" options={options(EMPLOYMENT)} />
+          <Choice label="Employment" value={value.employmentType} onChange={(employmentType) => set({ employmentType })} allowEmpty="Not set" options={choicesOf(employment, value.employmentType)} />
         </Row>
         <Row>
           <Field label="Monthly cost" value={value.monthlyCost} onChange={(monthlyCost) => set({ monthlyCost })} error={errors.monthlyCost} type="number" />

@@ -12,6 +12,7 @@ use crate::store::{self, ALERT_STATE};
 use futures::TryStreamExt;
 use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
+use portal_engine::money::money;
 use portal_engine::records::{Actor, RecordView, Records};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -160,12 +161,12 @@ pub fn owes_notice(
 }
 
 /// A figure as the dashboards write it.
-pub fn format_value(v: Option<f64>, format: &str) -> String {
+pub fn format_value(v: Option<f64>, format: &str, currency: &str) -> String {
     let Some(v) = v else {
         return "—".into();
     };
     match format {
-        "currency" => format!("₹{}", group(v, 2)),
+        "currency" => money(v, currency),
         "percent" => format!("{}%", trim(v, 1)),
         "duration" => {
             if v >= 60_000.0 {
@@ -217,12 +218,13 @@ pub fn notice(
     threshold: f64,
     days: i64,
     change: Option<f64>,
+    currency: &str,
 ) -> (String, String) {
     let cond = Condition::parse(condition).unwrap_or(Condition::Above);
     let line = if cond.reads_change() {
         format!("{}%", trim(threshold, 1))
     } else {
-        format_value(Some(threshold), tile.format)
+        format_value(Some(threshold), tile.format, currency)
     };
     let subject = format!("Alert: {name}");
     let mut body = format!(
@@ -231,9 +233,9 @@ pub fn notice(
         cond.words(),
         line,
         days,
-        format_value(tile.value, tile.format),
+        format_value(tile.value, tile.format, currency),
         days,
-        format_value(tile.previous, tile.format),
+        format_value(tile.previous, tile.format, currency),
     );
     if let Some(c) = change {
         body.push_str(&format!(
@@ -359,6 +361,7 @@ pub async fn check(
             threshold,
             days,
             verdict.change,
+            &records.currency(org),
         );
         for to in recipients(v) {
             let delivery: Map<String, Value> = json!({
@@ -585,13 +588,19 @@ mod tests {
 
     #[test]
     fn writes_figures_as_the_dashboards_do() {
-        assert_eq!(format_value(Some(1_234_567.5), "currency"), "₹1,234,567.5");
-        assert_eq!(format_value(Some(12.26), "percent"), "12.3%");
-        assert_eq!(format_value(Some(850.0), "duration"), "850 ms");
-        assert_eq!(format_value(Some(12_400.0), "duration"), "12.4 sec");
-        assert_eq!(format_value(Some(2_310_000.0), "duration"), "38.5 min");
-        assert_eq!(format_value(Some(-1500.0), "number"), "-1,500");
-        assert_eq!(format_value(None, "number"), "—");
+        assert_eq!(
+            format_value(Some(1_234_567.5), "currency", "INR"),
+            "₹12,34,567.50"
+        );
+        assert_eq!(format_value(Some(12.26), "percent", "INR"), "12.3%");
+        assert_eq!(format_value(Some(850.0), "duration", "INR"), "850 ms");
+        assert_eq!(format_value(Some(12_400.0), "duration", "INR"), "12.4 sec");
+        assert_eq!(
+            format_value(Some(2_310_000.0), "duration", "INR"),
+            "38.5 min"
+        );
+        assert_eq!(format_value(Some(-1500.0), "number", "INR"), "-1,500");
+        assert_eq!(format_value(None, "number", "INR"), "—");
     }
 
     #[test]
@@ -603,6 +612,7 @@ mod tests {
             15.0,
             7,
             Some(20.0),
+            "INR",
         );
         assert_eq!(subject, "Alert: Refunds up");
         assert!(body.starts_with("Refund rate rose by at least 15% over the last 7 days."));

@@ -1,8 +1,8 @@
 /** The employee forms' field groups (personal, job, bank), shared by the hire wizard and the profile dialogs. */
-import { listQuery, moduleApi, useApi, withQuery, type RecordPage } from '@dashapp/platform-ui';
+import { listQuery, moduleApi, useApi, useChoices, withQuery, type RecordPage } from '@dashapp/platform-ui';
 import { hrApi, parseJson, text, type CompLine, type Rec } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
-import { EMPLOYMENT, options } from '../labels.ts';
+import { choicesOf } from '../labels.ts';
 import { EMPLOYEE_LIMITS as L, type BankValues, type JobValues, type PersonalValues } from './schemas.ts';
 
 type Errors = Record<string, string>;
@@ -57,6 +57,7 @@ type JobProps = Readonly<{
 }>;
 
 export function JobFields({ value, onChange, errors, prefix = '', managers, departments, locations, withEmail, withJoinDate = true }: JobProps) {
+  const employment = useChoices('employees', 'employmentType');
   const set = (key: keyof JobValues) => (v: string) => onChange({ ...value, [key]: v });
   const err = (key: string) => errors[`${prefix}${key}`];
   return (
@@ -73,7 +74,7 @@ export function JobFields({ value, onChange, errors, prefix = '', managers, depa
       </Row>
       <Row>
         <Choice label="Reports to" value={value.managerId} onChange={set('managerId')} options={managers.map((m) => [m.id, text(m, 'name')])} allowEmpty="Nobody" />
-        <Choice label="Employment type" value={value.employmentType} onChange={set('employmentType')} options={options(EMPLOYMENT)} error={err('employmentType')} />
+        <Choice label="Employment type" value={value.employmentType} onChange={set('employmentType')} options={choicesOf(employment, value.employmentType)} error={err('employmentType')} />
       </Row>
       <Row>
         {withJoinDate && <Field label="Date of joining" type="date" value={value.joinDate} onChange={set('joinDate')} error={err('joinDate')} required />}

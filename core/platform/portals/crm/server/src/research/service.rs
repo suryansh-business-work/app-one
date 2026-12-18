@@ -35,27 +35,7 @@ fn obj(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
-/// The lead types of the definition: `[(value, label)]`.
-pub fn lead_types(records: &Records) -> Vec<(String, String)> {
-    records
-        .def
-        .module("leads")
-        .and_then(|m| m.field("leadType"))
-        .map(|f| {
-            f.options
-                .iter()
-                .map(|o| (o.value.clone(), o.label.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub fn type_label(records: &Records, value: &str) -> String {
-    lead_types(records)
-        .into_iter()
-        .find(|(v, _)| v == value)
-        .map_or_else(|| value.to_owned(), |(_, l)| l)
-}
+pub use crate::data::{lead_types, type_label};
 
 async fn live_leads(records: &Records, org: &str) -> ApiResult<Vec<RecordView>> {
     Ok(records
@@ -305,7 +285,7 @@ pub async fn save(
             "Send at most {MAX_PER_CALL} candidates at a time."
         )));
     }
-    let types = lead_types(records);
+    let types = lead_types(records, org);
     let agent = opts.origin != "manual";
     let (cfg, _) = model::current(&records.db, org).await?;
     let model_items = quality::enabled_items(&cfg);

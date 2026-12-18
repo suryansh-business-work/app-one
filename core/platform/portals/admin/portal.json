@@ -2,6 +2,58 @@
   "id": "admin",
   "name": "Admin",
   "description": "Members, roles and permissions, approvals, branding and settings, the organization's structure, membership plans, badges, partners and email validations.",
+  "optionLists": [
+    {
+      "id": "approval-types", "name": "Approval types",
+      "description": "What people ask approval for.",
+      "options": [
+        { "value": "access", "label": "Access" },
+        { "value": "purchase", "label": "Purchase" },
+        { "value": "expense", "label": "Expense" },
+        { "value": "change", "label": "Change" },
+        { "value": "document", "label": "Document" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "location-types", "name": "Location types",
+      "description": "The kinds of place your business has.",
+      "options": [
+        { "value": "head-office", "label": "Head office" },
+        { "value": "branch-office", "label": "Branch office" },
+        { "value": "warehouse", "label": "Warehouse" },
+        { "value": "store", "label": "Store" },
+        { "value": "co-working", "label": "Co-working" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "company-policy-categories", "name": "Policy categories",
+      "description": "How the company policies are grouped.",
+      "options": [
+        { "value": "hr", "label": "HR" },
+        { "value": "it", "label": "IT" },
+        { "value": "security", "label": "Security" },
+        { "value": "finance", "label": "Finance" },
+        { "value": "conduct", "label": "Conduct" },
+        { "value": "travel", "label": "Travel" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "partner-types", "name": "Partner types",
+      "description": "How partners work with you.",
+      "options": [
+        { "value": "reseller", "label": "Reseller" },
+        { "value": "referral", "label": "Referral" },
+        { "value": "technology", "label": "Technology" },
+        { "value": "supplier", "label": "Supplier" },
+        { "value": "agency", "label": "Agency" },
+        { "value": "venue", "label": "Venue" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "roles",
@@ -32,7 +84,7 @@
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "type", "label": "Type", "type": "select", "required": true, "defaultValue": "other", "list": true, "filter": true, "options": [{ "value": "access", "label": "Access" }, { "value": "purchase", "label": "Purchase" }, { "value": "expense", "label": "Expense" }, { "value": "change", "label": "Change" }, { "value": "document", "label": "Document" }, { "value": "other", "label": "Other" }] },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "defaultValue": "other", "list": true, "filter": true, "optionList": "approval-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "denied", "label": "Denied" }] },
         { "key": "sourcePortal", "label": "Raised in", "type": "text", "list": true, "help": "The portal the request came from." },
         { "key": "summary", "label": "Summary", "type": "longtext", "search": true },
@@ -173,7 +225,7 @@
       "defaultSort": { "field": "name", "dir": "asc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "head-office", "label": "Head office" }, { "value": "branch-office", "label": "Branch office" }, { "value": "warehouse", "label": "Warehouse" }, { "value": "store", "label": "Store" }, { "value": "co-working", "label": "Co-working" }, { "value": "other", "label": "Other" }] },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "optionList": "location-types" },
         { "key": "parent", "label": "Part of", "type": "ref", "module": "locations", "filter": true, "help": "A larger site this one belongs to, if any." },
         { "key": "address", "label": "Address", "type": "longtext", "search": true },
         { "key": "city", "label": "City", "type": "text", "list": true, "search": true },
@@ -203,7 +255,7 @@
       "defaultSort": { "field": "updatedAt", "dir": "desc" },
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "hr", "label": "HR" }, { "value": "it", "label": "IT" }, { "value": "security", "label": "Security" }, { "value": "finance", "label": "Finance" }, { "value": "conduct", "label": "Conduct" }, { "value": "travel", "label": "Travel" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "company-policy-categories" },
         { "key": "revision", "label": "Version", "type": "text", "list": true, "help": "e.g. 1.2" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }, { "value": "retired", "label": "Retired" }] },
         { "key": "owner", "label": "Owner", "type": "text", "list": true, "search": true },
@@ -299,7 +351,7 @@
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "type", "label": "Partner type", "type": "multiselect", "required": true, "list": true, "filter": true, "options": [{ "value": "reseller", "label": "Reseller" }, { "value": "referral", "label": "Referral" }, { "value": "technology", "label": "Technology" }, { "value": "supplier", "label": "Supplier" }, { "value": "agency", "label": "Agency" }, { "value": "venue", "label": "Venue" }, { "value": "other", "label": "Other" }] },
+        { "key": "type", "label": "Partner type", "type": "multiselect", "required": true, "list": true, "filter": true, "optionList": "partner-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "prospect", "list": true, "filter": true, "options": [{ "value": "prospect", "label": "Prospect" }, { "value": "onboarding", "label": "Onboarding" }, { "value": "active", "label": "Active" }, { "value": "paused", "label": "Paused" }, { "value": "ended", "label": "Ended" }] },
         { "key": "contactName", "label": "Contact", "type": "text", "list": true, "search": true },
         { "key": "email", "label": "Email", "type": "email", "search": true },
@@ -382,6 +434,7 @@
     { "id": "email-validations", "label": "Email validations", "kind": "custom", "module": "email-validations", "group": "Email" },
     { "id": "branding", "label": "Branding", "kind": "custom", "module": "branding", "group": "Settings" },
     { "id": "app-settings", "label": "App settings", "kind": "custom", "module": "app-settings", "group": "Settings" },
-    { "id": "upload-settings", "label": "Upload settings", "kind": "custom", "module": "upload-settings", "group": "Settings" }
+    { "id": "upload-settings", "label": "Upload settings", "kind": "custom", "module": "upload-settings", "group": "Settings" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ]
 }

@@ -31,7 +31,7 @@ export function priceText(v: PortalRecord['values']): string {
   if (billing === 'free' || price === 0) return 'Free';
   if (price === null) return '—';
   const per = { monthly: ' / month', quarterly: ' / quarter', yearly: ' / year' }[billing] ?? '';
-  return `${formatMoney(price, 'INR')}${per}`;
+  return `${formatMoney(price)}${per}`;
 }
 
 const byOrder = (a: PortalRecord, b: PortalRecord) => (num(a.values.sortOrder) ?? 0) - (num(b.values.sortOrder) ?? 0) || str(a.values.name ?? a.values.label).localeCompare(str(b.values.name ?? b.values.label));
@@ -185,7 +185,7 @@ export function PlanDialog({ plan, nextOrder, onClose, onDone }: Readonly<{ plan
           {Object.entries(BILLING).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
       </Stack>
-      {field('priceLabel', 'Price label', { helperText: errors.priceLabel ?? 'Shown instead of the price, e.g. “₹499 / month”' })}
+      {field('priceLabel', 'Price label', { helperText: errors.priceLabel ?? 'Shown instead of the price, e.g. “499 a month”' })}
       {field('priceNote', 'Price note')}
       <Stack direction="row" spacing={1}>
         {field('badgeLabel', 'Badge')}

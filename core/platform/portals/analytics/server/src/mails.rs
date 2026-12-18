@@ -106,6 +106,7 @@ pub fn compose(
     pages: &[(String, Option<Board>)],
     now: i64,
     link: &str,
+    currency: &str,
 ) -> (String, String) {
     let to = day_key(now - 1, 0);
     let from = day_key(now - days * DAY_MS, 0);
@@ -139,7 +140,7 @@ pub fn compose(
             body.push_str(&format!(
                 "- {}: {}{}\n",
                 t.label,
-                format_value(t.value, t.format),
+                format_value(t.value, t.format, currency),
                 change
             ));
         }
@@ -228,7 +229,14 @@ pub async fn send(
         };
         pages.push((area, board));
     }
-    let (subject, body) = compose(&boards::text(v, "name"), days, &pages, now, link);
+    let (subject, body) = compose(
+        &boards::text(v, "name"),
+        days,
+        &pages,
+        now,
+        link,
+        &records.currency(org),
+    );
     let delivery: Map<String, Value> = json!({ "subject": subject, "recipient": email, "kind": "report", "body": body, "status": "queued" })
         .as_object()
         .cloned()
@@ -469,6 +477,7 @@ mod tests {
             &[("revenue".into(), Some(board)), ("costs".into(), None)],
             t("2026-03-15T12:00:00Z"),
             "https://analytics.example.test/",
+            "INR",
         );
         assert_eq!(subject, "Analytics report: the last 7 days");
         assert!(

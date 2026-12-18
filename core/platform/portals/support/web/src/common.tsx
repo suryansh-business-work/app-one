@@ -43,16 +43,6 @@ export const PRIORITIES: Option[] = [
   { value: 'high', label: 'High' },
   { value: 'urgent', label: 'Urgent' },
 ];
-export const CATEGORIES: Option[] = [
-  { value: 'question', label: 'Question' },
-  { value: 'bug', label: 'Bug' },
-  { value: 'billing', label: 'Billing' },
-  { value: 'account', label: 'Account' },
-  { value: 'booking', label: 'Booking' },
-  { value: 'safety', label: 'Safety' },
-  { value: 'feature-request', label: 'Feature request' },
-  { value: 'other', label: 'Other' },
-];
 export const CHANNELS: Option[] = [
   { value: 'email', label: 'Email' },
   { value: 'phone', label: 'Phone' },
@@ -60,14 +50,6 @@ export const CHANNELS: Option[] = [
   { value: 'chat', label: 'Chat' },
   { value: 'web-form', label: 'Web form' },
   { value: 'app', label: 'App' },
-];
-export const FAQ_CATEGORIES: Option[] = [
-  { value: 'general', label: 'General' },
-  { value: 'account', label: 'Account' },
-  { value: 'billing', label: 'Billing' },
-  { value: 'orders', label: 'Orders' },
-  { value: 'technical', label: 'Technical' },
-  { value: 'other', label: 'Other' },
 ];
 
 const TONES: Record<string, Tone> = {

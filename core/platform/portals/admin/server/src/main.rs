@@ -12,7 +12,9 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-use portal_engine::extension::Extension;
+use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::records::Records;
+use portal_engine::setup;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -24,6 +26,24 @@ pub struct Admin {
 impl Extension for Admin {
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
+    }
+
+    /// A portal that starts asks what it missed: Admin answers with the organizations' currencies.
+    fn bindings(&self) -> Vec<String> {
+        vec![setup::SNAPSHOT_REQUEST.to_owned()]
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        records: &'a Records,
+        ev: &'a portal_engine::events::Envelope,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if ev.kind == setup::SNAPSHOT_REQUEST {
+                setup::send_settings(records).await?;
+            }
+            Ok(())
+        })
     }
 }
 

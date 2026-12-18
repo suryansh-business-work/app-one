@@ -3,7 +3,7 @@
  * the channel's cut, the supplier's and the partner's shares, the expenses each side bears, and what each is left
  * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved.
  */
-import { Card, formatMoney, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatMoney, SectionHeader, useApi, usePortal, moneyLabel } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -22,9 +22,9 @@ import { Log } from './common.tsx';
 
 type NumberKey = Exclude<keyof ProfitEntry, 'label' | 'expenses'>;
 const NUMBERS: Array<[NumberKey, string]> = [
-  ['unitPrice', 'Price per unit (₹, tax included)'], ['units', 'Units sold'], ['freeUnits', 'Free units'], ['batches', 'Batches'],
+  ['unitPrice', 'Price per unit ({currency}, tax included)'], ['units', 'Units sold'], ['freeUnits', 'Free units'], ['batches', 'Batches'],
   ['taxPct', 'Tax (%)'], ['platformFeePct', 'Our fee (%)'], ['channelCutPct', 'Channel cut (%)'],
-  ['supplierAmount', 'Supplier fixed amount (₹)'], ['supplierCommissionPct', 'Supplier commission (%)'], ['partnerCommissionPct', 'Partner commission (%)'],
+  ['supplierAmount', 'Supplier fixed amount ({currency})'], ['supplierCommissionPct', 'Supplier commission (%)'], ['partnerCommissionPct', 'Partner commission (%)'],
 ];
 
 export function newEntry(settings: Record<string, unknown> | null, n = 1): ProfitEntry {
@@ -78,7 +78,7 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
           <Stack spacing={1.5}>
             <TextField label="Name" value={e.label} onChange={(ev) => change(i, { label: ev.target.value })} size="small" fullWidth />
             <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, 1fr)' } }}>
-              {NUMBERS.map(([key, label]) => (
+              {NUMBERS.map(([key, text]) => [key, moneyLabel(text)] as const).map(([key, label]) => (
                 <TextField key={key} label={label} type="number" value={e[key]} onChange={(ev) => change(i, { [key]: Number(ev.target.value) || 0 })} size="small" />
               ))}
             </Box>
@@ -86,7 +86,7 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
             {e.expenses.map((x, k) => (
               <Stack key={k} direction="row" spacing={1}>
                 <TextField label="What" value={x.label} size="small" onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, label: ev.target.value, key: ev.target.value } : y)) })} />
-                <TextField label="Amount (₹)" type="number" value={x.amount} size="small" onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, amount: Number(ev.target.value) || 0 } : y)) })} />
+                <TextField label={moneyLabel('Amount ({currency})')} type="number" value={x.amount} size="small" onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, amount: Number(ev.target.value) || 0 } : y)) })} />
                 <TextField select label="Paid by" value={x.borneBy} size="small" sx={{ minWidth: 140 }} onChange={(ev) => change(i, { expenses: e.expenses.map((y, m) => (m === k ? { ...y, borneBy: ev.target.value as typeof y.borneBy } : y)) })}>
                   <MenuItem value="business">The business</MenuItem>
                   <MenuItem value="partner">The partner</MenuItem>

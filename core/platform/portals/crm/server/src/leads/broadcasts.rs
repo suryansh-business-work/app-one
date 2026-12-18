@@ -454,7 +454,7 @@ impl Renderer {
             .unwrap_or_default();
         Ok(Self {
             stages,
-            types: service::labelled(records, "leadType"),
+            types: service::labelled(records, org, "leadType"),
             from_name: text(&d, "fromName").unwrap_or_default(),
             signature: text(&d, "signature").unwrap_or_default(),
             footer: text(&d, "footer").unwrap_or_default(),

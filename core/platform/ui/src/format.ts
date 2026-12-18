@@ -1,8 +1,28 @@
 import { formatDistanceToNow } from 'date-fns';
 import type { Field, ValueFormat } from './types.ts';
 
+let currencyInUse = 'INR';
+
+/** The open organization's currency (set by the portal shell from the session). */
+export const orgCurrency = (): string => currencyInUse;
+export function setOrgCurrency(code: string): void {
+  currencyInUse = code;
+}
+
+/** "₹" for INR, "AED" for AED: what stands before an amount in a form. */
+export function currencySymbol(code: string = orgCurrency()): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).formatToParts(0).filter((part) => part.type === 'currency').map((part) => part.value).join('');
+  } catch {
+    return code;
+  }
+}
+
+/** A form label with the organization's currency: `Amount ({currency})` → "Amount (₹)". Call it while rendering. */
+export const moneyLabel = (label: string): string => label.replace('{currency}', currencySymbol());
+
 /** Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). */
-export function formatValue(value: number | null | undefined, format: ValueFormat, currency = 'USD', compact = false): string {
+export function formatValue(value: number | null | undefined, format: ValueFormat, currency: string = orgCurrency(), compact = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   if (format === 'percent') return new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(value);
   const options: Intl.NumberFormatOptions = format === 'currency'

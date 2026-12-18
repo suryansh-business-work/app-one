@@ -87,15 +87,12 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
 }
 
 /// `quality/{kind}`: the model's own name, or any lead type (they all share the one model).
-fn check_kind(state: &AppState, kind: &str) -> ApiResult<()> {
+fn check_kind(state: &AppState, org: &str, kind: &str) -> ApiResult<()> {
     let known = kind == model::ONE
         || kind == "model"
-        || state
-            .records
-            .def
-            .module("leads")
-            .and_then(|m| m.field("leadType"))
-            .is_some_and(|f| f.options.iter().any(|o| o.value == kind));
+        || crate::data::lead_types(&state.records, org)
+            .iter()
+            .any(|(v, _)| v == kind);
     if known {
         Ok(())
     } else {
@@ -111,7 +108,7 @@ async fn get_model(
     Path((org, kind)): Path<(String, String)>,
 ) -> Res {
     let w = who(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     Ok(Json(
         model::settings(&state.records.db, &org, w.manager).await?,
     ))
@@ -162,7 +159,7 @@ async fn save_draft(
     Json(b): Json<DraftBody>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     Ok(Json(
         model::save_draft(
             &state.records.db,
@@ -183,7 +180,7 @@ async fn discard_draft(
     Path((org, kind)): Path<(String, String)>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     Ok(Json(
         model::discard(&state.records.db, &org, &w.email, Via::Manual).await?,
     ))
@@ -203,7 +200,7 @@ async fn publish(
     body: Option<Json<PublishBody>>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     Ok(Json(
         model::publish(
@@ -230,7 +227,7 @@ async fn change_log(
     Query(q): Query<LimitQuery>,
 ) -> Res {
     who(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     Ok(Json(
         json!({ "events": events::change_log(&state.records.db, &org, q.limit).await? }),
     ))
@@ -242,7 +239,7 @@ async fn draft_from_version(
     Path((org, kind, version)): Path<(String, String, i64)>,
 ) -> Res {
     let w = manager(&state, &headers, &org).await?;
-    check_kind(&state, &kind)?;
+    check_kind(&state, &org, &kind)?;
     Ok(Json(
         model::draft_from_version(&state.records.db, &org, version, &w.email, Via::Manual).await?,
     ))

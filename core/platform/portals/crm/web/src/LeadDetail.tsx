@@ -3,7 +3,7 @@
  * behind each item, its custom fields, reminders, calls, the call scripts and email templates for its type, and
  * the stage history.
  */
-import { Card, check, formatDate, formatDateTime, FormDialog, KeyValues, moduleApi, request, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, formatDate, formatDateTime, FormDialog, KeyValues, moduleApi, request, StatusChip, useApi, useChoices, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -27,11 +27,6 @@ const EVIDENCE: Record<Evidence, { label: string; tone: 'good' | 'warn' | 'bad' 
   pending: { label: 'Pending', tone: 'warn' },
   failed: { label: 'Failed', tone: 'bad' },
 };
-
-const LOST_REASONS = [
-  ['price', 'Price'], ['competitor', 'Went with a competitor'], ['no-budget', 'No budget'], ['no-response', 'No response'],
-  ['not-a-fit', 'Not a fit'], ['timing', 'Timing'], ['other', 'Other'],
-] as const;
 
 export function LeadDetail({ id, onBack }: Readonly<{ id: string; onBack: () => void }>) {
   const { org } = usePortal();
@@ -266,11 +261,12 @@ function showCustom(f: CustomField, v: unknown): string {
 
 function LostDialog({ stage, onClose, onSubmit }: Readonly<{ stage: Stage; onClose: () => void; onSubmit: (reason: string) => Promise<void> }>) {
   const [reason, setReason] = useState('');
+  const reasons = useChoices('leads', 'lostReason');
   return (
     <FormDialog title={`Move to ${stage.name}`} description="Why was this lead lost?" submitLabel="Move" danger onClose={onClose} onSubmit={() => onSubmit(reason)}>
       <TextField select size="small" label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)}>
         <MenuItem value="">Not given</MenuItem>
-        {LOST_REASONS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+        {reasons.offered().map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
       </TextField>
     </FormDialog>
   );

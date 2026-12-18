@@ -175,7 +175,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sheets::routes())
         .merge(crate::sender::routes())
         .merge(crate::links::routes())
-        .merge(crate::media::routes());
+        .merge(crate::media::routes())
+        .merge(crate::setup::routes());
     let csp = state
         .records
         .ext
@@ -303,7 +304,15 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
 async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = s.user(&headers)?;
     crate::staff::remember(&s.records, &user).await;
-    let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
+    let orgs: Vec<Value> = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals())
+        .await?
+        .iter()
+        .map(|o| {
+            let mut v = json!(o);
+            v["setup"] = crate::setup::for_session(&s.records, &o.slug);
+            v
+        })
+        .collect();
     let apps: Vec<Value> = catalog()
         .apps
         .iter()

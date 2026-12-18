@@ -2,7 +2,7 @@
  * Leave: my requests with my balances, asking for leave (the days it costs shown as you pick the dates), taking a
  * request back, and, for a manager, the team's leave.
  */
-import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useChoices, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -17,9 +17,9 @@ import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { PortalRecord } from '@dashapp/platform-ui';
+import type { FieldOption, PortalRecord } from '@dashapp/platform-ui';
 import { applyLeave, cancelLeave, mePath, minePath, num, previewLeave, str, teamPath, type LeaveInput, type Me, type Mine, type Preview, type Team } from './api.ts';
-import { BalanceTable, daysText, Empty, HALF_DAYS, LEAVE_TYPES, Loading, NoRecord, Problem, Status } from './common.tsx';
+import { BalanceTable, daysText, Empty, HALF_DAYS, Loading, NoRecord, Problem, Status } from './common.tsx';
 import { leaveSchema } from './schemas.ts';
 
 /** Pending leave, and approved leave that has not started, can be taken back here; anything else only by HR. */
@@ -35,6 +35,7 @@ const range = (r: PortalRecord) => {
 
 export function Leave({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
+  const kinds = useChoices('leave-requests', 'leaveType');
   const me = useApi<Me>(mePath(org.slug));
   const mine = useApi<Mine>(minePath(org.slug, 'leave-requests'));
   const [tab, setTab] = useState<'mine' | 'team'>('mine');
@@ -98,7 +99,7 @@ export function Leave({ title }: Readonly<{ title: string }>) {
       {cancelling && (
         <FormDialog
           title="Cancel this leave?"
-          description={`${LEAVE_TYPES[str(cancelling.values.leaveType)] ?? str(cancelling.values.leaveType)}, ${range(cancelling)}. HR sees it cancelled.`}
+          description={`${kinds.label(cancelling.values.leaveType)}, ${range(cancelling)}. HR sees it cancelled.`}
           submitLabel="Cancel leave"
           busyLabel="Cancelling…"
           danger
@@ -117,6 +118,7 @@ export function Leave({ title }: Readonly<{ title: string }>) {
 }
 
 function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecord[]; empty: string; who?: boolean; action?: (r: PortalRecord) => ReactNode }>) {
+  const kinds = useChoices('leave-requests', 'leaveType');
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
     <Table size="small">
@@ -136,7 +138,7 @@ function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecor
           <TableRow key={r.id}>
             {who && <TableCell>{str(r.values.employeeName) || str(r.values.employee)}</TableCell>}
             <TableCell>{range(r)}</TableCell>
-            <TableCell>{LEAVE_TYPES[str(r.values.leaveType)] ?? str(r.values.leaveType)}</TableCell>
+            <TableCell>{kinds.label(r.values.leaveType)}</TableCell>
             <TableCell align="right">{num(r.values.days) ?? '—'}</TableCell>
             <TableCell>
               {str(r.values.summary)}
@@ -174,14 +176,14 @@ function TeamLeave() {
 type Draft = LeaveInput;
 
 /** The leave types to offer: HR's active ones, or every kind until HR has set any up. */
-function typeOptions(me: Me): Array<{ code: string; name: string; halfDay: boolean }> {
-  if (me.leaveTypes.length === 0) return Object.entries(LEAVE_TYPES).map(([code, name]) => ({ code, name, halfDay: true }));
+function typeOptions(me: Me, kinds: FieldOption[]): Array<{ code: string; name: string; halfDay: boolean }> {
+  if (me.leaveTypes.length === 0) return kinds.map((k) => ({ code: k.value, name: k.label, halfDay: true }));
   return me.leaveTypes.map((t) => ({ code: str(t.values.code), name: str(t.values.name), halfDay: t.values.allowHalfDay !== false }));
 }
 
 export function ApplyLeaveDialog({ me, onClose, onDone }: Readonly<{ me: Me; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const types = typeOptions(me);
+  const types = typeOptions(me, useChoices('leave-requests', 'leaveType').offered());
   const today = dates.todayKey();
   const [draft, setDraft] = useState<Draft>({ summary: '', leaveType: types[0]!.code, startDate: today, endDate: today, halfDay: null, handover: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});

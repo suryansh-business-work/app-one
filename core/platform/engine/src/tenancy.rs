@@ -33,7 +33,7 @@ pub struct Member {
     pub portals: Vec<String>,
 }
 
-fn is_duplicate(e: &Error) -> bool {
+pub(crate) fn is_duplicate(e: &Error) -> bool {
     matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
         || matches!(&*e.kind, ErrorKind::Command(c) if c.code == 11000)
 }

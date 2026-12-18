@@ -143,7 +143,7 @@ describe('Profile dialogs', () => {
     open('/o/acme?employee=e1');
     await action('Change job');
     expect(within(dialog()).getByLabelText('Notice period (days)')).toHaveValue(30);
-    expect(within(dialog()).getByText('Full time')).toBeInTheDocument();
+    expect(within(dialog()).getByText('Full-time')).toBeInTheDocument();
     await save();
     expect(await within(dialog()).findByText('That title is retired')).toBeInTheDocument();
     expect(within(dialog()).getByText('That month is closed')).toBeInTheDocument();

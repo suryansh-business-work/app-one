@@ -2,7 +2,7 @@
  * My record: the signed-in person's HR record. Job, pay account and dates change only through HR; the contact
  * details and the emergency contact are theirs to change (HR's record follows).
  */
-import { Card, check, formatDate, KeyValues, SectionHeader, StatusChip, FormDialog, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, formatDate, KeyValues, SectionHeader, StatusChip, FormDialog, useApi, useChoices, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -12,14 +12,12 @@ import { mePath, saveContact, str, num, type ContactInput, type Me } from './api
 import { BalanceTable, Loading, NoRecord, Problem } from './common.tsx';
 import { contactSchema } from './schemas.ts';
 
-const EMPLOYMENT: Record<string, string> = {
-  'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', intern: 'Intern', consultant: 'Consultant',
-};
 const STATUS: Record<string, string> = { onboarding: 'Onboarding', active: 'Active', 'on-notice': 'On notice', exited: 'Exited' };
 const day = (v: unknown) => (str(v) ? formatDate(str(v)) : null);
 
 export function MyRecord({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
+  const employment = useChoices('profiles', 'employmentType');
   const me = useApi<Me>(mePath(org.slug));
   const [editing, setEditing] = useState(false);
 
@@ -49,7 +47,7 @@ export function MyRecord({ title }: Readonly<{ title: string }>) {
             ['Department', str(v.department)],
             ['Manager', str(v.managerEmail)],
             ['Location', str(v.location)],
-            ['Employment', EMPLOYMENT[str(v.employmentType)] ?? str(v.employmentType)],
+            ['Employment', employment.label(v.employmentType)],
             ['Joined', day(v.joinDate)],
             ['Probation ends', day(v.probationEndDate)],
             ['Notice period', notice === null ? null : `${notice} days`],

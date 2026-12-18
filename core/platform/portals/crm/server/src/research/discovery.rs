@@ -129,12 +129,13 @@ pub fn check(r: &Request, types: &[(String, String)]) -> Vec<(&'static str, Stri
     out
 }
 
-/// The default sources of a lead type: business-like types use maps and social, the others social. An admin can
+/// The default sources of a lead type: people and communities use social, businesses (and
+/// the types an organization adds) maps and social. An admin can
 /// change them per type (`research-sources` settings).
 pub fn default_sources(lead_type: &str) -> Vec<String> {
     match lead_type {
-        "business" | "reseller" | "partner" => vec!["maps".into(), "social".into()],
-        _ => vec!["social".into()],
+        "individual" | "creator" | "community" | "other" => vec!["social".into()],
+        _ => vec!["maps".into(), "social".into()],
     }
 }
 
@@ -153,7 +154,7 @@ pub async fn sources_for(records: &Records, org: &str, lead_type: &str) -> ApiRe
 pub async fn settings(records: &Records, org: &str) -> ApiResult<Value> {
     let (_, revision) = store::setting(&records.db, org, SETTINGS).await?;
     let mut map = serde_json::Map::new();
-    for (t, _) in service::lead_types(records) {
+    for (t, _) in service::lead_types(records, org) {
         map.insert(t.clone(), json!(sources_for(records, org, &t).await?));
     }
     Ok(json!({ "sources": map, "revision": revision }))
@@ -166,7 +167,7 @@ pub async fn save_settings(
     revision: i64,
     by: &str,
 ) -> ApiResult<Value> {
-    let types = service::lead_types(records);
+    let types = service::lead_types(records, org);
     let mut clean = serde_json::Map::new();
     for (t, v) in body
         .get("sources")
@@ -363,7 +364,7 @@ pub async fn start(
     by: &str,
     mut r: Request,
 ) -> ApiResult<Value> {
-    let types = service::lead_types(records);
+    let types = service::lead_types(records, org);
     let problems = check(&r, &types);
     if let Some((_, first)) = problems.first() {
         let fields: serde_json::Map<String, Value> = problems
@@ -413,7 +414,7 @@ pub async fn start(
     } else {
         r.sources.clone()
     };
-    let word = type_label(records, &r.lead_type);
+    let word = type_label(records, org, &r.lead_type);
     let (queries, plan_note) = plan(records, org, by, &r, &word).await;
     let p = Params {
         target,

@@ -10,6 +10,7 @@ import { ApiError, useApi } from './api.ts';
 import { PortalContext, sectionPath, type PortalContextValue } from './context.ts';
 import { ActivitySection } from './sections/ActivitySection.tsx';
 import { EventsSection } from './sections/EventsSection.tsx';
+import { ListsSection } from './sections/ListsSection.tsx';
 import { MembersSection } from './sections/MembersSection.tsx';
 import { ModuleSection } from './sections/ModuleSection.tsx';
 import { OverviewSection } from './sections/OverviewSection.tsx';
@@ -18,12 +19,13 @@ import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { ColorModeProvider } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
 import { ToastHost } from './feedback/notify.tsx';
+import { applySetup, withSetup } from './setup.ts';
 import type { PortalDefinition, Section, Session } from './types.ts';
 
 /** Pages a portal supplies itself, by section id (sections of kind `custom`). */
 export type CustomSections = Record<string, ComponentType<{ title: string }>>;
 type DefinitionProps = Readonly<{ definition: PortalDefinition; custom?: CustomSections }>;
-type SessionProps = Readonly<{ definition: PortalDefinition; session: Session; custom?: CustomSections }>;
+type SessionProps = Readonly<{ definition: PortalDefinition; session: Session; custom?: CustomSections; reload?: () => void }>;
 
 function Panel({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
   return (
@@ -62,6 +64,7 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
     }
     case 'members': return <MembersSection title={section.label} />;
     case 'events': return <EventsSection title={section.label} />;
+    case 'lists': return <ListsSection title={section.label} />;
     case 'activity': return <ActivitySection title={section.label} />;
     case 'module': {
       const module = definition.modules.find((m) => m.id === section.module);
@@ -72,14 +75,17 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
 }
 
 /** `/o/:org`, `/o/:org/:section` and anything under a section (`/o/:org/:section/*`). */
-function OrgPage({ definition, session, custom }: SessionProps) {
+function OrgPage({ definition: shared, session, custom, reload }: SessionProps) {
   const params = useParams();
   // Both routes that render this page have `:org`, so it is always set.
   const slug = params.org!;
   const org = session.orgs.find((o) => o.slug === slug) ?? null;
+  const setup = org?.setup;
+  const definition = useMemo(() => withSetup(shared, setup), [shared, setup]);
+  applySetup(setup);
   const sections = org ? visibleSections(definition, session, org) : [];
   const section = params.section ? sections.find((s) => s.id === params.section) : sections[0];
-  const context = useMemo<PortalContextValue | null>(() => (org ? { definition, session, org } : null), [definition, session, org]);
+  const context = useMemo<PortalContextValue | null>(() => (org ? { definition, session, org, reload } : null), [definition, session, org, reload]);
 
   useEffect(() => {
     document.title = [section?.kind === 'overview' ? null : section?.label, org?.name, definition.name, 'DashApp'].filter(Boolean).join(' · ');
@@ -131,9 +137,9 @@ function SessionGate({ definition, custom }: DefinitionProps) {
   return (
     <Routes>
       <Route path="/" element={<Home definition={definition} session={session} />} />
-      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} />} />
+      <Route path="/o/:org" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
       {/* A section owns everything under it (a record at /o/acme/leads/123 opens inside the Leads section). */}
-      <Route path="/o/:org/:section/*" element={<OrgPage definition={definition} session={session} custom={custom} />} />
+      <Route path="/o/:org/:section/*" element={<OrgPage definition={definition} session={session} custom={custom} reload={reload} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

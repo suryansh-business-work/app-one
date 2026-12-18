@@ -2,6 +2,30 @@
   "id": "website",
   "name": "Website",
   "description": "Sites with pages, components and collections, the blog, newsroom and solutions, careers, and everything visitors send through the forms.",
+  "optionLists": [
+    {
+      "id": "post-categories", "name": "Blog categories",
+      "description": "How the blog posts are grouped.",
+      "options": [
+        { "value": "news", "label": "News" },
+        { "value": "guides", "label": "Guides" },
+        { "value": "product", "label": "Product" },
+        { "value": "customer-stories", "label": "Customer stories" },
+        { "value": "company", "label": "Company" }
+      ]
+    },
+    {
+      "id": "solution-audiences", "name": "Solution audiences",
+      "description": "Who your solutions are for.",
+      "options": [
+        { "value": "businesses", "label": "Businesses" },
+        { "value": "teams", "label": "Teams" },
+        { "value": "partners", "label": "Partners" },
+        { "value": "creators", "label": "Creators" },
+        { "value": "communities", "label": "Communities" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "sites",
@@ -135,7 +159,7 @@
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9-]+$", "patternMessage": "Lowercase letters, digits and hyphens." },
         { "key": "author", "label": "Author", "type": "text", "list": true, "search": true },
-        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "options": [{ "value": "news", "label": "News" }, { "value": "guides", "label": "Guides" }, { "value": "product", "label": "Product" }, { "value": "customer-stories", "label": "Customer stories" }, { "value": "company", "label": "Company" }] },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "filter": true, "optionList": "post-categories" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "scheduled", "label": "Scheduled" }, { "value": "published", "label": "Published" }] },
         { "key": "publishDate", "label": "Publish date", "type": "date", "list": true },
         { "key": "tags", "label": "Tags", "type": "tags" },
@@ -184,7 +208,7 @@
       "fields": [
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens." },
-        { "key": "audience", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "help": "Who this solution is for: the section it is listed under.", "options": [{ "value": "businesses", "label": "Businesses" }, { "value": "teams", "label": "Teams" }, { "value": "partners", "label": "Partners" }, { "value": "creators", "label": "Creators" }, { "value": "communities", "label": "Communities" }] },
+        { "key": "audience", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "help": "Who this solution is for: the section it is listed under.", "optionList": "solution-audiences" },
         { "key": "category", "label": "Category", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "patternMessage": "Use lowercase words joined by hyphens: it is part of the address.", "help": "The address is /solutions/<category>/<slug>." },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "published", "label": "Published" }] },
         { "key": "comingSoon", "label": "Coming soon", "type": "boolean", "defaultValue": false, "list": true, "filter": true, "help": "Announced, not on sale yet: the listing marks it." },
@@ -376,6 +400,7 @@
     { "id": "applications", "label": "Applications", "kind": "custom", "module": "applications", "group": "Careers" },
     { "id": "career-settings", "label": "Settings", "kind": "custom", "module": "career-settings", "group": "Careers" },
     { "id": "submissions", "label": "Contact submissions", "kind": "custom", "module": "submissions", "group": "Audience" },
-    { "id": "newsletter", "label": "Newsletter", "kind": "custom", "module": "subscribers", "group": "Audience" }
+    { "id": "newsletter", "label": "Newsletter", "kind": "custom", "module": "subscribers", "group": "Audience" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ]
 }

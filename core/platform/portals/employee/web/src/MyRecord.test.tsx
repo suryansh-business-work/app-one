@@ -2,10 +2,10 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { meAnswer, member, ME, profile } from './fixtures.ts';
+import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
 import { MyRecord } from './MyRecord.tsx';
 
-const page = () => renderPage(<MyRecord title="My record" />, { session: member });
+const page = () => renderPage(<MyRecord title="My record" />, { definition, session: member });
 
 describe('My record', () => {
   it('shows the job, contact, salary account and leave balances', async () => {

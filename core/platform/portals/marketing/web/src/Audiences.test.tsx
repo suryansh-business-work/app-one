@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { useState } from 'react';
@@ -124,7 +124,7 @@ const choose = async (label: string, option: string) => {
 
 describe('GroupsEditor', () => {
   it('edits fields, comparisons and values of each kind', async () => {
-    render(<Harness start={[{ match: 'all', rules: [{ field: 'city', op: 'contains', value: '' }] }, { match: 'all', rules: [{ field: 'name', op: 'set' }] }]} />);
+    renderPage(<Harness start={[{ match: 'all', rules: [{ field: 'city', op: 'contains', value: '' }] }, { match: 'all', rules: [{ field: 'name', op: 'set' }] }]} />, { definition, session: member });
     await choose('Group 1 matches', 'Any of these');
     expect(shown()[0]!.match).toBe('any');
     expect(shown()[1]!.match).toBe('all');
@@ -173,7 +173,7 @@ describe('GroupsEditor', () => {
   it('treats an unknown field as text and stops at the limits', async () => {
     const many: Group[] = Array.from({ length: 10 }, () => ({ match: 'all' as const, rules: [{ field: 'name', op: 'set' }, { field: 'name', op: 'set' }] }));
     many[0] = { match: 'all', rules: [{ field: 'shoe', op: 'contains', value: '' }, { field: 'name', op: 'set' }] };
-    render(<Harness start={many} />);
+    renderPage(<Harness start={many} />, { definition, session: member });
     expect(screen.getByRole('button', { name: 'Add group' })).toBeDisabled();
     for (const b of screen.getAllByRole('button', { name: 'Add filter' })) expect(b).toBeDisabled();
     await userEvent.click(screen.getByLabelText('Group 1 filter 1 how'));
@@ -367,10 +367,18 @@ describe('Audiences, more', () => {
 });
 
 describe('GroupsEditor, empty values', () => {
+  it('offers the contact origins of the organization', async () => {
+    const own = { ...member, orgs: [{ ...member.orgs[0]!, setup: { currency: 'INR', lists: { 'contact-origins': [{ value: 'trade-fair', label: 'Trade fair' }, { value: 'other', label: 'Other' }] } } }] };
+    renderPage(<Harness start={[{ match: 'all', rules: [{ field: 'origin', op: 'in' }] }]} />, { definition, session: own });
+    await choose('Group 1 filter 1 values', 'Trade fair');
+    expect(shown()[0]!.rules[0]!.values).toEqual(['trade-fair']);
+    expect(screen.queryByRole('option', { name: 'Website' })).toBeNull();
+  });
+
   it('starts filters that have no values yet and edits the right one', async () => {
-    render(<Harness start={[{ match: 'all', rules: [
+    renderPage(<Harness start={[{ match: 'all', rules: [
       { field: 'name', op: 'contains' }, { field: 'stage', op: 'in' }, { field: 'tags', op: 'in' }, { field: 'score', op: 'between' }, { field: 'createdAt', op: 'between' },
-    ] }]} />);
+    ] }]} />, { definition, session: member });
     expect(screen.getByLabelText('Group 1 filter 1 value')).toHaveValue('');
     expect(screen.getByLabelText('Group 1 filter 3 values')).toHaveValue('');
     await userEvent.type(screen.getByLabelText('Group 1 filter 4 from'), '2');

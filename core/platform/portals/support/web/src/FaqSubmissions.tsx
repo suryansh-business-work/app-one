@@ -2,7 +2,7 @@
  * FAQ submissions: questions people asked from the help pages. A new one is answered and published as an FAQ in one
  * step, or set aside.
  */
-import { Card, check, errorMessage, formatDateTime, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, SectionHeader, useApi, useChoices, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -17,7 +17,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { convertQuestion, ignoreQuestion, listPath, str } from './api.ts';
-import { Chip, Empty, FAQ_CATEGORIES, Loading, Problem, SelectField } from './common.tsx';
+import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
 import { faqSchema } from './schemas.ts';
 
 const STATUSES = [
@@ -103,7 +103,8 @@ export function FaqSubmissions({ title }: Readonly<{ title: string }>) {
 
 export function ConvertDialog({ submission, onClose, onDone }: Readonly<{ submission: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState({ question: str(submission.values.question), answer: '', category: 'general', active: true });
+  const categories = useChoices('faqs', 'category');
+  const [draft, setDraft] = useState({ question: str(submission.values.question), answer: '', category: categories.initial('general'), active: true });
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
     <FormDialog
@@ -120,7 +121,7 @@ export function ConvertDialog({ submission, onClose, onDone }: Readonly<{ submis
     >
       <TextField label="Question" value={draft.question} onChange={(e) => setDraft((d) => ({ ...d, question: e.target.value }))} size="small" error={Boolean(errors.question)} helperText={errors.question} />
       <TextField label="Answer" value={draft.answer} onChange={(e) => setDraft((d) => ({ ...d, answer: e.target.value }))} multiline minRows={4} size="small" error={Boolean(errors.answer)} helperText={errors.answer} />
-      <SelectField label="Category" value={draft.category} onChange={(c) => setDraft((d) => ({ ...d, category: c }))} options={FAQ_CATEGORIES} error={errors.category} />
+      <SelectField label="Category" value={draft.category} onChange={(c) => setDraft((d) => ({ ...d, category: c }))} options={categories.offered(draft.category)} error={errors.category} />
       <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => setDraft((d) => ({ ...d, active: e.target.checked }))} />} label="Show it on the help pages" />
     </FormDialog>
   );

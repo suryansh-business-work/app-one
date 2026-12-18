@@ -2,7 +2,7 @@
  * Contracts: who each one is with, its type and status, value and term, and its wording. A contract is viewed,
  * edited until it is signed, signed (a signed draft comes into force) and archived.
  */
-import { Card, check, FormDialog, formatDate, formatDateTime, formatMoney, KeyValues, LogView, StatusChip, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, formatDate, formatDateTime, formatMoney, KeyValues, LogView, StatusChip, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -109,7 +109,7 @@ export function ContractForm({ contract, onClose, onSaved }: Readonly<{ contract
         <OptionField module="contracts" field="status" value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} error={errors.status} />
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('value', 'Value (₹)', { type: 'number' })}
+        {text('value', moneyLabel('Value ({currency})'), { type: 'number' })}
         {text('startDate', 'Effective from', day)}
         {text('endDate', 'Effective to', day)}
       </Stack>

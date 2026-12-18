@@ -1,6 +1,6 @@
 /** Audience lists: segments by filters, contacts from the CRM and hand-picked lists; making one, and its people. */
 import {
-  check, formatDate, FormDialog, listQuery, moduleApi, SectionHeader, StatusChip, useApi, useDebounced, usePortal, withQuery, Wizard,
+  check, formatDate, FormDialog, listQuery, moduleApi, SectionHeader, StatusChip, useApi, useChoices, useDebounced, usePortal, withQuery, Wizard,
   type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -126,6 +126,9 @@ function ListValues({ label, values, onChange }: Readonly<{ label: string; value
 /** One group of filters: field, how, value. */
 export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; onChange: (g: Group[]) => void }>) {
   const total = filterCount(groups);
+  const origins = useChoices('contacts', 'origin');
+  const optionsOf = (field: ReturnType<typeof fieldOf>) =>
+    (field?.key === 'origin' ? origins.options.map((o): [string, string] => [o.value, o.label]) : field?.options);
   const setRule = (g: number, r: number, rule: Rule) => onChange(groups.map((x, i) => (i === g ? { ...x, rules: x.rules.map((y, j) => (j === r ? rule : y)) } : x)));
   return (
     <Stack spacing={1}>
@@ -157,9 +160,9 @@ export function GroupsEditor({ groups, onChange }: Readonly<{ groups: Group[]; o
                   {(need === 'value' || need === 'number' || need === 'days') && (
                     <TextField label={`${at} value`} type={need === 'value' ? 'text' : 'number'} value={rule.value ?? ''} onChange={(e) => setRule(g, r, { ...rule, value: e.target.value })} size="small" />
                   )}
-                  {need === 'values' && (field?.options ? (
+                  {need === 'values' && (optionsOf(field) ? (
                     <TextField select label={`${at} values`} value={rule.values ?? []} onChange={(e) => setRule(g, r, { ...rule, values: e.target.value as unknown as string[] })} size="small" sx={{ minWidth: 180 }} slotProps={{ select: { multiple: true } }}>
-                      {field.options.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+                      {optionsOf(field)!.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
                     </TextField>
                   ) : (
                     <ListValues label={`${at} values`} values={rule.values ?? []} onChange={(values) => setRule(g, r, { ...rule, values })} />

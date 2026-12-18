@@ -2,6 +2,68 @@
   "id": "legal",
   "name": "Legal",
   "description": "Documents and contracts with versions and signatures, policies and who accepted them, grievances, appeals and the compliance calendar.",
+  "optionLists": [
+    {
+      "id": "document-categories", "name": "Document categories",
+      "description": "How the legal documents are grouped.",
+      "options": [
+        { "value": "business", "label": "Business and company" },
+        { "value": "website", "label": "Website and app" },
+        { "value": "employment", "label": "Employment and HR" },
+        { "value": "finance", "label": "Finance and investment" },
+        { "value": "ip", "label": "Intellectual property" },
+        { "value": "community", "label": "Community and partners" },
+        { "value": "compliance", "label": "Compliance and governance" },
+        { "value": "internal", "label": "Minutes and internal" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "contract-types", "name": "Contract types",
+      "description": "The kinds of contract your business signs.",
+      "options": [
+        { "value": "customer", "label": "Customer" },
+        { "value": "vendor", "label": "Vendor" },
+        { "value": "nda", "label": "NDA" },
+        { "value": "employment", "label": "Employment" },
+        { "value": "partnership", "label": "Partnership" },
+        { "value": "lease", "label": "Lease" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "legal-policy-categories", "name": "Policy categories",
+      "description": "How the published policies are grouped.",
+      "options": [
+        { "value": "privacy", "label": "Privacy" },
+        { "value": "terms", "label": "Terms" },
+        { "value": "cookies", "label": "Cookies" },
+        { "value": "acceptable-use", "label": "Acceptable use" },
+        { "value": "payments", "label": "Payments and billing" },
+        { "value": "refunds", "label": "Refunds and cancellations" },
+        { "value": "community", "label": "Community and safety" },
+        { "value": "partners", "label": "Partners and sellers" },
+        { "value": "data", "label": "Data and operations" },
+        { "value": "security", "label": "Security" },
+        { "value": "compliance", "label": "Compliance" },
+        { "value": "consent", "label": "Consent form" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "regulations", "name": "Regulations",
+      "description": "The laws and filings you track.",
+      "options": [
+        { "value": "gst", "label": "GST" },
+        { "value": "tds", "label": "TDS / income tax" },
+        { "value": "pf-esi", "label": "PF / ESI" },
+        { "value": "roc", "label": "ROC / MCA" },
+        { "value": "dpdp", "label": "DPDP Act" },
+        { "value": "labour", "label": "Labour laws" },
+        { "value": "other", "label": "Other" }
+      ]
+    }
+  ],
   "modules": [
     {
       "id": "documents",
@@ -14,7 +76,7 @@
       "fields": [
         { "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
         { "key": "documentNo", "label": "Document ID", "type": "text", "list": true, "search": true, "help": "Given when the document is created (DOC-000001). Never changes and is never reused." },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "business", "label": "Business and company" }, { "value": "website", "label": "Website and app" }, { "value": "employment", "label": "Employment and HR" }, { "value": "finance", "label": "Finance and investment" }, { "value": "ip", "label": "Intellectual property" }, { "value": "community", "label": "Community and partners" }, { "value": "compliance", "label": "Compliance and governance" }, { "value": "internal", "label": "Minutes and internal" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "document-categories" },
         { "key": "documentType", "label": "Document type", "type": "text", "list": true, "search": true },
         { "key": "description", "label": "Description", "type": "longtext", "search": true },
         { "key": "content", "label": "Content", "type": "longtext" },
@@ -34,7 +96,7 @@
       "description": "The wording of a document as it was before each edit.",
       "titleField": "title", "writes": "extension",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
-      "fields": [{ "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true }, { "key": "document", "label": "Document", "type": "ref", "module": "documents", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "category", "label": "Category", "type": "select", "options": [{ "value": "business", "label": "Business and company" }, { "value": "website", "label": "Website and app" }, { "value": "employment", "label": "Employment and HR" }, { "value": "finance", "label": "Finance and investment" }, { "value": "ip", "label": "Intellectual property" }, { "value": "community", "label": "Community and partners" }, { "value": "compliance", "label": "Compliance and governance" }, { "value": "internal", "label": "Minutes and internal" }, { "value": "other", "label": "Other" }] }, { "key": "documentType", "label": "Document type", "type": "text", "list": true }, { "key": "description", "label": "Description", "type": "longtext" }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "editedBy", "label": "Replaced by", "type": "email", "list": true }]
+      "fields": [{ "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true }, { "key": "document", "label": "Document", "type": "ref", "module": "documents", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "category", "label": "Category", "type": "select", "optionList": "document-categories" }, { "key": "documentType", "label": "Document type", "type": "text", "list": true }, { "key": "description", "label": "Description", "type": "longtext" }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "editedBy", "label": "Replaced by", "type": "email", "list": true }]
     },
     {
       "id": "contracts",
@@ -49,7 +111,7 @@
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "contractNo", "label": "Contract ID", "type": "text", "list": true, "search": true, "help": "Given when the contract is created (CTR-000001). Never changes and is never reused." },
         { "key": "counterparty", "label": "Counterparty", "type": "text", "list": true, "search": true, "help": "Who the contract is with." },
-        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "customer", "label": "Customer" }, { "value": "vendor", "label": "Vendor" }, { "value": "nda", "label": "NDA" }, { "value": "employment", "label": "Employment" }, { "value": "partnership", "label": "Partnership" }, { "value": "lease", "label": "Lease" }, { "value": "other", "label": "Other" }] },
+        { "key": "type", "label": "Type", "type": "select", "required": true, "list": true, "filter": true, "optionList": "contract-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "sent-for-signature", "label": "Sent for signature" }, { "value": "active", "label": "Active" }, { "value": "expired", "label": "Expired" }, { "value": "terminated", "label": "Terminated" }, { "value": "archived", "label": "Archived" }] },
         { "key": "signingStatus", "label": "Signing", "type": "select", "defaultValue": "unsigned", "list": true, "filter": true, "options": [{ "value": "unsigned", "label": "Unsigned" }, { "value": "signed", "label": "Signed" }] },
         { "key": "value", "label": "Value", "type": "currency", "currency": "INR", "list": true },
@@ -79,7 +141,7 @@
         { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
         { "key": "policyNo", "label": "Policy ID", "type": "text", "list": true, "search": true, "help": "Given when the policy is created (POL-000001)." },
         { "key": "slug", "label": "Slug", "type": "text", "required": true, "list": true, "search": true, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "patternMessage": "Use lowercase letters, numbers and dashes (e.g. privacy-policy)." },
-        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "cookies", "label": "Cookies" }, { "value": "acceptable-use", "label": "Acceptable use" }, { "value": "payments", "label": "Payments and billing" }, { "value": "refunds", "label": "Refunds and cancellations" }, { "value": "community", "label": "Community and safety" }, { "value": "partners", "label": "Partners and sellers" }, { "value": "data", "label": "Data and operations" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "consent", "label": "Consent form" }, { "value": "other", "label": "Other" }] },
+        { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "optionList": "legal-policy-categories" },
         { "key": "policyType", "label": "Policy type", "type": "text", "search": true },
         { "key": "revision", "label": "Version label", "type": "text" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "draft", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "in-review", "label": "In review" }, { "value": "published", "label": "Published" }, { "value": "retired", "label": "Retired" }] },
@@ -105,7 +167,7 @@
       "description": "Every earlier wording of a policy, with the fingerprint acceptances record.",
       "titleField": "title", "writes": "extension",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
-      "fields": [{ "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true }, { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "slug", "label": "Slug", "type": "text" }, { "key": "category", "label": "Category", "type": "select", "options": [{ "value": "privacy", "label": "Privacy" }, { "value": "terms", "label": "Terms" }, { "value": "cookies", "label": "Cookies" }, { "value": "acceptable-use", "label": "Acceptable use" }, { "value": "payments", "label": "Payments and billing" }, { "value": "refunds", "label": "Refunds and cancellations" }, { "value": "community", "label": "Community and safety" }, { "value": "partners", "label": "Partners and sellers" }, { "value": "data", "label": "Data and operations" }, { "value": "security", "label": "Security" }, { "value": "compliance", "label": "Compliance" }, { "value": "consent", "label": "Consent form" }, { "value": "other", "label": "Other" }] }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "contentHash", "label": "Wording fingerprint", "type": "text", "list": true, "search": true }, { "key": "editedBy", "label": "Wording by", "type": "email", "list": true }]
+      "fields": [{ "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true }, { "key": "policy", "label": "Policy", "type": "ref", "module": "policies", "required": true, "list": true, "filter": true }, { "key": "versionNo", "label": "Version", "type": "number", "list": true }, { "key": "slug", "label": "Slug", "type": "text" }, { "key": "category", "label": "Category", "type": "select", "optionList": "legal-policy-categories" }, { "key": "content", "label": "Content", "type": "longtext" }, { "key": "contentHash", "label": "Wording fingerprint", "type": "text", "list": true, "search": true }, { "key": "editedBy", "label": "Wording by", "type": "email", "list": true }]
     },
     {
       "id": "acceptances",
@@ -211,7 +273,7 @@
       "defaultSort": { "field": "dueDate", "dir": "asc" },
       "fields": [
         { "key": "task", "label": "Task", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "regulation", "label": "Regulation", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "gst", "label": "GST" }, { "value": "tds", "label": "TDS / income tax" }, { "value": "pf-esi", "label": "PF / ESI" }, { "value": "roc", "label": "ROC / MCA" }, { "value": "dpdp", "label": "DPDP Act" }, { "value": "labour", "label": "Labour laws" }, { "value": "other", "label": "Other" }] },
+        { "key": "regulation", "label": "Regulation", "type": "select", "required": true, "list": true, "filter": true, "optionList": "regulations" },
         { "key": "frequency", "label": "Frequency", "type": "select", "defaultValue": "monthly", "list": true, "filter": true, "options": [{ "value": "one-time", "label": "One-time" }, { "value": "monthly", "label": "Monthly" }, { "value": "quarterly", "label": "Quarterly" }, { "value": "half-yearly", "label": "Half-yearly" }, { "value": "yearly", "label": "Yearly" }] },
         { "key": "dueDate", "label": "Due", "type": "date", "required": true, "list": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "not-applicable", "label": "Not applicable" }] },
@@ -257,7 +319,8 @@
     { "id": "grievances", "label": "Grievance tickets", "kind": "custom", "module": "grievances", "group": "Grievances" },
     { "id": "grievance-officer", "label": "Grievance officer", "kind": "custom", "module": "grievance-officer", "group": "Grievances" },
     { "id": "appeals", "label": "Appeals", "kind": "custom", "module": "appeals", "group": "Grievances" },
-    { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance", "group": "Compliance" }
+    { "id": "compliance", "label": "Compliance", "kind": "module", "module": "compliance", "group": "Compliance" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],
   "reactions": [{"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"notices","set":{"status":"$values.status","sentAt":"$values.sentAt","error":"$values.error"}}, { "on": "crm.deals.updated", "when": [{ "field": "stage", "op": "changed" }, { "field": "stage", "op": "eq", "value": "won" }], "action": "create", "module": "contracts", "set": { "title": "$title", "counterparty": "$values.company", "type": "customer", "status": "draft", "value": "$values.value", "owner": "$actor" } }]
 }

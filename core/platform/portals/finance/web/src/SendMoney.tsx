@@ -3,7 +3,7 @@
  * account, or to one typed in here twice that Finance confirms they checked. A form sent twice (a double click, a
  * retry) makes one transfer. Every transfer is logged; Finance records what the bank did with it.
  */
-import { check, formatMoney, FormDialog, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { check, formatMoney, FormDialog, SectionHeader, useApi, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -143,7 +143,7 @@ export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
         </>
       )}
       <Stack direction="row" spacing={1.5}>
-        {field('amount', 'Amount (₹)')}
+        {field('amount', moneyLabel('Amount ({currency})'))}
         <TextField select label="Category" value={draft.category} onChange={set('category')} error={Boolean(errors.category)} helperText={errors.category} size="small" fullWidth>
           {TRANSFER_CATEGORIES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
         </TextField>

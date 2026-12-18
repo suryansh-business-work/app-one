@@ -3,7 +3,7 @@
  * replies and internal notes, status, priority, category and assignee, the first-reply time, reopening within the
  * window, the customer's rating and the transcript.
  */
-import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, SectionHeader, useApi, useChoices, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -22,7 +22,7 @@ import {
   listPath, num, openTicket, rateTicket, reopenTicket, replyToTicket, setTicketStatus, str, ticketPath, ticketTranscript, triageTicket,
   type NewTicket, type TicketDetail,
 } from './api.ts';
-import { CATEGORIES, CHANNELS, Chip, Empty, labelOf, Loading, Message, PRIORITIES, Problem, SelectField, SLA_TEXT, TICKET_STATUSES, useParam } from './common.tsx';
+import { CHANNELS, Chip, Empty, labelOf, Loading, Message, PRIORITIES, Problem, SelectField, SLA_TEXT, TICKET_STATUSES, useParam } from './common.tsx';
 import { feedbackSchema, reasonSchema, replySchema, ticketSchema } from './schemas.ts';
 
 export function Tickets({ title }: Readonly<{ title: string }>) {
@@ -106,7 +106,8 @@ const blank: NewTicket = { subject: '', customer: '', email: '', phone: '', chan
 
 export function NewTicketDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<NewTicket>(blank);
+  const categories = useChoices('tickets', 'category');
+  const [draft, setDraft] = useState<NewTicket>(() => ({ ...blank, category: categories.initial('question') }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (key: keyof NewTicket) => (value: string) => setDraft((old) => ({ ...old, [key]: value }));
   const field = (key: keyof NewTicket, label: string, extra: object = {}) => (
@@ -134,7 +135,7 @@ export function NewTicketDialog({ onClose, onDone }: Readonly<{ onClose: () => v
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
         <SelectField label="Channel" value={draft.channel} onChange={set('channel')} options={CHANNELS} />
-        <SelectField label="Category" value={draft.category} onChange={set('category')} options={CATEGORIES} error={errors.category} />
+        <SelectField label="Category" value={draft.category} onChange={set('category')} options={categories.offered(draft.category)} error={errors.category} />
         <SelectField label="Priority" value={draft.priority} onChange={set('priority')} options={PRIORITIES} error={errors.priority} />
       </Stack>
       {field('description', 'Message', { multiline: true, minRows: 4 })}
@@ -147,6 +148,7 @@ const isDone = (status: string) => status === 'resolved' || status === 'closed';
 
 export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => void }>) {
   const { org, session } = usePortal();
+  const categories = useChoices('tickets', 'category');
   const loaded = useApi<TicketDetail>(ticketPath(org.slug, id));
   const [fresh, setFresh] = useState<TicketDetail | null>(null);
   const [mode, setMode] = useState<'agent' | 'note'>('agent');
@@ -242,7 +244,7 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
             <Stack spacing={1.5}>
               <SelectField label="Status" value={status} options={TICKET_STATUSES} disabled={busy} onChange={(s) => void act(() => setTicketStatus(org.slug, id, s))} />
               <SelectField label="Priority" value={str(v.priority)} options={PRIORITIES} disabled={busy} onChange={(p) => void act(() => triageTicket(org.slug, id, { priority: p }))} />
-              <SelectField label="Category" value={str(v.category)} options={CATEGORIES} disabled={busy} onChange={(c) => void act(() => triageTicket(org.slug, id, { category: c }))} />
+              <SelectField label="Category" value={str(v.category)} options={categories.offered(str(v.category))} disabled={busy} onChange={(c) => void act(() => triageTicket(org.slug, id, { category: c }))} />
               <Stack direction="row" spacing={1}>
                 <TextField label="Assignee" size="small" fullWidth value={assignee ?? str(v.assignee)} onChange={(e) => setAssignee(e.target.value)} />
                 <Button size="small" disabled={busy} onClick={() => void act(() => triageTicket(org.slug, id, { assignee: assignee ?? str(v.assignee) })).then(() => setAssignee(null))}>Assign</Button>

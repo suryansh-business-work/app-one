@@ -2,7 +2,7 @@
  * Approvals: requests from every portal waiting for an owner or admin. Open one to read its details and approve or
  * deny it; a denial needs a reason. Nobody decides their own request, and a request is decided once.
  */
-import { Card, check, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, SectionHeader, StatusChip, useApi, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { Card, check, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, SectionHeader, StatusChip, useApi, useChoices, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -25,9 +25,6 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   approved: { label: 'Approved', tone: 'good' },
   denied: { label: 'Denied', tone: 'bad' },
 };
-export const TYPES: Record<string, string> = {
-  access: 'Access', purchase: 'Purchase', expense: 'Expense', change: 'Change', document: 'Document', other: 'Other',
-};
 
 function Status({ value }: Readonly<{ value: unknown }>) {
   const s = STATUS[str(value) || 'pending'];
@@ -37,6 +34,7 @@ function Status({ value }: Readonly<{ value: unknown }>) {
 export function Approvals({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const manager = useManager();
+  const types = useChoices('approvals', 'type');
   const [status, setStatus] = useState('pending');
   const query = listQuery({ filters: status === 'all' ? {} : { status }, sort: { field: 'createdAt', dir: 'desc' }, page: 1, pageSize: 100 });
   const list = useApi<Page>(withQuery(moduleApi(org.slug, 'approvals'), query));
@@ -75,7 +73,7 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
                     <Link component="button" type="button" underline="hover" onClick={() => setOpen(r)}>{str(r.values.title)}</Link>
                     {str(r.values.sourcePortal) && <Typography variant="caption" color="text.secondary" component="div">{str(r.values.sourcePortal)}</Typography>}
                   </TableCell>
-                  <TableCell>{TYPES[str(r.values.type)] ?? str(r.values.type)}</TableCell>
+                  <TableCell>{types.label(r.values.type)}</TableCell>
                   <TableCell>{str(r.values.requestedBy) || r.createdBy}</TableCell>
                   <TableCell>{formatDate(r.createdAt.slice(0, 10))}</TableCell>
                   <TableCell>{str(r.values.dueDate) ? formatDate(str(r.values.dueDate)) : '—'}</TableCell>
@@ -103,6 +101,7 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
 
 export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<{ approval: PortalRecord; canDecide: boolean; onClose: () => void; onDone: () => void }>) {
   const { org, session } = usePortal();
+  const types = useChoices('approvals', 'type');
   const [decision, setDecision] = useState<Decision>('approve');
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -113,7 +112,7 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
   const attachments = files(v.attachment);
 
   const facts: Array<[string, string]> = [
-    ['Type', TYPES[str(v.type)] ?? str(v.type)],
+    ['Type', types.label(v.type)],
     ['Asked by', str(v.requestedBy) || approval.createdBy],
     ['Asked on', formatDateTime(approval.createdAt)],
   ];

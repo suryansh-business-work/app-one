@@ -1,6 +1,6 @@
 /** Coupons: the list, adding and changing a coupon, its usage, and trying a code on an order. */
 import {
-  check, formatDate, formatDateTime, formatMoney, FormDialog, listQuery, moduleApi, SectionHeader, Stat, useApi, useDebounced, usePortal, withQuery,
+  check, formatDate, formatDateTime, formatMoney, FormDialog, listQuery, moduleApi, SectionHeader, Stat, useApi, useDebounced, usePortal, withQuery, moneyLabel,
   type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -161,7 +161,7 @@ export function CouponDialog({ coupon, onClose, onDone }: Readonly<{ coupon: Por
       {field('code', 'Code')}
       {field('description', 'Description')}
       {field('discountPct', 'Discount (%)', 'number')}
-      {field('minOrder', 'Minimum order (₹)', 'number')}
+      {field('minOrder', moneyLabel('Minimum order ({currency})'), 'number')}
       <Stack direction="row" spacing={1}>
         {field('maxUses', 'Uses in all', 'number')}
         {field('perUserLimit', 'Uses per person', 'number')}
@@ -235,7 +235,7 @@ export function TryCode() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
         <Typography variant="body2" sx={{ minWidth: 90 }}>Try a code</Typography>
         <TextField label="Coupon code" value={code} onChange={(e) => setCode(e.target.value)} size="small" />
-        <TextField label="Order amount (₹)" type="number" value={amount} onChange={(e) => setAmount(e.target.value)} size="small" />
+        <TextField label={moneyLabel('Order amount ({currency})')} type="number" value={amount} onChange={(e) => setAmount(e.target.value)} size="small" />
         <Button onClick={run}>Check</Button>
       </Stack>
       {quote && <Alert severity="success" sx={{ mt: 1 }}>{quote.code}: {formatMoney(quote.discount)} off, {formatMoney(quote.total)} to pay.</Alert>}
