@@ -30,7 +30,7 @@ export function Grievances({ title }: Readonly<{ title: string }>) {
         module={module}
         tabs={{ field: 'status', all: 'All tickets' }}
         filters={['raisedVia']}
-        columns={['subject', 'grievanceNo', 'name', 'email', 'raisedVia', 'status']}
+        columns={['subject', 'grievanceNo', 'name', 'email', 'phone', 'supportTicketRef', 'raisedVia', 'status']}
         tone={toneOf}
         reloadKey={reloadKey}
         onOpen={setOpen}

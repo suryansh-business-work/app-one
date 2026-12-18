@@ -3,6 +3,7 @@
 //! and appeals, and the version history of a policy. Every message is the one a person reads.
 
 use portal_engine::calendar::add_days;
+use portal_engine::mcp::schemars;
 use portal_engine::values::{FieldErrors, is_date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -204,7 +205,8 @@ fn one_of(value: Option<&String>, options: &[&str]) -> Option<String> {
 
 // ---- Documents ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInput {
     pub title: Option<String>,
@@ -323,7 +325,8 @@ pub fn clone_values(values: &Map<String, Value>) -> Map<String, Value> {
 
 // ---- Contracts ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct ContractInput {
     pub title: Option<String>,
@@ -339,6 +342,8 @@ pub struct ContractInput {
     pub description: Option<String>,
     pub content: Option<String>,
     pub document_url: Option<String>,
+    /// Who is emailed before the contract ends.
+    pub owner_email: Option<String>,
     pub version: Option<i64>,
 }
 
@@ -430,6 +435,13 @@ pub fn check_contract(
             out.insert(key.into(), json!(v.trim()));
         }
     }
+    if let Some(v) = &input.owner_email {
+        let v = v.trim().to_lowercase();
+        if !v.is_empty() && !is_grievance_email(&v) {
+            e.insert("ownerEmail".into(), "Enter a valid email address".into());
+        }
+        out.insert("ownerEmail".into(), json!(v));
+    }
     if let Some(c) = &input.content {
         out.insert("content".into(), json!(c));
     }
@@ -439,9 +451,14 @@ pub fn check_contract(
     if e.is_empty() { Ok(out) } else { Err(e) }
 }
 
+/// A contract still being agreed on.
+pub fn is_pending(status: &str) -> bool {
+    matches!(status, "draft" | "in-review" | "sent-for-signature")
+}
+
 /// A signed contract is in force, so it stops being a draft; an archived or expired one keeps its status.
 pub fn status_after_signing(status: &str) -> &str {
-    if status == "draft" { "active" } else { status }
+    if is_pending(status) { "active" } else { status }
 }
 
 // ---- Signing (documents and contracts alike) ----
@@ -563,7 +580,8 @@ pub fn apply_signature(
 
 // ---- Policies ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyInput {
     pub title: Option<String>,
@@ -760,7 +778,8 @@ pub fn recipients(rows: &[(String, String)]) -> Vec<(String, String)> {
 
 // ---- Acceptances ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptanceInput {
     pub email: Option<String>,
@@ -852,7 +871,7 @@ pub fn check_consent(title: &str, content: &str) -> FieldErrors {
             "Title must be 160 characters or fewer".into(),
         );
     }
-    let length = chars(content.trim());
+    let length = chars(crate::html::plain(content).trim());
     if length == 0 {
         e.insert("content".into(), "Consent text is required".into());
     } else if length < CONSENT_CONTENT_MIN {
@@ -866,7 +885,8 @@ pub fn check_consent(title: &str, content: &str) -> FieldErrors {
 
 // ---- Grievances ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct GrievanceInput {
     pub name: Option<String>,
@@ -1016,7 +1036,8 @@ pub fn check_officer(input: &OfficerInput) -> Result<Map<String, Value>, FieldEr
 
 // ---- Appeals ----
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(rename_all = "camelCase")]
 pub struct AppealInput {
     pub subject: Option<String>,
@@ -1028,6 +1049,8 @@ pub struct AppealInput {
     pub points: Option<f64>,
     pub remark: Option<String>,
     pub action_date: Option<String>,
+    /// The MCP tool calls it `appealReason`: `reason` is the engine's own argument.
+    #[schemars(skip)]
     pub reason: Option<String>,
     pub message: Option<String>,
 }
@@ -1321,6 +1344,7 @@ mod tests {
         .unwrap();
         assert_eq!(edit["endDate"], Value::Null);
         assert_eq!(status_after_signing("draft"), "active");
+        assert_eq!(status_after_signing("sent-for-signature"), "active");
         assert_eq!(status_after_signing("archived"), "archived");
         assert_eq!(status_after_signing("expired"), "expired");
     }

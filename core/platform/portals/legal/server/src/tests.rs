@@ -1,6 +1,9 @@
 //! The Legal API end to end against MongoDB (`TEST_MONGODB_URI`): a legal team member and an owner sign in with
 //! cookies; documents, contracts, policies, acceptances, grievances and appeals go through the routes.
 
+mod flows;
+mod public;
+
 use crate::Legal;
 use crate::routes::{
     ALREADY_DECIDED, ALREADY_NOTIFIED, CONTRACT_LOCKED, DOCUMENT_LOCKED, MANAGERS_ONLY,
@@ -246,7 +249,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.nisha,
             Method::DELETE,
-            &format!("/legal/documents/{copy_id}"),
+            &format!("/legal/delete/documents/{copy_id}"),
             None,
         )
         .await;
@@ -255,7 +258,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.nisha,
             Method::DELETE,
-            &format!("/legal/documents/{id}"),
+            &format!("/legal/delete/documents/{id}"),
             None,
         )
         .await;
@@ -264,7 +267,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.owner,
             Method::DELETE,
-            &format!("/legal/documents/{id}?version=1"),
+            &format!("/legal/delete/documents/{id}?version=1"),
             None,
         )
         .await;
@@ -273,7 +276,7 @@ async fn documents_are_numbered_versioned_cloned_and_locked_once_signed() {
         .call(
             &w.owner,
             Method::DELETE,
-            &format!("/legal/documents/{id}"),
+            &format!("/legal/delete/documents/{id}"),
             None,
         )
         .await;
@@ -465,9 +468,14 @@ async fn policies_keep_their_wordings_and_tell_who_accepted() {
             .all(ORG, "notices", &serde_json::Map::new())
             .await
             .unwrap();
-    assert_eq!(notices.len(), 2);
-    assert_eq!(notices[0].values["summary"], "Clearer wording");
-    assert_eq!(notices[0].values["status"], "queued");
+    let told: Vec<_> = notices
+        .iter()
+        .filter(|n| n.values["kind"] == "policy")
+        .collect();
+    assert_eq!(told.len(), 2);
+    let words = told[0].values["summary"].as_str().unwrap();
+    assert!(words.contains("Clearer wording"), "{words}");
+    assert_eq!(told[0].values["status"], "queued");
     let (s, e) = w
         .post(&w.owner, &format!("/legal/policies/{id}/notify"), json!({}))
         .await;

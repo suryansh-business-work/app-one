@@ -1,9 +1,12 @@
 /** Pieces every Legal page shares: loading and error states, the module of a page, labels, tones and confirmations. */
-import { canManage, FormDialog, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
+import { canManage, FormDialog, recordApi, useApi, usePortal, type Module, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
 import { Empty, Loading, Problem } from '@dashapp/platform-ui';
@@ -47,6 +50,11 @@ const TONES: Record<string, Tone> = {
   pending: 'warn', accepted: 'good', denied: 'bad',
   // Notices
   queued: 'info', sent: 'good', failed: 'bad',
+  // Signature requests
+  opened: 'info', declined: 'bad', cancelled: 'neutral',
+  // Requests to legal
+  new: 'warn', 'in-progress': 'info', waiting: 'warn', done: 'good',
+  low: 'neutral', normal: 'neutral', high: 'warn', urgent: 'bad',
 };
 
 export const toneOf = (_field: string, value: string): Tone | undefined => TONES[value];
@@ -65,6 +73,54 @@ export function OptionField({ module, field, value, onChange, error, label, ...r
       {(f?.options ?? []).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
+}
+
+/** The draft of a form, its errors, and a text box for one of its values. */
+export function useDraft<D extends object>(start: D | (() => D)) {
+  const [draft, setDraft] = useState<D>(start);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const put = (key: keyof D, value: D[keyof D]) => setDraft((d) => ({ ...d, [key]: value }));
+  const text = (key: keyof D & string, label: string, { helperText, ...rest }: Omit<TextFieldProps, 'label' | 'value' | 'onChange' | 'error'> = {}) => (
+    <TextField
+      fullWidth label={label} value={draft[key]} onChange={(e) => put(key, e.target.value as D[keyof D])}
+      error={Boolean(errors[key])} helperText={errors[key] ?? helperText} {...rest}
+    />
+  );
+  return { draft, errors, setErrors, put, text };
+}
+
+export const DAY: Pick<TextFieldProps, 'type' | 'slotProps'> = { type: 'date', slotProps: { inputLabel: { shrink: true } } };
+
+/** A button that picks one file; the input lies over it, so the keyboard and screen readers reach it. */
+export function FilePick({ label, name, accept, disabled, onPick }: Readonly<{ label: string; name: string; accept: string; disabled?: boolean; onPick: (file: File) => void }>) {
+  return (
+    <Button component="label" role={undefined} tabIndex={-1} variant="outlined" color="inherit" disabled={disabled} sx={{ '&:focus-within': { outline: 2, outlineOffset: 2 } }}>
+      {label}
+      <Box
+        component="input" type="file" accept={accept} aria-label={name} disabled={disabled}
+        onChange={(e: { target: HTMLInputElement }) => {
+          const file = e.target.files?.[0];
+          if (file) onPick(file);
+        }}
+        sx={{ position: 'absolute', inset: 0, width: '100%', opacity: 0, cursor: 'pointer' }}
+      />
+    </Button>
+  );
+}
+
+/** The record a page shows: picked in its list, or named in the address (`?open=<id>`), which is a link to share. */
+export function useOpened(module: string) {
+  const { org } = usePortal();
+  const [params, setParams] = useSearchParams();
+  const [picked, setPicked] = useState<PortalRecord | null>(null);
+  const id = params.get('open');
+  const here = picked?.id === id ? picked : null;
+  const found = useApi<PortalRecord>(id && !here ? recordApi(org.slug, module, id) : null);
+  const open = (next: PortalRecord | null) => {
+    setPicked(next);
+    setParams(next ? { open: next.id } : {}, { replace: true });
+  };
+  return { opened: id ? here ?? found.data : null, problem: id && !here ? found.error : null, open };
 }
 
 /** "Are you sure?" with the consequence spelled out. */

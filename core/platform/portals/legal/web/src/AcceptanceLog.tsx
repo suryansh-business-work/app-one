@@ -19,6 +19,7 @@ import { useState } from 'react';
 import { api, str, type AcceptanceDetail } from './api.ts';
 import { Empty, Loading, OptionField, Problem, useLabel, useModule } from './common.tsx';
 import { acceptanceSchema } from './schemas.ts';
+import { WordingView } from './wording.tsx';
 
 export function AcceptanceLog({ title }: Readonly<{ title: string }>) {
   const module = useModule('acceptances');
@@ -120,7 +121,7 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
               ['Signed as', str(a.values.signedName) || '—'],
               ['Organization', str(a.values.organization) || '—'],
               ['Policy number', str(a.values.policyNo) || '—'],
-              ['Wording fingerprint', <Box key="h" component="span" sx={{ fontFamily: 'monospace', fontSize: 12 }}>{str(a.values.contentHash).slice(0, 16) || '—'}</Box>],
+              ['Wording fingerprint', <Box key="h" component="span" sx={{ fontFamily: 'monospace', fontSize: '0.8125rem' }}>{str(a.values.contentHash).slice(0, 16) || '—'}</Box>],
             ]}
           />
           {detail.loading && !d && <Loading />}
@@ -135,7 +136,7 @@ export function AcceptanceDetailDialog({ acceptance, onClose }: Readonly<{ accep
           )}
           {d?.acceptedVersion && (
             <Card title={`Accepted wording (version ${d.acceptedVersion.versionNo})`}>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{d.acceptedVersion.content || '—'}</Typography>
+              <Box tabIndex={0} role="group" aria-label="Wording accepted" sx={{ maxHeight: 220, overflow: 'auto' }}><WordingView content={d.acceptedVersion.content} empty="—" /></Box>
             </Card>
           )}
           {d && d.policyHistory.length > 0 && (

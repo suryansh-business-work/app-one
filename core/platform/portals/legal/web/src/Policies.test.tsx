@@ -2,9 +2,11 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { definition, LEGAL, M, member, owner, page, privacy } from './fixtures.ts';
+import { definition, LEGAL, M, member, owner, page, privacy, unasked } from './fixtures.ts';
 import { Consents, Policies, PolicyForm } from './Policies.tsx';
 import { slugify } from './schemas.ts';
+
+vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), RichTextEditor: (await import('./testkit.tsx')).PlainEditor }));
 
 const list = (session = member) => renderPage(<Policies title="Policies" />, { definition, session });
 const form = (session = owner, onSaved = vi.fn()) => {
@@ -34,11 +36,12 @@ describe('Policies', () => {
     expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Title'), 'Cookie Policy');
     expect(within(dialog).getByLabelText('Slug')).toHaveValue('cookie-policy');
-    await userEvent.type(within(dialog).getByLabelText('Content'), 'We use cookies.');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: '<p>We use cookies.</p>' } });
+    await userEvent.type(within(dialog).getByLabelText('Type'), 'Cookie notice');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create policy' }));
     await waitFor(() => expect(api.to(`POST ${LEGAL}/policies`)).toHaveLength(1));
     expect(api.to(`POST ${LEGAL}/policies`)[0]?.body).toMatchObject({
-      title: 'Cookie Policy', slug: 'cookie-policy', category: 'other', status: 'draft', requiresAcceptance: true, sortOrder: 0, content: 'We use cookies.', notify: false,
+      title: 'Cookie Policy', slug: 'cookie-policy', category: 'other', status: 'draft', requiresAcceptance: true, sortOrder: 0, policyType: 'Cookie notice', content: '<p>We use cookies.</p>', notify: false,
     });
   });
 
@@ -63,20 +66,20 @@ describe('Policies', () => {
     const onSaved = form();
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).queryByText(/accepted this policy/)).not.toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Content'), ' Even less now.');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: '<p>We keep even less now.</p>' } });
     expect(await within(dialog).findByText('2 people have accepted this policy.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Tell everyone who accepted this policy about the change'));
     await userEvent.type(within(dialog).getByLabelText('What changed'), 'Shorter retention');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(api.to(`PUT ${LEGAL}/policies/p1`)[0]?.body).toMatchObject({ content: 'We keep little. Even less now.', notify: true, notifySummary: 'Shorter retention', version: 3 });
+    expect(api.to(`PUT ${LEGAL}/policies/p1`)[0]?.body).toMatchObject({ content: '<p>We keep even less now.</p>', notify: true, notifySummary: 'Shorter retention', version: 3 });
   });
 
   it('does not offer the notice to a member', async () => {
     mockApi({});
     form(member);
     const dialog = screen.getByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('Content'), ' More.');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: '<p>More.</p>' } });
     expect(within(dialog).queryByText(/Tell everyone/)).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Send change notice' })).not.toBeInTheDocument();
   });
@@ -116,10 +119,10 @@ describe('Consents', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New consent form' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Title'), 'Photo consent');
-    await userEvent.type(within(dialog).getByLabelText('Consent text'), 'Too short');
+    fireEvent.change(within(dialog).getByLabelText('Consent text'), { target: { value: '<p><strong>Too short</strong></p>' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create consent form' }));
     expect(await within(dialog).findByText('Consent text must be at least 20 characters')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Consent text'), ' but now it is long enough.');
+    fireEvent.change(within(dialog).getByLabelText('Consent text'), { target: { value: '<p>Too short, but now it is long enough.</p>' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create consent form' }));
     await waitFor(() => expect(api.to(`POST ${LEGAL}/policies`)).toHaveLength(1));
     expect(api.to(`POST ${LEGAL}/policies`)[0]?.body).toMatchObject({ category: 'consent', slug: 'photo-consent' });
@@ -203,6 +206,31 @@ describe('Policies, more', () => {
     fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Content'), { target: { value: 'Changed.' } });
     expect(await screen.findByText('0 people have accepted this policy.')).toBeInTheDocument();
     expect(screen.getByLabelText('Tell everyone who accepted this policy about the change')).toBeDisabled();
+  });
+
+  it('shows who was asked to accept, links the PDF and deletes after a warning', async () => {
+    const api = mockApi({ [`GET ${LEGAL}/policies/p1/signing`]: unasked, [`POST ${LEGAL}/policies/p1/ask`]: { asked: 1, skipped: 0, record: privacy }, [`DELETE ${LEGAL}/delete/policies/p1`]: { status: 204 } });
+    const onSaved = form();
+    expect(screen.getByRole('link', { name: 'PDF' })).toHaveAttribute('href', `${LEGAL}/policies/p1/pdf`);
+    await userEvent.click(screen.getByRole('button', { name: 'Asked to accept' }));
+    expect(await screen.findByText('Nobody was asked by email yet.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask people' }));
+    fireEvent.change(screen.getByLabelText('Email addresses'), { target: { value: 'a@x.com' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Asked 1 person.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument());
+    await userEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Asked to accept' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.to(`DELETE ${LEGAL}/delete/policies/p1`)[0]?.query.get('version')).toBe('3');
   });
 
   it('shows a history that failed, is empty, or has a wording with no author or text', async () => {

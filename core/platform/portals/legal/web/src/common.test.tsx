@@ -2,7 +2,7 @@ import { renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { isSigned, jsonList, num, str } from './api.ts';
+import { isSigned, num, str } from './api.ts';
 import { Confirm, OptionField, toneOf, useLabel, useModule } from './common.tsx';
 import { custom } from './custom.tsx';
 import { definition, member, nda, signedNda } from './fixtures.ts';
@@ -25,7 +25,7 @@ function Missing() {
 
 describe('Shared pieces', () => {
   it('registers every custom section of the portal', () => {
-    expect(Object.keys(custom).sort()).toEqual(['acceptance-log', 'appeals', 'consents', 'contracts', 'documents', 'grievance-officer', 'grievances', 'policies']);
+    expect(Object.keys(custom).sort()).toEqual(['acceptance-log', 'appeals', 'consents', 'contracts', 'documents', 'grievance-officer', 'grievances', 'policies', 'requests', 'settings', 'signatures', 'templates']);
   });
 
   it('labels a select value, keeps an unknown text and blanks anything else', () => {
@@ -83,11 +83,6 @@ describe('Shared pieces', () => {
     expect(num(2)).toBe(2);
     expect(num(Number.NaN)).toBeNull();
     expect(num('2')).toBeNull();
-    expect(jsonList('[{"a":1}]')).toEqual([{ a: 1 }]);
-    expect(jsonList('{"a":1}')).toEqual([]);
-    expect(jsonList('not json')).toEqual([]);
-    expect(jsonList('  ')).toEqual([]);
-    expect(jsonList(null)).toEqual([]);
     expect(isSigned(signedNda)).toBe(true);
     expect(isSigned(nda)).toBe(false);
   });

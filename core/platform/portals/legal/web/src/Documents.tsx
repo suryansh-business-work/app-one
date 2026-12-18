@@ -1,9 +1,10 @@
 /**
- * Legal documents: each with a number, a type from a grouped list (or any other), its wording, and every earlier
- * wording kept as a version. A document can be cloned, printed, switched off and signed; once signed it is locked.
+ * Legal documents: each with a number, a type from a grouped list (or any other), its wording or an attached file,
+ * and every earlier wording kept as a version. A document can be cloned, printed, saved as a PDF, switched off, sent
+ * for signature and signed; once signed it is locked. `?open=<id>` opens one.
  */
 import {
-  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, StatusChip, useApi, usePortal, type PortalRecord,
+  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, plainTextOf, StatusChip, useApi, usePortal, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -19,28 +20,31 @@ import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { api, isSigned, jsonList, num, str, type Items, type Signatory } from './api.ts';
-import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useLabel, useModule } from './common.tsx';
+import { api, isSigned, num, str, type Items } from './api.ts';
+import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useLabel, useModule, useOpened } from './common.tsx';
 import { categoryOfType, DOCUMENT_TYPES, editDocumentSchema, newDocumentSchema } from './schemas.ts';
 import { SignDialog } from './SignDialog.tsx';
+import { AttachmentLine, SigningCard } from './Signing.tsx';
+import { printWording, toHtml, WordingField, WordingView } from './wording.tsx';
 
 export const LOCKED = 'This document is signed and can no longer be edited.';
 
 export function Documents({ title }: Readonly<{ title: string }>) {
   const module = useModule('documents');
   const [creating, setCreating] = useState(false);
-  const [open, setOpen] = useState<PortalRecord | null>(null);
+  const { opened, problem, open: setOpen } = useOpened('documents');
   const [reloadKey, setReloadKey] = useState(0);
   const refresh = () => setReloadKey((k) => k + 1);
 
   return (
     <Stack spacing={2}>
       <Typography variant="h1">{title}</Typography>
+      {problem && <Problem error={problem} />}
       <LogView
         module={module}
         tabs={{ field: 'category', all: 'All documents' }}
         filters={['signingStatus']}
-        columns={['title', 'documentNo', 'documentType', 'category', 'signingStatus', 'active']}
+        columns={['title', 'documentNo', 'documentType', 'category', 'signingStatus', 'signedAt', 'versionCount', 'active']}
         tone={toneOf}
         reloadKey={reloadKey}
         onOpen={setOpen}
@@ -54,10 +58,10 @@ export function Documents({ title }: Readonly<{ title: string }>) {
           onSaved={(doc) => { setCreating(false); refresh(); setOpen(doc); }}
         />
       )}
-      {open && (
+      {opened && (
         <DocumentDetail
-          key={open.id}
-          document={open}
+          key={opened.id}
+          document={opened}
           onClose={() => setOpen(null)}
           onChanged={(doc) => { refresh(); setOpen(doc); }}
         />
@@ -111,36 +115,9 @@ export function DocumentForm({ document, onClose, onSaved }: Readonly<{ document
       />
       <OptionField module="documents" field="category" value={draft.category} onChange={(v) => setDraft((d) => ({ ...d, category: v }))} error={errors.category} />
       <TextField label="Description" value={draft.description} onChange={set('description')} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
-      <TextField label="Content" value={draft.content} onChange={set('content')} error={Boolean(errors.content)} helperText={errors.content} size="small" fullWidth multiline minRows={8} />
+      <WordingField label="Content" value={draft.content} onChange={(content) => setDraft((d) => ({ ...d, content }))} error={errors.content} />
     </FormDialog>
   );
-}
-
-function SignatoryList({ record }: Readonly<{ record: PortalRecord }>) {
-  const list = jsonList<Signatory>(record.values.signatories);
-  if (list.length === 0) return null;
-  return (
-    <Stack spacing={0.5}>
-      <Typography variant="subtitle2">Signatures</Typography>
-      {list.map((s) => (
-        <Typography key={s.email} variant="body2">
-          {s.fullName} ({s.designation}, {s.initials}) — {s.signedAt ? `signed ${formatDateTime(s.signedAt)}` : 'not signed yet'}
-        </Typography>
-      ))}
-    </Stack>
-  );
-}
-
-const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-
-/** A printable copy of the wording in a new window. */
-export function printDocument(record: PortalRecord) {
-  const win = window.open('', '_blank');
-  if (!win) return;
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ESCAPES[c] as string);
-  win.document.write(`<!doctype html><title>${esc(str(record.values.title))}</title><body style="font-family:serif;max-width:720px;margin:40px auto;white-space:pre-wrap"><h1>${esc(str(record.values.title))}</h1>${esc(str(record.values.content))}</body>`);
-  win.document.close();
-  win.print();
 }
 
 type Dialog = 'edit' | 'sign' | 'delete' | null;
@@ -186,9 +163,10 @@ export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ docu
           />
           {str(doc.values.description) && <Typography variant="body2" color="text.secondary">{str(doc.values.description)}</Typography>}
           <Card title="Content">
-            <Box sx={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{str(doc.values.content) || <Empty>No content yet.</Empty>}</Box>
+            <WordingView content={str(doc.values.content)} />
           </Card>
-          <SignatoryList record={doc} />
+          <AttachmentLine module="documents" record={doc} locked={signed || Boolean(str(doc.values.signatories))} onChanged={changed} />
+          <SigningCard module="documents" record={doc} onChanged={changed} />
           <Card title="Update history">
             {versions.loading && !versions.data && <Loading />}
             {versions.error && <Problem error={versions.error} retry={versions.reload} />}
@@ -198,7 +176,7 @@ export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ docu
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
                   Version {num(v.values.versionNo) ?? '—'} · replaced {formatDateTime(v.createdAt)} by {str(v.values.editedBy) || 'someone'}
                 </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{str(v.values.content)}</Typography>
+                <Box tabIndex={0} role="group" aria-label={`Version ${num(v.values.versionNo) ?? ''}`} sx={{ maxHeight: 160, overflow: 'auto', color: 'text.secondary' }}><WordingView content={str(v.values.content)} empty="No wording." /></Box>
               </Box>
             ))}
           </Card>
@@ -210,8 +188,9 @@ export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ docu
           label="Active"
           sx={{ mr: 'auto', ml: 1 }}
         />
-        <Button color="inherit" onClick={() => printDocument(doc)}>Print</Button>
-        <Button color="inherit" onClick={() => void navigator.clipboard?.writeText(str(doc.values.content))}>Copy text</Button>
+        <Button color="inherit" component="a" href={api.pdf(org.slug, 'documents', doc.id)}>PDF</Button>
+        <Button color="inherit" onClick={() => printWording(doc)}>Print</Button>
+        <Button color="inherit" onClick={() => void navigator.clipboard?.writeText(plainTextOf(toHtml(str(doc.values.content))))}>Copy text</Button>
         <Button color="inherit" onClick={() => void act(() => api.cloneDocument(org.slug, doc.id))}>Clone</Button>
         <Button color="error" onClick={() => setDialog('delete')}>Delete</Button>
         <Button color="inherit" disabled={signed} onClick={() => setDialog('edit')}>Edit</Button>
@@ -227,7 +206,7 @@ export function DocumentDetail({ document, onClose, onChanged }: Readonly<{ docu
           danger
           onClose={() => setDialog(null)}
           onConfirm={async () => {
-            await api.deleteDocument(org.slug, doc.id, doc.version);
+            await api.remove(org.slug, 'documents', doc);
             setDialog(null);
             onChanged(null);
             onClose();

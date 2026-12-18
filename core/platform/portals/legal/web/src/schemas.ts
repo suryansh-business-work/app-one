@@ -48,6 +48,7 @@ export const contractSchema = z
     endDate: optionalDay,
     autoRenews: z.boolean(),
     owner: z.string().trim(),
+    ownerEmail: z.string().trim().refine((v) => !v || EMAIL.test(v), 'Enter a valid email address'),
     description: z.string().trim().max(2000, 'Description is too long'),
     content: z.string(),
     documentUrl: z.string().trim().refine((v) => !v || /^https?:\/\//.test(v), 'Enter a link starting with https://'),
@@ -134,6 +135,12 @@ export const appealSchema = z.object({
 export const decisionSchema = z
   .object({ decision: z.enum(['accept', 'deny']), note: z.string().trim().max(1000, 'Please keep the note under 1000 characters') })
   .refine((v) => v.decision === 'accept' || v.note, { message: 'Say why the appeal is denied', path: ['note'] });
+
+/** Policy types offered when a policy is made (any other may be typed). */
+export const POLICY_TYPES = [
+  'Privacy policy', 'Terms of use', 'Cookie policy', 'Refund and cancellation', 'Shipping and delivery', 'Acceptable use', 'Community guidelines',
+  'Data retention', 'Security', 'Code of conduct', 'Anti-harassment', 'Whistleblower', 'Conflict of interest', 'Vendor code',
+];
 
 /** Document types, grouped, offered when a document is made (any other type may be typed). */
 export const DOCUMENT_TYPE_GROUPS: ReadonlyArray<{ group: string; category: string; options: string[] }> = [

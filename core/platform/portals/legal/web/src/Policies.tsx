@@ -3,8 +3,9 @@
  * and whether people must accept them. Every change of wording keeps the old one; when a published policy changes,
  * everyone who accepted it can be told.
  */
-import { check, FormDialog, formatDateTime, LogView, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { check, FormDialog, formatDateTime, LogView, plainTextOf, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -19,12 +20,16 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { AcceptanceForm } from './AcceptanceLog.tsx';
 import { api, num, str, type PolicyHistory, type Reach } from './api.ts';
-import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useManager, useModule } from './common.tsx';
-import { consentSchema, policySchema, slugify } from './schemas.ts';
+import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useManager, useModule, useOpened } from './common.tsx';
+import { consentSchema, POLICY_TYPES, policySchema, slugify } from './schemas.ts';
+import { SigningCard } from './Signing.tsx';
+import { toHtml, WordingField, WordingView } from './wording.tsx';
 
 export function Policies({ title, consent = false }: Readonly<{ title: string; consent?: boolean }>) {
   const module = useModule('policies');
-  const [editing, setEditing] = useState<PortalRecord | 'new' | null>(null);
+  const [creating, setCreating] = useState(false);
+  const { opened, problem, open } = useOpened('policies');
+  const close = () => { setCreating(false); open(null); };
   const [recording, setRecording] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const noun = consent ? 'consent form' : 'policy';
@@ -37,6 +42,7 @@ export function Policies({ title, consent = false }: Readonly<{ title: string; c
           The wording people agree to when they give consent. Each consent is recorded with the exact wording and the name it was signed with.
         </Typography>
       )}
+      {problem && <Problem error={problem} />}
       <LogView
         module={module}
         pinned={consent ? { category: 'consent' } : {}}
@@ -45,22 +51,22 @@ export function Policies({ title, consent = false }: Readonly<{ title: string; c
         columns={['title', 'policyNo', 'slug', 'category', 'status', 'effectiveDate', 'requiresAcceptance']}
         tone={toneOf}
         reloadKey={reloadKey}
-        onOpen={setEditing}
+        onOpen={open}
         empty={consent ? 'No consent forms yet.' : 'No policies yet.'}
         actions={(
           <Stack direction="row" spacing={1}>
             {consent && <Button color="inherit" onClick={() => setRecording(true)}>Record consent</Button>}
-            <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>{`New ${noun}`}</Button>
+            <Button variant="contained" color="inherit" onClick={() => setCreating(true)}>{`New ${noun}`}</Button>
           </Stack>
         )}
       />
-      {editing && (
+      {(creating || opened) && (
         <PolicyForm
-          key={editing === 'new' ? 'new' : editing.id}
-          policy={editing === 'new' ? null : editing}
+          key={opened?.id ?? 'new'}
+          policy={opened}
           consent={consent}
-          onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); setReloadKey((k) => k + 1); }}
+          onClose={close}
+          onSaved={() => { close(); setReloadKey((k) => k + 1); }}
         />
       )}
       {recording && <AcceptanceForm consent onClose={() => setRecording(false)} onSaved={() => setRecording(false)} />}
@@ -118,7 +124,7 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
   const [notify, setNotify] = useState(false);
   const [summary, setSummary] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [view, setView] = useState<'history' | 'notice' | null>(null);
+  const [view, setView] = useState<'history' | 'notice' | 'people' | 'delete' | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const set = (key: keyof Draft) => (e: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [key]: e.target.value, ...(key === 'title' && !slugTouched ? { slug: slugify(e.target.value) } : {}) }));
@@ -142,7 +148,7 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
         const checked = check(policySchema, draft);
         const found: Record<string, string> = checked.ok ? {} : { ...checked.errors };
         if (draft.category === 'consent') {
-          const c = check(consentSchema, draft);
+          const c = check(consentSchema, { ...draft, content: plainTextOf(toHtml(draft.content)) });
           if (!c.ok) Object.assign(found, c.errors);
         }
         if (!checked.ok || Object.keys(found).length) return { fields: found };
@@ -155,9 +161,12 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
       }}
     >
       {policy && (
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
           <Button size="small" color="inherit" onClick={() => setView('history')}>Version history ({(num(policy.values.versionCount) ?? 0) + 1})</Button>
           {manager && policy.values.status === 'published' && <Button size="small" color="inherit" onClick={() => setView('notice')}>Send change notice</Button>}
+          <Button color="inherit" onClick={() => setView('people')}>Asked to accept</Button>
+          <Button color="inherit" component="a" href={api.pdf(org.slug, 'policies', policy.id)}>PDF</Button>
+          {manager && <Button color="error" onClick={() => setView('delete')}>Delete</Button>}
         </Stack>
       )}
       {done && <Alert severity="success">{done}</Alert>}
@@ -172,7 +181,11 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
         <OptionField module="policies" field="status" value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} error={errors.status} />
-        {text('policyType', 'Type')}
+        <Autocomplete
+          freeSolo fullWidth options={POLICY_TYPES} inputValue={draft.policyType}
+          onInputChange={(_, policyType) => setDraft((d) => ({ ...d, policyType }))}
+          renderInput={(params) => <TextField {...params} label="Type" />}
+        />
         {text('revision', 'Revision')}
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -188,11 +201,29 @@ export function PolicyForm({ policy, consent, onClose, onSaved }: Readonly<{ pol
         control={<Switch checked={draft.requiresAcceptance} onChange={(e) => setDraft((d) => ({ ...d, requiresAcceptance: e.target.checked }))} />}
         label="People must accept it"
       />
-      {text('content', consent ? 'Consent text' : 'Content', { multiline: true, minRows: 8 })}
+      <WordingField label={consent ? 'Consent text' : 'Content'} value={draft.content} onChange={(content) => setDraft((d) => ({ ...d, content }))} error={errors.content} />
       {policy && reworded && manager && draft.status === 'published' && (
         <NotifyField policy={policy} notify={notify} summary={summary} onNotify={setNotify} onSummary={setSummary} />
       )}
     </FormDialog>
+      {view === 'people' && policy && (
+        <Dialog open onClose={() => setView(null)} fullWidth maxWidth="md" aria-labelledby="people-title">
+          <DialogTitle id="people-title">{str(policy.values.title)}</DialogTitle>
+          <DialogContent dividers><SigningCard module="policies" record={policy} onChanged={() => {}} /></DialogContent>
+          <DialogActions><Button color="inherit" onClick={() => setView(null)}>Close</Button></DialogActions>
+        </Dialog>
+      )}
+      {view === 'delete' && policy && (
+        <Confirm
+          title={`Delete ${noun}?`} confirmLabel="Delete" danger onClose={() => setView(null)}
+          onConfirm={async () => {
+            await api.remove(org.slug, 'policies', policy);
+            onSaved();
+          }}
+        >
+          “{str(policy.values.title)}” is taken down and nobody can accept it any more. Who accepted it stays on record.
+        </Confirm>
+      )}
       {view === 'history' && policy && <VersionsDialog policy={policy} onClose={() => setView(null)} />}
       {view === 'notice' && policy && (
         <NoticeDialog policy={policy} onClose={() => setView(null)} onSent={(n) => { setView(null); setDone(`Change notice queued for ${n} ${n === 1 ? 'person' : 'people'}.`); }} />
@@ -218,7 +249,7 @@ export function VersionsDialog({ policy, onClose }: Readonly<{ policy: PortalRec
               Version {w.versionNo}{w.isCurrent ? ' (current)' : ''} · {formatDateTime(w.createdAt)} · {w.editedBy || 'unknown author'}
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{w.contentHash.slice(0, 12)}</Typography>
-            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto' }}>{w.content || '—'}</Typography>
+            <Box tabIndex={0} role="group" aria-label={`Version ${w.versionNo}`} sx={{ maxHeight: 200, overflow: 'auto' }}><WordingView content={w.content} empty="—" /></Box>
           </Box>
         ))}
       </DialogContent>
