@@ -1,9 +1,10 @@
 /**
  * What Duncit's CRM shell adds around every page, built inside the CRM because the shared shell is generic:
  *
- * - Named colour themes (Duncit `colorThemes.ts`): DashApp's own accent, or one of Duncit's nine (Violet, Duncit Red,
- *   Coral, Saffron, Emerald, Teal, Ocean, Indigo, Berry). Each person picks one in My profile; it is kept per browser
- *   (`crm_color_theme`) and the accent follows it in light and dark mode, in the menu and on every page.
+ * - Named colour themes (Duncit `colorThemes.ts`): DashApp's own accent, or one of nine more (Violet, Red,
+ *   Coral, Saffron, Emerald, Teal, Ocean, Indigo, Berry). Each person picks one in My profile; it is kept on their
+ *   account (layout board `crm-appearance`) with a copy in the browser (`crm_color_theme`) so pages paint right at
+ *   once, and the accent follows it in light and dark mode, in the menu and on every page.
  * - The call window for the whole portal (Duncit's `CallSessionProvider`): a call stays on screen on every page.
  * - "Page not found" for an address under a section that has no such page.
  * - My profile (Duncit's ProfilePage): who you are, your role, the colour theme, light or dark, and Sign out.
@@ -15,18 +16,18 @@ import Chip from '@mui/material/Chip';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { sectionPath, SectionHeader, ThemeToggle, usePortal } from '@dashapp/platform-ui';
+import { loadLayout, notifyError, saveLayout, sectionPath, SectionHeader, ThemeToggle, usePortal } from '@dashapp/platform-ui';
 import { useEffect, useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { CallProvider } from '../leads/detail/CallWindow.tsx';
 
 export type ColorTheme = { id: string; label: string; light: string | null; dark: string | null };
 
-/** DashApp's accent first (the default), then Duncit's nine themes with their light and dark accents. */
+/** DashApp's accent first (the default), then nine themes with their light and dark accents. */
 export const COLOR_THEMES: readonly ColorTheme[] = [
   { id: 'dashapp', label: 'DashApp', light: null, dark: null },
   { id: 'violet', label: 'Violet', light: '#693bba', dark: '#8860cd' },
-  { id: 'duncitRed', label: 'Duncit Red', light: '#d32222', dark: '#de3535' },
+  { id: 'red', label: 'Red', light: '#d32222', dark: '#de3535' },
   { id: 'coral', label: 'Coral', light: '#d04725', dark: '#d04725' },
   { id: 'saffron', label: 'Saffron', light: '#af640e', dark: '#af640e' },
   { id: 'emerald', label: 'Emerald', light: '#27865a', dark: '#27865a' },
@@ -37,13 +38,18 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
 ];
 export const THEME_KEY = 'crm_color_theme';
 export const DEFAULT_THEME = 'dashapp';
+/** The engine's per-person store (`/layouts/:board`) the pick is kept in: `{ theme }`. */
+export const THEME_BOARD = 'crm-appearance';
+/** Names earlier releases kept in the browser. */
+const RENAMED: Record<string, string> = { duncitRed: 'red' };
 
 const listeners = new Set<() => void>();
 
 export function readColorTheme(): string {
   try {
-    const id = window.localStorage.getItem(THEME_KEY);
-    return COLOR_THEMES.some((t) => t.id === id) ? id! : DEFAULT_THEME;
+    const kept = window.localStorage.getItem(THEME_KEY) ?? DEFAULT_THEME;
+    const id = RENAMED[kept] ?? kept;
+    return COLOR_THEMES.some((t) => t.id === id) ? id : DEFAULT_THEME;
   } catch {
     return DEFAULT_THEME;
   }
@@ -67,6 +73,36 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
     window.removeEventListener('storage', onStorage);
   };
+}
+
+/** Whose theme this page load already read, and how often a theme was picked here (a late answer never undoes a pick). */
+const loaded = new Set<string>();
+let picks = 0;
+
+/** Picks a theme for this person: shown at once, then kept on their account. */
+export async function pickColorTheme(org: string, id: string): Promise<void> {
+  picks += 1;
+  saveColorTheme(id);
+  try {
+    await saveLayout(org, THEME_BOARD, { theme: id });
+  } catch {
+    notifyError('The colour theme could not be saved to your account. It stays in this browser.');
+  }
+}
+
+/** Reads the theme kept on the person's account, once per page load and organization. */
+function useAccountTheme(org: string, email: string) {
+  useEffect(() => {
+    const who = `${org} ${email}`;
+    if (loaded.has(who)) return;
+    loaded.add(who);
+    const before = picks;
+    loadLayout<{ theme?: string }>(org, THEME_BOARD)
+      .then((kept) => {
+        if (picks === before && COLOR_THEMES.some((t) => t.id === kept?.theme)) saveColorTheme(kept!.theme!);
+      })
+      .catch(() => { loaded.delete(who); }); // the browser's copy stands; the next page asks again
+  }, [org, email]);
 }
 
 /** The colour theme this person picked, live across tabs. */
@@ -135,8 +171,9 @@ export function hasSubpath(pathname: string, base: string): boolean {
 }
 
 function Frame({ id, title, Page }: Readonly<{ id: string; title: string; Page: ComponentType<{ title: string }> }>) {
-  const { org } = usePortal();
+  const { org, session } = usePortal();
   const { pathname } = useLocation();
+  useAccountTheme(org.slug, session.user.email);
   const base = sectionPath(org.slug, id);
   const missing = !OWNS_SUBPATHS.has(id) && hasSubpath(pathname, base);
   return (
@@ -181,6 +218,7 @@ export function ProfilePage({ title }: Readonly<{ title: string }>) {
   const signOut = () => {
     try {
       window.sessionStorage.removeItem('crm.callTarget');
+      window.localStorage.removeItem(THEME_KEY); // the next person here starts from their own
     } catch {
       // nothing to clear
     }
@@ -202,9 +240,9 @@ export function ProfilePage({ title }: Readonly<{ title: string }>) {
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack spacing={1.5}>
           <Typography variant="subtitle1" component="h2">Appearance</Typography>
-          <Typography variant="body2" color="text.secondary">The colour theme sets the accent of the menu, buttons and highlights. It is kept in this browser.</Typography>
+          <Typography variant="body2" color="text.secondary">The colour theme sets the accent of the menu, buttons and highlights. It is kept on your account and follows you to every device.</Typography>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }} role="group" aria-label="Colour theme">
-            {COLOR_THEMES.map((t) => <Swatch key={t.id} t={t} picked={t.id === picked} onPick={() => saveColorTheme(t.id)} />)}
+            {COLOR_THEMES.map((t) => <Swatch key={t.id} t={t} picked={t.id === picked} onPick={() => void pickColorTheme(org.slug, t.id)} />)}
           </Stack>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <Typography variant="body2">Light or dark</Typography>

@@ -2,6 +2,7 @@
 //! AI), broadcasts with a sending plan, and lead import / export / AI fill. Reads answer what the pages show; writes
 //! need a reason; deleting leads, cleaning the audience, starting or stopping a broadcast also need `confirm: true`.
 
+use crate::leads::activity::{self, ActivityQuery};
 use crate::leads::audience::{self, BulkEdit, ListInput, Selector, TableQuery};
 use crate::leads::broadcasts::{self, RecipientQuery, SafetyInput};
 use crate::leads::import;
@@ -11,6 +12,9 @@ use portal_engine::mcp::{McpTool, ToolCall};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+
+/// Rows of one `crm_export_audience` answer.
+const EXPORT_PAGE: usize = 500;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -191,6 +195,13 @@ pub fn tools() -> Vec<McpTool> {
             },
         ),
         McpTool::read(
+            "crm_my_activity",
+            "What the signed-in person did between two days (both included, at most 731 days): calls placed and to how many different people, lead stages moved, manual logs added, edited and deleted, with a row per day (up to 62 days) or per month. Only ever their own activity.",
+            |call: ToolCall, a: ActivityQuery| async move {
+                activity::mine(&call.state.records, &call.org, &by(&call), &a).await
+            },
+        ),
+        McpTool::read(
             "crm_leads_dashboard",
             "The leads dashboard: totals (open, won, lost, conversion and win rate, unassigned, high priority, overdue, scored, qualified, average quality), the trend with its bucket, by type, stages, priorities, quality bands, sources, cities, follow-ups, ages, contact coverage, owners and the WhatsApp audience. A null rate means not enough data.",
             |call: ToolCall, a: LeadFilter| async move {
@@ -233,6 +244,17 @@ pub fn tools() -> Vec<McpTool> {
             "A page of the audience table for a selection: name, phone, stage, city, area, tags and AI tags, left out, replied.",
             |call: ToolCall, a: TableQuery| async move {
                 audience::table(&call.state.records, &call.org, &a).await
+            },
+        ),
+        McpTool::read(
+            "crm_export_audience",
+            "Every lead of a selection as export rows (name, phone, WhatsApp, email, city, area, type, stage, tags, left out), in the table's order: the Export button of Audience. At most 500 rows an answer, starting at page (pageSize is ignored); total says how many match.",
+            |call: ToolCall, a: TableQuery| async move {
+                let rows = audience::export(&call.state.records, &call.org, &a).await?;
+                let total = rows.len();
+                let skip = (a.page.unwrap_or(1).max(1) - 1) * EXPORT_PAGE;
+                let rows: Vec<_> = rows.into_iter().skip(skip).take(EXPORT_PAGE).collect();
+                Ok(json!({ "headers": audience::EXPORT_HEADERS, "rows": rows, "total": total }))
             },
         ),
         McpTool::read(

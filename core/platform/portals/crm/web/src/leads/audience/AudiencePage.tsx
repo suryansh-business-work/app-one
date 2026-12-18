@@ -5,7 +5,7 @@
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, COUNTRY_DIALS, describeFilterTree, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
+  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
   useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -31,7 +31,7 @@ import TableSortLabel from '@mui/material/TableSortLabel';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Empty, Loading, Problem } from '../../common.tsx';
 import {
-  aiFilter, aiLists, askInsight, bulkDelete, bulkEdit, cleanData, countAudience, deleteList, facetsPath, insightPath, listsPath, saveList, startTagging,
+  aiFilter, aiLists, askInsight, bulkDelete, bulkEdit, cleanData, countAudience, deleteList, exportAudience, facetsPath, insightPath, listsPath, saveList, startTagging,
   statsPath, tablePage, type AudienceList, type AudiencePage as Page, type AudienceRow, type AudienceStats, type BulkEdit, type Facets, type InsightAnswer,
   type Selector, type Suggestion,
 } from './api.ts';
@@ -236,6 +236,7 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
   const sel: Selector = { filter: combined(filter, chips), list: list || null, q };
   const target: Selector = all ? sel : { ids: ticked };
   const key = JSON.stringify(sel);
+  const sorting = sort ? { sort: sort.key, dir: sort.dir } : {};
 
   useEffect(() => {
     const c = new AbortController();
@@ -314,15 +315,13 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
             } catch (e) { notifyError((e as Error).message); }
           })()}>Send</Button>
           <Button size="small" onClick={() => void act(async () => { await startTagging(org.slug, target); return 'AI tagging started. Follow it in Jobs.'; })}>Tag with AI</Button>
-          <Button size="small" onClick={() => {
-            const csv = ['Name,Phone,Email,City,Stage', ...rows.filter((r) => all || ticked.includes(r.id)).map((r) => [r.name, r.phone ?? '', r.email ?? '', r.city ?? '', r.stageName].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','))].join('\n');
-            const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'audience.csv';
-            link.click();
-            URL.revokeObjectURL(url);
-          }}>Export</Button>
+          <Button size="small" onClick={() => void (async () => {
+            try {
+              const file = await exportAudience(org.slug, { ...target, ...sorting });
+              downloadBlob(new Blob([file.csv], { type: 'text/csv' }), 'audience.csv');
+              notifySuccess(`Exported ${file.total} leads.`);
+            } catch (e) { notifyError((e as Error).message); }
+          })()}>Export</Button>
           {manager && <Button size="small" color="error" onClick={() => void (async () => {
             if (!(await confirm({ title: `Delete ${picked} leads?`, message: 'They go to the bin and can be restored.', confirmLabel: 'Delete', destructive: true }))) return;
             await act(async () => `Deleted ${(await bulkDelete(org.slug, target)).deleted} leads.`);

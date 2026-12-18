@@ -92,15 +92,16 @@ describe('Audience › Leads, the table', () => {
     expect(await screen.findByText('No leads match.')).toBeInTheDocument();
   });
 
-  it('ticks and unticks rows and the page, clears the selection, and exports the picked rows as CSV', async () => {
+  it('ticks and unticks rows and the page, clears the selection, and exports every picked lead as CSV', async () => {
     const blobs: Blob[] = [];
     const urls = URL as unknown as { createObjectURL?: (b: Blob) => string; revokeObjectURL?: (u: string) => void };
     const saved = { create: urls.createObjectURL, revoke: urls.revokeObjectURL };
     urls.createObjectURL = (b: Blob) => { blobs.push(b); return 'blob:x'; };
     urls.revokeObjectURL = vi.fn();
-    onTestFinished(() => { urls.createObjectURL = saved.create; urls.revokeObjectURL = saved.revoke; });
+    onTestFinished(() => { urls.createObjectURL = saved.create; urls.revokeObjectURL = saved.revoke ?? (() => undefined); });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    mockApi(base());
+    const api = mockApi({ ...base(two, 60), [`POST ${CRM}/audience/export`]: { csv: 'Name\r\nBlue Cafe\r\n', total: 1 } });
+    const asked = () => api.to(`POST ${CRM}/audience/export`).at(-1)?.body;
     renderPage(<AudiencePage title="Audience" />, { session: member, definition });
     await screen.findByRole('table', { name: 'Audience' });
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Blue Cafe' }));
@@ -109,15 +110,26 @@ describe('Audience › Leads, the table', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Red "Cafe"' }));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await dismiss('Exported 1 leads.');
     expect(click).toHaveBeenCalledTimes(1);
-    expect(await blobs[0]!.text()).toBe('Name,Phone,Email,City,Stage\n"Blue Cafe","","blue@x.com","","New"');
+    expect(await blobs[0]!.text()).toBe('Name\r\nBlue Cafe\r\n');
+    expect(asked()).toEqual({ ids: ['a'] });
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
     expect(screen.queryByLabelText('Bulk actions')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
+    // "Select all matching" asks for the whole filter in the table's order, not for the page on screen.
+    await userEvent.click(screen.getByRole('button', { name: 'Select all 60 matching' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Name' }));
+    api.set(`POST ${CRM}/audience/export`, { csv: 'Name\r\n', total: 60 });
     await userEvent.click(screen.getByRole('button', { name: 'Export' }));
-    expect(await blobs[1]!.text()).toContain('"Red ""Cafe""","",""');
+    await dismiss('Exported 60 leads.');
+    expect(asked()).toEqual({ filter: null, list: null, q: '', sort: 'name', dir: 'asc' });
+    api.set(`POST ${CRM}/audience/export`, fail('Export is down'));
+    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText('Export is down')).toBeInTheDocument();
+    expect(click).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.queryByLabelText('Bulk actions')).not.toBeInTheDocument();
     click.mockRestore();

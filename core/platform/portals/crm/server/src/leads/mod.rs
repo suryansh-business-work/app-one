@@ -2,6 +2,7 @@
 //! rules, the leads table (search, filters, sort, nearby), the lead form's routes, the forward-only status, the
 //! lead stage and dynamic field settings, the "Recalculate scores" job and the lead MCP tools.
 
+pub mod activity;
 pub mod ai;
 pub mod audience;
 mod audience_routes;
@@ -58,6 +59,7 @@ pub fn router() -> Router<AppState> {
         .merge(detail_routes::router())
         .merge(tab_routes::router())
         .merge(reports::router())
+        .merge(activity::router())
         .merge(audience_routes::router())
         .merge(import::router())
 }

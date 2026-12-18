@@ -237,8 +237,9 @@ describe('Leads section routes, more', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save & Continue' }));
     expect(await screen.findByRole('heading', { name: 'Edit lead' })).toBeInTheDocument();
     await waitFor(() => expect(api.to(`GET ${CRM}/leads/l5/form`)).toHaveLength(1), { timeout: 5000 });
-    expect(await screen.findByDisplayValue('Blue Cafe', {}, { timeout: 5000 })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // The saved form is swapped for the loaded one, so look again each time instead of keeping the first input found.
+    await waitFor(() => expect(screen.getByDisplayValue('Blue Cafe')).toBeInTheDocument(), { timeout: 5000 });
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('View is down')).toBeInTheDocument();
     expect(api.to(`POST ${CRM}/leads`)).toHaveLength(1);
   }, 15_000);

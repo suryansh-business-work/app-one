@@ -232,6 +232,97 @@ async fn the_home_dashboard_leads_dashboard_and_funnel_read_on_the_server() {
 }
 
 #[tokio::test]
+async fn my_activity_counts_only_what_the_person_did() {
+    let w = world().await;
+    let id = w.lead("Blue Cafe", "+91 98765 43210", json!({})).await;
+    let today = crate::leads::insights::local_day(crate::store::now_ms(), 330);
+    let path = format!("/crm/my-activity?from={today}&to={today}&utcOffset=330");
+    let empty = w.ok(&w.member, Method::GET, &path, None).await;
+    // Creating a lead puts it in its first stage; that is not a stage change.
+    assert_eq!(empty["statusChanges"], 0, "{empty}");
+    assert_eq!(empty["bucket"], "DAY");
+    assert_eq!(
+        empty["trend"],
+        json!([{ "period": today, "calls": 0, "statusChanges": 0, "manualLogs": 0 }])
+    );
+
+    let db = &w.h.records.db;
+    crate::store::add_history(db, ORG, &id, "new", "contacted", "sam@acme.com")
+        .await
+        .unwrap();
+    crate::store::add_history(db, ORG, &id, "contacted", "won", "owner@acme.com")
+        .await
+        .unwrap();
+    let call = |to: &str, kind: &str, by: &str| crate::leads::comms::NewLog {
+        kind: kind.into(),
+        lead: id.clone(),
+        contact_value: to.into(),
+        by: by.into(),
+        ..Default::default()
+    };
+    for n in [
+        call("+919876543210", "CALL", "sam@acme.com"),
+        call("+919876543210", "CALL", "sam@acme.com"),
+        call("+919876543211", "CALL", "sam@acme.com"),
+        call("a@b.com", "EMAIL", "sam@acme.com"),
+        call("+919876543212", "CALL", "owner@acme.com"),
+    ] {
+        crate::leads::comms::create(&w.h.records, ORG, n)
+            .await
+            .unwrap();
+    }
+    let notes = format!("/crm/leads/{id}/notes");
+    let body = json!({ "summary": "Visit", "bodyHtml": "<p>Met the owner</p>" });
+    let note = w
+        .ok(&w.member, Method::POST, &notes, Some(body.clone()))
+        .await;
+    let one = format!("{notes}/{}", note["id"].as_str().unwrap());
+    w.ok(&w.member, Method::PUT, &one, Some(body)).await;
+    w.ok(&w.member, Method::DELETE, &one, None).await;
+
+    let mine = w.ok(&w.member, Method::GET, &path, None).await;
+    assert_eq!(mine["calls"], 3, "{mine}");
+    assert_eq!(mine["peopleCalled"], 2);
+    assert_eq!(mine["statusChanges"], 1);
+    assert_eq!(mine["manualLogs"], 3);
+    for k in ["manualLogsAdded", "manualLogsEdited", "manualLogsDeleted"] {
+        assert_eq!(mine[k], 1, "{k}");
+    }
+    assert_eq!(mine["trend"][0]["calls"], 3);
+    let owner = w.ok(&w.owner, Method::GET, &path, None).await;
+    assert_eq!(owner["calls"], 1);
+    assert_eq!(owner["manualLogs"], 0);
+
+    let year = format!(
+        "/crm/my-activity?from={}&to={today}",
+        crate::store::now_iso()[..4].to_owned() + "-01-01"
+    );
+    let year = w.ok(&w.member, Method::GET, &year, None).await;
+    assert_eq!(year["calls"], 3);
+    let (s, e) = w
+        .call(
+            &w.member,
+            Method::GET,
+            "/crm/my-activity?from=2026-12-01",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(e["fields"]["to"].is_string(), "{e}");
+
+    let mut mcp = w.h.mcp().await;
+    let read = mcp
+        .call(
+            "crm_my_activity",
+            json!({ "org": ORG, "from": today, "to": today, "utcOffset": 330 }),
+        )
+        .await
+        .unwrap();
+    assert!(read["trend"].is_array());
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn the_audience_filters_lists_bulk_edits_and_cleans() {
     let w = world().await;
     let a = w
@@ -392,7 +483,31 @@ async fn the_audience_filters_lists_bulk_edits_and_cleans() {
     assert_eq!(del["deleted"], 1);
 
     // MCP: count, lists (delete needs confirm), bulk.
+    // The export holds every match, whatever page is open.
+    let csv = w
+        .ok(
+            &w.member,
+            Method::POST,
+            "/crm/audience/export",
+            Some(json!({ "sort": "name", "page": 2, "pageSize": 10 })),
+        )
+        .await;
+    let text = csv["csv"].as_str().unwrap();
+    assert_eq!(
+        text.lines().count() as u64,
+        csv["total"].as_u64().unwrap() + 1,
+        "{csv}"
+    );
+    assert!(text.contains("Name,Phone,WhatsApp,Email,City,Area,Type,Stage,Tags,Left out"));
+    assert!(text.contains("Blue Cafe"));
     let mut mcp = w.h.mcp().await;
+    let rows = mcp
+        .call("crm_export_audience", json!({ "org": ORG, "ids": [a] }))
+        .await
+        .unwrap();
+    assert_eq!(rows["total"], 1);
+    assert_eq!(rows["rows"][0][0], "Blue Cafe");
+    assert_eq!(rows["rows"][0][6], "Business");
     let c = mcp
         .call(
             "crm_count_audience",

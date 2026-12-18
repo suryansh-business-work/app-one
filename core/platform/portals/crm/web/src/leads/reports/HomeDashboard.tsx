@@ -1,7 +1,7 @@
 /**
  * The CRM home dashboard (Duncit `pages/dashboard`): a range filter (today, week, month, year, all, custom), KPI
  * cards (a count per lead type, total, won rate, services offered), leads per stage, priorities, categories and the
- * services offered, on a grid each person can arrange, reset and download as PNG.
+ * services offered, on a grid each person can arrange, reset and download as PNG; then your own recent activity.
  */
 import { DashboardGrid, PartsChart, SectionHeader, Stat, TrendChart, useApi, usePortal, type DashboardWidget } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
@@ -12,6 +12,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { useState } from 'react';
 import { Empty, Loading, Problem, useParam } from '../../common.tsx';
 import { filterErrors, homePath, RANGES, sliceName, type HomeAnswer } from './api.ts';
+import { MyActivityCard } from './MyActivityCard.tsx';
 
 /** The range filter: toggle buttons, with From and To for a custom range. */
 export function RangeFilter({ range, from, to, onRange, onFrom, onTo }: Readonly<{
@@ -88,6 +89,7 @@ export function HomeDashboard({ title }: Readonly<{ title: string }>) {
       {home.loading && !d && <Loading />}
       {d && d.totals.total === 0 && <Empty>No leads in this range.</Empty>}
       {d && d.totals.total > 0 && <DashboardGrid dashboardId="crm-home" widgets={widgets} exportName="CRM home" org={org.slug} />}
+      <MyActivityCard />
     </Stack>
   );
 }

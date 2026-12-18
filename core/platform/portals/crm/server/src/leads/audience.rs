@@ -3,6 +3,7 @@
 //! (by hand, a saved filter, or suggested by AI), bulk edit / tag / delete over ticked leads or "all matching",
 //! "Clean data", the AI filter from a sentence, AI-suggested lists, an AI insight per contact and the AI tagging job.
 
+use crate::data::lead_types;
 use crate::leads::service::{self, MODULE};
 use crate::rules::{phone_key, text};
 use crate::store;
@@ -673,8 +674,10 @@ pub struct TableQuery {
     pub dir: Option<String>,
 }
 
-/// The audience table: a page of matching leads, newest first by default.
-pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
+type Ordered = (Vec<(RecordView, Contact)>, HashMap<String, String>);
+
+/// Every matching lead in the table's order (newest first by default), and the stage names.
+async fn ordered(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Ordered> {
     let mut picked = select(records, org, &q.selector).await?;
     let stage_list = store::pipelines_of(&records.db, org).await?.merged();
     let names: HashMap<String, String> = stage_list
@@ -694,6 +697,12 @@ pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Va
         let o = key(&a.0).cmp(&key(&b.0)).then_with(|| a.0.id.cmp(&b.0.id));
         if desc { o.reverse() } else { o }
     });
+    Ok((picked, names))
+}
+
+/// The audience table: a page of matching leads, newest first by default.
+pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Value> {
+    let (picked, names) = ordered(records, org, q).await?;
     let size = q
         .page_size
         .filter(|s| [10, 25, 50, 100].contains(s))
@@ -707,6 +716,41 @@ pub async fn table(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Va
         .map(|(l, c)| row(l, c, &names))
         .collect();
     Ok(json!({ "items": items, "total": total, "page": page, "pageSize": size }))
+}
+
+/// The columns of an audience export.
+pub const EXPORT_HEADERS: [&str; 10] = [
+    "Name", "Phone", "WhatsApp", "Email", "City", "Area", "Type", "Stage", "Tags", "Left out",
+];
+
+/// Every matching lead as export rows, in the table's order: the whole selection, not one page of it.
+pub async fn export(records: &Records, org: &str, q: &TableQuery) -> ApiResult<Vec<Vec<Value>>> {
+    let (picked, names) = ordered(records, org, q).await?;
+    let types: HashMap<String, String> = lead_types(records, org).into_iter().collect();
+    Ok(picked
+        .iter()
+        .map(|(l, c)| {
+            let mut r = row(l, c, &names);
+            if let Some(label) = r["leadType"].as_str().and_then(|t| types.get(t)) {
+                r["leadType"] = json!(label);
+            }
+            [
+                "name",
+                "phone",
+                "whatsapp",
+                "email",
+                "city",
+                "area",
+                "leadType",
+                "stageName",
+                "tags",
+                "leftOut",
+            ]
+            .iter()
+            .map(|k| r[*k].take())
+            .collect()
+        })
+        .collect())
 }
 
 // ---- Lists ----
