@@ -2,6 +2,7 @@
 import { record, sessionAs } from '@dashapp/platform-ui/testing';
 import type { PortalDefinition } from '@dashapp/platform-ui';
 import portal from '../../portal.json';
+import type { Directory, Rec } from './api.ts';
 
 /** The portal's own definition: the choices its pages read (`useChoices`). */
 export const definition = portal as unknown as PortalDefinition;
@@ -14,6 +15,18 @@ export const HR = `${API}/hr`;
 export const M = (module: string) => `${API}/m/${module}`;
 
 export const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+
+/** One page of the employee directory with these people on it. */
+export const directory = (people: Rec[], more: Partial<Directory> = {}): Directory => {
+  const t = (p: Rec, key: string) => (typeof p.values[key] === 'string' ? (p.values[key] as string) : null);
+  return {
+    items: people.map((p) => ({
+      id: p.id, name: t(p, 'name')!, email: t(p, 'email')!, status: t(p, 'status')!, employeeCode: t(p, 'employeeCode'), jobTitle: t(p, 'jobTitle'),
+      department: t(p, 'department'), location: t(p, 'location'), employmentType: t(p, 'employmentType'), joinDate: t(p, 'joinDate'), manager: null,
+    })),
+    total: people.length, page: 1, pageSize: 50, departments: ['Sales', 'Tech'], ...more,
+  };
+};
 
 export const asha = record({
   name: 'Asha Rao', email: 'asha@acme.com', employeeCode: 'EMP-0001', jobTitle: 'Engineer', department: 'Tech', employmentType: 'full-time',

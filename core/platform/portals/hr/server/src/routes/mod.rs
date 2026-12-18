@@ -1,8 +1,11 @@
 //! The HR desk's API (under /api, behind the engine's write guard). Every route is for the organization's HR
 //! people: owners and admins; members get 403 (their own record lives on the Employee portal).
 
+pub mod analytics;
 pub mod desk;
+pub mod directory;
 pub mod leave;
+pub mod org;
 pub mod payroll;
 pub mod people;
 
@@ -22,7 +25,12 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             "/o/{org}/hr/settings",
             get(desk::get_settings).put(desk::put_settings),
         )
+        .route("/o/{org}/hr/analytics", get(analytics::analytics))
+        .route("/o/{org}/hr/org/teams", get(org::teams))
+        .route("/o/{org}/hr/org/teams/{id}", delete(org::remove_team))
+        .route("/o/{org}/hr/org/seats/{id}/remove", post(org::remove_seat))
         .route("/o/{org}/hr/hire", post(people::hire))
+        .route("/o/{org}/hr/employees", get(directory::list))
         .route("/o/{org}/hr/employees/{id}/profile", get(people::profile))
         .route("/o/{org}/hr/employees/{id}/job", post(people::job))
         .route(

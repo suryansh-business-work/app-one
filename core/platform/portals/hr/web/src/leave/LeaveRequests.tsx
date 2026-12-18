@@ -13,7 +13,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, num, text, type Rec } from '../api.ts';
 import { Choice, Field, Loaded, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
-import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, label, options } from '../labels.ts';
+import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, MANAGER_ANSWER, label, options } from '../labels.ts';
 import { cancelSchema, decisionSchema } from './schemas.ts';
 import { useLeaveTypes } from './types.ts';
 
@@ -22,6 +22,12 @@ export const pendingFirst = (items: Rec[]): Rec[] =>
   [...items].sort((a, b) => Number(b.values.status === 'pending') - Number(a.values.status === 'pending') || text(b, 'startDate').localeCompare(text(a, 'startDate')));
 
 const nameOf = (rec: Rec) => text(rec, 'employeeName') || text(rec, 'employee');
+/** "Ravi Kumar approved it: Fine by me", what the manager answered on the Employee portal; '' before that. */
+const managerSaid = (rec: Rec) => {
+  const answer = text(rec, 'managerDecision');
+  const note = text(rec, 'managerNote');
+  return answer && `${text(rec, 'managerBy') || 'The manager'} ${answer} it${note ? `: ${note}` : ''}`;
+};
 const dayCount = (n: number | null) => (n === null ? '' : `${n} ${n === 1 ? 'day' : 'days'}`);
 
 export function LeaveRequests({ title }: Readonly<{ title: string }>) {
@@ -30,11 +36,12 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
   const { unpaid } = useLeaveTypes(org, canAct);
   const [param, setStatus] = useParam('status');
   const status = param ?? '';
+  const [answer, setAnswer] = useState('');
   const [q, setQ] = useState('');
   const search = useDebounced(q, 250);
   const [pageNo, setPageNo] = useState(1);
   const state = useApi<RecordPage>(canAct
-    ? withQuery(moduleApi(org, 'leave'), listQuery({ q: search, filters: { status }, sort: { field: 'startDate', dir: 'desc' }, page: pageNo, pageSize: PAGE_SIZE }))
+    ? withQuery(moduleApi(org, 'leave'), listQuery({ q: search, filters: { status, managerDecision: answer }, sort: { field: 'startDate', dir: 'desc' }, page: pageNo, pageSize: PAGE_SIZE }))
     : null);
   const [deciding, setDeciding] = useState<{ rec: Rec; approve: boolean } | null>(null);
   const [cancelling, setCancelling] = useState<Rec | null>(null);
@@ -46,9 +53,10 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         <TextField size="small" label="Search by employee, reason or who decided" value={q} onChange={(e) => { setQ(e.target.value); setPageNo(1); }} sx={{ flexGrow: 1 }} />
         <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={options(LEAVE_STATUS)} allowEmpty="All" />
+        <Choice label="Manager’s answer" value={answer} onChange={(v) => { setAnswer(v); setPageNo(1); }} options={options(MANAGER_ANSWER)} allowEmpty="Any" />
       </Stack>
       <Loaded state={state}>
-        {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status ? 'No request matches.' : 'No leave has been asked for yet.'}</Typography> : (
+        {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status || answer ? 'No request matches.' : 'No leave has been asked for yet.'}</Typography> : (
           <Paper variant="outlined">
             <ScrollBox label="Leave requests">
               <Table size="small" aria-label="Leave requests">
@@ -70,7 +78,10 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
                       </TableCell>
                       <TableCell>{dayCount(num(r, 'days'))}</TableCell>
                       <TableCell>{text(r, 'reason')}</TableCell>
-                      <TableCell><StatusChip label={label(LEAVE_STATUS, r.values.status)} tone={LEAVE_TONE[text(r, 'status')]} /></TableCell>
+                      <TableCell>
+                        <StatusChip label={label(LEAVE_STATUS, r.values.status)} tone={LEAVE_TONE[text(r, 'status')]} />
+                        {managerSaid(r) && <Typography variant="caption" color="text.secondary" component="div">{managerSaid(r)}</Typography>}
+                      </TableCell>
                       <TableCell>
                         {(r.values.status === 'pending' || r.values.status === 'approved') && (
                           <Stack direction="row" spacing={0.5} aria-label={`Actions for the request from ${nameOf(r)}`}>
@@ -116,6 +127,7 @@ export function DecisionDialog({ org, rec, approve, onClose, onDone }: Readonly<
       description={approve ? 'The employee is told it is approved.' : 'The employee is told it is declined, with your reason.'}
       submitLabel={approve ? 'Approve' : 'Decline'} danger={!approve} onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
     >
+      {managerSaid(rec) && <Typography variant="body2">{managerSaid(rec)}</Typography>}
       <Field label={approve ? 'Note for the employee (optional)' : 'Why it is declined'} value={note} onChange={setNote} error={errors.note} multiline />
     </FormDialog>
   );

@@ -193,6 +193,8 @@ pub struct Settings {
     pub start_month: u32,
     pub tracking_start_year: Option<i64>,
     pub schedule: Schedule,
+    /// A manager's answer settles a leave request (checked like HR's own).
+    pub manager_decides: bool,
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -234,6 +236,7 @@ impl Settings {
                 pay_day: u32::try_from(int(v, "payDay", 30).clamp(1, 31)).unwrap_or(30),
                 draft_lead_days: int(v, "draftLeadDays", 5).clamp(0, 28),
             },
+            manager_decides: b(v, "managerDecides"),
         }
     }
 }
@@ -474,6 +477,26 @@ pub fn push_json(current: Option<&Value>, item: Value) -> Value {
         .unwrap_or_default();
     list.push(item);
     json!(Value::Array(list).to_string())
+}
+
+/// A record as the store would answer it, for unit tests.
+#[cfg(test)]
+pub fn record(id: &str, created_at: &str, values: Value) -> RecordView {
+    let Value::Object(values) = values else {
+        panic!("values are an object");
+    };
+    RecordView {
+        id: id.into(),
+        values,
+        created_at: created_at.into(),
+        updated_at: created_at.into(),
+        created_by: String::new(),
+        updated_by: String::new(),
+        version: 1,
+        deleted_at: None,
+        source: None,
+        refs: Map::new(),
+    }
 }
 
 /// A run's history entry.

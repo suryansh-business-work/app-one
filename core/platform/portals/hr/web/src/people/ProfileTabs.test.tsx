@@ -11,7 +11,7 @@ import { Profile } from './Profile.tsx';
 const PROFILE = `${HR}/employees/e1/profile`;
 const base = (employee: Rec = asha, patch: Partial<ProfileData> = {}): ProfileData => ({
   employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [],
-  manager: null, reports: [], ...patch,
+  manager: null, reports: [], seats: [], ...patch,
 });
 const routes = (p: ProfileData) => ({ [`GET ${PROFILE}`]: p, [`GET ${HR}/settings`]: { settings }, [`GET ${M('employees')}`]: page([asha]) });
 const open = (canAct = true) => renderPage(<Profile org="acme" id="e1" canAct={canAct} onBack={() => undefined} />, admin);
@@ -37,6 +37,17 @@ describe('Employee profile tabs', () => {
     expect(valueOf('Exit type')).toBe('Resignation');
     expect(valueOf('Reason')).toBe('Moving city');
     expect(valueOf('Eligible for rehire')).toBe('Yes');
+  });
+
+  it('shows every personal detail and links to their seat on the org chart', async () => {
+    const full = record({ ...asha.values, gender: 'female', permanentAddress: '12 Lake Road', emergencyContact: 'Anil Rao (father), 9876543210' }, { id: 'e1' });
+    mockApi(routes(base(full, { seats: [{ id: 's1', title: 'Head of sales', structure: { id: 't1', name: 'Sales team' } }] })));
+    open();
+    expect(await screen.findByText('Sales team')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Head of sales' })).toHaveAttribute('href', '/o/acme/org-chart?structure=t1&seat=s1');
+    expect(valueOf('Gender')).toBe('Female');
+    expect(valueOf('Permanent address')).toBe('12 Lake Road');
+    expect(valueOf('Emergency contact')).toBe('Anil Rao (father), 9876543210');
   });
 
   it('says No when the person may not be rehired, and leaves an unknown resignation date blank', async () => {

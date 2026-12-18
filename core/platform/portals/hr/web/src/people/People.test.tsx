@@ -3,11 +3,11 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../api.ts';
-import { HR, M, admin, asha, member, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, directory, member, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const profile = (employee = asha): Profile => ({
-  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [],
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [],
 });
 const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
 const setDate = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -15,7 +15,7 @@ const next = () => userEvent.click(screen.getByRole('button', { name: 'Next' }))
 
 describe('People', () => {
   it('lists employees with their job and status, and opens a profile', async () => {
-    mockApi({ [`GET ${M('employees')}`]: page([asha, ravi]), [`GET ${HR}/employees/e2/profile`]: profile(ravi) });
+    mockApi({ [`GET ${HR}/employees`]: directory([asha, ravi]), [`GET ${HR}/employees/e2/profile`]: profile(ravi) });
     open();
     const row = (await screen.findByText('Ravi Kumar')).closest('tr')!;
     expect(within(row).getByText('EMP-0002 · ravi@acme.com')).toBeInTheDocument();
@@ -24,24 +24,49 @@ describe('People', () => {
     await userEvent.click(row);
     expect(await screen.findByRole('button', { name: 'All employees' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Ravi Kumar' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All employees' }));
+    expect(await screen.findByRole('table', { name: 'Employees' })).toBeInTheDocument();
   });
 
-  it('searches and filters by status', async () => {
-    const api = mockApi({ [`GET ${M('employees')}`]: page([]) });
+  it('searches and filters, and clears the filters', async () => {
+    const api = mockApi({ [`GET ${HR}/employees`]: directory([]) });
     open();
     expect(await screen.findByText('No employees yet. Add the first one.')).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Search by name, code, title or department'), 'asha');
+    await userEvent.type(screen.getByLabelText('Search by name, code, email, title or department'), 'asha');
     await userEvent.click(screen.getByLabelText('Status'));
     await userEvent.click(screen.getByRole('option', { name: 'On notice' }));
-    await vi.waitFor(() => {
-      const last = api.to(`GET ${M('employees')}`).at(-1)!.query;
-      expect([last.get('q'), last.get('f.status')]).toEqual(['asha', 'on-notice']);
-    });
+    await userEvent.click(screen.getByLabelText('Department'));
+    await userEvent.click(screen.getByRole('option', { name: 'Sales' }));
+    await userEvent.click(screen.getByLabelText('Employment type'));
+    await userEvent.click(screen.getByRole('option', { name: 'Contract' }));
+    await vi.waitFor(() => expect(Object.fromEntries(api.to(`GET ${HR}/employees`).at(-1)!.query)).toEqual({ q: 'asha', status: 'on-notice', department: 'Sales', type: 'contract' }));
     expect(await screen.findByText('No employee matches.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('No employees yet. Add the first one.')).toBeInTheDocument();
+    await vi.waitFor(() => expect([...api.to(`GET ${HR}/employees`).at(-1)!.query]).toEqual([]));
+  }, 30_000);
+
+  it('sorts by a column and turns the page, keeping both in the address', async () => {
+    const people = directory([asha, ravi], { total: 60 });
+    people.items[0]!.manager = { id: 'e2', name: 'Meera Shah' };
+    people.items[1]!.employeeCode = null;
+    const api = mockApi({ [`GET ${HR}/employees`]: (call: { query: URLSearchParams }) => ({ ...people, page: Number(call.query.get('page') ?? 1) }) });
+    open('/o/acme?department=Legal');
+    expect(await screen.findByText('Meera Shah')).toBeInTheDocument();
+    const last = () => Object.fromEntries(api.to(`GET ${HR}/employees`).at(-1)!.query);
+    const column = (name: string) => screen.getByRole('button', { name });
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'asc' }));
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toMatchObject({ dir: 'desc' }));
+    await userEvent.click(screen.getByRole('button', { name: /next page/i }));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'desc', page: '2' }));
+    await userEvent.click(column('Joined'));
+    await vi.waitFor(() => expect(last()).toEqual({ department: 'Legal', sort: 'joinDate', dir: 'asc' }));
   });
 
   it('shows load errors', async () => {
-    mockApi({ [`GET ${M('employees')}`]: { status: 500, body: { error: 'Employees are unavailable' } } });
+    mockApi({ [`GET ${HR}/employees`]: { status: 500, body: { error: 'Employees are unavailable' } } });
     open();
     expect(await screen.findByText('Employees are unavailable')).toBeInTheDocument();
   });
@@ -56,6 +81,7 @@ describe('People', () => {
 
 describe('Hiring', () => {
   const routes = () => ({
+    [`GET ${HR}/employees`]: directory([ravi]),
     [`GET ${M('employees')}`]: page([ravi]),
     [`GET ${HR}/settings`]: { settings, nextCode: 'EMP-0003' },
     [`POST ${HR}/hire`]: { status: 201, body: { employee: asha } },
@@ -97,7 +123,7 @@ describe('Hiring', () => {
     await userEvent.type(screen.getByLabelText(/Job title/), 'Engineer');
     setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
     await userEvent.click(screen.getByLabelText('Reports to'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Ravi Kumar' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Ravi Kumar/ }));
     await next();
 
     setDate(await screen.findByLabelText(/Effective from/), '2026-11-01');

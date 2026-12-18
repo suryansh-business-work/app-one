@@ -1,18 +1,18 @@
 /** One employee: overview, job, pay, bank, leave, targets and history, with the actions HR takes on the record. */
-import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi, useChoices } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, UrlTabs, dates, errorMessage, formatDate, formatDateTime, formatMoney, sectionPath, useApi, useChoices } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { hrApi, hrDelete, num, parseJson, text, type CompLine, type HistoryDetail, type Profile as ProfileData, type Rec } from '../api.ts';
 import { Loaded } from '../common.tsx';
 import { RevealNumber } from '../bank/Reveal.tsx';
@@ -23,7 +23,9 @@ import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, Persona
 import { useEmployees, useSettings } from './fields.tsx';
 
 type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | null;
-const TABS = ['Overview', 'Job', 'Pay', 'Bank & IDs', 'Leave', 'Targets', 'History'] as const;
+
+/** Someone else's name, opening their profile. */
+const PersonLink = ({ id, name }: Readonly<{ id: string; name: string }>) => <Link component={RouterLink} to={`?employee=${encodeURIComponent(id)}`}>{name}</Link>;
 
 type Props = Readonly<{ org: string; id: string; canAct: boolean; onBack: () => void }>;
 
@@ -39,7 +41,6 @@ export function Profile({ org, id, canAct, onBack }: Props) {
 
 function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; profile: ProfileData; canAct: boolean; reload: () => void }>) {
   const e = profile.employee;
-  const [tab, setTab] = useState(0);
   const [dialog, setDialog] = useState<Dialog>(null);
   const settings = useSettings(org, canAct);
   // The pay form starts from the salary template, so it opens once the settings are in (or failed to load).
@@ -77,16 +78,15 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
           {status === 'exited' && <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('rehire')}>Rehire</Button>}
         </Stack>
       )}
-      <Tabs value={tab} onChange={(_, v: number) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
-        {TABS.map((t) => <Tab key={t} label={t} />)}
-      </Tabs>
-      {tab === 0 && <OverviewTab profile={profile} />}
-      {tab === 1 && <JobTab profile={profile} />}
-      {tab === 2 && <PayTab org={org} profile={profile} canAct={canAct} reload={reload} />}
-      {tab === 3 && <BankTab employee={e} />}
-      {tab === 4 && <LeaveTab profile={profile} />}
-      {tab === 5 && <TargetsTab targets={profile.targets} />}
-      {tab === 6 && <HistoryTab history={profile.history} />}
+      <UrlTabs label={`About ${text(e, 'name')}`} items={[
+        { value: 'overview', label: 'Overview', content: <OverviewTab org={org} profile={profile} /> },
+        { value: 'job', label: 'Job', content: <JobTab profile={profile} /> },
+        { value: 'pay', label: 'Pay', content: <PayTab org={org} profile={profile} canAct={canAct} reload={reload} /> },
+        { value: 'bank', label: 'Bank & IDs', content: <BankTab employee={e} /> },
+        { value: 'leave', label: 'Leave', content: <LeaveTab profile={profile} /> },
+        { value: 'targets', label: 'Targets', content: <TargetsTab targets={profile.targets} /> },
+        { value: 'history', label: 'History', content: <HistoryTab history={profile.history} /> },
+      ]} />
 
       {dialog === 'personal' && <PersonalDialog {...base} />}
       {dialog === 'job' && <JobDialog {...base} {...lists} />}
@@ -100,23 +100,36 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
   );
 }
 
-function OverviewTab({ profile }: Readonly<{ profile: ProfileData }>) {
+function OverviewTab({ org, profile }: Readonly<{ org: string; profile: ProfileData }>) {
   const exits = useChoices('employees', 'exitType');
+  const genders = useChoices('employees', 'gender');
   const e = profile.employee;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
       <Card title="Personal details">
         <KeyValues items={[
           ['Work email', text(e, 'email')], ['Personal email', text(e, 'personalEmail')], ['Phone', text(e, 'phone')],
-          ['Date of birth', text(e, 'dateOfBirth') && formatDate(text(e, 'dateOfBirth'))], ['Address', text(e, 'address')],
-          ['Emergency contact', text(e, 'emergencyContact')],
+          ['Date of birth', text(e, 'dateOfBirth') && formatDate(text(e, 'dateOfBirth'))], ['Gender', genders.label(e.values.gender)],
+          ['Address', text(e, 'address')], ['Permanent address', text(e, 'permanentAddress')], ['Emergency contact', text(e, 'emergencyContact')],
         ]} />
       </Card>
       <Card title="Direct reports">
         {profile.reports.length === 0 ? <Typography variant="body2" color="text.secondary">No one reports to this person.</Typography> : (
-          <List dense disablePadding>{profile.reports.map((r) => <ListItem key={r.id} disableGutters><ListItemText primary={r.name} secondary={r.jobTitle ?? undefined} /></ListItem>)}</List>
+          <List dense disablePadding>{profile.reports.map((r) => <ListItem key={r.id} disableGutters><ListItemText primary={<PersonLink id={r.id} name={r.name} />} secondary={r.jobTitle ?? undefined} /></ListItem>)}</List>
         )}
       </Card>
+      {profile.seats.length > 0 && (
+        <Card title="On the org chart">
+          <List dense disablePadding>
+            {profile.seats.map((seat) => (
+              <ListItem key={seat.id} disableGutters>
+                <ListItemText primary={<Link component={RouterLink} to={`${sectionPath(org, 'org-chart')}?structure=${encodeURIComponent(seat.structure.id)}&seat=${encodeURIComponent(seat.id)}`}>{seat.title}</Link>}
+                  secondary={seat.structure.name} />
+              </ListItem>
+            ))}
+          </List>
+        </Card>
+      )}
       {text(e, 'exitDate') && (
         <Card title="Exit">
           <KeyValues items={[
@@ -137,7 +150,7 @@ function JobTab({ profile }: Readonly<{ profile: ProfileData }>) {
     <Card title="Job">
       <KeyValues items={[
         ['Job title', text(e, 'jobTitle')], ['Department', text(e, 'department')], ['Work location', text(e, 'location')],
-        ['Reports to', profile.manager?.name ?? ''], ['Employment type', employment.label(e.values.employmentType)],
+        ['Reports to', profile.manager ? <PersonLink id={profile.manager.id} name={profile.manager.name} /> : ''], ['Employment type', employment.label(e.values.employmentType)],
         ['Date of joining', text(e, 'joinDate') && formatDate(text(e, 'joinDate'))], ['Probation ends', text(e, 'probationEndDate') && formatDate(text(e, 'probationEndDate'))],
         ['Notice period (days)', num(e, 'noticePeriodDays') ?? ''],
       ]} />

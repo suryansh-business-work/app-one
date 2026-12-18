@@ -2,7 +2,8 @@
  * The HR desk's API (the HR extension, `/api/o/<org>/hr/...`) and the shapes it answers with. Records are the
  * engine's; the JSON kept in longtext fields (pay lines, balances, breakdowns) is read with the parsers below.
  */
-import { moduleApi, orgApi, recordApi, request, withQuery, type PortalRecord } from '@dashapp/platform-ui';
+import { listQuery, moduleApi, orgApi, recordApi, request, useApi, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 export type Rec = PortalRecord;
 
@@ -17,8 +18,44 @@ export const createRecord = (org: string, module: string, values: Record<string,
   request<Rec>(moduleApi(org, module), { method: 'POST', body: { values } });
 export const updateRecord = (org: string, module: string, rec: Rec, values: Record<string, unknown>) =>
   request<Rec>(recordApi(org, module, rec.id), { method: 'PUT', body: { values: { ...rec.values, ...values }, version: rec.version } });
-export const deleteRecord = (org: string, module: string, rec: Rec) =>
-  request<null>(withQuery(recordApi(org, module, rec.id), `version=${rec.version}`), { method: 'DELETE' });
+/** Brings a deleted record back. */
+export const restoreRecord = (org: string, module: string, id: string) => request<Rec>(`${recordApi(org, module, id)}/restore`, { method: 'POST' });
+
+type ListQuery = Parameters<typeof listQuery>[0];
+
+/** Every record of a list, 100 at a time, as `Loaded` takes it; it keeps the last records while loading again. */
+export function useEvery(org: string, module: string, list: Pick<ListQuery, 'filters' | 'sort'>, enabled = true) {
+  const path = enabled ? withQuery(moduleApi(org, module), listQuery({ ...list, pageSize: 100 })) : null;
+  const first = useApi<RecordPage>(path);
+  const [rest, setRest] = useState<{ after: RecordPage; items: Rec[]; error: Error | null } | null>(null);
+  const kept = useRef<Rec[] | null>(null);
+  const { data } = first;
+  useEffect(() => {
+    if (!path || !data || data.total <= data.items.length) return undefined;
+    const controller = new AbortController();
+    const load = async () => {
+      const items: Rec[] = [];
+      for (let page = 2; data.items.length + items.length < data.total; page += 1) {
+        const next = await request<RecordPage>(`${path}&page=${page}`, { signal: controller.signal });
+        if (next.items.length === 0) break;
+        items.push(...next.items);
+      }
+      return items;
+    };
+    load().then((items) => setRest({ after: data, items, error: null }), (error: Error) => {
+      if (!controller.signal.aborted) setRest({ after: data, items: [], error });
+    });
+    return () => controller.abort();
+  }, [path, data]);
+  // The pages after the first count only with the first page they belong to.
+  const more = rest?.after === data ? rest : null;
+  const whole = useMemo(() => {
+    if (!data || data.total <= data.items.length) return data?.items ?? null;
+    return more && !more.error ? [...data.items, ...more.items] : null;
+  }, [data, more]);
+  if (whole) kept.current = whole;
+  return { data: whole ?? kept.current, error: first.error ?? more?.error ?? null, loading: !whole, reload: first.reload };
+}
 
 // ---- JSON kept in longtext fields ----
 
@@ -83,6 +120,48 @@ export type Profile = {
   lines: Rec[];
   manager: { id: string; name: string } | null;
   reports: Array<{ id: string; name: string; jobTitle?: string | null }>;
+  /** Where they sit on the org chart. */
+  seats: Array<{ id: string; title: string; structure: { id: string; name: string } }>;
+};
+
+/** One page of the employee directory: the job only. */
+export type Directory = {
+  items: Array<{
+    id: string; name: string; email: string; employeeCode: string | null; jobTitle: string | null; department: string | null; location: string | null;
+    employmentType: string | null; status: string; joinDate: string | null; manager: { id: string; name: string } | null;
+  }>;
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Every department in use, for the filter. */
+  departments: string[];
+};
+
+/** A team of the org chart with its seats counted and their monthly cost; optional seats are never budgeted. */
+export type TeamRow = {
+  id: string; name: string; description: string | null; active: boolean;
+  seats: number; filled: number; open: number; optional: number; filledCost: number; openCost: number;
+  byEmployment: Array<{ employmentType: string; seats: number; monthlyCost: number }>;
+};
+
+/** One period of the analytics. A rate or average is null when there is nothing to take it from. */
+export type Figures = {
+  headcount: number; joiners: number; leavers: number; attrition: number | null; leaveRequests: number; leaveDays: number;
+  approvalRate: number | null; decisionDays: number | null; bankRequests: number;
+};
+export type Counted = Array<{ key: string; count: number }>;
+export type Analytics = {
+  days: number; from: string; to: string; previousFrom: string; previousTo: string;
+  current: Figures;
+  previous: Figures;
+  waiting: { onNotice: number; leave: number; bank: number };
+  months: Array<{ month: string; joiners: number; leavers: number; headcount: number; leaveDays: number }>;
+  departments: Array<{ name: string; headcount: number; joiners: number; leavers: number }>;
+  byType: Counted;
+  byTenure: Counted;
+  leaveByStatus: Counted;
+  leaveDaysByType: Array<{ key: string; days: number }>;
+  bankByStatus: Counted;
 };
 
 export type BalanceRows = { year: number; from: string; to: string; rows: Array<{ employee: { id: string; name: string; email: string; employeeCode?: string | null }; balances: Balance[] }> };

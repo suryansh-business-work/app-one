@@ -13,9 +13,10 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
-import { hrApi, hrPut, parseJson, text, type CompLine, type Rec } from '../api.ts';
+import { hrApi, hrPut, parseJson, text, type Rec } from '../api.ts';
 import { Choice, Field, Loaded, NoAccess, Row, useHr } from '../common.tsx';
 import { LINE_KIND, MONTHS, PAY_TIMING, WEEKDAYS, options } from '../labels.ts';
+import { CALC, type Calc, type TemplateLine } from '../people/template.ts';
 import { SETTINGS_LIMITS as S, settingsSchema, type SettingsValues, type TemplateRow } from './schemas.ts';
 
 type Errors = Record<string, string>;
@@ -56,8 +57,9 @@ export function settingsValues(rec: Rec): SettingsValues {
     payDay: n('payDay', 30),
     draftLeadDays: n('draftLeadDays', 5),
     autoDraft: rec.values.autoDraft === true,
-    salaryTemplate: parseJson<CompLine[]>(rec.values.salaryTemplate, []).map((l) => ({
-      label: l.label, kind: l.kind, amount: l.amount ? String(l.amount) : '', targetLinked: l.targetLinked === true,
+    managerDecides: rec.values.managerDecides === true,
+    salaryTemplate: parseJson<TemplateLine[]>(rec.values.salaryTemplate, []).map((l) => ({
+      label: l.label, kind: l.kind, calc: l.calc ?? 'fixed', amount: l.amount ? String(l.amount) : '', targetLinked: l.targetLinked === true,
     })),
   };
 }
@@ -136,6 +138,10 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
             </Row>
             <Field label="Balances tracked from leave year" value={value.trackingStartYear} onChange={(trackingStartYear) => set({ trackingStartYear })} error={errors.trackingStartYear}
               type="number" help="Leave before this year does not count against balances. Leave empty to count everything." />
+            <Box>
+              <FormControlLabel label="A manager’s answer decides leave" control={<Checkbox checked={value.managerDecides} onChange={(e) => set({ managerDecides: e.target.checked })} />} />
+              <FormHelperText>Otherwise HR sees what the manager answered and decides. Leave the balance does not cover always waits for HR.</FormHelperText>
+            </Box>
           </Stack>
         </Card>
 
@@ -155,16 +161,18 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
 
         <Card title="Salary template" action={
           <Button size="small" color="inherit" disabled={value.salaryTemplate.length >= S.templateMax}
-            onClick={() => set({ salaryTemplate: [...value.salaryTemplate, { label: '', kind: 'earning', amount: '', targetLinked: false }] })}>Add template line</Button>
+            onClick={() => set({ salaryTemplate: [...value.salaryTemplate, { label: '', kind: 'earning', calc: 'fixed', amount: '', targetLinked: false }] })}>Add template line</Button>
         }>
           <Stack spacing={1.5}>
-            <Typography variant="body2" color="text.secondary">The pay lines offered when a salary is set. Amounts are optional.</Typography>
+            <Typography variant="body2" color="text.secondary">The pay lines offered when a salary is set. The first line is the basic. Percentages and the balance are worked out from the annual CTC; fixed amounts are optional.</Typography>
             {value.salaryTemplate.length === 0 && <Typography color="text.secondary">No template lines.</Typography>}
             {value.salaryTemplate.map((row, i) => (
-              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1.4fr 1fr auto auto' }, gap: 1, alignItems: 'start' }}>
+              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: '2fr 1.4fr 1.4fr 1fr auto auto' }, gap: 1, alignItems: 'start' }}>
                 <Field label={`Line ${i + 1} name`} value={row.label} onChange={(l) => setRow(i, { label: l })} error={errors[`salaryTemplate.${i}.label`]} maxLength={S.templateLabelMax} />
                 <Choice label="Kind" value={row.kind} onChange={(kind) => setRow(i, { kind: kind as TemplateRow['kind'], targetLinked: kind === 'earning' && row.targetLinked })} options={options(LINE_KIND)} />
-                <Field label="Amount" value={row.amount} onChange={(amount) => setRow(i, { amount })} error={errors[`salaryTemplate.${i}.amount`]} type="number" />
+                <Choice label="Worked out as" value={row.calc} onChange={(calc) => setRow(i, { calc: calc as Calc, amount: calc === 'balance' ? '' : row.amount })} options={options(CALC)} />
+                <Field label={row.calc.startsWith('percent') ? 'Percent' : 'Amount'} value={row.amount} onChange={(amount) => setRow(i, { amount })} error={errors[`salaryTemplate.${i}.amount`]}
+                  type="number" disabled={row.calc === 'balance'} />
                 <FormControlLabel label="Linked to targets" control={<Checkbox checked={row.targetLinked} disabled={row.kind !== 'earning'} onChange={(e) => setRow(i, { targetLinked: e.target.checked })} />} />
                 <IconButton aria-label={`Remove template line ${i + 1}`} onClick={() => set({ salaryTemplate: value.salaryTemplate.filter((_, j) => j !== i) })}>×</IconButton>
               </Box>

@@ -11,7 +11,7 @@ import { People } from './People.tsx';
 const SLOW = 30_000;
 const bare = record({ name: 'default' }, { id: 's1' });
 const profile = (employee: Rec = asha): ProfileData => ({
-  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [],
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [],
 });
 const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
 const dialog = () => screen.getByRole('dialog');
@@ -228,8 +228,8 @@ describe('Profile dialogs', () => {
     await save('Record exit');
     expect(within(dialog()).getByText('Choose who they report to next')).toBeInTheDocument();
     await userEvent.click(within(dialog()).getByLabelText('Their reports go to'));
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Ravi Kumar']);
-    await userEvent.click(screen.getByRole('option', { name: 'Ravi Kumar' }));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Ravi KumarEMP-0002 · Sales lead']);
+    await userEvent.click(screen.getByRole('option'));
     await save('Record exit');
     await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/exit`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/employees/e1/exit`)[0]!.body).toMatchObject({ exitDate: '2026-12-31', handOverTo: 'e2' });
@@ -251,7 +251,7 @@ describe('Profile dialogs', () => {
     });
     const { unmount } = open('/o/acme?employee=e1');
     await action('Rehire');
-    expect(await within(dialog()).findByText('Ravi Kumar')).toBeInTheDocument();
+    expect(await within(dialog()).findByDisplayValue('Ravi Kumar')).toBeInTheDocument();
     setDate(within(dialog()).getByLabelText(/Date of joining/), '2026-12-01');
     setDate(within(dialog()).getByLabelText('Probation ends'), '2027-03-01');
     await userEvent.type(within(dialog()).getByLabelText('Reason'), 'Coming back');

@@ -40,7 +40,7 @@ describe('HR settings', () => {
     expect(api.to(`PUT ${HR}/settings`)[0]!.body).toEqual({
       values: {
         codePrefix: 'ACM', codeDigits: 4, nextCode: 3, defaultNoticeDays: 30, probationMonths: 6, departments: ['Tech', 'Sales'], locations: ['Pune', 'Mumbai'],
-        weeklyOffDays: ['sun'], leaveYearStartMonth: '1', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30, draftLeadDays: 5, autoDraft: true,
+        weeklyOffDays: ['sun'], leaveYearStartMonth: '1', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30, draftLeadDays: 5, autoDraft: true, managerDecides: false,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 0 }, { label: 'Incentive', kind: 'earning', amount: 5000, targetLinked: true }]),
       },
     });

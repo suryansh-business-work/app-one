@@ -6,12 +6,15 @@ import { useState } from 'react';
 import { hrPost, num, parseJson, text, type CompLine, type Rec } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { JOB_REASON, choicesOf, options } from '../labels.ts';
+import { contactParts } from './contact.ts';
 import { BankFields, JobFields, PersonalFields } from './fields.tsx';
-import { PayFields, fromTemplate } from './PayLines.tsx';
+import { PayFields } from './PayLines.tsx';
+import { PersonPicker } from './PersonPicker.tsx';
 import {
   EMPTY_BANK, bankChangeSchema, emptyPay, exitSchema, jobChangeSchema, paySchema, personalSchema, reasonSchema, rehireSchema,
   type BankValues, type ExitValues, type JobValues, type PayValues, type PersonalValues,
 } from './schemas.ts';
+import { fromTemplate, type TemplateLine } from './template.ts';
 
 type Base = Readonly<{ org: string; employee: Rec; onClose: () => void; onDone: () => void }>;
 type JobLists = Readonly<{ managers: Rec[]; departments: string[]; locations: string[] }>;
@@ -42,7 +45,8 @@ function useSubmit(org: string, path: string, onDone: () => void) {
 export function PersonalDialog({ org, employee, onClose, onDone }: Base) {
   const [values, setValues] = useState<PersonalValues>({
     name: text(employee, 'name'), phone: text(employee, 'phone'), personalEmail: text(employee, 'personalEmail'),
-    dateOfBirth: text(employee, 'dateOfBirth'), address: text(employee, 'address'), emergencyContact: text(employee, 'emergencyContact'),
+    dateOfBirth: text(employee, 'dateOfBirth'), gender: text(employee, 'gender'), address: text(employee, 'address'), permanentAddress: text(employee, 'permanentAddress'),
+    ...contactParts(text(employee, 'emergencyContact')),
   });
   const { errors, setErrors, submit } = useSubmit(org, `employees/${employee.id}/personal`, onDone);
   return (
@@ -72,7 +76,7 @@ export function JobDialog({ org, employee, onClose, onDone, managers, department
   );
 }
 
-export function PayDialog({ org, employee, onClose, onDone, template, revisions }: Base & Readonly<{ template: CompLine[]; revisions: Rec[] }>) {
+export function PayDialog({ org, employee, onClose, onDone, template, revisions }: Base & Readonly<{ template: TemplateLine[]; revisions: Rec[] }>) {
   const [values, setValues] = useState<PayValues>(() => {
     const today = dates.todayKey();
     const empty = emptyPay(today, 'revision');
@@ -132,7 +136,7 @@ export function ExitDialog({ org, employee, onClose, onDone, managers, reports }
           help="A date before today ends the employment now; otherwise notice is served until then." />
       </Row>
       {reports > 0 && (
-        <Choice label="Their reports go to" value={values.handOverTo} onChange={set('handOverTo')} options={managers.map((m) => [m.id, text(m, 'name')])} error={errors.handOverTo}
+        <PersonPicker label="Their reports go to" value={values.handOverTo} onChange={set('handOverTo')} people={managers} error={errors.handOverTo}
           help={`${reports} ${reports === 1 ? 'person reports' : 'people report'} to ${text(employee, 'name')} and ${reports === 1 ? 'moves' : 'move'} to this person now.`} />
       )}
       <Field label="Reason" value={values.reason} onChange={set('reason')} error={errors.reason} multiline />

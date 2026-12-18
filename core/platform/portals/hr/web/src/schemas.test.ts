@@ -2,7 +2,7 @@
 import { check } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
 import { adjustmentSchema as leaveAdjustment, decisionSchema } from './leave/schemas.ts';
-import { emptySeat, seatSchema, structureSchema } from './org/schemas.ts';
+import { emptyKra, emptyKpi, emptySeat, scorecardSchema, seatSchema, structureSchema, weightErrors } from './org/schemas.ts';
 import { adjustmentSchema as payAdjustment, holdSchema, prepareSchema, returnSchema } from './payroll/schemas.ts';
 import { settingsSchema, type SettingsValues } from './settings/schemas.ts';
 
@@ -61,20 +61,32 @@ describe('payroll', () => {
 
 describe('org chart', () => {
   it('names a team structure', () => {
-    expect(check(structureSchema, { name: ' ', description: '' }).errors).toEqual({ name: 'Give the team a name.' });
-    expect(check(structureSchema, { name: 'Sales', description: '' }).value).toEqual({ name: 'Sales', active: true });
-    expect(check(structureSchema, { name: 'Sales', description: ' Field team ' }).value).toEqual({ name: 'Sales', active: true, description: 'Field team' });
+    expect(check(structureSchema, { name: ' ', description: '', active: true }).errors).toEqual({ name: 'Give the team a name.' });
+    expect(check(structureSchema, { name: 'Sales', description: '', active: true }).value).toEqual({ name: 'Sales', active: true, description: null });
+    expect(check(structureSchema, { name: 'Sales', description: ' Field team ', active: false }).value).toEqual({ name: 'Sales', active: false, description: 'Field team' });
   });
 
   it('titles a seat, keeps its cost at 0 or more and names who fills it', () => {
     expect(check(seatSchema, emptySeat()).errors).toEqual({ title: 'Give the seat a title.' });
     expect(check(seatSchema, { ...emptySeat(), title: 'Lead', monthlyCost: '-1' }).errors).toEqual({ monthlyCost: 'Enter an amount of 0 or more.' });
     expect(check(seatSchema, { ...emptySeat(), title: 'Lead', status: 'filled' }).errors).toEqual({ person: 'Choose who fills this seat' });
+    expect(check(seatSchema, { ...emptySeat(), title: 'Bot', kind: 'ai-agent', status: 'filled' }).ok).toBe(true);
+  });
+
+  it('keeps a scorecard’s empty boxes as null, and allows weights in hundredths', () => {
+    const kpi = { ...emptyKpi(), name: 'Deals', weight: '100' };
+    expect(check(scorecardSchema, { kras: [{ ...emptyKra(), title: 'Sales', weight: '100', kpis: [kpi] }] }).value).toEqual([
+      { title: 'Sales', description: null, weight: 100, kpis: [{ name: 'Deals', unit: null, target: null, every: 'month', weight: 100 }] },
+    ]);
+    const kra = (weight: string) => ({ ...emptyKra(), weight });
+    expect(weightErrors([])).toEqual({});
+    expect(weightErrors([kra('33.33'), kra('33.33'), kra('33.34')])).toEqual({});
+    expect(Object.keys(weightErrors([kra(''), kra('50')]))).toEqual(['kras']);
   });
 
   it('sends empty fields as null so an edit clears them', () => {
     expect(check(seatSchema, { ...emptySeat(), title: 'Lead', monthlyCost: '90000', sortOrder: '2' }).value).toEqual({
-      title: 'Lead', kind: 'role', person: null, department: null, employmentType: null, status: 'vacant',
+      title: 'Lead', kind: 'role', person: null, incomingName: null, department: null, employmentType: null, status: 'vacant',
       monthlyCost: 90000, sortOrder: 2, responsibilities: null, notes: null,
     });
     expect(check(seatSchema, { ...emptySeat(), title: 'Lead', status: 'filled', person: 'e1', department: 'Sales', notes: 'Hiring' }).value).toMatchObject({
@@ -87,15 +99,15 @@ describe('settings', () => {
   const values: SettingsValues = {
     codePrefix: 'emp', codeDigits: '4', nextCode: '12', defaultNoticeDays: '30', probationMonths: '6',
     departments: ['Sales', 'Sales', 'Ops'], locations: [], weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4',
-    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5', autoDraft: false,
-    salaryTemplate: [{ label: 'Basic', kind: 'earning', amount: '', targetLinked: false }],
+    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5', autoDraft: false, managerDecides: false,
+    salaryTemplate: [{ label: 'Basic', kind: 'earning', calc: 'fixed', amount: '', targetLinked: false }],
   };
 
   it('saves numbers, unique lists and the template as JSON', () => {
     expect(check(settingsSchema, values).value).toEqual({
       codePrefix: 'EMP', codeDigits: 4, nextCode: 12, defaultNoticeDays: 30, probationMonths: 6, departments: ['Sales', 'Ops'], locations: [],
       weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30,
-      draftLeadDays: 5, autoDraft: false, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
+      draftLeadDays: 5, autoDraft: false, managerDecides: false, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
     });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2024' }).value).toMatchObject({ trackingStartYear: 2024 });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2200' }).errors).toEqual({ trackingStartYear: 'Between 2000 and 2100' });
@@ -105,7 +117,7 @@ describe('settings', () => {
     const errors = check(settingsSchema, {
       ...values, codePrefix: 'EMP1', codeDigits: '9', defaultNoticeDays: '400', probationMonths: '25', backdateDays: '91',
       weeklyOffDays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], trackingStartYear: '1999', payDay: '32', draftLeadDays: '26',
-      salaryTemplate: [{ label: '', kind: 'deduction', amount: '-1', targetLinked: true }],
+      salaryTemplate: [{ label: '', kind: 'deduction', calc: 'fixed', amount: '-1', targetLinked: true }],
     }).errors;
     expect(errors).toEqual({
       codePrefix: 'Capital letters only, at most 6', codeDigits: 'Between 2 and 8', defaultNoticeDays: 'Between 0 and 365', probationMonths: 'Between 0 and 24',

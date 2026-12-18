@@ -7,7 +7,7 @@ use crate::rules::input::{
 };
 use crate::rules::leave::leave_year_of;
 use crate::rules::payroll::NOTE_MAX;
-use crate::rules::today;
+use crate::rules::{now, today};
 use crate::store::{
     self, Change, LeaveData, Settings, conflict, employee_by_email, history, leave_data,
     refresh_balances, s, save,
@@ -176,27 +176,86 @@ pub async fn decide_leave(
         return Err(conflict("This request has already been decided"));
     }
     check_decision(d, "Say why the request is declined").done()?;
-    if d.approve {
+    let note = clean(d.note.as_ref());
+    let saved = settle(records, org, &leave, d.approve, note, &actor.email, actor).await?;
+    Ok(json!({ "leave": saved }))
+}
+
+/// Saves the answer on a waiting request: an approval only while its months are open and the balance covers it.
+/// `by` is who decided.
+async fn settle(
+    records: &Records,
+    org: &str,
+    leave: &RecordView,
+    approve: bool,
+    note: Option<String>,
+    by: &str,
+    actor: &Actor,
+) -> ApiResult<RecordView> {
+    if approve {
         let settings = Settings::from(&store::settings(records, org, actor).await?);
         let data = leave_data(records, org).await?;
-        month_open(records, org, &leave, &data, &settings).await?;
-        enough_left(records, org, &leave, &data, &settings).await?;
+        month_open(records, org, leave, &data, &settings).await?;
+        enough_left(records, org, leave, &data, &settings).await?;
     }
     let mut patch = Map::new();
     patch.insert(
         "status".into(),
-        json!(if d.approve { "approved" } else { "rejected" }),
+        json!(if approve { "approved" } else { "rejected" }),
     );
-    patch.insert("approver".into(), json!(actor.email));
+    patch.insert("approver".into(), json!(by));
+    patch.insert("decidedAt".into(), json!(now()));
     patch.insert(
         "decisionNote".into(),
-        clean(d.note.as_ref()).map_or(Value::Null, Value::String),
+        note.map_or(Value::Null, Value::String),
     );
-    let saved = save(records, org, "leave", &leave, patch, actor).await?;
+    let saved = save(records, org, "leave", leave, patch, actor).await?;
     if let Some(emp) = employee_by_email(records, org, s(&leave.values, "employee")).await? {
         refresh_balances(records, org, &emp.id, actor).await?;
     }
-    Ok(json!({ "leave": saved }))
+    Ok(saved)
+}
+
+/// The manager answered a request on the Employee portal (a reaction kept the answer). Where the organization lets
+/// managers decide, it settles the request under the same checks as HR's; what those refuse keeps waiting for HR.
+/// Only the manager on the HR record counts: the Employee portal may still know an earlier one.
+pub async fn manager_answered(
+    records: &Records,
+    ev: &portal_engine::events::Envelope,
+    actor: &Actor,
+) -> ApiResult<()> {
+    let org = &ev.org_id;
+    let Some(id) = ev.data["id"].as_str() else {
+        return Ok(());
+    };
+    let source = format!("employee.leave-requests:{id}");
+    let Some(leave) = records.find_by_source(org, "leave", &source).await? else {
+        return Ok(());
+    };
+    let v = &leave.values;
+    let answer = s(v, "managerDecision");
+    if s(v, "status") != "pending" || answer.is_empty() {
+        return Ok(());
+    }
+    if !Settings::from(&store::settings(records, org, actor).await?).manager_decides {
+        return Ok(());
+    }
+    let manager = employee_by_email(records, org, s(v, "employee"))
+        .await?
+        .and_then(|e| store::opt(&e.values, "managerEmail").map(str::to_owned))
+        .filter(|m| m.eq_ignore_ascii_case(&ev.actor));
+    let Some(manager) = manager else {
+        return Ok(());
+    };
+    let note = store::opt(v, "managerNote").map(str::to_owned);
+    let approve = answer == "approved";
+    match settle(records, org, &leave, approve, note, &manager, actor).await {
+        Err(e) if e.status == StatusCode::CONFLICT => {
+            tracing::info!(org, leave = leave.id, why = %e.message, "the manager's answer waits for HR");
+            Ok(())
+        }
+        done => done.map(|_| ()),
+    }
 }
 
 /// Unpaid leave changes what a month pays, so it stays as it is once that month's payroll is approved or released.
@@ -316,6 +375,7 @@ pub async fn cancel_leave(
     let mut patch = Map::new();
     patch.insert("status".into(), json!("cancelled"));
     patch.insert("approver".into(), json!(actor.email));
+    patch.insert("decidedAt".into(), json!(now()));
     patch.insert(
         "decisionNote".into(),
         clean(body.note.as_ref()).map_or(Value::Null, Value::String),

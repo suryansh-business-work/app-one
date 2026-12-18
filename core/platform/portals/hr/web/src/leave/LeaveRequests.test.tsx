@@ -35,6 +35,25 @@ describe('Leave requests', () => {
     await vi.waitFor(() => expect(api.to(`GET ${M('leave')}`).at(-1)!.query.get('f.status')).toBe('pending'));
   });
 
+  it('shows what the manager answered, in the list and when deciding, and filters by it', async () => {
+    const answered = record({ ...waiting.values, managerDecision: 'approved', managerBy: 'ravi@acme.com', managerNote: 'Fine by me' }, { id: 'l2' });
+    const declined = record({ ...approved.values, status: 'rejected', managerDecision: 'declined' }, { id: 'l5' });
+    const api = mockApi({ [`GET ${M('leave')}`]: page([answered, declined]) });
+    open();
+    const said = 'ravi@acme.com approved it: Fine by me';
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByText('The manager declined it')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(within(screen.getByRole('dialog')).getByText(said)).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    api.set(`GET ${M('leave')}`, page([]));
+    await userEvent.click(screen.getByLabelText('Manager’s answer'));
+    await userEvent.click(screen.getByRole('option', { name: 'Declined' }));
+    expect(await screen.findByText('No request matches.')).toBeInTheDocument();
+    expect(api.to(`GET ${M('leave')}`).at(-1)!.query.get('f.managerDecision')).toBe('declined');
+  });
+
   it('approves with an optional note', async () => {
     const api = mockApi({ [`GET ${M('leave')}`]: page([waiting]), [`POST ${HR}/leave/l2/decision`]: { leave: waiting } });
     open();

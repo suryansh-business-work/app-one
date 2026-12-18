@@ -1,6 +1,7 @@
 /** HR settings: employee codes, defaults for new hires, the working week, the leave year and the pay calendar. */
 import { z } from '@dashapp/platform-ui';
 import type { CompLine } from '../api.ts';
+import { CALC, type Calc, type TemplateLine } from '../people/template.ts';
 
 export const SETTINGS_LIMITS = {
   prefixMax: 6,
@@ -21,11 +22,11 @@ export const SETTINGS_LIMITS = {
 } as const;
 const S = SETTINGS_LIMITS;
 
-export type TemplateRow = { label: string; kind: CompLine['kind']; amount: string; targetLinked: boolean };
+export type TemplateRow = { label: string; kind: CompLine['kind']; calc: Calc; amount: string; targetLinked: boolean };
 export type SettingsValues = {
   codePrefix: string; codeDigits: string; nextCode: string; defaultNoticeDays: string; probationMonths: string;
   departments: string[]; locations: string[]; weeklyOffDays: string[]; leaveYearStartMonth: string; backdateDays: string;
-  trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; autoDraft: boolean; salaryTemplate: TemplateRow[];
+  trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; autoDraft: boolean; managerDecides: boolean; salaryTemplate: TemplateRow[];
 };
 
 const whole = (min: number, max: number, message: string) =>
@@ -36,13 +37,26 @@ const templateRow = z
   .object({
     label: z.string().trim().min(1, 'Name this pay line').max(S.templateLabelMax, `Must be at most ${S.templateLabelMax} characters`),
     kind: z.enum(['earning', 'deduction', 'employer']),
+    calc: z.enum(Object.keys(CALC) as [Calc, ...Calc[]]),
     amount: z.string().trim().refine((v) => v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= S.fixedMax), `Enter an amount from 0 to ${S.fixedMax}`),
     targetLinked: z.boolean(),
   })
   .superRefine((row, ctx) => {
     if (row.targetLinked && row.kind !== 'earning') ctx.addIssue({ code: 'custom', path: ['targetLinked'], message: 'Only an earning can be linked to targets' });
+    if (row.calc.startsWith('percent') && Number(row.amount) > 100) ctx.addIssue({ code: 'custom', path: ['amount'], message: 'A percentage is at most 100' });
   })
-  .transform((row): CompLine => ({ label: row.label, kind: row.kind, amount: Number(row.amount || 0), ...(row.targetLinked ? { targetLinked: true } : {}) }));
+  .transform((row): TemplateLine => ({
+    label: row.label, kind: row.kind, ...(row.calc === 'fixed' ? {} : { calc: row.calc }),
+    amount: row.calc === 'balance' ? 0 : Number(row.amount || 0), ...(row.targetLinked ? { targetLinked: true } : {}),
+  }));
+
+/** The template as a whole: it starts with the basic, and one earning at most takes the balance. */
+function templateProblem(rows: TemplateLine[]): string | null {
+  const balances = rows.filter((r) => r.calc === 'balance');
+  if (rows[0]?.calc === 'percent-of-basic' || rows[0]?.calc === 'balance') return 'The first line is the basic: give it an amount or a percentage of the CTC';
+  if (balances.length > 1 || balances.some((r) => r.kind !== 'earning')) return 'Only one line can take the balance, and it must be an earning';
+  return null;
+}
 
 const listItem = z.string().trim().min(1, 'This field is required').max(S.listItemMax, `Must be at most ${S.listItemMax} characters`);
 
@@ -63,7 +77,12 @@ export const settingsSchema = z
     payDay: whole(S.payDayMin, S.payDayMax, `Choose a day from ${S.payDayMin} to ${S.payDayMax}`),
     draftLeadDays: whole(S.leadDaysMin, S.leadDaysMax, `Choose ${S.leadDaysMin} to ${S.leadDaysMax} days`),
     autoDraft: z.boolean(),
+    managerDecides: z.boolean(),
     salaryTemplate: z.array(templateRow).max(S.templateMax, `At most ${S.templateMax} pay lines`),
+  })
+  .superRefine((v, ctx) => {
+    const problem = templateProblem(v.salaryTemplate);
+    if (problem) ctx.addIssue({ code: 'custom', path: ['salaryTemplate'], message: problem });
   })
   .transform(({ trackingStartYear, salaryTemplate, ...v }) => ({
     ...v,

@@ -2,10 +2,13 @@
 //! the same rules hold. No answer carries pay, bank details, tax numbers, home details or why someone is on leave:
 //! those stay on the desk's pages. Pay and bank accounts are changed there too, not from a tool.
 
+use crate::routes::analytics;
 use crate::routes::desk::desk_overview;
+use crate::routes::directory::{self, DirectoryQuery};
 use crate::routes::leave::{
     YearQuery, adjust_balance, balances_of_year, cancel_leave, decide_leave,
 };
+use crate::routes::org::{list_teams, take_seat, take_team};
 use crate::routes::payroll::{
     MonthBody, approve_run, drop_run, hold_line, list_runs, prepare_month, read_run, recompute_run,
     release_run, return_run, unhold_line,
@@ -42,7 +45,7 @@ const EMPLOYEE: [&str; 17] = [
     "exitType",
     "eligibleForRehire",
 ];
-const LEAVE: [&str; 10] = [
+const LEAVE: [&str; 14] = [
     "employee",
     "employeeName",
     "leaveType",
@@ -53,6 +56,10 @@ const LEAVE: [&str; 10] = [
     "status",
     "approver",
     "decisionNote",
+    "decidedAt",
+    "managerDecision",
+    "managerBy",
+    "managerNote",
 ];
 const HISTORY: [&str; 3] = ["kind", "summary", "effectiveDate"];
 const RUN: [&str; 10] = [
@@ -148,6 +155,62 @@ struct NoArgs {}
 struct EmployeeArgs {
     /// The employee's id (an `employees` record).
     employee_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct FindArgs {
+    /// Part of a name, code, email, job title or department. Omit for everyone.
+    #[serde(default)]
+    search: Option<String>,
+    /// onboarding, active, on-notice or exited.
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    department: Option<String>,
+    /// An `employees.employmentType` value, e.g. "full-time".
+    #[serde(default)]
+    employment_type: Option<String>,
+    /// Only the people who report to this employee (their id).
+    #[serde(default)]
+    manager_id: Option<String>,
+    /// name (default), employeeCode, jobTitle, department, employmentType, joinDate or status.
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    descending: bool,
+    /// From 1.
+    #[serde(default)]
+    page: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct AnalyticsArgs {
+    /// 30, 90 (default), 180 or 365.
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct SeatArgs {
+    /// The seat's id (a `team-seats` record).
+    seat_id: String,
+    /// true also removes every seat under it.
+    #[serde(default)]
+    with_team: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct TeamArgs {
+    /// The team's id (a `team-structures` record).
+    team_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -329,6 +392,7 @@ struct LineArgs {
 
 pub fn tools(sealer: &Sealer) -> Vec<McpTool> {
     let mut all = reads();
+    all.extend(org_chart());
     all.extend(people(sealer));
     all.extend(leave());
     all.extend(payroll());
@@ -350,11 +414,11 @@ fn reads() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_employee_profile",
-            "One employee's job, manager, direct reports, leave balances, leave requests and history. Says whether pay and a salary account are on record; never the amounts or the account.",
+            "One employee's job, manager, direct reports, seats on the org chart, leave balances, leave requests and history. Says whether pay and a salary account are on record; never the amounts or the account.",
             |call: ToolCall, a: EmployeeArgs| async move {
                 let p = read_profile(&call.state, &call.org, &call.actor, &a.employee_id).await?;
                 Ok(json!({
-                    "employee": person(&p["employee"]), "manager": p["manager"], "reports": p["reports"],
+                    "employee": person(&p["employee"]), "manager": p["manager"], "reports": p["reports"], "seats": p["seats"],
                     "hasPay": !p["current"].is_null(), "balances": p["balances"],
                     "leave": only_each(&p["leave"], &LEAVE), "history": only_each(&p["history"], &HISTORY),
                 }))
@@ -392,6 +456,68 @@ fn reads() -> Vec<McpTool> {
                     .map(|out| run_answer(&out))
             },
         ),
+    ]
+}
+
+fn org_chart() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "find_employees",
+            "Finds employees by name, code, email, job title or department, 50 a page, with their manager. No pay, bank or home details.",
+            |call: ToolCall, a: FindArgs| async move {
+                let q = DirectoryQuery {
+                    q: a.search.unwrap_or_default(),
+                    status: a.status.unwrap_or_default(),
+                    department: a.department.unwrap_or_default(),
+                    employment_type: a.employment_type.unwrap_or_default(),
+                    manager: a.manager_id.unwrap_or_default(),
+                    sort: a.sort.unwrap_or_default(),
+                    dir: if a.descending { "desc" } else { "asc" }.into(),
+                    page: a.page,
+                };
+                directory::find(&call.state.records, &call.org, &q).await
+            },
+        ),
+        McpTool::read(
+            "get_hr_analytics",
+            "Head count, joiners, leavers, attrition, leave and bank-change requests, approval rate and decision time over 30, 90, 180 or 365 days against the same number of days before, with departments, employment types, tenure and the last twelve months. No amounts.",
+            |call: ToolCall, a: AnalyticsArgs| async move {
+                analytics::read(&call.state.records, &call.org, &call.actor, a.days).await
+            },
+        ),
+        McpTool::read(
+            "list_team_structures",
+            "The teams of the org chart with how many seats each has: filled, open, optional and by employment type. No costs. The seats themselves are the team-seats records.",
+            |call: ToolCall, _a: NoArgs| async move {
+                let mut out = list_teams(&call.state.records, &call.org).await?;
+                for team in out["teams"].as_array_mut().into_iter().flatten() {
+                    for key in ["filledCost", "openCost"] {
+                        team.as_object_mut().map(|t| t.remove(key));
+                    }
+                    for row in team["byEmployment"].as_array_mut().into_iter().flatten() {
+                        row.as_object_mut().map(|r| r.remove("monthlyCost"));
+                    }
+                }
+                Ok(out)
+            },
+        ),
+        McpTool::write(
+            "remove_team_seat",
+            "Removes a seat from the org chart. The seats under it move up to where it sat, or go with it (with_team).",
+            |call: ToolCall, a: SeatArgs| async move {
+                let st = &call.state.records;
+                take_seat(st, &call.org, &call.actor, &a.seat_id, a.with_team).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "remove_team_structure",
+            "Removes a team structure with every seat in it.",
+            |call: ToolCall, a: TeamArgs| async move {
+                take_team(&call.state.records, &call.org, &call.actor, &a.team_id).await
+            },
+        )
+        .confirmed(),
     ]
 }
 

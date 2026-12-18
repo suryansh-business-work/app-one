@@ -10,10 +10,12 @@ import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { CompLine, CompTotals } from '../api.ts';
+import { useState } from 'react';
+import type { CompTotals } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { LINE_KIND, PAY_REASON, options } from '../labels.ts';
 import { EMPLOYEE_LIMITS, payTotals, type PayLineValues, type PayValues } from './schemas.ts';
+import { applySalaryTemplate, fromTemplate, needsCtc, type TemplateLine } from './template.ts';
 
 export function Totals({ totals }: Readonly<{ totals: CompTotals }>) {
   const rows: Array<[string, number]> = [
@@ -32,9 +34,25 @@ export function Totals({ totals }: Readonly<{ totals: CompTotals }>) {
   );
 }
 
-/** Lines of a salary template as editable lines. */
-export const fromTemplate = (template: CompLine[]): PayLineValues[] =>
-  template.map((l) => ({ label: l.label, kind: l.kind, amount: l.amount ? String(l.amount) : '', targetLinked: !!l.targetLinked }));
+/** The salary template, filled in from an annual CTC when its lines are worked out from one. */
+function Template({ template, onApply }: Readonly<{ template: TemplateLine[]; onApply: (lines: PayLineValues[]) => void }>) {
+  const [ctc, setCtc] = useState('');
+  const [problem, setProblem] = useState('');
+  if (!needsCtc(template)) return <Button size="small" color="inherit" onClick={() => onApply(fromTemplate(template))}>Apply salary template</Button>;
+  const apply = () => {
+    const annual = Number(ctc);
+    if (!(annual > 0) || annual > EMPLOYEE_LIMITS.amountMax * 12) { setProblem('Enter what they cost a year, above zero.'); return; }
+    const { lines, over } = applySalaryTemplate(annual, template);
+    onApply(lines);
+    setProblem(over ? 'The template’s lines come to more than this CTC. Check them.' : '');
+  };
+  return (
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: 'start' }}>
+      <Field label="Annual CTC" type="number" value={ctc} onChange={setCtc} error={problem || undefined} help="The template works the pay lines out from it." />
+      <Button color="inherit" sx={{ flexShrink: 0 }} onClick={apply}>Apply salary template</Button>
+    </Stack>
+  );
+}
 
 type Props = Readonly<{
   value: PayValues;
@@ -42,7 +60,7 @@ type Props = Readonly<{
   errors: Record<string, string>;
   /** The error keys' prefix ("pay." in the hire form). */
   prefix?: string;
-  template?: CompLine[];
+  template?: TemplateLine[];
   hideReason?: boolean;
 }>;
 
@@ -57,6 +75,7 @@ export function PayFields({ value, onChange, errors, prefix = '', template = [],
           ? <Field label="Currency" value={value.currency} onChange={(currency) => onChange({ ...value, currency })} error={err('currency')} />
           : <Choice label="Reason" value={value.reason} onChange={(reason) => onChange({ ...value, reason })} options={options(PAY_REASON)} error={err('reason')} />}
       </Row>
+      {template.length > 0 && <Box><Template template={template} onApply={(lines) => onChange({ ...value, lines })} /></Box>}
       {value.lines.map((line, index) => (
         <Box key={index} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1.5fr 1.2fr auto auto' }, gap: 1, alignItems: 'start' }}>
           <Field label="Pay line" value={line.label} onChange={(label) => setLine(index, { label })} error={err(`lines.${index}.label`)} maxLength={EMPLOYEE_LIMITS.componentLabelMax} />
@@ -73,13 +92,12 @@ export function PayFields({ value, onChange, errors, prefix = '', template = [],
         </Box>
       ))}
       {err('lines') && <FormHelperText error>{err('lines')}</FormHelperText>}
-      <Stack direction="row" spacing={1}>
+      <Box>
         <Button size="small" color="inherit" startIcon={<Add />} disabled={value.lines.length >= EMPLOYEE_LIMITS.componentsMax}
           onClick={() => onChange({ ...value, lines: [...value.lines, { label: '', kind: 'earning', amount: '', targetLinked: false }] })}>
           Add pay line
         </Button>
-        {template.length > 0 && <Button size="small" color="inherit" onClick={() => onChange({ ...value, lines: fromTemplate(template) })}>Apply salary template</Button>}
-      </Stack>
+      </Box>
       <Totals totals={payTotals(value.lines)} />
       <Field label="Note" value={value.note} onChange={(note) => onChange({ ...value, note })} error={err('note')} multiline />
     </Stack>

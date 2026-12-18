@@ -4,6 +4,7 @@
  */
 import { dates, z, orgCurrency } from '@dashapp/platform-ui';
 import type { CompLine, CompTotals, LineKind } from '../api.ts';
+import { contactLine, hasNumber, type ContactValues } from './contact.ts';
 
 export const EMPLOYEE_LIMITS = {
   nameMax: 60,
@@ -11,6 +12,7 @@ export const EMPLOYEE_LIMITS = {
   departmentMax: 80,
   locationMax: 80,
   addressMax: 500,
+  relationMax: 40,
   noteMax: 1000,
   codeMax: 24,
   componentsMax: 20,
@@ -50,6 +52,9 @@ export const MSG = {
   dateOfBirth: `Must be at least ${L.minAgeYears} years old.`,
   reasonRequired: 'Say why this changes',
   handOverRequired: 'Choose who they report to next',
+  contactNameRequired: 'Say who to call',
+  contactPhoneRequired: 'Add their phone number, 6 to 15 digits',
+  contactNoBrackets: 'Leave out brackets',
 } as const;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -70,20 +75,32 @@ const digitsOnly = (v: string) => v.replace(/[\s-]/g, '');
 
 // ---- Personal ----
 
-export type PersonalValues = { name: string; phone: string; personalEmail: string; dateOfBirth: string; address: string; emergencyContact: string };
-export const EMPTY_PERSONAL: PersonalValues = { name: '', phone: '', personalEmail: '', dateOfBirth: '', address: '', emergencyContact: '' };
+export type PersonalValues = ContactValues & { name: string; phone: string; personalEmail: string; dateOfBirth: string; gender: string; address: string; permanentAddress: string };
+export const EMPTY_PERSONAL: PersonalValues = {
+  name: '', phone: '', personalEmail: '', dateOfBirth: '', gender: '', address: '', permanentAddress: '', contactName: '', contactRelation: '', contactPhone: '',
+};
+
+const digitCount = (v: string) => digitsOnly(v).replace('+', '').length;
+const isPhone = (v: string) => PHONE.test(v) && digitCount(v) >= 6 && digitCount(v) <= 15;
 
 export function personalSchema(today: string = dates.todayKey()) {
   return z
     .object({
       name: requiredText(L.nameMax * 2),
-      phone: z.string().trim().refine((v) => !v || (PHONE.test(v) && digitsOnly(v).replace('+', '').length >= 6 && digitsOnly(v).replace('+', '').length <= 15), MSG.phoneInvalid),
+      phone: z.string().trim().refine((v) => !v || isPhone(v), MSG.phoneInvalid),
       personalEmail: z.string().trim().refine((v) => !v || EMAIL.test(v), MSG.emailInvalid),
       dateOfBirth: optionalDay,
+      gender: z.string(),
       address: text(L.addressMax),
-      emergencyContact: text(L.nameMax * 2),
+      permanentAddress: text(L.addressMax),
+      contactName: text(L.nameMax * 2),
+      contactRelation: text(L.relationMax).refine((v) => !/[()]/.test(v), MSG.contactNoBrackets),
+      contactPhone: z.string().trim().refine((v) => !v || isPhone(v), MSG.phoneInvalid),
     })
     .superRefine((v, ctx) => {
+      // An emergency contact needs a name and a number; an older one kept in one box may have the number in it.
+      if (!v.contactName && contactLine(v)) ctx.addIssue({ code: 'custom', path: ['contactName'], message: MSG.contactNameRequired });
+      if (contactLine(v) && !v.contactPhone && !hasNumber(v.contactName)) ctx.addIssue({ code: 'custom', path: ['contactPhone'], message: MSG.contactPhoneRequired });
       if (!v.dateOfBirth || !dates.isDay(v.dateOfBirth)) return;
       if (v.dateOfBirth >= today || yearsBetween(v.dateOfBirth, today) < L.minAgeYears) {
         ctx.addIssue({ code: 'custom', path: ['dateOfBirth'], message: MSG.dateOfBirth });
@@ -94,8 +111,10 @@ export function personalSchema(today: string = dates.todayKey()) {
       phone: blank(v.phone),
       personalEmail: blank(v.personalEmail)?.toLowerCase(),
       dateOfBirth: blank(v.dateOfBirth),
+      gender: blank(v.gender),
       address: blank(v.address),
-      emergencyContact: blank(v.emergencyContact),
+      permanentAddress: blank(v.permanentAddress),
+      emergencyContact: blank(contactLine(v)),
     }));
 }
 

@@ -1,7 +1,7 @@
 //! The HR desk's overview and the HR settings.
 
 use super::desk_user;
-use crate::rules::employee::{Kind, StoredLine};
+use crate::rules::employee::{TemplateLine, template_problem};
 use crate::rules::payroll::{BLOCKING, months_due_for_draft};
 use crate::rules::today;
 use crate::store::{self, Settings, b, n, opt, s, save, sweep_exits};
@@ -171,7 +171,7 @@ pub struct SettingsBody {
 }
 
 /// The settings a save may change.
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 18] = [
     "codePrefix",
     "codeDigits",
     "nextCode",
@@ -187,6 +187,7 @@ const KEYS: [&str; 17] = [
     "payDay",
     "draftLeadDays",
     "autoDraft",
+    "managerDecides",
     "salaryTemplate",
     "name",
 ];
@@ -313,26 +314,12 @@ pub async fn put_settings(
         .and_then(Value::as_str)
         .filter(|t| !t.trim().is_empty())
     {
-        match serde_json::from_str::<Vec<StoredLine>>(t) {
-            Ok(lines)
-                if lines
-                    .iter()
-                    .any(|l| l.kind != Kind::Earning && l.target_linked) =>
-            {
-                c.fail("salaryTemplate", "Only an earning can be linked to targets");
+        match serde_json::from_str::<Vec<TemplateLine>>(t) {
+            Ok(lines) => {
+                if let Some(problem) = template_problem(&lines) {
+                    c.fail("salaryTemplate", problem);
+                }
             }
-            Ok(lines)
-                if lines.len() > 20
-                    || lines
-                        .iter()
-                        .any(|l| l.label.trim().is_empty() || l.amount < 0.0) =>
-            {
-                c.fail(
-                    "salaryTemplate",
-                    "Name every line and keep amounts at 0 or more (at most 20 lines)",
-                );
-            }
-            Ok(_) => {}
             Err(_) => c.fail("salaryTemplate", "The salary template could not be read"),
         }
     }

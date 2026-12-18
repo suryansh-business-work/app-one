@@ -16,6 +16,15 @@
       ]
     },
     {
+      "id": "genders", "name": "Genders",
+      "description": "The choices for an employee's gender. It may stay empty.",
+      "options": [
+        { "value": "female", "label": "Female" },
+        { "value": "male", "label": "Male" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
       "id": "employment-types", "name": "Employment types",
       "description": "How people are employed.",
       "options": [
@@ -82,7 +91,9 @@
         { "key": "exitReason", "label": "Exit reason", "type": "longtext", "private": true },
         { "key": "eligibleForRehire", "label": "Eligible for rehire", "type": "boolean" },
         { "key": "dateOfBirth", "label": "Date of birth", "type": "date", "private": true },
+        { "key": "gender", "label": "Gender", "type": "select", "optionList": "genders", "private": true },
         { "key": "address", "label": "Address", "type": "longtext", "private": true },
+        { "key": "permanentAddress", "label": "Permanent address", "type": "longtext", "private": true },
         { "key": "emergencyContact", "label": "Emergency contact", "type": "text", "help": "Name and phone number.", "private": true },
         { "key": "bankAccountName", "label": "Account holder", "type": "text", "private": true },
         { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (e.g. HDFC0001234)", "private": true },
@@ -108,7 +119,7 @@
         { "key": "effectiveDate", "label": "Effective", "type": "date", "list": true },
         { "key": "reason", "label": "Reason", "type": "text", "search": true },
         { "key": "note", "label": "Note", "type": "longtext" },
-        { "key": "details", "label": "Details", "type": "longtext", "help": "What changed, field by field." }
+        { "key": "details", "label": "Details", "type": "longtext", "help": "What changed, field by field.", "private": true }
       ]
     },
     {
@@ -131,7 +142,7 @@
         { "key": "grossMonthly", "label": "Gross a month", "type": "currency", "currency": "INR", "list": true, "private": true },
         { "key": "netMonthly", "label": "Net a month", "type": "number", "help": "Gross less deductions, in rupees.", "private": true },
         { "key": "annualCtc", "label": "Annual CTC", "type": "currency", "currency": "INR", "list": true, "private": true },
-        { "key": "lines", "label": "Salary lines", "type": "longtext", "help": "The structure, line by line (written by the HR desk)." },
+        { "key": "lines", "label": "Salary lines", "type": "longtext", "help": "The structure, line by line (written by the HR desk).", "private": true },
         { "key": "note", "label": "Note", "type": "longtext", "private": true }
       ]
     },
@@ -162,12 +173,15 @@
         { "key": "parent", "label": "Reports to", "type": "ref", "module": "team-seats" },
         { "key": "kind", "label": "Kind", "type": "select", "required": true, "defaultValue": "role", "list": true, "filter": true, "options": [{ "value": "head", "label": "Head" }, { "value": "department", "label": "Department" }, { "value": "role", "label": "Role" }, { "value": "ai-agent", "label": "AI agent" }] },
         { "key": "person", "label": "Person", "type": "ref", "module": "employees", "list": true },
+        { "key": "incomingName", "label": "Who is joining", "type": "text", "help": "Someone who will fill the seat but has no employee record yet." },
         { "key": "department", "label": "Department", "type": "text", "search": true },
         { "key": "employmentType", "label": "Employment", "type": "select", "optionList": "employment-types" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "vacant", "list": true, "filter": true, "options": [{ "value": "filled", "label": "Filled" }, { "value": "vacant", "label": "Open" }, { "value": "optional", "label": "Optional" }] },
         { "key": "monthlyCost", "label": "Monthly cost", "type": "currency", "currency": "INR", "private": true },
+        { "key": "payLines", "label": "Pay", "type": "longtext", "help": "Pay lines (JSON, written by the org chart). With any, the monthly cost is worked out from them.", "private": true },
         { "key": "sortOrder", "label": "Order", "type": "number" },
         { "key": "responsibilities", "label": "Responsibilities", "type": "longtext" },
+        { "key": "kras", "label": "Key result areas", "type": "longtext", "help": "KRAs with their KPIs and weights (JSON, written by the org chart)." },
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
@@ -254,6 +268,11 @@
         { "key": "reason", "label": "Reason", "type": "text", "search": true, "private": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Declined" }, { "value": "cancelled", "label": "Cancelled" }] },
         { "key": "approver", "label": "Decided by", "type": "text", "list": true, "search": true },
+        { "key": "decidedAt", "label": "Decided at", "type": "datetime" },
+        { "key": "managerDecision", "label": "Manager's answer", "type": "select", "filter": true, "options": [{ "value": "approved", "label": "Approved" }, { "value": "declined", "label": "Declined" }], "help": "What the employee's manager answered on the Employee portal." },
+        { "key": "managerNote", "label": "Manager's note", "type": "longtext" },
+        { "key": "managerBy", "label": "Manager who answered", "type": "text" },
+        { "key": "managerAt", "label": "Manager answered at", "type": "datetime" },
         { "key": "decisionNote", "label": "Decision note", "type": "longtext", "help": "Sent back to the employee with the decision." }
       ]
     },
@@ -358,8 +377,8 @@
         { "key": "held", "label": "Held", "type": "boolean", "defaultValue": false, "list": true, "filter": true },
         { "key": "holdReason", "label": "Why it is held", "type": "text" },
         { "key": "issues", "label": "Issues", "type": "multiselect", "list": true, "filter": true, "options": [{ "value": "no-compensation", "label": "No salary set" }, { "value": "no-bank", "label": "No bank account" }, { "value": "negative-net", "label": "Net pay below zero" }, { "value": "unsupported-currency", "label": "Currency not supported" }, { "value": "pending-leave", "label": "Leave not decided" }, { "value": "target-not-reviewed", "label": "Target not reviewed" }] },
-        { "key": "breakdown", "label": "Breakdown", "type": "longtext", "help": "Each salary line with the amount for the days paid." },
-        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "help": "One-off additions and deductions." },
+        { "key": "breakdown", "label": "Breakdown", "type": "longtext", "help": "Each salary line with the amount for the days paid.", "private": true },
+        { "key": "adjustments", "label": "Adjustments", "type": "longtext", "help": "One-off additions and deductions.", "private": true },
         { "key": "published", "label": "Payslip published", "type": "boolean", "defaultValue": false, "filter": true }
       ]
     },
@@ -380,7 +399,7 @@
         { "key": "bankName", "label": "Bank", "type": "text", "list": true, "private": true },
         { "key": "reason", "label": "Why it changes", "type": "longtext", "private": true },
         { "key": "proofUrl", "label": "Proof", "type": "url", "help": "A cancelled cheque or bank letter, on the Employee portal." },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "approved", "label": "Approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "withdrawn", "label": "Withdrawn" }] },
         { "key": "decisionNote", "label": "Decision note", "type": "longtext" },
         { "key": "decidedBy", "label": "Decided by", "type": "text" }
       ]
@@ -410,6 +429,7 @@
         { "key": "payDay", "label": "Pay day", "type": "number", "defaultValue": 30, "help": "Day of the month; a short month pays on its last day." },
         { "key": "draftLeadDays", "label": "Draft the run (days before)", "type": "number", "defaultValue": 5 },
         { "key": "autoDraft", "label": "Prepare the run automatically", "type": "boolean", "defaultValue": false, "help": "Drafts a month's run when its drafting day comes." },
+        { "key": "managerDecides", "label": "The manager's answer decides leave", "type": "boolean", "defaultValue": false, "help": "Their manager's answer settles a leave request when the balance and the payroll allow it. Off: HR decides every request." },
         { "key": "salaryTemplate", "label": "Salary template", "type": "longtext", "help": "Lines offered when a salary is set (written by the HR desk)." }
       ]
     }
@@ -434,6 +454,7 @@
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "desk", "label": "HR desk", "kind": "custom", "module": "employees" },
+    { "id": "analytics", "label": "Analytics", "kind": "custom", "module": "employees" },
     { "id": "people", "label": "People", "kind": "custom", "module": "employees", "group": "People" },
     { "id": "org-chart", "label": "Org chart", "kind": "custom", "module": "team-seats", "group": "People" },
     { "id": "team-structures", "label": "Team structures", "kind": "module", "module": "team-structures", "group": "People" },
@@ -470,6 +491,18 @@
         "days": "$values.days",
         "reason": "$title",
         "status": "pending"
+      }
+    },
+    {
+      "on": "employee.leave-requests.updated",
+      "when": [{ "field": "managerDecision", "op": "changed" }],
+      "action": "update",
+      "module": "leave",
+      "set": {
+        "managerDecision": "$values.managerDecision",
+        "managerNote": "$values.managerNote",
+        "managerBy": "$values.managerBy",
+        "managerAt": "$values.managerAt"
       }
     },
     {

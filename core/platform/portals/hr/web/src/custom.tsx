@@ -1,4 +1,5 @@
 import type { CustomSections } from '@dashapp/platform-ui';
+import { Analytics } from './analytics/Analytics.tsx';
 import { BankRequests } from './bank/BankRequests.tsx';
 import { Desk } from './desk/Desk.tsx';
 import { Balances } from './leave/Balances.tsx';
@@ -11,6 +12,7 @@ import { Settings } from './settings/Settings.tsx';
 /** Pages for the `custom` sections in portal.json. */
 export const custom: CustomSections = {
   desk: Desk,
+  analytics: Analytics,
   people: People,
   'org-chart': OrgChart,
   leave: LeaveRequests,

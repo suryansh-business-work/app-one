@@ -13,6 +13,8 @@ pub const TITLE_MAX: usize = 120;
 pub const DEPARTMENT_MAX: usize = 80;
 pub const LOCATION_MAX: usize = 80;
 pub const ADDRESS_MAX: usize = 500;
+/// "Name (relation), phone", as the Employee portal writes it.
+pub const EMERGENCY_MAX: usize = 200;
 pub const LONG_NOTE_MAX: usize = 1000;
 pub const BANK_NAME_MAX: usize = 80;
 pub const CODE_MAX: usize = 24;
@@ -200,7 +202,9 @@ pub struct PersonalInput {
     pub phone: Option<String>,
     pub personal_email: Option<String>,
     pub date_of_birth: Option<String>,
+    pub gender: Option<String>,
     pub address: Option<String>,
+    pub permanent_address: Option<String>,
     pub emergency_contact: Option<String>,
 }
 
@@ -210,9 +214,14 @@ pub fn check_personal(c: &mut Check, p: &PersonalInput) {
     c.opt_date("dateOfBirth", p.date_of_birth.as_ref(), "Date of birth");
     c.opt_max("address", p.address.as_ref(), ADDRESS_MAX);
     c.opt_max(
+        "permanentAddress",
+        p.permanent_address.as_ref(),
+        ADDRESS_MAX,
+    );
+    c.opt_max(
         "emergencyContact",
         p.emergency_contact.as_ref(),
-        NAME_MAX * 2,
+        EMERGENCY_MAX,
     );
     c.opt_max("phone", p.phone.as_ref(), 32);
 }
@@ -226,7 +235,12 @@ pub fn personal_values(p: &PersonalInput) -> Map<String, Value> {
         clean(p.personal_email.as_ref()).map_or(Value::Null, |e| Value::String(e.to_lowercase())),
     );
     v.insert("dateOfBirth".into(), text_value(p.date_of_birth.as_ref()));
+    v.insert("gender".into(), text_value(p.gender.as_ref()));
     v.insert("address".into(), text_value(p.address.as_ref()));
+    v.insert(
+        "permanentAddress".into(),
+        text_value(p.permanent_address.as_ref()),
+    );
     v.insert(
         "emergencyContact".into(),
         text_value(p.emergency_contact.as_ref()),
@@ -363,7 +377,9 @@ pub struct HireInput {
     pub probation_end_date: Option<String>,
     pub notice_period_days: Option<f64>,
     pub date_of_birth: Option<String>,
+    pub gender: Option<String>,
     pub address: Option<String>,
+    pub permanent_address: Option<String>,
     pub emergency_contact: Option<String>,
     pub bank: Option<BankInput>,
     pub compensation: Option<CompInput>,
@@ -389,7 +405,9 @@ impl HireInput {
             phone: self.phone.clone(),
             personal_email: self.personal_email.clone(),
             date_of_birth: self.date_of_birth.clone(),
+            gender: self.gender.clone(),
             address: self.address.clone(),
+            permanent_address: self.permanent_address.clone(),
             emergency_contact: self.emergency_contact.clone(),
         }
     }

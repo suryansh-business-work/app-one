@@ -7,6 +7,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, type Rec } from '../api.ts';
 import { Field } from '../common.tsx';
+import { contactLine } from './contact.ts';
 import { BankFields, JobFields, PersonalFields, useEmployees, useSettings } from './fields.tsx';
 import { PayFields } from './PayLines.tsx';
 import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
@@ -122,6 +123,7 @@ function Review({ values, managerName }: Readonly<{ values: HireValues; managerN
         ['Employee code', values.employeeCode.toUpperCase() || 'Next in sequence'],
         ['Job title', values.job.jobTitle],
         ['Department', values.job.department],
+        ['Emergency contact', contactLine(values.personal)],
         ['Reports to', managerName ?? ''],
         ['Employment type', employment.label(values.job.employmentType)],
         ['Date of joining', values.job.joinDate],

@@ -39,12 +39,14 @@ const JOB_LABELS: [(&str, &str); 9] = [
     ("noticePeriodDays", "Notice period (days)"),
     ("joinDate", "Joined"),
 ];
-const PERSONAL_LABELS: [(&str, &str); 6] = [
+const PERSONAL_LABELS: [(&str, &str); 8] = [
     ("name", "Name"),
     ("phone", "Phone"),
     ("personalEmail", "Personal email"),
     ("dateOfBirth", "Date of birth"),
+    ("gender", "Gender"),
     ("address", "Address"),
+    ("permanentAddress", "Permanent address"),
     ("emergencyContact", "Emergency contact"),
 ];
 const BANK_LABELS: [(&str, &str); 6] = [
@@ -262,6 +264,14 @@ fn check_pay_start(c: &mut Check, key: &str, p: &CompInput, joining: &str) {
     }
 }
 
+/// A gender, when given, is one of the organization's own list.
+fn check_gender(records: &Records, org: &str, gender: Option<&String>, c: &mut Check) {
+    if let Some(g) = clean(gender) {
+        let offered = records.choices(org, "employees", "gender");
+        c.choice("gender", &g, &offered, "Choose a gender from the list");
+    }
+}
+
 pub async fn hire(
     State(st): State<AppState>,
     axum::Extension(sealer): axum::Extension<Sealer>,
@@ -289,6 +299,7 @@ pub async fn hire_person(
         &records.choices(org, "employees", "employmentType"),
         "Choose an employment type",
     );
+    check_gender(records, org, h.gender.as_ref(), &mut c);
     let manager = manager_of(records, org, h.manager_id.as_ref(), None, &mut c).await?;
     if let Some(p) = &h.compensation {
         check_pay_start(&mut c, "compensation.effectiveFrom", p, h.join_date.trim());
@@ -407,7 +418,9 @@ pub async fn read_profile(st: &AppState, org: &str, actor: &Actor, id: &str) -> 
         .iter()
         .map(|r| json!({ "id": r.id, "name": s(&r.values, "name"), "jobTitle": opt(&r.values, "jobTitle") }))
         .collect();
+    let seats = super::org::seats_of(records, org, id).await?;
     Ok(json!({
+        "seats": seats,
         "employee": emp, "history": hist, "compensation": comp, "current": current, "balances": balances,
         "adjustments": adjustments, "leave": leave, "targets": targets, "lines": lines,
         "manager": manager, "reports": reports,
@@ -500,6 +513,7 @@ pub async fn personal(
     let emp = employee(records, &org, &id).await?;
     let mut c = Check::default();
     check_personal(&mut c, &p);
+    check_gender(records, &org, p.gender.as_ref(), &mut c);
     c.done()?;
     let saved = change(
         records,

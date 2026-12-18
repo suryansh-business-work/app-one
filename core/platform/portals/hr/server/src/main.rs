@@ -6,6 +6,8 @@ mod bank;
 #[cfg(test)]
 mod desk_tests;
 mod mcp;
+#[cfg(test)]
+mod org_tests;
 mod routes;
 mod rules;
 mod store;
@@ -14,8 +16,9 @@ mod tests;
 
 use futures::FutureExt;
 use mongodb::bson::{Bson, doc};
+use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension};
 use portal_engine::mcp::McpTool;
 use portal_engine::records::{Actor, Records};
 use portal_engine::schedule::Schedule;
@@ -62,7 +65,19 @@ impl Extension for Hr {
     }
 
     fn bindings(&self) -> Vec<String> {
-        LEAVE_EVENTS.iter().map(|e| (*e).to_owned()).collect()
+        LEAVE_EVENTS
+            .iter()
+            .chain([&bank::CHANGE_UPDATED])
+            .map(|e| (*e).to_owned())
+            .collect()
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        routes::org::before_write(records, draft).boxed()
     }
 
     fn on_event<'a>(
@@ -76,11 +91,16 @@ impl Extension for Hr {
                     .await
                     .map_err(|e| e.message);
             }
+            let actor = Actor {
+                email: SYSTEM.into(),
+                hops: ev.hops + 1,
+            };
+            if ev.kind == bank::CHANGE_UPDATED {
+                return bank::on_withdrawn(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
             if ev.kind == FINANCE_PAYROLL {
-                let actor = Actor {
-                    email: SYSTEM.into(),
-                    hops: ev.hops + 1,
-                };
                 return routes::payroll::finance_decided(records, ev, &actor)
                     .await
                     .map_err(|e| e.message);
@@ -88,15 +108,14 @@ impl Extension for Hr {
             if !LEAVE_EVENTS.contains(&ev.kind.as_str()) {
                 return Ok(());
             }
+            routes::leave::manager_answered(records, ev, &actor)
+                .await
+                .map_err(|e| e.message)?;
             let email = ev
                 .data
                 .pointer("/values/employee")
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
-            let actor = Actor {
-                email: SYSTEM.into(),
-                hops: ev.hops + 1,
-            };
             match store::employee_by_email(records, &ev.org_id, email).await {
                 Ok(Some(emp)) => store::refresh_balances(records, &ev.org_id, &emp.id, &actor)
                     .await

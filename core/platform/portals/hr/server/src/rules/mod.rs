@@ -4,6 +4,7 @@
 pub mod employee;
 pub mod input;
 pub mod leave;
+pub mod org;
 pub mod payroll;
 
 /// Rupees (as sent and stored) to whole paise, without float drift: 1234.56 is 123 456 paise.

@@ -1,21 +1,23 @@
 /** The employee forms' field groups (personal, job, bank), shared by the hire wizard and the profile dialogs. */
-import { listQuery, moduleApi, useApi, useChoices, withQuery, type RecordPage } from '@dashapp/platform-ui';
-import { hrApi, parseJson, text, type CompLine, type Rec, type SettingsAnswer } from '../api.ts';
+import { listQuery, moduleApi, useApi, useChoices, withQuery } from '@dashapp/platform-ui';
+import { hrApi, parseJson, useEvery, type Rec, type SettingsAnswer } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { choicesOf } from '../labels.ts';
+import { PersonPicker } from './PersonPicker.tsx';
 import { EMPLOYEE_LIMITS as L, type BankValues, type JobValues, type PersonalValues } from './schemas.ts';
+import type { TemplateLine } from './template.ts';
 
 type Errors = Record<string, string>;
 
-/** Everyone on record, by name (the manager picker, the balance adjuster). */
-export function useEmployees(org: string, enabled = true) {
-  const state = useApi<RecordPage>(enabled ? employeesPath(org) : null);
-  return state.data?.items ?? [];
-}
+const BY_NAME = { sort: { field: 'name', dir: 'asc' } } as const;
 
-/** The employees list path: every record of the org's employees, by name. */
-export const employeesPath = (org: string, q = '', status = '') =>
-  withQuery(moduleApi(org, 'employees'), listQuery({ q, filters: status ? { status } : {}, sort: { field: 'name', dir: 'asc' }, pageSize: 100 }));
+const NOBODY: Rec[] = [];
+
+/** Everyone on record, by name (the person pickers and the org chart). */
+export const useEmployees = (org: string, enabled = true): Rec[] => useEvery(org, 'employees', BY_NAME, enabled).data ?? NOBODY;
+
+/** The employees that match a search, by name. */
+export const employeesPath = (org: string, q: string) => withQuery(moduleApi(org, 'employees'), listQuery({ q, ...BY_NAME, pageSize: 100 }));
 
 /** HR settings, for the defaults the forms start from. */
 export function useSettings(org: string, enabled = true) {
@@ -27,7 +29,7 @@ export function useSettings(org: string, enabled = true) {
     noticeDays: typeof s?.values.defaultNoticeDays === 'number' ? s.values.defaultNoticeDays : 30,
     departments: tags('departments'),
     locations: tags('locations'),
-    template: parseJson<CompLine[]>(s?.values.salaryTemplate, []),
+    template: parseJson<TemplateLine[]>(s?.values.salaryTemplate, []),
     /** The next free code, as the server would give it. */
     nextCode: state.data?.nextCode ?? null,
   };
@@ -36,6 +38,7 @@ export function useSettings(org: string, enabled = true) {
 export function PersonalFields({ value, onChange, errors, prefix = '' }: Readonly<{ value: PersonalValues; onChange: (v: PersonalValues) => void; errors: Errors; prefix?: string }>) {
   const set = (key: keyof PersonalValues) => (v: string) => onChange({ ...value, [key]: v });
   const err = (key: string) => errors[`${prefix}${key}`];
+  const genders = useChoices('employees', 'gender');
   return (
     <>
       <Field label="Name" value={value.name} onChange={set('name')} error={err('name')} required maxLength={L.nameMax * 2} />
@@ -45,9 +48,15 @@ export function PersonalFields({ value, onChange, errors, prefix = '' }: Readonl
       </Row>
       <Row>
         <Field label="Date of birth" type="date" value={value.dateOfBirth} onChange={set('dateOfBirth')} error={err('dateOfBirth')} />
-        <Field label="Emergency contact" value={value.emergencyContact} onChange={set('emergencyContact')} error={err('emergencyContact')} help="Name and phone number." />
+        <Choice label="Gender" value={value.gender} onChange={set('gender')} options={choicesOf(genders, value.gender)} allowEmpty="Not given" error={err('gender')} />
       </Row>
       <Field label="Address" value={value.address} onChange={set('address')} error={err('address')} multiline maxLength={L.addressMax} />
+      <Field label="Permanent address" value={value.permanentAddress} onChange={set('permanentAddress')} error={err('permanentAddress')} help="When it is another one." multiline maxLength={L.addressMax} />
+      <Row>
+        <Field label="Emergency contact" value={value.contactName} onChange={set('contactName')} error={err('contactName') ?? err('emergencyContact')} help="Who to call, by name." maxLength={L.nameMax * 2} />
+        <Field label="Relation" value={value.contactRelation} onChange={set('contactRelation')} error={err('contactRelation')} help="Such as brother or friend." maxLength={L.relationMax} />
+      </Row>
+      <Field label="Emergency phone" type="tel" value={value.contactPhone} onChange={set('contactPhone')} error={err('contactPhone')} />
     </>
   );
 }
@@ -74,7 +83,7 @@ export function JobFields({ value, onChange, errors, prefix = '', managers, depa
           : <Field label="Work location" value={value.location} onChange={set('location')} error={err('location')} />}
       </Row>
       <Row>
-        <Choice label="Reports to" value={value.managerId} onChange={set('managerId')} options={managers.map((m) => [m.id, text(m, 'name')])} allowEmpty="Nobody" error={err('managerId')} />
+        <PersonPicker label="Reports to" value={value.managerId} onChange={set('managerId')} people={managers} empty="Nobody" error={err('managerId')} />
         <Choice label="Employment type" value={value.employmentType} onChange={set('employmentType')} options={choicesOf(employment, value.employmentType)} error={err('employmentType')} />
       </Row>
       <Row>

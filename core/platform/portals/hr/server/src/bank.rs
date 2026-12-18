@@ -23,6 +23,8 @@ use serde_json::{Map, Value, json};
 pub const KEY_VAR: &str = "HR_SEAL_KEY";
 /// The Employee portal's bank changes; a reaction turns each into a `bank-requests` record.
 pub const CHANGE_EVENT: &str = "employee.bank-changes.created";
+/// Its later changes: the employee may take a change back while HR has not decided.
+pub const CHANGE_UPDATED: &str = "employee.bank-changes.updated";
 
 fn sealing_failed(e: &str) -> ApiError {
     ApiError::internal(&format!("bank details: {e}"))
@@ -49,6 +51,25 @@ pub async fn number(
     id: &str,
 ) -> ApiResult<Option<String>> {
     vault::number(&records.db, sealer, org, module, id).await
+}
+
+/// The employee took a bank change back: HR's copy closes with it, unless HR decided first.
+pub async fn on_withdrawn(records: &Records, ev: &Envelope, actor: &Actor) -> ApiResult<()> {
+    if ev.data["values"]["status"] != "withdrawn" {
+        return Ok(());
+    }
+    let id = ev.data["id"].as_str().unwrap_or_default();
+    let source = format!("employee.bank-changes:{id}");
+    let found = records
+        .find_by_source(&ev.org_id, "bank-requests", &source)
+        .await?;
+    let Some(req) = found.filter(|r| s(&r.values, "status") == "pending") else {
+        return Ok(());
+    };
+    let mut patch = Map::new();
+    patch.insert("status".into(), json!("withdrawn"));
+    store::save(records, &ev.org_id, "bank-requests", &req, patch, actor).await?;
+    Ok(())
 }
 
 /// After the reaction saved a new bank change (the masked number): opens the number the Employee portal sealed for HR

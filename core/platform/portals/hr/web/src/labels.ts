@@ -52,11 +52,21 @@ export const RUN_EVENT: Labels = {
   released: 'Released',
 };
 
-export const BANK_STATUS: Labels = { pending: 'Waiting for HR', approved: 'Approved', rejected: 'Declined' };
-export const BANK_TONE: Record<string, Tone> = { pending: 'warn', approved: 'good', rejected: 'bad' };
+export const MANAGER_ANSWER: Labels = { approved: 'Approved', declined: 'Declined' };
+
+export const BANK_STATUS: Labels = { pending: 'Waiting for HR', approved: 'Approved', rejected: 'Declined', withdrawn: 'Taken back' };
+export const BANK_TONE: Record<string, Tone> = { pending: 'warn', approved: 'good', rejected: 'bad', withdrawn: 'neutral' };
 
 export const SEAT_KIND: Labels = { head: 'Head', department: 'Department', role: 'Role', 'ai-agent': 'AI agent' };
 export const SEAT_STATUS: Labels = { filled: 'Filled', vacant: 'Open', optional: 'Optional' };
+
+export const PAY_KIND: Labels = { fixed: 'Fixed', variable: 'Variable' };
+export const PAY_EVERY: Labels = { month: 'A month', year: 'A year', unit: 'Per unit' };
+export const KPI_EVERY: Labels = { month: 'Every month', quarter: 'Every quarter', year: 'Every year' };
+
+export const TENURE: Labels = {
+  'under-6-months': 'Under 6 months', '6-to-12-months': '6 to 12 months', '1-to-2-years': '1 to 2 years', '2-to-5-years': '2 to 5 years', 'over-5-years': 'Over 5 years',
+};
 
 export const WEEKDAYS: Array<[string, string]> = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

@@ -6,30 +6,32 @@ The HR desk: people, pay, leave and payroll. Only the organization's owners and 
 
 | Module | What it holds |
 | --- | --- |
-| employees | One record per person. Holds job, manager (`ref`), exit fields, bank details (only the masked number, `bankAccountMasked`; see "Bank account numbers"), PAN and UAN, plus `leaveBalances` (JSON kept up to date by the extension). |
-| employee-history | Every hire, job change, exit, cancelled exit, rehire, pay change and bank change, with what changed. |
+| employees | One record per person. Holds job, manager (`ref`), exit fields, bank details (only the masked number, `bankAccountMasked`; see "Bank account numbers"), PAN and UAN, personal details (gender from the organization's own `genders` list, home and permanent address, emergency contact), plus `leaveBalances` (JSON kept up to date by the extension). |
+| employee-history | Every hire, job change, exit, cancelled exit, rehire, pay change and bank change, with what changed. `details` holds the old and new values, so it is `private`: HR reads it on the web, MCP tools and workflows never show it. |
 | compensation | Pay revisions: `lines` (JSON `{label, kind: earning, deduction or employer, amount, targetLinked}`), totals, CTC and the date each revision takes effect. |
-| team-structures, team-seats | Org-chart editor: seats form a tree. Each seat is filled, vacant or optional and has a monthly cost. |
-| leave, leave-types, holidays, leave-adjustments | Leave requests come in from the Employee portal. HR also keeps the leave types, holidays and manual balance changes. |
+| team-structures, team-seats | Org-chart editor: seats form a tree. Each seat is filled, vacant or optional, may name who is joining (`incomingName`), and has a monthly cost, pay lines (`payLines`, JSON) and a scorecard (`kras`, JSON: key result areas with KPIs and weights). |
+| leave, leave-types, holidays, leave-adjustments | Leave requests come in from the Employee portal. A request also keeps what the manager answered (`managerDecision`, note, who and when) and when it was decided. HR also keeps the leave types, holidays and manual balance changes. |
 | payroll-runs, payroll-lines | One run per month. Each run has one line per employee, with breakdown, adjustments, holds, issues and published status. |
-| bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. |
+| bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. One the employee takes back before HR decides becomes `withdrawn`. |
 | targets, candidates, reviews | Monthly targets, the hiring pipeline (every careers-page application from the Website portal arrives as an `applied` candidate) and reviews. |
-| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), and the salary template. |
+| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), whether a manager's answer decides leave (`managerDecides`, off by default), and the salary template. |
 
 Modules whose records follow the rules below are `"writes": "extension"`: employees, employee-history,
 compensation, leave, leave-adjustments, payroll-runs, payroll-lines, bank-requests and settings. The generic records
 API and MCP refuse to write them (403), so payslips, pay, decisions and bank details only change through the routes
 below (and the reactions). Team structures and seats, candidates, reviews, targets, leave types and holidays stay
-plain records.
+plain records; every write of a seat or a team structure is still checked (`routes/org.rs`).
 
 ## Reactions (events in)
 
-- `employee.leave-requests.created` creates a `leave` record. `employee.leave-requests.updated` with status `cancelled` cancels it.
+- `employee.leave-requests.created` creates a `leave` record. `employee.leave-requests.updated` with status `cancelled` cancels it. When the manager's answer changes, it is copied to the HR record; with
+  `managerDecides` on it also decides the request, unless HR has, or the balance does not cover it.
 - `employee.bank-changes.created` creates a `bank-requests` record. `proofUrl` is `$file.proof`.
 - `employee.profiles.updated` (when `contactUpdatedAt` changes) updates the contact fields on `employees`.
 - `employee.targets.updated` (when `submittedAt` changes) marks the target `submitted`.
 
-The extension also listens to the leave-request events and refreshes that person's `leaveBalances`, and to
+The extension also listens to the leave-request events and refreshes that person's `leaveBalances`, to
+`employee.bank-changes.updated` (status `withdrawn`) and closes that request unless HR has decided, and to
 `finance.payroll.updated`: when Finance releases the payroll of an approved run, its payslips are published as if HR had
 pressed Release; a release or return by Finance is written in the run's history.
 
@@ -47,7 +49,9 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 | --- | --- |
 | Overview | `GET overview`: counts (with who joined and left this month), people by department, upcoming joiners, exits and probation ends, the latest run, due months, and `unrecorded` (members of the Employee portal without an employee record) |
 | Settings | `GET` (with `nextCode`, the next free employee code) and `PUT settings` |
-| People | `POST hire`<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
+| People | `GET employees` (the directory: `q`, `status`, `department`, `type`, `manager`, `sort`, `dir`, `page`)<br>`POST hire`<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
+| Analytics | `GET analytics?days` (30, 90, 180 or 365): the period's figures and the ones before it, twelve months, departments, and the team's make-up; counts and days, no amounts |
+| Org chart | `GET org/teams`: every team with its seats counted and their monthly cost<br>`POST org/seats/{id}/remove` (`withTeam`): the seats under it move up or go too<br>`DELETE org/teams/{id}`: a team with its seats |
 | Leave | `GET leave/balances?year`<br>`POST leave/adjustments`<br>`POST leave/{id}/{decision, cancel}` |
 | Bank requests | `POST bank-requests/{id}/decision` |
 | Bank numbers (owners and admins) | `POST employees/{id}/bank/reveal`<br>`POST bank-requests/{id}/reveal` |
@@ -64,8 +68,9 @@ Beside the generic record tools, with the same rules as the routes. Writes take 
 
 | Area | Tools |
 | --- | --- |
-| Read | `get_hr_overview`, `get_employee_profile`, `list_leave_balances`, `list_payroll_runs`, `get_payroll_run` |
+| Read | `get_hr_overview`, `get_hr_analytics`, `find_employees`, `get_employee_profile`, `list_team_structures`, `list_leave_balances`, `list_payroll_runs`, `get_payroll_run` |
 | People | `hire_employee`, `change_employee_job`, `record_employee_exit`*, `cancel_employee_exit`, `rehire_employee`* |
+| Org chart | `remove_team_seat`*, `remove_team_structure`* (seats are added and changed with the generic record tools, with the same checks) |
 | Leave | `decide_leave_request`*, `cancel_leave_request`*, `adjust_leave_balance`* |
 | Payroll | `prepare_payroll_run`, `recompute_payroll_run`, `approve_payroll_run`*, `return_payroll_run`*, `release_payroll_run`*, `delete_payroll_draft`*, `hold_salary`*, `release_salary_hold`* |
 
@@ -87,7 +92,13 @@ tool on purpose: HR does those on the web.
 The calculation rules are pure functions, each with unit tests that use the reference numbers.
 
 - **Money:** amounts are counted in paise and stored in rupees.
-- **Compensation:** totals and CTC. A revision applies from its start date, one a day.
+- **Compensation:** totals and CTC. A revision applies from its start date, one a day. A line of the salary template is a fixed amount, a percentage of the CTC or of the basic (the first line), or the balance of the CTC (one earning at most).
+- **Org chart:**
+  - A seat sits in its own team and never under itself; a team has at most 500 seats.
+  - A filled seat names the person, except an AI agent's.
+  - Pay lines are fixed or variable (an expected amount, with a range), a month, a year or per unit. With any, they give the seat's monthly cost: a yearly amount counts as a twelfth, pay per unit is not budgeted. Optional seats are never budgeted.
+  - The weights of a scorecard's key result areas add up to 100, and so do the KPIs' inside each.
+  - The generic API refuses to delete a seat with seats under it, or a team with seats; the routes above say what happens to them.
 - **People:**
   - A generated employee code steps over codes already given.
   - A manager must still work here, and nobody can report to someone who reports up to them.
@@ -120,8 +131,9 @@ The calculation rules are pure functions, each with unit tests that use the refe
 The custom sections are:
 
 - desk (overview)
-- people (hire wizard, profile, job, exit and rehire dialogs, compensation)
-- org-chart
+- analytics (the period against the one before, charts, departments)
+- people (directory with filters kept in the address, hire wizard, profile, job, exit and rehire dialogs, compensation)
+- org-chart (the tree, a seat's details, pay and scorecard, undo and redo, all teams in a table). `?structure=` and `?seat=` open a team and a seat.
 - leave and leave balances
 - payroll (runs, run page, line drawer)
 - bank requests

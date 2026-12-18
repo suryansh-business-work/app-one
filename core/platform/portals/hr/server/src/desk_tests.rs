@@ -14,33 +14,33 @@ const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const INVALID: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 
 impl World {
-    async fn get(&self, path: &str) -> Value {
+    pub async fn get(&self, path: &str) -> Value {
         let (s, v) = self.call(&self.hr, Method::GET, path, None).await;
         assert_eq!(s, OK, "{path}: {v}");
         v
     }
 
-    async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
+    pub async fn values(&self, module: &str, id: &str) -> Map<String, Value> {
         let rec: RecordView = self.h.records.get(ORG, module, id).await.unwrap().unwrap();
         rec.values
     }
 
     /// The settings with `values` changed.
-    async fn settings(&self, values: Value) {
+    pub async fn settings(&self, values: Value) {
         let body = Some(json!({ "values": values }));
         let (s, v) = self.call(&self.hr, Method::PUT, "/settings", body).await;
         assert_eq!(s, OK, "{v}");
     }
 
     /// Asha reports to nobody; Ravi and Meera as given.
-    async fn report_to(&self, id: &str, manager: &str) {
+    pub async fn report_to(&self, id: &str, manager: &str) {
         let job = json!({ "jobTitle": "Engineer", "employmentType": "full-time", "managerId": manager,
             "effectiveDate": "2025-01-01", "reason": "manager-change" });
         let (s, v) = self.post(&format!("/employees/{id}/job"), job).await;
         assert_eq!(s, OK, "{v}");
     }
 
-    async fn leave_type(&self, code: &str, paid: bool, quota: i64) {
+    pub async fn leave_type(&self, code: &str, paid: bool, quota: i64) {
         self.seed("leave-types", json!({ "name": code, "code": code, "paid": paid, "annualQuota": quota, "accrual": "yearly", "active": true }))
             .await;
     }
@@ -666,7 +666,7 @@ async fn the_exit_sweep_runs_on_schedule() {
 }
 
 /// Nothing a tool answers may hold an amount, an account, a tax number or a home detail.
-fn assert_private(answer: &Value) {
+pub fn assert_private(answer: &Value) {
     let text = answer.to_string();
     for word in [
         "gross",

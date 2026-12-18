@@ -48,7 +48,7 @@ describe('Leave balances', () => {
     expect(within(dialog).getByText('Enter a number')).toBeInTheDocument();
     expect(within(dialog).getByText('Say why the balance changes')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Employee'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Ravi Kumar' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Ravi Kumar/ }));
     await userEvent.click(within(dialog).getByLabelText('Leave type'));
     await userEvent.click(screen.getByRole('option', { name: 'Earned' }));
     await userEvent.type(within(dialog).getByLabelText('Days'), '0.3');
@@ -92,7 +92,7 @@ describe('Leave balances', () => {
     const dialog = screen.getByRole('dialog');
     expect(await within(dialog).findByText('Casual leave')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Employee'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Asha Rao' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Asha Rao/ }));
     await userEvent.type(within(dialog).getByLabelText('Days'), '1');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Worked a holiday');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Adjust' }));

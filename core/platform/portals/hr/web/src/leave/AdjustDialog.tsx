@@ -1,9 +1,10 @@
 /** Add days to (or take days from) one employee's leave balance for a leave year, with the reason. */
 import { FormDialog, check, useChoices } from '@dashapp/platform-ui';
 import { useState } from 'react';
-import { hrPost, text, type Rec } from '../api.ts';
+import { hrPost, type Rec } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { choicesOf } from '../labels.ts';
+import { PersonPicker } from '../people/PersonPicker.tsx';
 import { adjustmentSchema, type AdjustValues } from './schemas.ts';
 import { useLeaveTypes } from './types.ts';
 
@@ -36,7 +37,7 @@ export function AdjustDialog({ org, year, employee, employees = [], onClose, onD
   return (
     <FormDialog title={`Adjust a leave balance for ${values.leaveYear}`} submitLabel="Adjust" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
       description={employee ? employee.name : undefined}>
-      {!employee && <Choice label="Employee" value={values.employeeId} onChange={set('employeeId')} options={employees.map((e) => [e.id, text(e, 'name')])} error={errors.employeeId} />}
+      {!employee && <PersonPicker label="Employee" value={values.employeeId} onChange={set('employeeId')} people={employees} error={errors.employeeId} />}
       <Row>
         <Choice label="Leave type" value={leaveType} onChange={set('leaveType')} options={types} error={errors.leaveType} />
         <Field label="Days" type="number" value={values.days} onChange={set('days')} error={errors.days} help="Positive adds days, negative takes them away; in half days." />

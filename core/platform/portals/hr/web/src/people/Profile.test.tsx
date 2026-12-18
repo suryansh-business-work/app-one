@@ -15,7 +15,7 @@ const current = record({ employee: 'e1', effectiveFrom: '2025-01-06', reason: 'h
 const profile = (employee: Rec = asha, patch: Partial<ProfileData> = {}): ProfileData => ({
   employee, history: [], compensation: [revision, current], current: { fixed: 60000, variable: 0, deductions: 0, employer: 0, gross: 60000, net: 60000, annualCtc: 720000 },
   balances: { year: 2026, from: '2026-01-01', to: '2026-12-31', balances: [] }, adjustments: [], leave: [], targets: [], lines: [],
-  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], ...patch,
+  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], seats: [], ...patch,
 });
 const routes = (p = profile()) => ({ [`GET ${PROFILE}`]: p, [`GET ${HR}/settings`]: { settings }, [`GET ${M('employees')}`]: page([asha, ravi]) });
 const open = () => renderPage(<People title="People" />, { ...admin, path: '/o/acme?employee=e1' });

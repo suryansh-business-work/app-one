@@ -52,6 +52,7 @@ describe('HR settings, more', () => {
     expect(within(departments).queryByText('Legal')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'Sunday' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'A manager’s answer decides leave' }));
     await pick(screen.getByLabelText('Leave year starts in'), 'April');
     await retype('Leave can be backdated by (days)', '10');
     await retype('Balances tracked from leave year', '2024');
@@ -72,7 +73,7 @@ describe('HR settings, more', () => {
     expect(api.to(`PUT ${HR}/settings`)[0]!.body).toEqual({
       values: {
         codePrefix: 'HR', codeDigits: 3, nextCode: 7, defaultNoticeDays: 45, probationMonths: 3, departments: ['Ops'], locations: [],
-        weeklyOffDays: ['sun'], leaveYearStartMonth: '4', backdateDays: 10, trackingStartYear: 2024, payTiming: 'next-month', payDay: 5, draftLeadDays: 3, autoDraft: false,
+        weeklyOffDays: ['sun'], leaveYearStartMonth: '4', backdateDays: 10, trackingStartYear: 2024, payTiming: 'next-month', payDay: 5, draftLeadDays: 3, autoDraft: false, managerDecides: true,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 25000 }]),
       },
     });
@@ -90,6 +91,35 @@ describe('HR settings, more', () => {
     expect(await screen.findByText('At most 20 pay lines')).toBeInTheDocument();
     expect(screen.getByText('Some values are not valid')).toBeInTheDocument();
   });
+
+  it('keeps how each template line is worked out, and checks the template as a whole', async () => {
+    const lines = [{ label: 'Basic', kind: 'earning', calc: 'percent-of-ctc', amount: 40 }, { label: 'HRA', kind: 'earning', calc: 'percent-of-basic', amount: 50 }];
+    const saved = record({ name: 'default', salaryTemplate: JSON.stringify(lines) }, { id: 's1' });
+    const api = mockApi({ [`GET ${HR}/settings`]: { settings: saved }, [`PUT ${HR}/settings`]: { settings: saved } });
+    open();
+    const percent = async (line: number) => (await screen.findAllByLabelText('Percent'))[line]!;
+    expect(await percent(0)).toHaveValue(40);
+    await userEvent.clear(await percent(1));
+    await userEvent.type(await percent(1), '150');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('A percentage is at most 100')).toBeInTheDocument();
+    await pick(screen.getAllByLabelText('Worked out as')[1]!, 'Balance of CTC');
+    expect(screen.getByLabelText('Amount')).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Add template line' }));
+    await userEvent.type(screen.getByLabelText('Line 3 name'), 'Bonus');
+    await pick(screen.getAllByLabelText('Worked out as')[2]!, 'Balance of CTC');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Only one line can take the balance, and it must be an earning')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove template line 3' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(JSON.parse((api.to(`PUT ${HR}/settings`)[0]!.body as { values: { salaryTemplate: string } }).values.salaryTemplate)).toEqual([
+      { label: 'Basic', kind: 'earning', calc: 'percent-of-ctc', amount: 40 }, { label: 'HRA', kind: 'earning', calc: 'balance', amount: 0 },
+    ]);
+    await pick(screen.getAllByLabelText('Worked out as')[0]!, '% of basic');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('The first line is the basic: give it an amount or a percentage of the CTC')).toBeInTheDocument();
+  }, SLOW);
 
   it('shows a failed save that names no field', async () => {
     mockApi({ [`GET ${HR}/settings`]: { settings: bare }, [`PUT ${HR}/settings`]: { status: 503, body: { error: 'Settings cannot be saved right now' } } });
