@@ -1,132 +1,235 @@
 {
   "id": "tests",
   "name": "Tests",
-  "description": "Quality of the software: test runs and coverage from CI, release confidence, manual test cases on a board, bugs grouped by error, logs and API speed.",
+  "description": "Quality of the software: test runs and coverage sent by any CI, release confidence, flaky tests, manual test cases people run step by step, and the bugs they find.",
+  "optionLists": [
+    {
+      "id": "test-kinds", "name": "Kinds of automated tests",
+      "description": "What a test run from CI checks. The CI names one of these when it sends results.",
+      "options": [
+        { "value": "unit", "label": "Unit" },
+        { "value": "integration", "label": "Integration" },
+        { "value": "e2e", "label": "End to end" },
+        { "value": "api", "label": "API" },
+        { "value": "performance", "label": "Performance" },
+        { "value": "security", "label": "Security" }
+      ]
+    },
+    {
+      "id": "case-types", "name": "Case types",
+      "description": "What a manual test case is for.",
+      "options": [
+        { "value": "functional", "label": "Functional" },
+        { "value": "regression", "label": "Regression" },
+        { "value": "smoke", "label": "Smoke" },
+        { "value": "exploratory", "label": "Exploratory" },
+        { "value": "usability", "label": "Usability" },
+        { "value": "accessibility", "label": "Accessibility" }
+      ]
+    },
+    {
+      "id": "case-stages", "name": "Case board columns",
+      "description": "The columns of the test case board, from first idea to ready to run.",
+      "options": [
+        { "value": "to-write", "label": "To write" },
+        { "value": "in-review", "label": "In review" },
+        { "value": "ready", "label": "Ready" },
+        { "value": "needs-update", "label": "Needs update" }
+      ]
+    },
+    {
+      "id": "environments", "name": "Environments",
+      "description": "Where software is tested.",
+      "options": [
+        { "value": "development", "label": "Development" },
+        { "value": "staging", "label": "Staging" },
+        { "value": "production", "label": "Production" }
+      ]
+    }
+  ],
   "modules": [
     {
-      "id": "test-cases",
-      "name": "Test cases",
-      "singular": "Test case",
-      "description": "Checks people do by hand.",
-      "titleField": "title",
-      "boardField": "status",
-      "defaultSort": {
-        "field": "updatedAt",
-        "dir": "desc"
-      },
+      "id": "projects", "name": "Projects", "singular": "Project", "description": "The apps, websites and services you test. Everything else belongs to one.",
+      "titleField": "name", "defaultSort": { "field": "name", "dir": "asc" }, "unique": [["name"]],
       "fields": [
-        {
-          "key": "title",
-          "label": "Title",
-          "type": "text",
-          "required": true,
-          "list": true,
-          "search": true
-        },
-        {
-          "key": "status",
-          "label": "Status",
-          "type": "select",
-          "options": [
-            {
-              "value": "to-do",
-              "label": "To do"
-            },
-            {
-              "value": "testing",
-              "label": "Testing"
-            },
-            {
-              "value": "passed",
-              "label": "Passed"
-            },
-            {
-              "value": "failed",
-              "label": "Failed"
-            }
-          ],
-          "defaultValue": "to-do",
-          "list": true,
-          "filter": true,
-          "required": true
-        },
-        {
-          "key": "priority",
-          "label": "Priority",
-          "type": "select",
-          "options": [
-            {
-              "value": "low",
-              "label": "Low"
-            },
-            {
-              "value": "medium",
-              "label": "Medium"
-            },
-            {
-              "value": "high",
-              "label": "High"
-            }
-          ],
-          "defaultValue": "medium",
-          "list": true,
-          "filter": true
-        },
-        {
-          "key": "steps",
-          "label": "Steps",
-          "type": "longtext"
-        },
-        {
-          "key": "expected",
-          "label": "Expected result",
-          "type": "longtext"
-        }
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true },
+        { "key": "defaultBranch", "label": "Main branch", "type": "text", "defaultValue": "main", "list": true, "help": "Release confidence reads the runs of this branch." },
+        { "key": "repository", "label": "Repository", "type": "url", "list": true },
+        { "key": "owner", "label": "Owner", "type": "email", "list": true },
+        { "key": "archived", "label": "Archived", "type": "boolean", "filter": true, "defaultValue": false, "help": "An archived project takes no more results from CI." }
+      ]
+    },
+    {
+      "id": "suites", "name": "Suites", "singular": "Suite", "description": "Groups of test cases, such as one feature or screen.",
+      "titleField": "name", "defaultSort": { "field": "name", "dir": "asc" }, "unique": [["project", "name"]],
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "description", "label": "Description", "type": "longtext", "list": true, "search": true }
+      ]
+    },
+    {
+      "id": "cases", "name": "Test cases", "singular": "Test case", "description": "Checks people do by hand, with the steps and what should happen.",
+      "titleField": "title", "boardField": "stage", "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "suite", "label": "Suite", "type": "ref", "module": "suites", "list": true, "filter": true },
+        { "key": "caseType", "label": "Type", "type": "select", "optionList": "case-types", "list": true, "filter": true },
+        { "key": "priority", "label": "Priority", "type": "select", "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "critical", "label": "Critical" }], "defaultValue": "medium", "required": true, "list": true, "filter": true },
+        { "key": "stage", "label": "Stage", "type": "select", "optionList": "case-stages", "list": true, "filter": true },
+        { "key": "preconditions", "label": "Before you start", "type": "longtext", "help": "What must be true before the first step." },
+        { "key": "steps", "label": "Steps", "type": "longtext", "search": true, "help": "One step per line. Put what should happen after =>, for example: Press Pay => The receipt opens" },
+        { "key": "assignee", "label": "Assignee", "type": "email", "list": true },
+        { "key": "tags", "label": "Tags", "type": "tags" },
+        { "key": "estimateMinutes", "label": "Minutes to run", "type": "number" },
+        { "key": "reference", "label": "Requirement or ticket", "type": "url" },
+        { "key": "automatedBy", "label": "Automated test", "type": "text", "help": "The name of the automated test that also checks this, as your CI reports it." },
+        { "key": "attachments", "label": "Files", "type": "file", "multiple": true },
+        { "key": "retired", "label": "Retired", "type": "boolean", "filter": true, "defaultValue": false, "help": "A retired case is kept but no longer added to runs." }
+      ]
+    },
+    {
+      "id": "plans", "name": "Test plans", "singular": "Test plan", "description": "Which cases to run, such as every high priority case before a release. A run started from a plan takes the cases that match then.",
+      "titleField": "name", "defaultSort": { "field": "name", "dir": "asc" }, "unique": [["project", "name"]],
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "suite", "label": "Only this suite", "type": "ref", "module": "suites", "list": true },
+        { "key": "caseTypes", "label": "Only these types", "type": "multiselect", "optionList": "case-types", "list": true },
+        { "key": "priorities", "label": "Only these priorities", "type": "multiselect", "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "critical", "label": "Critical" }], "list": true },
+        { "key": "stages", "label": "Only these stages", "type": "multiselect", "optionList": "case-stages" },
+        { "key": "tags", "label": "Only with one of these tags", "type": "tags" },
+        { "key": "description", "label": "Description", "type": "longtext", "search": true }
+      ]
+    },
+    {
+      "id": "manual-runs", "name": "Manual runs", "singular": "Manual run", "description": "Cases people run together, with every result.",
+      "titleField": "name", "defaultSort": { "field": "createdAt", "dir": "desc" }, "writes": "extension",
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "plan", "label": "Plan", "type": "ref", "module": "plans" },
+        { "key": "status", "label": "Status", "type": "select", "options": [{ "value": "open", "label": "Open" }, { "value": "finished", "label": "Finished" }], "defaultValue": "open", "required": true, "list": true, "filter": true },
+        { "key": "environment", "label": "Environment", "type": "select", "optionList": "environments", "list": true, "filter": true },
+        { "key": "build", "label": "Version tested", "type": "text", "list": true, "search": true },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "total", "label": "Cases", "type": "number", "list": true },
+        { "key": "passed", "label": "Passed", "type": "number", "list": true },
+        { "key": "failed", "label": "Failed", "type": "number", "list": true },
+        { "key": "blocked", "label": "Blocked", "type": "number" },
+        { "key": "skipped", "label": "Skipped", "type": "number" },
+        { "key": "left", "label": "Left", "type": "number", "list": true },
+        { "key": "notes", "label": "Notes", "type": "longtext" },
+        { "key": "finishedAt", "label": "Finished", "type": "datetime" },
+        { "key": "finishedBy", "label": "Finished by", "type": "email" }
+      ]
+    },
+    {
+      "id": "case-results", "name": "Case results", "singular": "Case result", "description": "One case in one manual run: the steps as they were then, and what happened.",
+      "titleField": "title", "boardField": "status", "defaultSort": { "field": "updatedAt", "dir": "desc" }, "writes": "extension",
+      "fields": [
+        { "key": "title", "label": "Case", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "run", "label": "Run", "type": "ref", "module": "manual-runs", "required": true, "list": true, "filter": true },
+        { "key": "case", "label": "Test case", "type": "ref", "module": "cases", "required": true, "filter": true },
+        { "key": "position", "label": "Position", "type": "number" },
+        { "key": "suite", "label": "Suite", "type": "text", "list": true },
+        { "key": "priority", "label": "Priority", "type": "select", "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "critical", "label": "Critical" }], "list": true, "filter": true },
+        { "key": "status", "label": "Result", "type": "select", "options": [{ "value": "untested", "label": "Not run" }, { "value": "in-progress", "label": "In progress" }, { "value": "passed", "label": "Passed" }, { "value": "failed", "label": "Failed" }, { "value": "blocked", "label": "Blocked" }, { "value": "skipped", "label": "Skipped" }], "defaultValue": "untested", "required": true, "list": true, "filter": true },
+        { "key": "assignee", "label": "Assignee", "type": "email", "list": true },
+        { "key": "preconditions", "label": "Before you start", "type": "longtext" },
+        { "key": "steps", "label": "Steps", "type": "longtext" },
+        { "key": "marks", "label": "Step results", "type": "longtext", "help": "One line per step: its number, passed, failed, blocked or skipped, and a note." },
+        { "key": "note", "label": "Note", "type": "longtext", "search": true },
+        { "key": "evidence", "label": "Evidence", "type": "file", "multiple": true },
+        { "key": "executedBy", "label": "Run by", "type": "email", "list": true },
+        { "key": "executedAt", "label": "Run at", "type": "datetime", "list": true }
+      ]
+    },
+    {
+      "id": "test-runs", "name": "Test runs", "singular": "Test run", "description": "Automated test runs, as your CI reported them.",
+      "titleField": "title", "defaultSort": { "field": "createdAt", "dir": "desc" }, "writes": "extension",
+      "fields": [
+        { "key": "title", "label": "Run", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "kind", "label": "Kind", "type": "select", "optionList": "test-kinds", "required": true, "list": true, "filter": true },
+        { "key": "status", "label": "Status", "type": "select", "options": [{ "value": "passed", "label": "Passed" }, { "value": "failed", "label": "Failed" }, { "value": "no-results", "label": "No results yet" }], "required": true, "list": true, "filter": true },
+        { "key": "branch", "label": "Branch", "type": "text", "list": true, "search": true },
+        { "key": "commit", "label": "Commit", "type": "text", "list": true, "search": true },
+        { "key": "environment", "label": "Environment", "type": "text", "search": true },
+        { "key": "author", "label": "Author", "type": "text", "search": true },
+        { "key": "runKey", "label": "CI run", "type": "text", "search": true },
+        { "key": "link", "label": "CI page", "type": "url" },
+        { "key": "total", "label": "Tests", "type": "number", "list": true },
+        { "key": "passed", "label": "Passed", "type": "number" },
+        { "key": "failed", "label": "Failed", "type": "number", "list": true },
+        { "key": "skipped", "label": "Skipped", "type": "number" },
+        { "key": "flaky", "label": "Passed on retry", "type": "number" },
+        { "key": "passRate", "label": "Pass rate (%)", "type": "number", "list": true },
+        { "key": "durationMs", "label": "Duration (ms)", "type": "number", "list": true },
+        { "key": "lineCoverage", "label": "Lines covered (%)", "type": "number", "list": true },
+        { "key": "branchCoverage", "label": "Branches covered (%)", "type": "number" },
+        { "key": "functionCoverage", "label": "Functions covered (%)", "type": "number" },
+        { "key": "startedAt", "label": "Started", "type": "datetime" }
+      ]
+    },
+    {
+      "id": "bugs", "name": "Bugs", "singular": "Bug", "description": "What failed tests and people found. The same failing test is one bug, however often it fails.",
+      "titleField": "title", "boardField": "status", "defaultSort": { "field": "updatedAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Title", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "project", "label": "Project", "type": "ref", "module": "projects", "required": true, "list": true, "filter": true },
+        { "key": "status", "label": "Status", "type": "select", "options": [{ "value": "open", "label": "Open" }, { "value": "in-progress", "label": "In progress" }, { "value": "fixed", "label": "Fixed" }, { "value": "closed", "label": "Closed" }, { "value": "not-a-bug", "label": "Not a bug" }], "defaultValue": "open", "required": true, "list": true, "filter": true },
+        { "key": "severity", "label": "Severity", "type": "select", "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }, { "value": "critical", "label": "Critical" }], "defaultValue": "medium", "required": true, "list": true, "filter": true },
+        { "key": "assignee", "label": "Assignee", "type": "email", "list": true },
+        { "key": "environment", "label": "Environment", "type": "select", "optionList": "environments", "filter": true },
+        { "key": "build", "label": "Version", "type": "text", "search": true },
+        { "key": "description", "label": "What happens", "type": "longtext", "search": true },
+        { "key": "evidence", "label": "Files", "type": "file", "multiple": true },
+        { "key": "link", "label": "Link", "type": "url" },
+        { "key": "found", "label": "Found by", "type": "select", "options": [{ "value": "person", "label": "A person" }, { "value": "manual-run", "label": "A manual run" }, { "value": "automated", "label": "An automated test" }], "defaultValue": "person", "list": true, "filter": true, "help": "Filled in by the portal." },
+        { "key": "case", "label": "Test case", "type": "ref", "module": "cases" },
+        { "key": "testRun", "label": "First failed in", "type": "ref", "module": "test-runs", "help": "Filled in by the portal." },
+        { "key": "testName", "label": "Automated test", "type": "text", "search": true, "help": "Filled in by the portal." },
+        { "key": "testKey", "label": "Test code", "type": "text", "help": "Filled in by the portal: how the same failing test is recognised." },
+        { "key": "occurrences", "label": "Times seen", "type": "number", "list": true, "help": "Filled in by the portal." },
+        { "key": "lastSeenAt", "label": "Last seen", "type": "datetime", "list": true, "help": "Filled in by the portal." }
       ]
     }
   ],
   "kpis": [
-    {
-      "id": "failed",
-      "label": "Failed",
-      "module": "test-cases",
-      "kind": "count",
-      "where": [
-        {
-          "field": "status",
-          "op": "eq",
-          "value": "failed"
-        }
-      ],
-      "format": "number",
-      "hint": "Cases that failed last time",
-      "featured": true
-    }
+    { "id": "passing-runs", "label": "Passing runs", "module": "test-runs", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "passed" }], "of": [{ "field": "status", "op": "in", "value": ["passed", "failed"] }], "format": "percent", "hint": "Automated runs where every test passed", "featured": true },
+    { "id": "open-bugs", "label": "Open bugs", "module": "bugs", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "in-progress"] }], "format": "number", "hint": "Bugs not fixed yet", "featured": true },
+    { "id": "critical-bugs", "label": "Serious bugs", "module": "bugs", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "in-progress"] }, { "field": "severity", "op": "in", "value": ["high", "critical"] }], "format": "number", "hint": "Open bugs of high or critical severity", "featured": true },
+    { "id": "open-manual-runs", "label": "Manual runs open", "module": "manual-runs", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "open" }], "format": "number", "hint": "Runs people are still working on", "featured": true },
+    { "id": "failed-runs", "label": "Failed runs", "module": "test-runs", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Automated runs with a failing test" },
+    { "id": "cases", "label": "Test cases", "module": "cases", "kind": "count", "where": [{ "field": "retired", "op": "ne", "value": true }], "format": "number", "hint": "Cases in use" },
+    { "id": "failed-cases", "label": "Failed by hand", "module": "case-results", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "failed" }], "format": "number", "hint": "Cases that failed in a manual run" }
   ],
   "widgets": [
-    {
-      "id": "by-status",
-      "title": "By status",
-      "module": "test-cases",
-      "kind": "group",
-      "field": "status",
-      "chart": "doughnut",
-      "description": "Test cases by status.",
-      "featured": true
-    }
+    { "id": "runs-per-day", "title": "Automated runs per day", "module": "test-runs", "kind": "trend", "field": "createdAt", "chart": "bar", "description": "Runs your CI sent each day.", "featured": true },
+    { "id": "bugs-by-status", "title": "Bugs by status", "module": "bugs", "kind": "group", "field": "status", "chart": "doughnut", "description": "Where the bugs are.", "featured": true },
+    { "id": "bugs-by-severity", "title": "Bugs by severity", "module": "bugs", "kind": "group", "field": "severity", "chart": "bar", "description": "How serious they are." },
+    { "id": "runs-by-kind", "title": "Runs by kind", "module": "test-runs", "kind": "group", "field": "kind", "chart": "doughnut", "description": "What the automated runs check." },
+    { "id": "cases-by-type", "title": "Cases by type", "module": "cases", "kind": "group", "field": "caseType", "chart": "bar", "description": "What the manual cases are for." },
+    { "id": "results-by-status", "title": "Manual results", "module": "case-results", "kind": "group", "field": "status", "chart": "doughnut", "description": "Every case in every manual run." }
   ],
   "sections": [
-    {
-      "id": "overview",
-      "label": "Overview",
-      "kind": "overview"
-    },
-    {
-      "id": "test-cases",
-      "label": "Test cases",
-      "kind": "module",
-      "module": "test-cases"
-    }
+    { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "quality", "label": "Release confidence", "kind": "custom", "module": "test-runs" },
+    { "id": "runs", "label": "Test runs", "kind": "custom", "module": "test-runs", "group": "Automated" },
+    { "id": "flaky", "label": "Flaky tests", "kind": "custom", "module": "test-runs", "group": "Automated" },
+    { "id": "ci", "label": "Connect your CI", "kind": "custom", "module": "projects", "group": "Automated" },
+    { "id": "cases", "label": "Test cases", "kind": "custom", "module": "cases", "group": "Manual" },
+    { "id": "plans", "label": "Test plans", "kind": "module", "module": "plans", "group": "Manual" },
+    { "id": "manual-runs", "label": "Manual runs", "kind": "custom", "module": "manual-runs", "group": "Manual" },
+    { "id": "case-results", "label": "All results", "kind": "module", "module": "case-results", "group": "Manual" },
+    { "id": "bugs", "label": "Bugs", "kind": "module", "module": "bugs", "group": "Bugs" },
+    { "id": "projects", "label": "Projects", "kind": "module", "module": "projects", "group": "Setup" },
+    { "id": "suites", "label": "Suites", "kind": "module", "module": "suites", "group": "Setup" },
+    { "id": "settings", "label": "Settings", "kind": "custom", "module": "projects", "group": "Setup" },
+    { "id": "lists", "label": "Lists", "kind": "lists", "group": "Setup" }
   ],
   "reactions": []
 }

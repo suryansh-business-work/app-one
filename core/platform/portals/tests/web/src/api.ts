@@ -1,0 +1,111 @@
+/** The answers of the portal's own API (core/platform/portals/tests/README.md), and how its figures are written. */
+import type { PortalRecord, RefLink } from '@dashapp/platform-ui';
+
+/** One automated run in short. */
+export type Brief = {
+  id: string; title: string; project: string; kind: string; status: string; branch: string; commit: string; at: string;
+  total: number; failed: number; passRate: number | null; durationMs: number; lineCoverage: number | null;
+};
+
+export type SignalId = 'automated' | 'coverage' | 'manual' | 'bugs' | 'stability' | 'regression';
+export type Level = 'high' | 'medium' | 'low' | 'unknown';
+export type Verdict = {
+  score: number | null; level: Level; ready: boolean;
+  signals: Array<{ id: SignalId; score: number | null; weight: number; note: string }>;
+  blockers: string[];
+  project: { id: string; name: string; mainBranch: string };
+  runs: Brief[]; coverage: number | null; openBugs: Record<string, number>;
+};
+export type Verdicts = { items: Verdict[]; more: number; high: number; medium: number };
+
+export type RunChoices = { mainBranch: string; branches: string[]; kinds: string[] };
+
+export type BugLink = { id: string; title: string; status: string; severity: string };
+export type TestRow = {
+  key: string; name: string; suite: string; file: string; status: string; durationMs: number; message: string; details: string; flaky: boolean;
+  bug: BugLink | null;
+};
+export type TestPage = { items: TestRow[]; total: number; page: number; pageSize: number };
+export type SuiteRow = { suite: string; total: number; failed: number; skipped: number; durationMs: number };
+export type RunDetailAnswer = {
+  run: PortalRecord; projectName: string | null; metrics: Record<string, number> | null;
+  files: Array<{ file: string; lines: number | null; uncovered: number }> | null;
+  suites: SuiteRow[]; previous: Brief | null;
+};
+export type DiffItem = { key: string; name: string; suite: string; message: string; durationMs: number; before: { status: string; durationMs: number } | null };
+export type DiffPart = { count: number; items: DiffItem[] };
+export type DiffPartId = 'newFailures' | 'stillFailing' | 'fixed' | 'added' | 'removed' | 'slower';
+export type Comparison = { head: Brief; base: null } | ({
+  head: Brief; base: Brief;
+  change: { total: number | null; passRate: number | null; durationMs: number | null; lineCoverage: number | null };
+} & Record<DiffPartId, DiffPart>);
+
+export type FlakyRow = {
+  key: string; name: string; suite: string; kind: string; message: string;
+  runs: number; failed: number; retries: number; mixed: number; flips: number; failureRate: number; lastStatus: string;
+  recent: Array<{ run: string; status: string; flaky: boolean }>;
+};
+export type FlakyAnswer = { runs: number; items: FlakyRow[] };
+export type HistoryAnswer = {
+  key: string; name: string; suite: string; file: string; bug: BugLink | null;
+  results: Array<{ status: string; durationMs: number; message: string; flaky: boolean; at: string; run: Brief }>;
+};
+
+export type CiToken = {
+  id: string; project: string; name: string; hint: string; status: 'active' | 'revoked' | 'expired';
+  createdBy: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revokedAt: string | null; revokedBy: string | null;
+};
+export type CiTokens = { items: CiToken[]; manages: boolean; address: string; chunkBytes: number };
+
+export type TestsSettings = {
+  weights: Record<SignalId, number>; high: number; medium: number; minCoverage: number; autoBugs: boolean; keepDays: number;
+};
+export type SavedSettings = { settings: TestsSettings; version: number; updatedBy: string | null; updatedAt: string | null };
+
+export type CasePage = {
+  case: PortalRecord;
+  steps: Array<{ action: string; expected: string }>;
+  history: Array<{ id: string; run: RefLink | null; status: string; note: string; by: string; at: string }>;
+  bugs: BugLink[];
+  automated: { status: string; at: string; message: string } | null;
+  comments: Array<{ id: string; body: string; by: string; at: string | null }>;
+};
+
+export type StepMark = { action: string; expected: string; status: string; note: string };
+export type CaseResult = PortalRecord & { stepList: StepMark[]; bug: BugLink | null };
+export type Tally = { name: string; total: number; passed: number; failed: number; blocked: number; skipped: number; left: number; passRate: number | null };
+export type ManualRun = {
+  run: PortalRecord; results: CaseResult[]; owns?: boolean;
+  report: { passRate: number | null; bySuite: Tally[]; byPriority: Tally[]; byPerson: Tally[] };
+};
+
+/** The text a record keeps under a key; '' for none. */
+export const textOf = (record: PortalRecord, key: string): string => {
+  const value = record.values[key];
+  return typeof value === 'string' ? value : '';
+};
+/** The number a record keeps under a key; null for none. */
+export const numberOf = (record: PortalRecord, key: string): number | null => {
+  const value = record.values[key];
+  return typeof value === 'number' ? value : null;
+};
+
+/** "84.5%", or a dash. */
+export const percent = (value: number | null | undefined): string =>
+  value === null || value === undefined ? '—' : `${Math.round(value * 10) / 10}%`;
+
+/** "320 ms", "12.4 s", "3 min 5 s". */
+export function duration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '—';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${Math.round(ms / 100) / 10} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** "+3", "−2" or "0", written with `write`. */
+export const change = (value: number | null | undefined, write: (n: number) => string): string => {
+  if (value === null || value === undefined) return '—';
+  if (value === 0) return 'No change';
+  return `${value > 0 ? '+' : '−'}${write(Math.abs(value))}`;
+};

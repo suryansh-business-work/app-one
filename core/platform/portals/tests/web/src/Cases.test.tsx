@@ -1,0 +1,217 @@
+import type { Field } from '@dashapp/platform-ui';
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { fromForm, stepsText, toForm } from './CaseDialog.tsx';
+import { Cases } from './Cases.tsx';
+import { API, casePage, caseRecord, definition, M, member, owner, page, PROJECTS, STAFF } from './fixtures.ts';
+
+const open = (path = '/o/acme/cases', session = member) => renderPage(<Cases title="Test cases" />, { definition, session, path });
+const PAGE = `GET ${API}/cases/c1/page`;
+const BOARD = `GET ${M('cases')}/board`;
+const ONE = `${M('cases')}/c1`;
+const bare = record({ title: 'Open the shop', project: 'p1', stage: 'to-write' }, { id: 'c2' });
+const board = {
+  columns: [
+    { value: 'to-write', label: 'To write', total: 12, items: [bare] },
+    { value: 'ready', label: 'Ready', total: 1, items: [caseRecord] },
+    { value: '', label: 'Other', total: 0, items: [] },
+  ],
+};
+
+describe('The form of a case', () => {
+  const field = (type: Field['type']): Field => ({ key: 'x', label: 'X', type });
+  it('reads stored values and writes them back', () => {
+    expect([toForm(field('boolean'), true), toForm(field('tags'), null), toForm(field('tags'), ['a']), toForm(field('number'), 5), toForm(field('text'), undefined)]).toEqual([true, [], ['a'], '5', '']);
+    expect([fromForm(field('boolean'), false), fromForm(field('tags'), []), fromForm(field('tags'), ['a']), fromForm(field('number'), ' 5 '), fromForm(field('number'), 'five'), fromForm(field('text'), ' ')])
+      .toEqual([false, null, ['a'], 5, 'five', null]);
+  });
+  it('keeps a step per line and drops empty ones', () => {
+    expect(stepsText([{ action: ' Press\n Pay ', expected: 'It opens' }, { action: '', expected: '' }, { action: 'Close', expected: '' }])).toBe('Press Pay => It opens\nClose');
+  });
+});
+
+describe('Test cases', () => {
+  it('lists them, of one project when chosen, and adds one', async () => {
+    const api = mockApi({
+      ...PROJECTS, ...STAFF, [`GET ${M('cases')}`]: page([caseRecord]), [PAGE]: casePage(),
+      [`POST ${M('cases')}`]: { status: 422, body: { error: 'Check the form.', fields: { title: 'Title is required', steps: 'Step 1 does not say what to do.', assignee: 'Not a colleague.' } } },
+    });
+    open('/o/acme/cases?project=p1');
+    expect(await screen.findByText('Pay with a card')).toBeInTheDocument();
+    expect(api.to(`GET ${M('cases')}`)[0]?.query.get('f.project')).toBe('p1');
+    await userEvent.click(screen.getByRole('button', { name: 'New test case' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
+    expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
+    expect(within(dialog).getByText('Step 1 does not say what to do.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Not a colleague.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText(/^Title/), 'Pay with a card');
+    await userEvent.type(within(dialog).getByLabelText('What to do'), 'Press Pay');
+    await userEvent.type(within(dialog).getByLabelText('What should happen'), 'The receipt opens');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add step' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Assignee (optional)' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Ravi/ }));
+    api.set(`POST ${M('cases')}`, caseRecord);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
+    expect(await screen.findByRole('heading', { name: 'Pay with a card', level: 1 })).toBeInTheDocument();
+    expect((api.to(`POST ${M('cases')}`)[1]?.body as { values: object }).values).toMatchObject({
+      title: 'Pay with a card', project: 'p1', steps: 'Press Pay => The receipt opens', assignee: 'ravi@acme.com', stage: 'to-write', tags: null, retired: false,
+    });
+  });
+
+  it('closes the form, clears an assignee, and opens a case from the table', async () => {
+    mockApi({ ...PROJECTS, ...STAFF, [`GET ${M('cases')}`]: page([caseRecord]), [PAGE]: casePage() });
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'New test case' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Assignee (optional)' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Ravi/ }));
+    await userEvent.click(within(dialog).getByLabelText('Clear'));
+    expect(within(dialog).getByRole('combobox', { name: 'Assignee (optional)' })).toHaveValue('');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByText('Pay with a card'));
+    expect(await screen.findByText('Before you start')).toBeInTheDocument();
+  });
+
+  describe('on the board', () => {
+    const path = '/o/acme/cases?selectedtab=board';
+    const column = (name: string) => screen.getByRole('region', { name });
+
+    it('moves a card by dragging it', async () => {
+      const api = mockApi({ ...PROJECTS, [BOARD]: board, [`PUT ${M('cases')}/c2`]: bare });
+      open(path);
+      const card = await screen.findByRole('article', { name: 'Open the shop' });
+      // Nothing is dragged yet: the column takes no drop.
+      const idle = createEvent.dragOver(column('Ready: 1'));
+      fireEvent(column('Ready: 1'), idle);
+      expect(idle.defaultPrevented).toBe(false);
+      fireEvent.drop(column('Ready: 1'));
+      fireEvent.dragStart(card);
+      fireEvent.dragEnd(card);
+      fireEvent.dragStart(card);
+      const over = createEvent.dragOver(column('Ready: 1'));
+      fireEvent(column('Ready: 1'), over);
+      expect(over.defaultPrevented).toBe(true);
+      fireEvent.drop(column('Ready: 1'));
+      expect(await screen.findByText('Moved.')).toBeInTheDocument();
+      expect(api.to(`PUT ${M('cases')}/c2`)).toHaveLength(1);
+      expect(api.to(`PUT ${M('cases')}/c2`)[0]?.body).toEqual({ version: 1, values: { ...bare.values, stage: 'ready' } });
+      await waitFor(() => expect(api.to(BOARD)).toHaveLength(2));
+      // Back where it was: nothing to save.
+      fireEvent.dragStart(screen.getByRole('article', { name: 'Open the shop' }));
+      fireEvent.drop(column('To write: 12'));
+      expect(api.to(`PUT ${M('cases')}/c2`)).toHaveLength(1);
+    });
+
+    it('moves a card with its select, says when that fails, searches and opens one', async () => {
+      const api = mockApi({ ...PROJECTS, [BOARD]: board, [`PUT ${ONE}`]: { status: 409, body: { error: 'Someone else changed it.' } }, [PAGE]: casePage() });
+      open(path);
+      const card = await screen.findByRole('article', { name: 'Pay with a card' });
+      expect(screen.getByText('11 more: use the table to see all.')).toBeInTheDocument();
+      fireEvent.mouseDown(within(card).getByRole('combobox', { name: 'Move to' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'To write' }));
+      expect(await screen.findByText('Someone else changed it.')).toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText('Search'), 'pay');
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Priority' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'High' }));
+      await waitFor(() => expect(Object.fromEntries(api.to(BOARD).at(-1)!.query)).toEqual({ q: 'pay', 'f.priority': 'high', 'f.retired': 'false' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Pay with a card' }));
+      expect(await screen.findByText('Before you start')).toBeInTheDocument();
+    });
+
+    it('says when the board cannot be read', async () => {
+      mockApi({ ...PROJECTS, [BOARD]: { status: 500, body: { error: 'No board now.' } } });
+      open(path);
+      expect(await screen.findByText('No board now.')).toBeInTheDocument();
+    });
+  });
+});
+
+describe('One test case', () => {
+  const path = (tab = 'steps') => `/o/acme/cases?case=c1&selectedtab=${tab}`;
+
+  it('shows its steps, details, automated test and bugs', async () => {
+    mockApi({ [PAGE]: casePage() });
+    open(path());
+    expect(await screen.findByText('The receipt opens')).toBeInTheDocument();
+    expect(screen.getByText('Shop · Checkout')).toBeInTheDocument();
+    for (const text of ['Ready', 'High', 'Smoke', 'Retired', '#checkout', 'pays with a card']) expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'cart.png' })).toHaveAttribute('href', `${API}/files/f1`);
+    expect(screen.getByRole('link', { name: 'https://tickets.example.com/9' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tax is wrong' })).toBeInTheDocument();
+  });
+
+  it('says what a bare case lacks', async () => {
+    const empty = casePage({ case: record({ title: 'Bare', automatedBy: 'x' }, { id: 'c1' }), steps: [], history: [], bugs: [], automated: null, comments: [] });
+    mockApi({ [PAGE]: empty });
+    open(path());
+    expect(await screen.findByText('No steps yet. Edit the case to add them.')).toBeInTheDocument();
+    expect(screen.getByText('No run has a test of this name yet.')).toBeInTheDocument();
+    expect(screen.getByText('No bugs.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /History/ }));
+    expect(await screen.findByText(/Nobody has run this case yet/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /Comments/ }));
+    expect(await screen.findByText('No comments yet.')).toBeInTheDocument();
+  });
+
+  it('shows what happened in each run', async () => {
+    mockApi({ [PAGE]: casePage() });
+    open(path('history'));
+    expect(await screen.findByRole('link', { name: 'Release 5' })).toHaveAttribute('href', '/o/acme/manual-runs?run=m1');
+    expect(screen.getByRole('link', { name: 'A deleted run' })).toBeInTheDocument();
+    expect(screen.getByText('No receipt')).toBeInTheDocument();
+  });
+
+  it('takes comments, and lets a person delete their own', async () => {
+    const api = mockApi({ [PAGE]: casePage(), [`POST ${API}/cases/c1/comments`]: { id: 'n3' }, [`DELETE ${API}/cases/c1/comments/n1`]: { deleted: true } });
+    open(path('comments'));
+    expect(within(await screen.findByRole('article', { name: 'Comment by ravi@acme.com' })).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Comment'), 'Works on phones');
+    await userEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+    expect(await screen.findByText('Comment added.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/cases/c1/comments`)[0]?.body).toEqual({ body: 'Works on phones' });
+    expect(screen.getByLabelText('Comment')).toHaveValue('');
+    await userEvent.click(within(screen.getByRole('article', { name: 'Comment by asha@acme.com' })).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.to(`DELETE ${API}/cases/c1/comments/n1`)).toHaveLength(1));
+    await waitFor(() => expect(api.to(PAGE)).toHaveLength(3));
+  });
+
+  it('is edited with its steps', async () => {
+    const api = mockApi({ ...STAFF, [PAGE]: casePage(), [`PUT ${ONE}`]: caseRecord });
+    open(path(), owner);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    const second = within(dialog).getByRole('group', { name: 'Step 2' });
+    await userEvent.type(within(second).getByLabelText('What should happen'), 'The cart is empty');
+    await userEvent.clear(within(dialog).getByLabelText(/Minutes to run/));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save case' }));
+    expect(await screen.findByText('Test case saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${ONE}`)[0]?.body).toMatchObject({ version: 4, values: { steps: 'Press Pay => The receipt opens\nClose it => The cart is empty', estimateMinutes: null } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('is deleted after asking', async () => {
+    const api = mockApi({ ...PROJECTS, [PAGE]: casePage(), [`DELETE ${ONE}`]: { status: 204 }, [`GET ${M('cases')}`]: page([]) });
+    open(path());
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(api.to(`DELETE ${ONE}`)).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete case' }));
+    expect(await screen.findByText('No test cases here yet.')).toBeInTheDocument();
+    expect(api.to(`DELETE ${ONE}`)[0]?.query.get('version')).toBe('4');
+  });
+
+  it('says when it cannot be read', async () => {
+    mockApi({ [PAGE]: { status: 404, body: { error: 'This case is gone.' } } });
+    open(path());
+    expect(await screen.findByText('This case is gone.')).toBeInTheDocument();
+  });
+});
