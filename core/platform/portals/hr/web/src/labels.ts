@@ -18,6 +18,7 @@ export const HISTORY: Labels = {
   'compensation-added': 'Pay revision added',
   'compensation-removed': 'Upcoming pay revision withdrawn',
   'bank-updated': 'Bank details updated',
+  'bank-revealed': 'Full account number shown',
   'exit-scheduled': 'Exit recorded — serving notice',
   'exit-cancelled': 'Exit cancelled',
   exited: 'Exited',

@@ -3,6 +3,7 @@ import { canManage, Problem, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
+import TablePagination from '@mui/material/TablePagination';
 import TextField from '@mui/material/TextField';
 import { useCallback, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -86,6 +87,22 @@ export function Choice({ label, value, onChange, options, error, help, allowEmpt
     </TextField>
   );
 }
+
+/** How many records the request lists show at a time. */
+export const PAGE_SIZE = 50;
+
+/** Page numbers under a list that does not fit on one page. */
+export function Pager({ total, page, onPage }: Readonly<{ total: number; page: number; onPage: (page: number) => void }>) {
+  if (total <= PAGE_SIZE) return null;
+  return (
+    <TablePagination component="div" count={total} page={page - 1} rowsPerPage={PAGE_SIZE} rowsPerPageOptions={[PAGE_SIZE]}
+      onPageChange={(_, next) => onPage(next + 1)} />
+  );
+}
+
+/** "Asha, Ravi and 3 more": the first `max` of a list of names. */
+export const someNames = (names: string[], max: number): string =>
+  names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', ');
 
 /** Two fields side by side on wide screens. */
 export function Row({ children }: Readonly<{ children: ReactNode }>) {

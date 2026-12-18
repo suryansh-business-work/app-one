@@ -11,17 +11,21 @@ import { BankFields, JobFields, PersonalFields, useEmployees, useSettings } from
 import { PayFields } from './PayLines.tsx';
 import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
 
-type Props = Readonly<{ org: string; onDone: (employee: Rec) => void; onCancel: () => void }>;
+type Props = Readonly<{ org: string; email: string; onDone: (employee: Rec) => void; onCancel: () => void }>;
 
-export function HireWizard({ org, onDone, onCancel }: Props) {
+export function HireWizard({ org, email, onDone, onCancel }: Props) {
   const employment = useChoices('employees', 'employmentType');
   const settings = useSettings(org);
   const employees = useEmployees(org);
   const [values, setValues] = useState<HireValues>(() => ({
-    employeeCode: '', personal: EMPTY_PERSONAL, job: { ...emptyJob(30), employmentType: employment.initial('full-time') }, includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
+    employeeCode: '', personal: EMPTY_PERSONAL, job: { ...emptyJob(30), email, employmentType: employment.initial('full-time') }, includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
   }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = <K extends keyof HireValues>(key: K, value: HireValues[K]) => setValues((v) => ({ ...v, [key]: value }));
+  // Pay starts on the joining date until someone chooses another day.
+  const setJob = (job: HireValues['job']) => setValues((v) => ({
+    ...v, job, pay: v.pay.effectiveFrom === v.job.joinDate ? { ...v.pay, effectiveFrom: job.joinDate } : v.pay,
+  }));
   const managers = employees.filter((e) => e.values.status !== 'exited');
 
   // Each step checks its own group with the group's schema and shows the messages under its fields.
@@ -57,7 +61,7 @@ export function HireWizard({ org, onDone, onCancel }: Props) {
       label: 'Job',
       content: (
         <Stack spacing={1.5}>
-          <JobFields value={values.job} onChange={(v) => set('job', v)} errors={errors} prefix="job." managers={managers}
+          <JobFields value={values.job} onChange={setJob} errors={errors} prefix="job." managers={managers}
             departments={settings.departments} locations={settings.locations} withEmail />
         </Stack>
       ),

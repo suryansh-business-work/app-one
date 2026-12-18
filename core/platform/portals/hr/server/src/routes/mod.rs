@@ -1,10 +1,10 @@
 //! The HR desk's API (under /api, behind the engine's write guard). Every route is for the organization's HR
 //! people: owners and admins; members get 403 (their own record lives on the Employee portal).
 
-mod desk;
-mod leave;
-mod payroll;
-mod people;
+pub mod desk;
+pub mod leave;
+pub mod payroll;
+pub mod people;
 
 use crate::Hr;
 use axum::Router;
@@ -55,6 +55,7 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route("/o/{org}/hr/leave/balances", get(leave::balances))
         .route("/o/{org}/hr/leave/adjustments", post(leave::adjust))
         .route("/o/{org}/hr/leave/{id}/decision", post(leave::decide))
+        .route("/o/{org}/hr/leave/{id}/cancel", post(leave::cancel))
         .route(
             "/o/{org}/hr/bank-requests/{id}/decision",
             post(leave::bank_decision),

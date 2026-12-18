@@ -27,6 +27,17 @@ pub enum Outbound {
         template: Option<String>,
         params: Vec<String>,
     },
+    /// A WhatsApp message people answer with a tap: up to three buttons or a list, with or without a file. Providers
+    /// without them get the choices as numbered lines.
+    Rich {
+        to: String,
+        body: String,
+        buttons: Vec<Choice>,
+        /// What opens the list.
+        list_button: String,
+        rows: Vec<Choice>,
+        media_url: Option<String>,
+    },
     /// Ring `agent` first, then connect `to`.
     Call { to: String, agent: String },
     /// A social post. Instagram needs an image URL, YouTube a video URL.
@@ -38,6 +49,14 @@ pub enum Outbound {
     },
     /// A question to a language model; the answer comes back in [`Sent::detail`].
     Prompt { prompt: String },
+}
+
+/// A button or a list row: `id` comes back when it is tapped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

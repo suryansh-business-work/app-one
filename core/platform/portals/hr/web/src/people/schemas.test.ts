@@ -58,7 +58,7 @@ describe('job', () => {
   });
 
   it('dates a job change today or earlier', () => {
-    const input = { job: { ...job, department: 'Sales' }, reason: 'transfer', effectiveDate: '2026-12-13' };
+    const input = { job: { ...job, department: 'Sales' }, reason: 'transfer', effectiveDate: '2026-12-13', note: '' };
     expect(check(jobChangeSchema(TODAY), input).errors).toEqual({ effectiveDate: MSG.futureNotAllowed });
     expect(check(jobChangeSchema(TODAY), { ...input, effectiveDate: TODAY }).value).toEqual({
       jobTitle: 'Engineer', department: 'Sales', employmentType: 'full-time', noticePeriodDays: 30, effectiveDate: TODAY, reason: 'transfer',
@@ -169,7 +169,7 @@ describe('hire', () => {
 });
 
 describe('exit and rehire', () => {
-  const exit = { exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', reason: '', eligibleForRehire: true };
+  const exit = { exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', reason: '', eligibleForRehire: true, handOverTo: '' };
 
   it('keeps the last working day after the resignation and the joining date', () => {
     expect(check(exitSchema('2026-01-01'), { ...exit, exitDate: '2026-10-31' }).errors).toEqual({ exitDate: MSG.lastDayBeforeResignation });
@@ -177,10 +177,17 @@ describe('exit and rehire', () => {
     expect(check(exitSchema('2026-01-01'), exit).value).toEqual({ exitType: 'resignation', resignationDate: '2026-11-01', exitDate: '2026-12-31', eligibleForRehire: true });
   });
 
+  it('needs someone to take over a manager’s reports', () => {
+    expect(check(exitSchema('2026-01-01', true), exit).errors).toEqual({ handOverTo: MSG.handOverRequired });
+    expect(check(exitSchema('2026-01-01', true), { ...exit, handOverTo: 'e2' }).value).toMatchObject({ handOverTo: 'e2' });
+  });
+
   it('rehires only after the last working day, with a reason', () => {
-    const rehire = { joinDate: '2026-12-31', jobTitle: '', department: '', employmentType: '', reason: 'Coming back' };
-    expect(check(rehireSchema('2026-12-31'), rehire).errors).toEqual({ joinDate: MSG.rejoinAfterExit });
+    const rehire = { job: { ...emptyJob(30), jobTitle: 'Engineer', joinDate: '2026-12-31' }, reason: 'Coming back' };
+    expect(check(rehireSchema('2026-12-31'), rehire).errors).toEqual({ 'job.joinDate': MSG.rejoinAfterExit });
     expect(check(rehireSchema('2026-06-30'), { ...rehire, reason: 'no' }).errors).toEqual({ reason: MSG.reasonRequired });
-    expect(check(rehireSchema('2026-06-30'), rehire).value).toEqual({ joinDate: '2026-12-31', reason: 'Coming back' });
+    expect(check(rehireSchema('2026-06-30'), rehire).value).toEqual({
+      joinDate: '2026-12-31', jobTitle: 'Engineer', department: '', location: '', managerId: '', employmentType: 'full-time', noticePeriodDays: 30, reason: 'Coming back',
+    });
   });
 });

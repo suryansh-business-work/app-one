@@ -5,6 +5,7 @@ import { hrPost, text, type Rec } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { choicesOf } from '../labels.ts';
 import { adjustmentSchema, type AdjustValues } from './schemas.ts';
+import { useLeaveTypes } from './types.ts';
 
 type Props = Readonly<{
   org: string;
@@ -12,18 +13,21 @@ type Props = Readonly<{
   /** The employee, when adjusting from a profile; otherwise pick one of `employees`. */
   employee?: { id: string; name: string };
   employees?: Rec[];
-  leaveType?: string;
   onClose: () => void;
   onDone: () => void;
 }>;
 
-export function AdjustDialog({ org, year, employee, employees = [], leaveType = '', onClose, onDone }: Props) {
-  const [values, setValues] = useState<AdjustValues>({ employeeId: employee?.id ?? '', leaveType, leaveYear: String(year), days: '', note: '' });
+export function AdjustDialog({ org, year, employee, employees = [], onClose, onDone }: Props) {
+  const [values, setValues] = useState<AdjustValues>({ employeeId: employee?.id ?? '', leaveType: '', leaveYear: String(year), days: '', note: '' });
   const kinds = useChoices('leave', 'leaveType');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (key: keyof AdjustValues) => (v: string) => setValues((c) => ({ ...c, [key]: v }));
+  // Only paid types in use have a balance; every kind is offered when the types cannot be read.
+  const { adjustable } = useLeaveTypes(org);
+  const types = adjustable.length ? adjustable : choicesOf(kinds, values.leaveType);
+  const leaveType = values.leaveType || (types.length === 1 ? types[0]![0] : '');
   const save = async () => {
-    const r = check(adjustmentSchema, values);
+    const r = check(adjustmentSchema, { ...values, leaveType });
     setErrors(r.errors);
     if (!r.ok) return;
     await hrPost(org, 'leave/adjustments', r.value);
@@ -34,7 +38,7 @@ export function AdjustDialog({ org, year, employee, employees = [], leaveType = 
       description={employee ? employee.name : undefined}>
       {!employee && <Choice label="Employee" value={values.employeeId} onChange={set('employeeId')} options={employees.map((e) => [e.id, text(e, 'name')])} error={errors.employeeId} />}
       <Row>
-        <Choice label="Leave type" value={values.leaveType} onChange={set('leaveType')} options={choicesOf(kinds, values.leaveType)} error={errors.leaveType} />
+        <Choice label="Leave type" value={leaveType} onChange={set('leaveType')} options={types} error={errors.leaveType} />
         <Field label="Days" type="number" value={values.days} onChange={set('days')} error={errors.days} help="Positive adds days, negative takes them away; in half days." />
       </Row>
       <Field label="Reason" value={values.note} onChange={set('note')} error={errors.note} multiline />

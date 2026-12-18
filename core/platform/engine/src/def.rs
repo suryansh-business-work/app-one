@@ -104,6 +104,10 @@ pub struct Field {
     /// `file`: a list of up to `files::MAX_FILES` files instead of one.
     #[serde(default)]
     pub multiple: bool,
+    /// Pay, tax numbers, reasons for leave: shown on the portal's own pages only. The engine's MCP tools, workflows
+    /// and file events leave it out.
+    #[serde(default)]
+    pub private: bool,
     #[serde(skip)]
     pub compiled: Option<Regex>,
 }
@@ -670,6 +674,14 @@ fn check_module(m: &mut Module, p: &mut Vec<String>) {
             "{}: titleField must be a required text field",
             m.id
         ));
+    }
+    for f in m.fields.iter().filter(|f| f.private) {
+        if f.filter || f.key == m.title_field {
+            p.push(format!(
+                "{}.{}: a private field cannot be a filter or the title",
+                m.id, f.key
+            ));
+        }
     }
     if let Some(b) = &m.board_field
         && m.field(b).map(|f| f.kind) != Some(FieldType::Select)

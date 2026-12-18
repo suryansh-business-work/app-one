@@ -49,6 +49,7 @@ export const MSG = {
   payBeforeJoining: 'Pay cannot start before the joining date',
   dateOfBirth: `Must be at least ${L.minAgeYears} years old.`,
   reasonRequired: 'Say why this changes',
+  handOverRequired: 'Choose who they report to next',
 } as const;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -289,17 +290,18 @@ export function jobChangeSchema(today: string = dates.todayKey()) {
       job: jobSchema(false),
       reason: z.enum(['promotion', 'transfer', 'role-change', 'manager-change', 'correction']),
       effectiveDate: day.refine((v) => v <= today, MSG.futureNotAllowed),
+      note: text(L.noteMax),
     })
     .transform((v) => {
       const { email: _email, joinDate: _join, ...job } = v.job;
-      return strip({ ...job, effectiveDate: v.effectiveDate, reason: v.reason });
+      return strip({ ...job, effectiveDate: v.effectiveDate, reason: v.reason, note: blank(v.note) });
     });
 }
 
-export type ExitValues = { exitType: string; resignationDate: string; exitDate: string; reason: string; eligibleForRehire: boolean };
+export type ExitValues = { exitType: string; resignationDate: string; exitDate: string; reason: string; eligibleForRehire: boolean; handOverTo: string };
 
-/** An exit: the type, the dates (never before joining or the resignation), why, and rehire eligibility. */
-export function exitSchema(joinDate: string) {
+/** An exit: the type, the dates (never before joining or the resignation), why, rehire eligibility and, for a manager, who takes their reports. */
+export function exitSchema(joinDate: string, hasReports = false) {
   return z
     .object({
       exitType: z.string().min(1, 'Choose an exit type'),
@@ -307,32 +309,31 @@ export function exitSchema(joinDate: string) {
       exitDate: day,
       reason: text(L.noteMax),
       eligibleForRehire: z.boolean(),
+      handOverTo: z.string().refine((v) => v !== '' || !hasReports, MSG.handOverRequired),
     })
     .superRefine((v, ctx) => {
       if (v.resignationDate && v.exitDate && v.exitDate < v.resignationDate) ctx.addIssue({ code: 'custom', path: ['exitDate'], message: MSG.lastDayBeforeResignation });
       if (joinDate && v.exitDate && v.exitDate < joinDate) ctx.addIssue({ code: 'custom', path: ['exitDate'], message: MSG.lastDayBeforeJoining });
     })
-    .transform((v) => strip({ exitType: v.exitType, resignationDate: blank(v.resignationDate), exitDate: v.exitDate, reason: blank(v.reason), eligibleForRehire: v.eligibleForRehire }));
+    .transform((v) => strip({ exitType: v.exitType, resignationDate: blank(v.resignationDate), exitDate: v.exitDate, reason: blank(v.reason), eligibleForRehire: v.eligibleForRehire, handOverTo: blank(v.handOverTo) }));
 }
 
 export const reasonSchema = z.object({ reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)) });
 
-export type RehireValues = { joinDate: string; jobTitle: string; department: string; employmentType: string; reason: string };
-
-/** A rehire: joining after the last working day, and why. */
+/** A rehire: the whole job from the new joining date (after the last working day), and why. What is left empty is cleared. */
 export function rehireSchema(lastWorkingDay: string | null) {
   return z
     .object({
-      joinDate: day,
-      jobTitle: text(L.titleMax),
-      department: text(L.departmentMax),
-      employmentType: z.string(),
+      job: jobSchema(false),
       reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)),
     })
     .superRefine((v, ctx) => {
-      if (lastWorkingDay && v.joinDate <= lastWorkingDay) ctx.addIssue({ code: 'custom', path: ['joinDate'], message: MSG.rejoinAfterExit });
+      if (lastWorkingDay && v.job.joinDate <= lastWorkingDay) ctx.addIssue({ code: 'custom', path: ['job', 'joinDate'], message: MSG.rejoinAfterExit });
     })
-    .transform((v) => strip({ joinDate: v.joinDate, jobTitle: blank(v.jobTitle), department: blank(v.department), employmentType: v.employmentType || undefined, reason: v.reason }));
+    .transform((v) => {
+      const { email: _email, department = '', location = '', managerId = '', ...job } = v.job;
+      return strip({ ...job, department, location, managerId, reason: v.reason });
+    });
 }
 
 /** The bank dialog: the account and why it changes. */

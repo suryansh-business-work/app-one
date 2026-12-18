@@ -2,13 +2,15 @@
 
 use super::{desk_user, not_own};
 use crate::rules::input::{
-    BankInput, Decision, LeaveAdjustInput, bank_values, check_decision, check_leave_adjustment,
-    clean,
+    BankInput, Check, Decision, LeaveAdjustInput, Said, bank_values, check_decision,
+    check_leave_adjustment, clean,
 };
+use crate::rules::leave::leave_year_of;
+use crate::rules::payroll::NOTE_MAX;
 use crate::rules::today;
 use crate::store::{
-    self, Change, Settings, conflict, employee_by_email, history, leave_data, refresh_balances, s,
-    save,
+    self, Change, LeaveData, Settings, conflict, employee_by_email, history, leave_data,
+    refresh_balances, s, save,
 };
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -16,13 +18,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
+use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::seal::Sealer;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 pub struct YearQuery {
-    year: Option<i64>,
+    pub year: Option<i64>,
 }
 
 /// Everyone's balances for a leave year (the current one by default).
@@ -33,11 +37,20 @@ pub async fn balances(
     Query(q): Query<YearQuery>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    balances_of_year(&st, &org, &actor, &q).await.map(Json)
+}
+
+pub async fn balances_of_year(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    q: &YearQuery,
+) -> ApiResult<Value> {
     let records = &st.records;
-    let settings = Settings::from(&store::settings(records, &org, &actor).await?);
-    let data = leave_data(records, &org).await?;
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
+    let data = leave_data(records, org).await?;
     let day = today();
-    let mut people = records.all(&org, "employees", &Map::new()).await?;
+    let mut people = records.all(org, "employees", &Map::new()).await?;
     people.retain(|p| s(&p.values, "status") != "exited");
     people.sort_by_key(|p| s(&p.values, "name").to_lowercase());
     let mut head = json!({});
@@ -60,7 +73,7 @@ pub async fn balances(
         head = json!({ "year": year, "from": from, "to": to });
     }
     head["rows"] = json!(rows);
-    Ok(Json(head))
+    Ok(head)
 }
 
 pub async fn adjust(
@@ -70,16 +83,26 @@ pub async fn adjust(
     Json(a): Json<LeaveAdjustInput>,
 ) -> ApiResult<Response> {
     let actor = desk_user(&st, &headers, &org).await?;
+    let made = adjust_balance(&st, &org, &actor, &a).await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+pub async fn adjust_balance(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    a: &LeaveAdjustInput,
+) -> ApiResult<Value> {
     let records = &st.records;
-    let mut c = check_leave_adjustment(&a);
+    let mut c = check_leave_adjustment(a);
     c.choice(
         "leaveType",
         &a.leave_type,
-        &records.choices(&org, "leave", "leaveType"),
+        &records.choices(org, "leave", "leaveType"),
         "Choose a leave type",
     );
     let emp = records
-        .get(&org, "employees", a.employee_id.trim())
+        .get(org, "employees", a.employee_id.trim())
         .await?
         .filter(|r| r.deleted_at.is_none());
     if c.ok("employeeId") && emp.is_none() {
@@ -87,15 +110,21 @@ pub async fn adjust(
     }
     let mut by_code = Map::new();
     by_code.insert("code".into(), json!(a.leave_type));
-    if c.ok("leaveType") && records.all(&org, "leave-types", &by_code).await?.is_empty() {
-        c.fail("leaveType", "Choose a leave type");
+    if c.ok("leaveType") {
+        match records.all(org, "leave-types", &by_code).await?.first() {
+            None => c.fail("leaveType", "Choose a leave type"),
+            Some(t) if t.values.get("paid").and_then(Value::as_bool) == Some(false) => {
+                c.fail("leaveType", "Unpaid leave has no balance to adjust");
+            }
+            Some(_) => {}
+        }
     }
     c.done()?;
     let emp = emp.ok_or_else(|| ApiError::not_found("No such employee."))?;
     not_own(
-        &st,
-        &org,
-        &actor,
+        st,
+        org,
+        actor,
         s(&emp.values, "email"),
         "change your own leave balance",
     )
@@ -110,14 +139,10 @@ pub async fn adjust(
     v.insert("leaveYear".into(), json!(a.leave_year));
     v.insert("days".into(), json!(a.days));
     let adjustment = records
-        .create(&org, "leave-adjustments", &v, None, &actor)
+        .create(org, "leave-adjustments", &v, None, actor)
         .await?;
-    let balances = refresh_balances(records, &org, &emp.id, &actor).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "adjustment": adjustment, "balances": balances })),
-    )
-        .into_response())
+    let balances = refresh_balances(records, org, &emp.id, actor).await?;
+    Ok(json!({ "adjustment": adjustment, "balances": balances }))
 }
 
 pub async fn decide(
@@ -127,12 +152,22 @@ pub async fn decide(
     Json(d): Json<Decision>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    decide_leave(&st, &org, &actor, &id, &d).await.map(Json)
+}
+
+pub async fn decide_leave(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    id: &str,
+    d: &Decision,
+) -> ApiResult<Value> {
     let records = &st.records;
-    let leave = store::live(records, &org, "leave", &id, "No such leave request.").await?;
+    let leave = store::live(records, org, "leave", id, "No such leave request.").await?;
     not_own(
-        &st,
-        &org,
-        &actor,
+        st,
+        org,
+        actor,
         s(&leave.values, "employee"),
         "decide your own leave request",
     )
@@ -140,7 +175,13 @@ pub async fn decide(
     if s(&leave.values, "status") != "pending" {
         return Err(conflict("This request has already been decided"));
     }
-    check_decision(&d, "Say why the request is declined").done()?;
+    check_decision(d, "Say why the request is declined").done()?;
+    if d.approve {
+        let settings = Settings::from(&store::settings(records, org, actor).await?);
+        let data = leave_data(records, org).await?;
+        month_open(records, org, &leave, &data, &settings).await?;
+        enough_left(records, org, &leave, &data, &settings).await?;
+    }
     let mut patch = Map::new();
     patch.insert(
         "status".into(),
@@ -151,11 +192,139 @@ pub async fn decide(
         "decisionNote".into(),
         clean(d.note.as_ref()).map_or(Value::Null, Value::String),
     );
-    let saved = save(records, &org, "leave", &leave, patch, &actor).await?;
-    if let Some(emp) = employee_by_email(records, &org, s(&leave.values, "employee")).await? {
-        refresh_balances(records, &org, &emp.id, &actor).await?;
+    let saved = save(records, org, "leave", &leave, patch, actor).await?;
+    if let Some(emp) = employee_by_email(records, org, s(&leave.values, "employee")).await? {
+        refresh_balances(records, org, &emp.id, actor).await?;
     }
-    Ok(Json(json!({ "leave": saved })))
+    Ok(json!({ "leave": saved }))
+}
+
+/// Unpaid leave changes what a month pays, so it stays as it is once that month's payroll is approved or released.
+async fn month_open(
+    records: &Records,
+    org: &str,
+    leave: &RecordView,
+    data: &LeaveData,
+    settings: &Settings,
+) -> ApiResult<()> {
+    if data.paid(s(&leave.values, "leaveType")) {
+        return Ok(());
+    }
+    let months: BTreeSet<String> = data
+        .days_of(leave, settings)
+        .into_iter()
+        .map(|(day, _)| day[..7].to_owned())
+        .collect();
+    for run in records.all(org, "payroll-runs", &Map::new()).await? {
+        let month = s(&run.values, "month");
+        if s(&run.values, "status") != "draft" && months.contains(month) {
+            return Err(conflict(format!(
+                "The payroll for {month} is already {}, so unpaid leave in it cannot change. Send that run back to draft first, or correct the next month's salary.",
+                s(&run.values, "status")
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Paid leave is approved only while the balance covers it: it may have been adjusted, or other leave approved, since
+/// the request was made. Each leave year the request touches is checked as of its last day asked for.
+async fn enough_left(
+    records: &Records,
+    org: &str,
+    leave: &RecordView,
+    data: &LeaveData,
+    settings: &Settings,
+) -> ApiResult<()> {
+    let code = s(&leave.values, "leaveType");
+    if !data.paid(code) {
+        return Ok(());
+    }
+    let Some(emp) = employee_by_email(records, org, s(&leave.values, "employee")).await? else {
+        return Ok(());
+    };
+    // year → (days asked for, the last of them)
+    let mut years: BTreeMap<i64, (f64, String)> = BTreeMap::new();
+    for (day, part) in data.days_of(leave, settings) {
+        let year = years
+            .entry(leave_year_of(&day, settings.start_month))
+            .or_default();
+        year.0 += part;
+        year.1 = day;
+    }
+    for (year, (asked, last)) in years {
+        let figures = data.balances(&emp, settings, Some(year), &last);
+        // Without a leave type of this code there is no quota to check against.
+        let Some(b) = figures["balances"]
+            .as_array()
+            .and_then(|all| all.iter().find(|b| b["code"] == code))
+        else {
+            continue;
+        };
+        // Closing leaves other waiting requests out: the first one decided gets the days.
+        let left = b["closing"].as_f64().unwrap_or(0.0);
+        if asked > left {
+            return Err(conflict(format!(
+                "{} has {left} of the {asked} days of {} this request takes. Adjust the balance first, or decline it.",
+                s(&emp.values, "name"),
+                b["name"].as_str().unwrap_or(code)
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub async fn cancel(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(body): Json<Said>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    cancel_leave(&st, &org, &actor, &id, &body).await.map(Json)
+}
+
+/// HR takes back a waiting or approved request, saying why; the days return to the balance and the employee sees it.
+pub async fn cancel_leave(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    id: &str,
+    body: &Said,
+) -> ApiResult<Value> {
+    let records = &st.records;
+    let leave = store::live(records, org, "leave", id, "No such leave request.").await?;
+    let email = s(&leave.values, "employee");
+    not_own(st, org, actor, email, "cancel your own leave here").await?;
+    let status = s(&leave.values, "status");
+    if !matches!(status, "pending" | "approved") {
+        return Err(conflict("Only waiting or approved leave can be cancelled"));
+    }
+    let mut c = Check::default();
+    c.note(
+        "note",
+        body.note.as_ref(),
+        Some("Say why the leave is cancelled"),
+        NOTE_MAX,
+    );
+    c.done()?;
+    if status == "approved" {
+        let settings = Settings::from(&store::settings(records, org, actor).await?);
+        let data = leave_data(records, org).await?;
+        month_open(records, org, &leave, &data, &settings).await?;
+    }
+    let mut patch = Map::new();
+    patch.insert("status".into(), json!("cancelled"));
+    patch.insert("approver".into(), json!(actor.email));
+    patch.insert(
+        "decisionNote".into(),
+        clean(body.note.as_ref()).map_or(Value::Null, Value::String),
+    );
+    let saved = save(records, org, "leave", &leave, patch, actor).await?;
+    if let Some(emp) = employee_by_email(records, org, email).await? {
+        refresh_balances(records, org, &emp.id, actor).await?;
+    }
+    Ok(json!({ "leave": saved }))
 }
 
 /// Approving a bank change puts the new account on the employee's record (and history); rejecting needs a reason.

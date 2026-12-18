@@ -1,5 +1,5 @@
-/** Salary-account changes employees asked for: check each against its proof, then approve or decline it. */
-import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, useApi, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
+/** Salary-account changes employees asked for: search them, check each against its proof, then approve or decline it; `?request=<id>` opens one, `?status=` filters. */
+import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, recordApi, useApi, useDebounced, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import OpenInNew from '@mui/icons-material/OpenInNew';
 import Alert from '@mui/material/Alert';
@@ -13,11 +13,12 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, text, type Rec } from '../api.ts';
-import { Field, Loaded, NoAccess, useHr, useParam } from '../common.tsx';
-import { BANK_STATUS, BANK_TONE, label } from '../labels.ts';
+import { Choice, Field, LoadError, Loaded, Loading, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
+import { BANK_STATUS, BANK_TONE, label, options } from '../labels.ts';
 import { employeesPath } from '../people/fields.tsx';
 import { RevealNumber } from './Reveal.tsx';
 
@@ -34,15 +35,38 @@ const pendingFirst = (items: Rec[]) => [...items].sort((a, b) => Number(b.values
 export function BankRequests({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
   const [requestId, setRequestId] = useParam('request');
-  const state = useApi<RecordPage>(canAct ? withQuery(moduleApi(org, 'bank-requests'), listQuery({ sort: { field: 'createdAt', dir: 'desc' }, pageSize: 100 })) : null);
-  const open = (requestId && state.data?.items.find((r) => r.id === requestId)) || null;
+  const [param, setStatus] = useParam('status');
+  const status = param ?? '';
+  const [q, setQ] = useState('');
+  const search = useDebounced(q, 250);
+  const [pageNo, setPageNo] = useState(1);
+  const state = useApi<RecordPage>(canAct
+    ? withQuery(moduleApi(org, 'bank-requests'), listQuery({ q: search, filters: { status }, sort: { field: 'createdAt', dir: 'desc' }, page: pageNo, pageSize: PAGE_SIZE }))
+    : null);
+  const listed = state.data?.items.find((r) => r.id === requestId) ?? null;
+  // A link may open a change that is on another page of the list.
+  const single = useApi<Rec>(canAct && requestId && state.data && !listed ? recordApi(org, 'bank-requests', requestId) : null);
+  const back = () => setRequestId(null);
   if (!canAct) return <Stack spacing={2}><SectionHeader title={title} /><NoAccess /></Stack>;
-  if (open) return <Detail key={open.id} org={org} rec={open} onBack={() => setRequestId(null)} onDecided={() => { setRequestId(null); state.reload(); }} />;
+  if (requestId && state.data) {
+    const rec = listed ?? (single.data?.id === requestId ? single.data : null);
+    if (rec) return <Detail key={rec.id} org={org} rec={rec} onBack={back} onDecided={() => { back(); state.reload(); }} />;
+    return (
+      <Stack spacing={2}>
+        <Box><Button color="inherit" startIcon={<ArrowBack />} onClick={back}>All bank changes</Button></Box>
+        {single.error ? <LoadError error={single.error} onRetry={single.reload} /> : <Loading />}
+      </Stack>
+    );
+  }
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Salary-account changes employees asked for. Check each one against its proof before approving." />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <TextField size="small" label="Search by employee" value={q} onChange={(e) => { setQ(e.target.value); setPageNo(1); }} sx={{ flexGrow: 1 }} />
+        <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={options(BANK_STATUS)} allowEmpty="All" />
+      </Stack>
       <Loaded state={state}>
-        {(page) => page.items.length === 0 ? <Typography color="text.secondary">No salary-account changes have been asked for.</Typography> : (
+        {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status ? 'No bank change matches.' : 'No salary-account changes have been asked for.'}</Typography> : (
           <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead><TableRow>{['Employee', 'New account', 'IFSC', 'Bank', 'Status', 'Asked on'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
@@ -59,6 +83,7 @@ export function BankRequests({ title }: Readonly<{ title: string }>) {
                 ))}
               </TableBody>
             </Table>
+            <Pager total={page.total} page={pageNo} onPage={setPageNo} />
           </Paper>
         )}
       </Loaded>

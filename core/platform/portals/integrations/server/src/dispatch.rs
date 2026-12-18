@@ -1,11 +1,12 @@
-//! Other portals ask Integrations to send by saving a record with status "queued": a Communications message, Slack
-//! message or OTP request, a CRM call or a Marketing post. Integrations picks the organization's connection for that channel, sends, and writes a
+//! Other portals ask Integrations to send by saving a record with status "queued": a message of Communications, a
+//! workflow or a WhatsApp agent, a Slack message or OTP request, a CRM call or a Marketing post. Integrations picks the organization's connection for that channel, sends, and writes a
 //! delivery whose `source` is the request; the requesting portal's reaction copies the result back.
 
 use crate::Integrations;
-use crate::adapters::{self, Outbound, Sent};
+use crate::adapters::{self, Choice, Outbound, Sent};
 use crate::ai::{self, Answer, Ask};
 use crate::lookups::{self, Fault};
+use crate::oauth::value_str;
 use crate::providers;
 use crate::store::{self, Status};
 use mongodb::bson::{Document, doc};
@@ -18,8 +19,10 @@ use serde_json::{Map, Value, json};
 pub const MODULE: &str = "deliveries";
 
 /// (portal, module) whose records request a send.
-pub const REQUESTS: [(&str, &str); 5] = [
+pub const REQUESTS: [(&str, &str); 7] = [
     ("communications", "messages"),
+    ("workflows", "messages"),
+    ("agents", "messages"),
     ("communications", "slack-messages"),
     ("communications", "otp-logs"),
     ("crm", "calls"),
@@ -44,7 +47,11 @@ pub fn bindings() -> Vec<String> {
     REQUESTS
         .iter()
         .flat_map(|(p, m)| [format!("{p}.{m}.created"), format!("{p}.{m}.updated")])
-        .chain([AI_REQUESTS.to_owned(), LOOKUPS.to_owned()])
+        .chain([
+            AI_REQUESTS.to_owned(),
+            LOOKUPS.to_owned(),
+            crate::inbound::SNAPSHOT.to_owned(),
+        ])
         .collect()
 }
 
@@ -82,10 +89,55 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A WhatsApp message with buttons, a list or a file, when the request has one.
+fn rich(to: &str, body: &str, values: &Map<String, Value>) -> Result<Option<Outbound>, String> {
+    let choice = |v: &Value| Choice {
+        id: value_str(&v["id"]),
+        title: value_str(&v["title"]).trim().to_owned(),
+        description: value_str(&v["description"]).trim().to_owned(),
+    };
+    let choices = |v: Option<&Value>| -> Vec<Choice> {
+        v.and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(choice)
+                    .filter(|c| !c.title.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let buttons = choices(values.get("buttons"));
+    let list = values.get("list").unwrap_or(&Value::Null);
+    let rows = choices(list.get("rows"));
+    let media_url = Some(s(values, "mediaUrl")).filter(|u| !u.is_empty());
+    if buttons.is_empty() && rows.is_empty() && media_url.is_none() {
+        return Ok(None);
+    }
+    if buttons.len() > 3 {
+        return Err("WhatsApp shows at most 3 buttons: use a list.".into());
+    }
+    if rows.len() > 10 {
+        return Err("A WhatsApp list has at most 10 rows.".into());
+    }
+    if body.is_empty() && media_url.is_none() {
+        return Err("Write the text above the buttons.".into());
+    }
+    Ok(Some(Outbound::Rich {
+        to: to.to_owned(),
+        body: body.to_owned(),
+        buttons,
+        list_button: Some(value_str(&list["button"]))
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| "Choose".into()),
+        rows,
+        media_url,
+    }))
+}
+
 /// Reads a request record. An error is shown on the delivery and copied back to the request.
 pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<Plan, String> {
     match (portal, module) {
-        ("communications", "messages") => {
+        ("communications" | "workflows" | "agents", "messages") => {
             let channel = match s(values, "channel").as_str() {
                 "email" => "email",
                 "sms" => "sms",
@@ -95,6 +147,18 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
             let to = s(values, "recipient");
             let template = Some(s(values, "template")).filter(|t| !t.is_empty());
             let body = s(values, "body");
+            if channel == "whatsapp"
+                && template.is_none()
+                && let Some(rich) = rich(&to, &body, values)?
+            {
+                return Ok(Plan {
+                    channel,
+                    slot: channel,
+                    recipient: to,
+                    summary: crate::http::truncate(&body, 80),
+                    outbound: rich,
+                });
+            }
             let params = if template.is_some() {
                 lines(&body)
             } else {
@@ -225,16 +289,43 @@ pub async fn pick(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("No default {name} connection: choose one in Integrations."))?;
+    usable(&d, portal, requester, &format!("default {name}"))?;
+    Ok(d)
+}
+
+/// The connection a request names (an answer goes out from the number it was written to), under the same conditions.
+async fn pick_named(
+    records: &Records,
+    org: &str,
+    portal: &str,
+    requester: &str,
+    slot: &str,
+    id: &str,
+) -> Result<Document, String> {
+    let name = providers::slot_name(slot);
+    let d = store::coll(&records.db)
+        .find_one(doc! { "_id": id, "org": org, "slot": slot })
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!("The {name} connection this message goes through is no longer in Integrations.")
+        })?;
+    usable(&d, portal, requester, &name)?;
+    Ok(d)
+}
+
+/// Is a connection switched on, working and shared with the portal? `what` names it in the reason it is not.
+fn usable(d: &Document, portal: &str, requester: &str, what: &str) -> Result<(), String> {
     let label = d.get_str("name").unwrap_or_default();
     if !d.get_bool("active").unwrap_or(true) {
         return Err(format!(
-            "The default {name} connection \"{label}\" is switched off in Integrations."
+            "The {what} connection \"{label}\" is switched off in Integrations."
         ));
     }
     if d.get_str("status").unwrap_or_default() != Status::Connected.as_str() {
         let why = d.get_str("statusMessage").unwrap_or("it needs attention");
         return Err(format!(
-            "The default {name} connection \"{label}\" is not working: {why}"
+            "The {what} connection \"{label}\" is not working: {why}"
         ));
     }
     let portals = d.get_array("portals").map(Vec::len).unwrap_or(0);
@@ -243,10 +334,10 @@ pub async fn pick(
         .is_ok_and(|a| a.iter().any(|p| p.as_str() == Some(portal)));
     if portals > 0 && !shared {
         return Err(format!(
-            "The default {name} connection \"{label}\" is not shared with {requester}."
+            "The {what} connection \"{label}\" is not shared with {requester}."
         ));
     }
-    Ok(d)
+    Ok(())
 }
 
 pub fn now_iso() -> String {
@@ -332,7 +423,13 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
             );
             delivery.insert("channel".into(), json!(p.channel));
             delivery.insert("recipient".into(), json!(p.recipient));
-            match pick(records, org, portal, &requester, p.slot).await {
+            let named = s(&values, "connection");
+            let found = if named.is_empty() || module != "messages" {
+                pick(records, org, portal, &requester, p.slot).await
+            } else {
+                pick_named(records, org, portal, &requester, p.slot, &named).await
+            };
+            match found {
                 Err(e) => Err(e),
                 Ok(doc) => send_with(ext, records, &doc, &p.outbound).await,
             }
@@ -731,6 +828,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 12);
+        assert_eq!(bindings().len(), 17);
     }
 }

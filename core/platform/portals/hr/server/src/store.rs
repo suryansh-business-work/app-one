@@ -107,7 +107,16 @@ pub fn changes(
         .collect()
 }
 
-/// Writes an `employee-history` entry.
+/// One `employee-history` entry, before it is written.
+pub struct Entry<'a> {
+    pub kind: &'a str,
+    pub summary: &'a str,
+    pub effective: Option<&'a str>,
+    pub reason: Option<&'a str>,
+    pub note: Option<String>,
+}
+
+/// Writes an `employee-history` entry without a note.
 #[allow(clippy::too_many_arguments)]
 pub async fn history(
     records: &Records,
@@ -120,35 +129,56 @@ pub async fn history(
     details: &[Change],
     actor: &Actor,
 ) -> ApiResult<RecordView> {
-    let details: Vec<Value> = details
+    let entry = Entry {
+        kind,
+        summary,
+        effective,
+        reason,
+        note: None,
+    };
+    entry.write(records, org, employee_id, details, actor).await
+}
+
+impl Entry<'_> {
+    pub async fn write(
+        self,
+        records: &Records,
+        org: &str,
+        employee_id: &str,
+        details: &[Change],
+        actor: &Actor,
+    ) -> ApiResult<RecordView> {
+        let details: Vec<Value> = details
         .iter()
         .map(|(field, label, from, to)| json!({ "field": field, "label": label, "from": from, "to": to }))
         .collect();
-    let mut v = Map::new();
-    v.insert("summary".into(), json!(summary));
-    v.insert("employee".into(), json!(employee_id));
-    v.insert("kind".into(), json!(kind));
-    v.insert(
-        "effectiveDate".into(),
-        effective.map_or(Value::Null, |d| json!(d)),
-    );
-    v.insert(
-        "reason".into(),
-        reason.map_or(Value::Null, |r| {
-            json!(r.chars().take(200).collect::<String>())
-        }),
-    );
-    v.insert(
-        "details".into(),
-        if details.is_empty() {
-            Value::Null
-        } else {
-            json!(Value::Array(details).to_string())
-        },
-    );
-    records
-        .create(org, "employee-history", &v, None, actor)
-        .await
+        let mut v = Map::new();
+        v.insert("summary".into(), json!(self.summary));
+        v.insert("employee".into(), json!(employee_id));
+        v.insert("kind".into(), json!(self.kind));
+        v.insert("note".into(), self.note.map_or(Value::Null, Value::String));
+        v.insert(
+            "effectiveDate".into(),
+            self.effective.map_or(Value::Null, |d| json!(d)),
+        );
+        v.insert(
+            "reason".into(),
+            self.reason.map_or(Value::Null, |r| {
+                json!(r.chars().take(200).collect::<String>())
+            }),
+        );
+        v.insert(
+            "details".into(),
+            if details.is_empty() {
+                Value::Null
+            } else {
+                json!(Value::Array(details).to_string())
+            },
+        );
+        records
+            .create(org, "employee-history", &v, None, actor)
+            .await
+    }
 }
 
 /// The HR settings an organization works by.

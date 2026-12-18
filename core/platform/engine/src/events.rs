@@ -101,6 +101,8 @@ pub fn bindings(records: &Records) -> Vec<String> {
     }
     keys.extend(crate::ai::bindings(records));
     keys.extend(crate::lookups::bindings(records));
+    keys.extend(crate::record_actions::bindings(records));
+    keys.extend(crate::file_events::bindings(records));
     // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
     keys.push("admin.app-settings.*".to_owned());
     if !records.def.option_lists.is_empty() {
@@ -439,6 +441,8 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     }
     crate::ai::on_event(records, ev).await?;
     crate::lookups::on_event(records, ev).await?;
+    crate::record_actions::on_event(records, ev).await?;
+    crate::file_events::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
     }

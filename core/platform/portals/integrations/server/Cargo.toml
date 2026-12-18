@@ -26,4 +26,6 @@ url = "2.5.9"
 uuid = "1.29.3"
 
 [dev-dependencies]
+http-body-util = "0.1"
 portal-engine = { path = "../../../engine", features = ["testing"] }
+tower = { version = "0.5", features = ["util"] }

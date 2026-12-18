@@ -150,4 +150,50 @@ describe('A salary with little worked out, more', () => {
     await userEvent.click(within(slip).getByRole('button', { name: 'Close' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Payslip/ })).not.toBeInTheDocument());
   });
+
+  it('refuses a month further ahead than the next one', async () => {
+    const api = mockApi({ [`GET ${HR}/payroll/runs`]: { runs: [], dueMonths: ['2999-01'] } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Prepare' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Prepare' }));
+    expect(within(screen.getByRole('dialog')).getByText('Prepare payroll at most one month ahead')).toBeInTheDocument();
+    expect(api.to(`POST ${HR}/payroll/runs`)).toHaveLength(0);
+  });
+
+  it('names whose figures changed and holds approval back until the run is recomputed', async () => {
+    const api = mockApi({ [`GET ${RUN}`]: { run: draft, lines: [], stale: ['Asha Rao', 'B', 'C', 'D', 'E', 'F', 'G'] }, [`POST ${RUN}/recompute`]: { run: draft, lines: [] } });
+    open('/o/acme?run=run1');
+    expect(await screen.findByText(/changed since this run was worked out, for Asha Rao, B, C, D, E and 2 more. Recompute it before approving./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    api.set(`GET ${RUN}`, { run: draft, lines: [], stale: ['Asha Rao'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Recompute' }));
+    expect(await screen.findByText(/worked out, for Asha Rao. Recompute/)).toBeInTheDocument();
+    api.set(`GET ${RUN}`, { run: draft, lines: [], stale: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Recompute' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+  });
+
+  it('finds salaries by name, code or department, and shows only those with an issue, blocked or on hold', async () => {
+    const reviewed = record({ run: 'run1', employeeName: 'Dev Patel', employeeCode: 'EMP-0009', department: 'Design', issues: ['pending-leave'] }, { id: 'l9' });
+    mockApi({ ...routes(), [`GET ${RUN}`]: { run: draft, lines: [sparse, noBank, reviewed] } });
+    open('/o/acme?run=run1');
+    const names = () => screen.queryAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0]!.textContent);
+    const show = async (option: string) => {
+      await userEvent.click(screen.getByLabelText('Show'));
+      await userEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    expect(await screen.findByText('Design')).toBeInTheDocument();
+    await show('With an issue');
+    expect(names()).toEqual(['Ravi Kumar', 'Dev PatelEMP-0009']);
+    await show('Blocked');
+    expect(names()).toEqual(['Ravi Kumar']);
+    await show('On hold');
+    expect(names()).toEqual(['Asha Rao']);
+    await show('Everyone');
+    const search = screen.getByLabelText('Search by name, code or department');
+    await userEvent.type(search, 'design');
+    expect(names()).toEqual(['Dev PatelEMP-0009']);
+    await userEvent.type(search, 'ers');
+    expect(screen.getByText('No salary matches.')).toBeInTheDocument();
+  }, SLOW);
 });

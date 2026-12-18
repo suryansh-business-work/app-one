@@ -44,7 +44,7 @@ test('sends people back only to platform portals', () => {
 });
 
 test('reads the catalog and builds portal addresses', () => {
-  assert.equal(catalog().apps.length, 17);
+  assert.equal(catalog().apps.length, 25);
   assert.ok(portalIds().includes('integrations'));
   assert.ok(portalIds().includes('hr'));
   assert.equal(appUrl('hr'), 'https://hr.dashapp.cloud');

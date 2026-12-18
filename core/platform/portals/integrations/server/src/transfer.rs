@@ -3,8 +3,9 @@
 //! PBKDF2-HMAC-SHA256. Without a passphrase the file holds settings only, and imported connections ask for their
 //! secrets again.
 
+use crate::inbound;
 use crate::providers::{self, AuthKind};
-use crate::routes::{Ext, check_name, manager, settle_default, views};
+use crate::routes::{Ext, check_name, find, manager, settle_default, views};
 use crate::store::{self, Conn, Status};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -342,6 +343,8 @@ pub async fn import(
             }
         };
         settle_default(&state, &org, e.provider.slot(), &id, e.is_default).await?;
+        let saved = find(&state, &org, &id).await?;
+        inbound::tell_number(&ext, &state.records, &saved, "updated").await;
     }
     Ok(Json(json!({
         "created": created,

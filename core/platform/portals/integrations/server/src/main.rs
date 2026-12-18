@@ -12,6 +12,9 @@ mod dispatch;
 mod domains;
 mod email;
 mod http;
+mod inbound;
+#[cfg(test)]
+mod inbound_tests;
 mod lookups;
 #[cfg(test)]
 mod lookups_tests;
@@ -64,6 +67,9 @@ impl Extension for Integrations {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.kind == inbound::SNAPSHOT {
+                return inbound::on_snapshot(self, records, ev).await;
+            }
             if ev.kind == requests::ANSWER {
                 return requests::answer(records, ev).await;
             }
@@ -98,7 +104,12 @@ impl Extension for Integrations {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self)
+        routes::router(self.clone()).merge(inbound::routes(self))
+    }
+
+    /// Where WhatsApp providers post the messages people send.
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        inbound::public_routes(self)
     }
 }
 

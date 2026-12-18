@@ -3,6 +3,7 @@
 use crate::Integrations;
 use crate::adapters::{self, Outbound};
 use crate::dispatch;
+use crate::inbound;
 use crate::oauth;
 use crate::providers::{self, AuthKind, Category, SOURCE};
 use crate::store::{self, Conn, Status};
@@ -238,6 +239,7 @@ async fn create(
     store::coll(&state.records.db).insert_one(&d).await?;
     settle_default(&state, &org, provider.slot(), &id, body.is_default).await?;
     let saved = find(&state, &org, &id).await?;
+    inbound::tell_number(&ext, &state.records, &saved, "created").await;
     Ok((StatusCode::CREATED, Json(store::view(&ext.vault, &saved))))
 }
 
@@ -297,6 +299,7 @@ async fn update(
         .return_document(mongodb::options::ReturnDocument::After)
         .await?;
     let updated = res.ok_or_else(|| ApiError::conflict(store::view(&ext.vault, &current)))?;
+    inbound::tell_number(&ext, &state.records, &updated, "updated").await;
     if body.is_default && !updated.get_bool("isDefault").unwrap_or(false) {
         settle_default(&state, &org, &slot_of(&updated), &id, true).await?;
         return Ok(Json(store::view(
@@ -309,6 +312,7 @@ async fn update(
 
 async fn remove(
     State(state): State<AppState>,
+    Extension(ext): Ext,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
@@ -317,6 +321,7 @@ async fn remove(
     store::coll(&state.records.db)
         .delete_one(doc! { "_id": &id, "org": &org })
         .await?;
+    inbound::tell_number(&ext, &state.records, &d, "deleted").await;
     if d.get_bool("isDefault").unwrap_or(false) {
         // The slot's oldest active connection takes over, so the slot keeps working.
         settle_default(&state, &org, &slot_of(&d), &id, false).await?;
@@ -364,6 +369,8 @@ async fn set_active(
     if body.active {
         settle_default(&state, &org, &slot_of(&d), &id, false).await?;
     }
+    let after = find(&state, &org, &id).await?;
+    inbound::tell_number(&ext, &state.records, &after, "updated").await;
     Ok(Json(
         json!({ "connections": views(&state, &ext, &org).await?, "canManage": true }),
     ))
@@ -394,11 +401,14 @@ async fn record_test(
         set.insert("status", Status::Error.as_str());
         set.insert("statusMessage", &message);
     }
-    store::coll(&state.records.db)
+    let after = store::coll(&state.records.db)
         .find_one_and_update(doc! { "_id": id, "org": org }, doc! { "$set": set })
         .return_document(mongodb::options::ReturnDocument::After)
         .await?
-        .ok_or_else(|| ApiError::not_found("No such connection."))
+        .ok_or_else(|| ApiError::not_found("No such connection."))?;
+    // A test says whether it works, and Meta which number it is.
+    inbound::tell_number(ext, &state.records, &after, "updated").await;
+    Ok(after)
 }
 
 /// Keeps a test in the Test log (the `tests` module): who ran it, what the provider said, how long it took.

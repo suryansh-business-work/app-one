@@ -6,7 +6,11 @@ const P = PAYROLL_LIMITS;
 
 const requiredNote = (message: string) => z.string().trim().min(3, message).max(P.noteMax, `At most ${P.noteMax} characters`);
 
-export const prepareSchema = z.object({ month: z.string().refine((v) => dates.parseMonth(v) !== null, 'Choose a month') });
+export const prepareSchema = z.object({
+  month: z.string()
+    .refine((v) => dates.parseMonth(v) !== null, 'Choose a month')
+    .refine((v) => dates.parseMonth(v) === null || v <= dates.shiftMonth(dates.todayKey().slice(0, 7), 1), 'Prepare payroll at most one month ahead'),
+});
 
 export type AdjustmentValues = { label: string; kind: 'earning' | 'deduction'; amount: string; note: string };
 

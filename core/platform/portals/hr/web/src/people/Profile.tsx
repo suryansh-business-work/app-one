@@ -18,7 +18,7 @@ import { Loaded } from '../common.tsx';
 import { RevealNumber } from '../bank/Reveal.tsx';
 import { AdjustDialog } from '../leave/AdjustDialog.tsx';
 import { BalanceTable } from '../leave/BalanceTable.tsx';
-import { HISTORY, LEAVE_STATUS, LEAVE_TONE, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
+import { HISTORY, LEAVE_STATUS, LEAVE_TONE, JOB_REASON, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
 import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, PersonalDialog, RehireDialog } from './dialogs.tsx';
 import { useEmployees, useSettings } from './fields.tsx';
 
@@ -44,11 +44,12 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
   const settings = useSettings(org, canAct);
   // The pay form starts from the salary template, so it opens once the settings are in (or failed to load).
   const settingsReady = settings.data !== null || settings.error !== null;
-  const employees = useEmployees(org, dialog === 'job');
+  const working = useEmployees(org, dialog === 'job' || dialog === 'exit' || dialog === 'rehire').filter((m) => m.id !== e.id && m.values.status !== 'exited');
   const status = text(e, 'status');
   const close = () => setDialog(null);
   const done = () => { setDialog(null); reload(); };
   const base = { org, employee: e, onClose: close, onDone: done };
+  const lists = { managers: working, departments: settings.departments, locations: settings.locations };
 
   return (
     <Stack spacing={2}>
@@ -88,12 +89,12 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
       {tab === 6 && <HistoryTab history={profile.history} />}
 
       {dialog === 'personal' && <PersonalDialog {...base} />}
-      {dialog === 'job' && <JobDialog {...base} managers={employees.filter((m) => m.values.status !== 'exited')} departments={settings.departments} locations={settings.locations} />}
-      {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} />}
+      {dialog === 'job' && <JobDialog {...base} {...lists} />}
+      {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} revisions={profile.compensation} />}
       {dialog === 'bank' && <BankDialog {...base} />}
-      {dialog === 'exit' && <ExitDialog {...base} />}
+      {dialog === 'exit' && <ExitDialog {...base} managers={working} reports={profile.reports.length} />}
       {dialog === 'cancel-exit' && <CancelExitDialog {...base} />}
-      {dialog === 'rehire' && <RehireDialog {...base} />}
+      {dialog === 'rehire' && <RehireDialog {...base} {...lists} />}
       {dialog === 'adjust' && <AdjustDialog org={org} year={profile.balances?.year ?? Number(dates.todayKey().slice(0, 4))} employee={{ id: e.id, name: text(e, 'name') }} onClose={close} onDone={done} />}
     </Stack>
   );
@@ -274,6 +275,9 @@ function TargetsTab({ targets }: Readonly<{ targets: Rec[] }>) {
   );
 }
 
+/** Job and pay changes keep the reason they chose from a list; others keep it in words. */
+const REASON = { ...PAY_REASON, ...JOB_REASON };
+
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'Not set' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 function HistoryTab({ history }: Readonly<{ history: Rec[] }>) {
@@ -289,7 +293,8 @@ function HistoryTab({ history }: Readonly<{ history: Rec[] }>) {
               secondary={
                 <>
                   {h.createdBy} · {formatDateTime(h.createdAt)}{text(h, 'effectiveDate') ? ` · Effective ${formatDate(text(h, 'effectiveDate'))}` : ''}
-                  {text(h, 'reason') && <><br />{text(h, 'reason')}</>}
+                  {text(h, 'reason') && <><br />{label(REASON, h.values.reason)}</>}
+                  {text(h, 'note') && <><br />{text(h, 'note')}</>}
                   {details.map((d) => <span key={d.field}><br />{d.label}: {show(d.from)} → {show(d.to)}</span>)}
                 </>
               }

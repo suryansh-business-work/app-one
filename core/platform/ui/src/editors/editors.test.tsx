@@ -346,6 +346,7 @@ describe('HtmlPreview', () => {
   it('adds a base target to the document', () => {
     expect(previewDocument('<html><head lang="en"><title>x</title></head><body>Hi</body></html>')).toBe('<html><head lang="en"><base target="_blank"><title>x</title></head><body>Hi</body></html>');
     expect(previewDocument('<p>Hi</p>')).toBe('<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"></head><body><p>Hi</p></body></html>');
+    expect(previewDocument('<header>Hi</header>')).toContain('<base target="_blank"></head><body><header>Hi</header>');
     expect(PREVIEW_WIDTHS).toEqual({ desktop: 640, phone: 375 });
   });
 

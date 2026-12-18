@@ -19,7 +19,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use portal_engine::calendar::{first_day_of, last_day_of};
+use mongodb::bson::doc;
+use portal_engine::calendar::{first_day_of, last_day_of, shift_month};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, RecordView, Records};
@@ -248,6 +249,10 @@ fn line_for(
         "employeeCode".into(),
         opt(v, "employeeCode").map_or(Value::Null, |c| json!(c)),
     );
+    out.insert(
+        "department".into(),
+        opt(v, "department").map_or(Value::Null, |d| json!(d)),
+    );
     out.insert("month".into(), json!(month));
     out.insert("payOn".into(), json!(pay_on));
     out.insert("daysInMonth".into(), json!(fixed.days_in_month));
@@ -369,8 +374,16 @@ async fn save_totals(
     Ok((run, lines))
 }
 
-/// Works the run's lines out again, keeping adjustments and holds; lines of people no longer paid go.
-async fn compute(records: &Records, org: &str, run: &RecordView, actor: &Actor) -> ApiResult<()> {
+/// A line as it is kept, and as it works out now: nothing when the person is not in the run (yet, or any more).
+type Worked = (Option<RecordView>, Option<Map<String, Value>>);
+
+/// The run's lines worked out again, keeping adjustments and holds. Nothing is written.
+async fn work_out(
+    records: &Records,
+    org: &str,
+    run: &RecordView,
+    actor: &Actor,
+) -> ApiResult<Vec<Worked>> {
     let month = s(&run.values, "month").to_owned();
     let settings = Settings::from(&store::settings(records, org, actor).await?);
     let data = leave_data(records, org).await?;
@@ -381,6 +394,7 @@ async fn compute(records: &Records, org: &str, run: &RecordView, actor: &Actor) 
         .into_iter()
         .map(|l| (s(&l.values, "employee").to_owned(), l))
         .collect();
+    let mut out = Vec::new();
     for p in &inputs.people {
         let old = by_employee.remove(&p.id);
         let kept = old.as_ref().map(|l| Kept {
@@ -393,35 +407,100 @@ async fn compute(records: &Records, org: &str, run: &RecordView, actor: &Actor) 
             held: b(&l.values, "held"),
             hold_reason: l.values.get("holdReason").cloned().unwrap_or(Value::Null),
         });
-        let Some(values) = line_for(p, &month, &run.id, &pay_on, &inputs, kept.as_ref()) else {
-            if let Some(l) = old {
-                store::remove(records, org, "payroll-lines", &l.id, actor).await?;
-            }
-            continue;
-        };
-        match old {
-            Some(l) => {
+        let now = line_for(p, &month, &run.id, &pay_on, &inputs, kept.as_ref());
+        if old.is_some() || now.is_some() {
+            out.push((old, now));
+        }
+    }
+    out.extend(by_employee.into_values().map(|l| (Some(l), None)));
+    Ok(out)
+}
+
+/// Saves the lines as they work out now; lines of people no longer paid go.
+async fn compute(records: &Records, org: &str, run: &RecordView, actor: &Actor) -> ApiResult<()> {
+    for worked in work_out(records, org, run, actor).await? {
+        match worked {
+            (Some(l), Some(values)) => {
                 save(records, org, "payroll-lines", &l, values, actor).await?;
             }
-            None => {
+            (None, Some(values)) => {
                 records
                     .create(org, "payroll-lines", &values, None, actor)
                     .await?;
             }
+            (Some(l), None) => {
+                store::remove(records, org, "payroll-lines", &l.id, actor).await?;
+            }
+            (None, None) => {}
         }
     }
-    for (_, l) in by_employee {
-        store::remove(records, org, "payroll-lines", &l.id, actor).await?;
-    }
     Ok(())
+}
+
+/// Would this line be saved differently now? Only what decides the pay counts, not a new name or code.
+fn is_stale((old, now): &Worked) -> bool {
+    let (Some(old), Some(now)) = (old, now) else {
+        return true;
+    };
+    let money = |v: &Map<String, Value>| {
+        [
+            "payableDays",
+            "lopDays",
+            "gross",
+            "deductions",
+            "net",
+            "employer",
+        ]
+        .map(|k| to_paise(n(v, k).unwrap_or(0.0)))
+    };
+    let issues = |v: &Map<String, Value>| -> HashSet<String> {
+        issues_of(v).into_iter().map(str::to_owned).collect()
+    };
+    money(&old.values) != money(now)
+        || issues(&old.values) != issues(now)
+        || s(&old.values, "breakdown") != s(now, "breakdown")
+}
+
+/// Whose salary in a draft run no longer matches their pay, leave, targets or bank details, by name.
+async fn stale_people(
+    records: &Records,
+    org: &str,
+    run: &RecordView,
+    actor: &Actor,
+) -> ApiResult<Vec<String>> {
+    if !can_edit_run(s(&run.values, "status")) {
+        return Ok(Vec::new());
+    }
+    let mut names: Vec<String> = work_out(records, org, run, actor)
+        .await?
+        .iter()
+        .filter(|w| is_stale(w))
+        .map(|(old, now)| {
+            let values = now.as_ref().or(old.as_ref().map(|l| &l.values));
+            values
+                .map(|v| s(v, "employeeName").to_owned())
+                .unwrap_or_default()
+        })
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    Ok(names)
+}
+
+/// "Asha, Ravi": at most five names, then how many more.
+fn some_names(names: &[String]) -> String {
+    let shown = names[..names.len().min(5)].join(", ");
+    match names.len().saturating_sub(5) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
 }
 
 async fn run_of(records: &Records, org: &str, id: &str) -> ApiResult<RecordView> {
     store::live(records, org, "payroll-runs", id, "No such payroll run.").await
 }
 
-fn answer(run: RecordView, lines: Vec<RecordView>) -> Json<Value> {
-    Json(json!({ "run": run, "lines": lines }))
+fn answer(run: RecordView, lines: Vec<RecordView>) -> Value {
+    json!({ "run": run, "lines": lines })
 }
 
 pub async fn runs(
@@ -430,21 +509,25 @@ pub async fn runs(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    list_runs(&st, &org, &actor).await.map(Json)
+}
+
+pub async fn list_runs(st: &AppState, org: &str, actor: &Actor) -> ApiResult<Value> {
     let records = &st.records;
-    let mut runs = records.all(&org, "payroll-runs", &Map::new()).await?;
+    let mut runs = records.all(org, "payroll-runs", &Map::new()).await?;
     runs.sort_by(|a, b| s(&b.values, "month").cmp(s(&a.values, "month")));
-    let settings = Settings::from(&store::settings(records, &org, &actor).await?);
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
     let due: Vec<String> = months_due_for_draft(&today(), &settings.schedule)
         .into_iter()
         .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
         .collect();
-    Ok(Json(json!({ "runs": runs, "dueMonths": due })))
+    Ok(json!({ "runs": runs, "dueMonths": due }))
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct MonthBody {
-    month: String,
+    pub month: String,
 }
 
 pub async fn create_run(
@@ -454,21 +537,34 @@ pub async fn create_run(
     Json(body): Json<MonthBody>,
 ) -> ApiResult<Response> {
     let actor = desk_user(&st, &headers, &org).await?;
-    let records = &st.records;
+    let made = prepare_month(&st.records, &org, &actor, &body, None).await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+/// Drafts a month's run and works its lines out; `note` goes into the run's history.
+pub async fn prepare_month(
+    records: &Records,
+    org: &str,
+    actor: &Actor,
+    body: &MonthBody,
+    note: Option<&str>,
+) -> ApiResult<Value> {
     let month = body.month.trim().to_owned();
     let mut c = Check::default();
     if !is_month(&month) {
         c.fail("month", "Use a YYYY-MM month");
+    } else if month > shift_month(&today()[..7], 1) {
+        c.fail("month", "Prepare payroll at most one month ahead");
     }
     c.done()?;
     let mut same = Map::new();
     same.insert("month".into(), json!(month));
-    if !records.all(&org, "payroll-runs", &same).await?.is_empty() {
+    if !records.all(org, "payroll-runs", &same).await?.is_empty() {
         return Err(conflict(format!(
             "There is already a payroll run for {month}"
         )));
     }
-    let settings = Settings::from(&store::settings(records, &org, &actor).await?);
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
     let mut v = Map::new();
     v.insert("month".into(), json!(month));
     v.insert("status".into(), json!("draft"));
@@ -482,14 +578,23 @@ pub async fn create_run(
     );
     v.insert(
         "history".into(),
-        push_json(None, event(&actor.email, "drafted", None)),
+        push_json(None, event(&actor.email, "drafted", note)),
     );
-    let run = records
-        .create(&org, "payroll-runs", &v, None, &actor)
-        .await?;
-    compute(records, &org, &run, &actor).await?;
-    let (run, lines) = save_totals(records, &org, &run, Map::new(), &actor).await?;
-    Ok((StatusCode::CREATED, answer(run, lines)).into_response())
+    let run = records.create(org, "payroll-runs", &v, None, actor).await?;
+    let filled = async {
+        compute(records, org, &run, actor).await?;
+        save_totals(records, org, &run, Map::new(), actor).await
+    }
+    .await;
+    let (run, lines) = match filled {
+        Ok(done) => done,
+        Err(e) => {
+            // A half-made run would block the month.
+            remove_run(records, org, &run.id, actor).await?;
+            return Err(e);
+        }
+    };
+    Ok(answer(run, lines))
 }
 
 pub async fn run(
@@ -497,10 +602,19 @@ pub async fn run(
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    desk_user(&st, &headers, &org).await?;
-    let run = run_of(&st.records, &org, &id).await?;
-    let lines = lines_of_run(&st.records, &org, &id).await?;
-    Ok(answer(run, lines))
+    let actor = desk_user(&st, &headers, &org).await?;
+    read_run(&st, &org, &actor, &id).await.map(Json)
+}
+
+/// A run with its lines and, while it is a draft, whose salary changed since it was worked out (`stale`).
+pub async fn read_run(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
+    let records = &st.records;
+    let run = run_of(records, org, id).await?;
+    let lines = lines_of_run(records, org, id).await?;
+    let stale = stale_people(records, org, &run, actor).await?;
+    let mut out = answer(run, lines);
+    out["stale"] = json!(stale);
+    Ok(out)
 }
 
 pub async fn recompute(
@@ -509,12 +623,16 @@ pub async fn recompute(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    recompute_run(&st, &org, &actor, &id).await.map(Json)
+}
+
+pub async fn recompute_run(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
     let records = &st.records;
-    let run = run_of(records, &org, &id).await?;
+    let run = run_of(records, org, id).await?;
     if !can_edit_run(s(&run.values, "status")) {
         return Err(not_draft());
     }
-    compute(records, &org, &run, &actor).await?;
+    compute(records, org, &run, actor).await?;
     let mut extra = Map::new();
     extra.insert(
         "history".into(),
@@ -523,7 +641,7 @@ pub async fn recompute(
             event(&actor.email, "recomputed", None),
         ),
     );
-    let (run, lines) = save_totals(records, &org, &run, extra, &actor).await?;
+    let (run, lines) = save_totals(records, org, &run, extra, actor).await?;
     Ok(answer(run, lines))
 }
 
@@ -533,16 +651,27 @@ pub async fn approve(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    approve_run(&st, &org, &actor, &id).await.map(Json)
+}
+
+pub async fn approve_run(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
     let records = &st.records;
-    let run = run_of(records, &org, &id).await?;
+    let run = run_of(records, org, id).await?;
     if !can_edit_run(s(&run.values, "status")) {
         return Err(conflict("Only a draft run can be approved"));
     }
-    let lines = lines_of_run(records, &org, &id).await?;
+    let lines = lines_of_run(records, org, id).await?;
     if lines.iter().any(is_blocked) {
         return Err(conflict(
             "Some salaries have issues that stop payment. Fix them or hold those salaries first.",
         ));
+    }
+    let stale = stale_people(records, org, &run, actor).await?;
+    if !stale.is_empty() {
+        return Err(conflict(format!(
+            "Pay, leave, targets or bank details changed since this run was worked out, for {}. Recompute it, check it, then approve.",
+            some_names(&stale)
+        )));
     }
     let mut extra = Map::new();
     extra.insert("status".into(), json!("approved"));
@@ -556,7 +685,7 @@ pub async fn approve(
             event(&actor.email, "approved", None),
         ),
     );
-    let (run, lines) = save_totals(records, &org, &run, extra, &actor).await?;
+    let (run, lines) = save_totals(records, org, &run, extra, actor).await?;
     Ok(answer(run, lines))
 }
 
@@ -567,8 +696,18 @@ pub async fn send_back(
     Json(body): Json<Said>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    return_run(&st, &org, &actor, &id, &body).await.map(Json)
+}
+
+pub async fn return_run(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    id: &str,
+    body: &Said,
+) -> ApiResult<Value> {
     let records = &st.records;
-    let run = run_of(records, &org, &id).await?;
+    let run = run_of(records, org, id).await?;
     if !can_return_run(s(&run.values, "status")) {
         return Err(conflict("Only an approved run can be sent back"));
     }
@@ -593,7 +732,7 @@ pub async fn send_back(
             event(&actor.email, "returned", Some(&note)),
         ),
     );
-    let (run, lines) = save_totals(records, &org, &run, extra, &actor).await?;
+    let (run, lines) = save_totals(records, org, &run, extra, actor).await?;
     Ok(answer(run, lines))
 }
 
@@ -603,27 +742,16 @@ pub async fn release(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    release_run(&st, &org, &actor, &id).await.map(Json)
+}
+
+pub async fn release_run(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
     let records = &st.records;
-    let run = run_of(records, &org, &id).await?;
+    let run = run_of(records, org, id).await?;
     if !can_release_run(s(&run.values, "status")) {
         return Err(conflict("Only an approved run can be released"));
     }
-    let pay_on = s(&run.values, "payOn").to_owned();
-    for line in lines_of_run(records, &org, &id).await? {
-        let v = &line.values;
-        if is_payable(
-            b(v, "held"),
-            &issues_of(v),
-            to_paise(n(v, "net").unwrap_or(0.0)),
-        ) {
-            let mut patch = Map::new();
-            patch.insert("published".into(), json!(true));
-            if !pay_on.is_empty() {
-                patch.insert("payOn".into(), json!(pay_on));
-            }
-            save(records, &org, "payroll-lines", &line, patch, &actor).await?;
-        }
-    }
+    publish_lines(records, org, &run, actor).await?;
     let mut extra = Map::new();
     extra.insert("status".into(), json!("released"));
     extra.insert("releasedAt".into(), json!(now()));
@@ -634,8 +762,124 @@ pub async fn release(
             event(&actor.email, "released", None),
         ),
     );
-    let (run, lines) = save_totals(records, &org, &run, extra, &actor).await?;
+    let (run, lines) = save_totals(records, org, &run, extra, actor).await?;
     Ok(answer(run, lines))
+}
+
+/// Publishes the run's payable lines, which become payslips on the Employee portal. Lines already out stay.
+async fn publish_lines(
+    records: &Records,
+    org: &str,
+    run: &RecordView,
+    actor: &Actor,
+) -> ApiResult<()> {
+    let pay_on = s(&run.values, "payOn");
+    for line in lines_of_run(records, org, &run.id).await? {
+        let v = &line.values;
+        if !b(v, "published")
+            && is_payable(
+                b(v, "held"),
+                &issues_of(v),
+                to_paise(n(v, "net").unwrap_or(0.0)),
+            )
+        {
+            let mut patch = Map::new();
+            patch.insert("published".into(), json!(true));
+            if !pay_on.is_empty() {
+                patch.insert("payOn".into(), json!(pay_on));
+            }
+            save(records, org, "payroll-lines", &line, patch, actor).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Finance released or returned the payroll it got from an approved run. The reaction in portal.json has put the
+/// status on the run; this does what HR's own button does besides: publish the payslips, and write the run's history.
+pub async fn finance_decided(
+    records: &Records,
+    ev: &portal_engine::events::Envelope,
+    actor: &Actor,
+) -> ApiResult<()> {
+    let Some(id) = ev.data["source"]
+        .as_str()
+        .and_then(|source| source.strip_prefix("hr.payroll-runs:"))
+    else {
+        return Ok(());
+    };
+    let org = &ev.org_id;
+    let Some(run) = records
+        .get(org, "payroll-runs", id)
+        .await?
+        .filter(|r| r.deleted_at.is_none())
+    else {
+        return Ok(());
+    };
+    let status = s(&run.values, "status");
+    let last = serde_json::from_str::<Vec<Value>>(s(&run.values, "history"))
+        .ok()
+        .and_then(|h| {
+            h.last()
+                .and_then(|e| e["action"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_default();
+    let (action, note) = match ev.data["values"]["status"].as_str() {
+        Some("released") if status == "released" => {
+            publish_lines(records, org, &run, actor).await?;
+            ("released", Some("Released by Finance"))
+        }
+        // Only an approval is answered; HR may have taken the run back itself.
+        Some("returned") if status == "draft" && last == "approved" => {
+            ("returned", opt(&run.values, "returnNote"))
+        }
+        _ => return Ok(()),
+    };
+    if last == action {
+        return Ok(());
+    }
+    let by = if ev.actor.is_empty() {
+        &actor.email
+    } else {
+        &ev.actor
+    };
+    let mut patch = Map::new();
+    patch.insert(
+        "history".into(),
+        push_json(run.values.get("history"), event(by, action, note)),
+    );
+    save(records, org, "payroll-runs", &run, patch, actor).await?;
+    Ok(())
+}
+
+/// Drafts the months whose drafting day has come, in an organization that asked for it (`autoDraft`). A month HR
+/// deleted the draft of is left alone: HR prepares it again when it wants to.
+pub async fn draft_due(records: &Records, org: &str, actor: &Actor) -> ApiResult<usize> {
+    let none = Map::new();
+    let Some(rec) = records
+        .all(org, "settings", &none)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(0);
+    };
+    if !b(&rec.values, "autoDraft") || records.all(org, "compensation", &none).await?.is_empty() {
+        return Ok(0);
+    }
+    let mut made = 0;
+    for month in months_due_for_draft(&today(), &Settings::from(&rec).schedule) {
+        let ever = records
+            .coll("payroll-runs")
+            .count_documents(doc! { "orgId": org, "values.month": &month })
+            .await?;
+        if ever > 0 {
+            continue;
+        }
+        let body = MonthBody { month };
+        prepare_month(records, org, actor, &body, Some("On schedule")).await?;
+        made += 1;
+    }
+    Ok(made)
 }
 
 pub async fn delete_run(
@@ -644,16 +888,24 @@ pub async fn delete_run(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let actor = desk_user(&st, &headers, &org).await?;
+    drop_run(&st, &org, &actor, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn drop_run(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<()> {
     let records = &st.records;
-    let run = run_of(records, &org, &id).await?;
+    let run = run_of(records, org, id).await?;
     if !can_edit_run(s(&run.values, "status")) {
         return Err(conflict("Only a draft run can be deleted"));
     }
-    for l in lines_of_run(records, &org, &id).await? {
-        store::remove(records, &org, "payroll-lines", &l.id, &actor).await?;
+    remove_run(records, org, id, actor).await
+}
+
+async fn remove_run(records: &Records, org: &str, id: &str, actor: &Actor) -> ApiResult<()> {
+    for l in lines_of_run(records, org, id).await? {
+        store::remove(records, org, "payroll-lines", &l.id, actor).await?;
     }
-    store::remove(records, &org, "payroll-runs", &id, &actor).await?;
-    Ok(StatusCode::NO_CONTENT)
+    store::remove(records, org, "payroll-runs", id, actor).await
 }
 
 /// The line and its run, when the run is still a draft and the line is not the actor's own salary.
@@ -689,7 +941,7 @@ async fn line_changed(
     action: &str,
     note: Option<&str>,
     actor: &Actor,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Value> {
     let line = save(records, org, "payroll-lines", line, patch, actor).await?;
     let mut extra = Map::new();
     let what = format!(
@@ -705,7 +957,7 @@ async fn line_changed(
         ),
     );
     let (run, _) = save_totals(records, org, run, extra, actor).await?;
-    Ok(Json(json!({ "run": run, "line": line })))
+    Ok(json!({ "run": run, "line": line }))
 }
 
 fn adjustments_list(line: &RecordView) -> Vec<Value> {
@@ -739,6 +991,7 @@ pub async fn add_adjustment(
         &actor,
     )
     .await
+    .map(Json)
 }
 
 pub async fn remove_adjustment(
@@ -766,6 +1019,7 @@ pub async fn remove_adjustment(
         &actor,
     )
     .await
+    .map(Json)
 }
 
 pub async fn hold(
@@ -775,6 +1029,16 @@ pub async fn hold(
     Json(body): Json<Said>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    hold_line(&st, &org, &actor, &id, &body).await.map(Json)
+}
+
+pub async fn hold_line(
+    st: &AppState,
+    org: &str,
+    actor: &Actor,
+    id: &str,
+    body: &Said,
+) -> ApiResult<Value> {
     let records = &st.records;
     let mut c = Check::default();
     c.note(
@@ -784,19 +1048,19 @@ pub async fn hold(
         NOTE_MAX,
     );
     c.done()?;
-    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
+    let (line, run) = draft_line(st, org, id, actor).await?;
     let reason = clean(body.reason.as_ref()).unwrap_or_default();
     let mut patch = Map::new();
     patch.insert("held".into(), json!(true));
     patch.insert("holdReason".into(), json!(reason));
     line_changed(
         records,
-        &org,
+        org,
         (&line, &run),
         patch,
         "held",
         Some(&reason),
-        &actor,
+        actor,
     )
     .await
 }
@@ -807,19 +1071,23 @@ pub async fn unhold(
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    unhold_line(&st, &org, &actor, &id).await.map(Json)
+}
+
+pub async fn unhold_line(st: &AppState, org: &str, actor: &Actor, id: &str) -> ApiResult<Value> {
     let records = &st.records;
-    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
+    let (line, run) = draft_line(st, org, id, actor).await?;
     let mut patch = Map::new();
     patch.insert("held".into(), json!(false));
     patch.insert("holdReason".into(), Value::Null);
     line_changed(
         records,
-        &org,
+        org,
         (&line, &run),
         patch,
         "released-hold",
         None,
-        &actor,
+        actor,
     )
     .await
 }

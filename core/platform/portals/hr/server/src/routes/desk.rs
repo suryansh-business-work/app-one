@@ -11,9 +11,10 @@ use axum::http::HeaderMap;
 use portal_engine::calendar::add_days;
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
-use portal_engine::records::RecordView;
+use portal_engine::records::{Actor, RecordView};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 /// People with a date (joining, last day, probation end) in the next 30 days, soonest first.
 fn upcoming(
@@ -37,17 +38,54 @@ fn upcoming(
     out.into_iter().map(|(_, v)| v).collect()
 }
 
+/// Head count by department, largest first; people without one come under an empty name.
+fn departments(people: &[RecordView]) -> Vec<Value> {
+    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in people {
+        if s(&p.values, "status") != "exited" {
+            *sizes.entry(s(&p.values, "department").trim()).or_default() += 1;
+        }
+    }
+    let mut rows: Vec<(&str, usize)> = sizes.into_iter().collect();
+    // Stable: departments of one size stay in name order.
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1));
+    rows.into_iter()
+        .map(|(name, count)| json!({ "name": name, "count": count }))
+        .collect()
+}
+
+/// Members who were given the Employee portal but have no employee record, so it has nothing to show them.
+async fn unrecorded(st: &AppState, org: &str, people: &[RecordView]) -> ApiResult<Vec<String>> {
+    let known: HashSet<String> = people
+        .iter()
+        .map(|p| s(&p.values, "email").to_lowercase())
+        .collect();
+    let mut missing: Vec<String> = portal_engine::tenancy::members(&st.records.db, org)
+        .await?
+        .into_iter()
+        .filter(|m| m.portals.iter().any(|p| p == "employee"))
+        .map(|m| m.email.to_lowercase())
+        .filter(|email| !known.contains(email))
+        .collect();
+    missing.sort();
+    Ok(missing)
+}
+
 pub async fn overview(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
+    desk_overview(&st, &org, &actor).await.map(Json)
+}
+
+pub async fn desk_overview(st: &AppState, org: &str, actor: &Actor) -> ApiResult<Value> {
     let records = &st.records;
-    sweep_exits(records, &org, &actor).await?;
+    sweep_exits(records, org, actor).await?;
     let day = today();
     let none = Map::new();
-    let people = records.all(&org, "employees", &none).await?;
+    let people = records.all(org, "employees", &none).await?;
     let count = |status: &str| {
         people
             .iter()
@@ -56,9 +94,9 @@ pub async fn overview(
     };
     let mut waiting = Map::new();
     waiting.insert("status".into(), json!("pending"));
-    let pending_leave = records.all(&org, "leave", &waiting).await?.len();
-    let pending_bank = records.all(&org, "bank-requests", &waiting).await?.len();
-    let mut runs = records.all(&org, "payroll-runs", &none).await?;
+    let pending_leave = records.all(org, "leave", &waiting).await?.len();
+    let pending_bank = records.all(org, "bank-requests", &waiting).await?.len();
+    let mut runs = records.all(org, "payroll-runs", &none).await?;
     runs.sort_by(|a, b| s(&b.values, "month").cmp(s(&a.values, "month")));
     let draft_runs = runs
         .iter()
@@ -70,13 +108,13 @@ pub async fn overview(
             "net": n(&r.values, "net").unwrap_or(0.0), "blocking": n(&r.values, "blocking").unwrap_or(0.0),
         })
     });
-    let settings = Settings::from(&store::settings(records, &org, &actor).await?);
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
     let due: Vec<String> = months_due_for_draft(&day, &settings.schedule)
         .into_iter()
         .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
         .collect();
     let mut holidays: Vec<Value> = records
-        .all(&org, "holidays", &none)
+        .all(org, "holidays", &none)
         .await?
         .iter()
         .filter(|h| s(&h.values, "date") >= day.as_str())
@@ -85,12 +123,26 @@ pub async fn overview(
     holidays.sort_by(|a, b| a["date"].as_str().cmp(&b["date"].as_str()));
     holidays.truncate(5);
     let working = |p: &RecordView| s(&p.values, "status") != "exited";
-    Ok(Json(json!({
+    let month = &day[..7];
+    let joined = people
+        .iter()
+        .filter(|p| {
+            opt(&p.values, "joinDate").is_some_and(|d| d.starts_with(month) && d <= day.as_str())
+        })
+        .count();
+    let left = people
+        .iter()
+        .filter(|p| !working(p) && s(&p.values, "exitDate").starts_with(month))
+        .count();
+    Ok(json!({
         "counts": {
             "headcount": count("onboarding") + count("active") + count("on-notice"),
             "onboarding": count("onboarding"), "active": count("active"), "onNotice": count("on-notice"), "exited": count("exited"),
             "pendingLeave": pending_leave, "pendingBank": pending_bank, "draftRuns": draft_runs,
+            "joinedThisMonth": joined, "exitedThisMonth": left,
         },
+        "departments": departments(&people),
+        "unrecorded": unrecorded(st, org, &people).await?,
         "upcomingExits": upcoming(&people, "exitDate", &day, |p| s(&p.values, "status") == "on-notice"),
         "upcomingJoiners": upcoming(&people, "joinDate", &day, working),
         "probationEnding": upcoming(&people, "probationEndDate", &day, working),
@@ -98,7 +150,7 @@ pub async fn overview(
         "payroll": payroll,
         "dueMonths": due,
         "blockingIssues": BLOCKING,
-    })))
+    }))
 }
 
 pub async fn get_settings(
@@ -107,8 +159,10 @@ pub async fn get_settings(
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
-    let settings = store::settings(&st.records, &org, &actor).await?;
-    Ok(Json(json!({ "settings": settings })))
+    let records = &st.records;
+    let settings = store::settings(records, &org, &actor).await?;
+    let (next, _) = super::people::next_code(records, &org, &Settings::from(&settings)).await?;
+    Ok(Json(json!({ "settings": settings, "nextCode": next })))
 }
 
 #[derive(Deserialize)]
@@ -117,7 +171,7 @@ pub struct SettingsBody {
 }
 
 /// The settings a save may change.
-const KEYS: [&str; 16] = [
+const KEYS: [&str; 17] = [
     "codePrefix",
     "codeDigits",
     "nextCode",
@@ -132,6 +186,7 @@ const KEYS: [&str; 16] = [
     "payTiming",
     "payDay",
     "draftLeadDays",
+    "autoDraft",
     "salaryTemplate",
     "name",
 ];

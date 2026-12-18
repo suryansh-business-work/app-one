@@ -11,6 +11,7 @@ pub mod def;
 pub mod error;
 pub mod events;
 pub mod extension;
+mod file_events;
 pub mod files;
 pub mod geo;
 pub mod http;
@@ -26,6 +27,7 @@ pub mod media;
 pub mod money;
 pub mod ratelimit;
 pub mod reactions;
+mod record_actions;
 pub mod records;
 pub mod schedule;
 pub mod seal;
@@ -169,7 +171,8 @@ pub async fn serve(
         .map_err(|e| e.to_string())
 }
 
-/// Every hour, removes uploaded files that no record has used for a day (`files::sweep`).
+/// Every hour, removes uploaded files that no record has used for a day (`files::sweep`) and tells other portals about
+/// the ones they have not heard of (`file_events::announce`).
 async fn sweep_files(records: Records) {
     let mut every = tokio::time::interval(Duration::from_secs(3600));
     loop {
@@ -181,6 +184,11 @@ async fn sweep_files(records: Records) {
             Ok(0) => {}
             Ok(n) => tracing::info!(removed = n, "removed unused files"),
             Err(e) => tracing::warn!(error = %e, "removing unused files failed"),
+        }
+        match file_events::announce(&records).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(files = n, "told other portals about stored files"),
+            Err(e) => tracing::warn!(error = %e, "telling about stored files failed"),
         }
     }
 }

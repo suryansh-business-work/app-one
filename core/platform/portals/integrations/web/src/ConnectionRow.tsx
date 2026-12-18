@@ -5,7 +5,7 @@ import { ProviderIcon } from './ProviderIcon.tsx';
 import type { Connection, Provider } from './types.ts';
 
 /** What a row asks the page to do with its connection. */
-export type RowAction = 'test' | 'authorize' | 'send' | 'upload' | 'edit' | 'remove' | 'default' | 'on' | 'off' | 'log' | 'download';
+export type RowAction = 'test' | 'authorize' | 'send' | 'upload' | 'edit' | 'remove' | 'default' | 'on' | 'off' | 'log' | 'download' | 'receive';
 
 const STATUS: Record<Connection['status'], { label: string; color: 'success' | 'warning' | 'error' }> = {
   connected: { label: 'Connected', color: 'success' },
@@ -103,6 +103,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             <MenuItem onClick={pick('edit')}>Edit</MenuItem>
             {!c.isDefault && <MenuItem onClick={pick('default')}>Make default</MenuItem>}
             {primary && <MenuItem onClick={pick(primary.action)}>{primary.label}</MenuItem>}
+            {provider.category === 'whatsapp' && <MenuItem onClick={pick('receive')}>Receive messages</MenuItem>}
             {provider.auth === 'oauth' && !needsAuth && <MenuItem onClick={pick('authorize')}>Authorize again</MenuItem>}
             <MenuItem onClick={pick('log')}>Test log</MenuItem>
             <MenuItem onClick={pick('download')}>Download</MenuItem>

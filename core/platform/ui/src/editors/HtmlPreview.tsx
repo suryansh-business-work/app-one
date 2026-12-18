@@ -25,7 +25,9 @@ export const PREVIEW_WIDTHS: Readonly<Record<PreviewDevice, number>> = { desktop
  */
 export function previewDocument(html: string): string {
   const base = '<base target="_blank">';
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head([^>]*)>/i, `<head$1>${base}`);
+  // "<header>" is not a head.
+  const head = /<head(?:\s[^>]*)?>/i;
+  if (head.test(html)) return html.replace(head, (tag) => tag + base);
   return `<!DOCTYPE html><html><head><meta charset="utf-8">${base}</head><body>${html}</body></html>`;
 }
 

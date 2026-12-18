@@ -120,7 +120,7 @@ pub async fn add(records: &Records, org: &str, a: &AddMedia, by: &str) -> ApiRes
             let mime = files::sniff(&got.body, &file_name)
                 .filter(|m| m.starts_with("image/"))
                 .ok_or_else(|| field_error("url", "This file type is not supported here."))?;
-            files::store(&records.db, org, by, &file_name, mime, &got.body)
+            files::save(records, org, by, &file_name, mime, &got.body)
                 .await?
                 .id
         }

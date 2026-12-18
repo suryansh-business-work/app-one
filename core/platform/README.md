@@ -85,7 +85,7 @@ the person it is about, unless the organization has no other owner or admin.
 its own key) and logs every look, and the record keeps `•••• 9012`. The event log masks one that still arrives in full.
 The shared web component is `RevealNumber`.
 
-**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple? }`
+**Field** `{ key, label, type, help?, required?, options?, optionList?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple?, private? }`
 - `key` camelCase; not `id orgId createdAt updatedAt createdBy updatedBy version deletedAt values source`.
 - `type`: `text longtext email phone url number currency date datetime select multiselect tags boolean ref file`.
 - `options` (select, multiselect only): `[{ "value": "in-progress", "label": "In progress" }]`, values lowercase-kebab.
@@ -110,6 +110,9 @@ The shared web component is `RevealNumber`.
   (`POST /api/o/:org/files`), then save `{ id }` (or a list of them) in the field; the server stores the file's
   own `{ id, name, mime, size }` and refuses files of another organization, of another type or too large. Not
   `search`, `filter` or `unique`, no `defaultValue`.
+- `"private": true` (pay, tax numbers, home details, why someone is on leave) keeps a field on the portal's own pages:
+  the engine's MCP tools answer without it (`hidden` names what was left out, and their search skips it), a workflow's
+  answer leaves it out, and the files in it are not announced. Not for a `filter` or the title field.
 - Reactions cannot `set` ref or file fields (ids do not carry across portals).
 
 **Kpi** `{ id, label, module, kind: count|sum|ratio, field?, where?: [Filter], of?: [Filter], format: number|currency|percent, hint, featured? }`
@@ -751,11 +754,33 @@ applied once. Every event:
 | `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member, Admin the organizations' currencies |
 | `admin.app-settings.snapshot` | Admin, as that answer | `{ id, title, values: { currency } }`; not counted or logged as activity |
 | `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
+| `<portal>.files.created/updated/deleted` | every portal that stores files | `{ id, title, values: { name, mime, size, width, height, module, field, record, uploadedBy, url } }` (File events) |
+| `uploads.sync-requests.created` | Uploads | `{ values: { portal? } }`: the organization's portals (or one) tell about their files again |
+| `workflows.record-actions.created` | Workflows | `{ values: { portal, module, action, record, values, person, platformAdmin?, run } }` (Record actions) |
+| `<portal>.record-action-results.created` | the portal named, as that answer | `{ values: { status, record, before, after, error }, source }` |
 | `<portal>.<module>.created/updated/deleted/restored` | every portal | `{ id, title, values, changed: [keys], source }` |
 
 Every portal binds `superadmin.#`, `admin.app-settings.*`, `*.option-lists.updated` when it has lists, and each `on` of its reactions; `subscribe` adds more (`#` for logs and analytics).
 A portal writes events to `_outbox` in the same step as the record and a publisher sends them with confirms, so
 nothing is lost while RabbitMQ is down. Events made by a reaction carry `hops + 1`; reactions stop at 4 hops (enough for a record → its Communications message → the Integrations delivery → the result back).
+
+### File events
+
+A portal tells what its stored files are and where they hang, never their bytes: `created` when one is uploaded,
+`updated` when a record takes it up or lets it go (`module`, `field` and `record`, null when nothing holds it; an
+image group's id is its `field`), `deleted` when it is removed for good. `url` is the portal's own download address,
+behind its own sign-in and rules. Files in `private` fields are never told about. Files stored before are announced
+once, and again after `uploads.sync-requests.created`, so a listener keeps them by portal and id. An extension that
+stores a file itself calls `files::save` (`engine/src/file_events.rs`).
+
+### Record actions
+
+A workflow step creates or updates a record of any portal with `workflows.record-actions.created`. The portal named in
+it writes as `person`, with that person's access there: they must be able to open the portal, a plain member keeps to
+their own records of an `owner` module, and modules with `"writes": "extension"` stay closed. The extension's
+`before_write` sees it as `Via::Workflow`. `platformAdmin: true` is for the DashApp team, who are in no member list.
+The answer is `done` with the record `before` and `after` (without `private` fields), or `failed` with the reason; a
+request delivered twice creates one record, and a chain of workflows stops at 4 hops (`engine/src/record_actions.rs`).
 
 ## Integrations (`integrations.dashapp.cloud`)
 
@@ -777,6 +802,12 @@ with status `queued`, Integrations sends it through the organization's connectio
 | `communications.messages` | status becomes `queued` (channel email, sms or whatsapp) | `status` sent / failed, `sentAt`, `error` |
 | `crm.calls` | status `queued` (phone, agentPhone) | `status` initiated / failed, `sentAt`, `error` |
 | `marketing.posts` | status `queued` (network, text, mediaUrl, link) | `status` published / failed, `publishedAt`, `postUrl`, `error` |
+| `workflows.messages`, `agents.messages` | as `communications.messages`; WhatsApp also takes a file, buttons or a list, and `connection` (the number to send from) | the same |
+
+| Event it tells | When |
+| --- | --- |
+| `integrations.inbound-messages.created` | someone wrote to a connected WhatsApp number (once per message) |
+| `integrations.numbers.created`, `.updated`, `.deleted` | a WhatsApp connection was added, changed or removed; all of them again on `platform.snapshot.requested` |
 
 - **Where things are.** `providers.json` lists every provider: its fields, OAuth endpoints and scopes, setup steps
   and developer docs (the Connections page is built from it). `server/src/`: `adapters.rs` (email, social, maps),
@@ -790,6 +821,10 @@ with status `queued`, Integrations sends it through the organization's connectio
   expires after 15 minutes. Access tokens refresh themselves before they expire.
 - **Calls** through Vobiz and Plivo fetch their call instructions from `/api/voice/answer`, a URL signed with HMAC
   that expires after 15 minutes.
+- **Incoming WhatsApp messages** (`inbound.rs`) come to `/api/inbound/<connection>/<token>`. "Receive messages" on a
+  connection shows the address, the verify token and where to enter them; a new address closes the old one. Meta's
+  signature is checked once the connection has its app secret. Providers that have no buttons get the choices as
+  numbered lines.
 - **One default per channel.** A connection can be limited to some portals; sends use the default connection the
   requesting portal may use. Every send, including "Send test", is logged in the Deliveries module.
 - **Maps.** `GET /api/o/<org>/maps` gives every portal's browser the default map's public settings. This portal's
@@ -797,7 +832,8 @@ with status `queued`, Integrations sends it through the organization's connectio
 
 API (under `/api`; writes need an organization owner or admin): `GET integrations/providers`,
 `GET|POST o/<org>/connections`, `PUT|DELETE o/<org>/connections/<id>` (PUT needs `version`),
-`POST o/<org>/connections/<id>/test|send|authorize`, `GET oauth/callback`, `GET o/<org>/maps`, `GET voice/answer`.
+`POST o/<org>/connections/<id>/test|send|authorize`, `POST o/<org>/connections/<id>/inbound` (the address for incoming messages, `renew` makes a new one),
+`GET oauth/callback`, `GET o/<org>/maps`, `GET voice/answer`, `GET|POST inbound/<id>/<token>`.
 
 Tests run each adapter against a local mock server (`Ctx.base` swaps the provider's host), so no real account is
 needed: `cargo test -p portal-integrations`. Locally `PORTAL_DEV=1` uses a fixed development key.

@@ -1323,6 +1323,13 @@
           "help": "App Dashboard → WhatsApp → API Setup."
         },
         {
+          "key": "app_secret",
+          "label": "App secret",
+          "secret": true,
+          "required": false,
+          "help": "App Dashboard → App settings → Basic. With it, incoming messages are checked to really come from Meta."
+        },
+        {
           "key": "language",
           "label": "Template language",
           "secret": false,
@@ -1505,6 +1512,13 @@
           "secret": false,
           "required": true,
           "help": "App Dashboard → WhatsApp → API Setup."
+        },
+        {
+          "key": "app_secret",
+          "label": "App secret",
+          "secret": true,
+          "required": false,
+          "help": "App Dashboard → App settings → Basic. With it, incoming messages are checked to really come from Meta."
         },
         {
           "key": "language",

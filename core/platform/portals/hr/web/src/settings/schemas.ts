@@ -25,7 +25,7 @@ export type TemplateRow = { label: string; kind: CompLine['kind']; amount: strin
 export type SettingsValues = {
   codePrefix: string; codeDigits: string; nextCode: string; defaultNoticeDays: string; probationMonths: string;
   departments: string[]; locations: string[]; weeklyOffDays: string[]; leaveYearStartMonth: string; backdateDays: string;
-  trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; salaryTemplate: TemplateRow[];
+  trackingStartYear: string; payTiming: string; payDay: string; draftLeadDays: string; autoDraft: boolean; salaryTemplate: TemplateRow[];
 };
 
 const whole = (min: number, max: number, message: string) =>
@@ -62,6 +62,7 @@ export const settingsSchema = z
     payTiming: z.enum(['same-month', 'next-month']),
     payDay: whole(S.payDayMin, S.payDayMax, `Choose a day from ${S.payDayMin} to ${S.payDayMax}`),
     draftLeadDays: whole(S.leadDaysMin, S.leadDaysMax, `Choose ${S.leadDaysMin} to ${S.leadDaysMax} days`),
+    autoDraft: z.boolean(),
     salaryTemplate: z.array(templateRow).max(S.templateMax, `At most ${S.templateMax} pay lines`),
   })
   .transform(({ trackingStartYear, salaryTemplate, ...v }) => ({

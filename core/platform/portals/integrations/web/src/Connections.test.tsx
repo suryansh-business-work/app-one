@@ -471,6 +471,23 @@ describe('Connections: actions', () => {
     expect(api.to(`DELETE ${one('c5')}`)).toHaveLength(1);
   });
 
+  it('shows where a WhatsApp provider posts incoming messages', async () => {
+    const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms' });
+    const line = conn({ id: 'c9', provider: 'wati', slot: 'sms', name: 'Main line' });
+    routes({
+      [REGISTRY]: { ...registry, providers: [...registry.providers, wati] },
+      [LIST]: { connections: [line], canManage: true },
+      [`POST ${one('c9', '/inbound')}`]: { url: 'https://x.example/in', verifyToken: null, signed: null, lastAt: null },
+    });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    await userEvent.click(within(row('Main line')).getByRole('button', { name: /^More/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Receive messages' }));
+    expect(await screen.findByLabelText('Address')).toHaveValue('https://x.example/in');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await vi.waitFor(() => expect(screen.queryByLabelText('Address')).not.toBeInTheDocument());
+  });
+
   it('authorizes a new sign-in connection right after it is saved', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, search: '', pathname: '/', assign });

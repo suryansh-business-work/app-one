@@ -41,6 +41,7 @@ describe('payroll', () => {
   it('prepares a real month', () => {
     expect(check(prepareSchema, { month: '2026-13' }).errors).toEqual({ month: 'Choose a month' });
     expect(check(prepareSchema, { month: '2026-12' }).ok).toBe(true);
+    expect(check(prepareSchema, { month: '2999-01' }).errors).toEqual({ month: 'Prepare payroll at most one month ahead' });
   });
 
   it('checks a one-off adjustment', () => {
@@ -86,7 +87,7 @@ describe('settings', () => {
   const values: SettingsValues = {
     codePrefix: 'emp', codeDigits: '4', nextCode: '12', defaultNoticeDays: '30', probationMonths: '6',
     departments: ['Sales', 'Sales', 'Ops'], locations: [], weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4',
-    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5',
+    backdateDays: '30', trackingStartYear: '', payTiming: 'same-month', payDay: '30', draftLeadDays: '5', autoDraft: false,
     salaryTemplate: [{ label: 'Basic', kind: 'earning', amount: '', targetLinked: false }],
   };
 
@@ -94,7 +95,7 @@ describe('settings', () => {
     expect(check(settingsSchema, values).value).toEqual({
       codePrefix: 'EMP', codeDigits: 4, nextCode: 12, defaultNoticeDays: 30, probationMonths: 6, departments: ['Sales', 'Ops'], locations: [],
       weeklyOffDays: ['sat', 'sun'], leaveYearStartMonth: '4', backdateDays: 30, trackingStartYear: null, payTiming: 'same-month', payDay: 30,
-      draftLeadDays: 5, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
+      draftLeadDays: 5, autoDraft: false, salaryTemplate: '[{"label":"Basic","kind":"earning","amount":0}]',
     });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2024' }).value).toMatchObject({ trackingStartYear: 2024 });
     expect(check(settingsSchema, { ...values, trackingStartYear: '2200' }).errors).toEqual({ trackingStartYear: 'Between 2000 and 2100' });

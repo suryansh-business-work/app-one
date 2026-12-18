@@ -1,6 +1,6 @@
 //! WhatsApp, SMS and calling providers. Phone numbers without a country code are taken as Indian (+91).
 
-use crate::adapters::{Outbound, Sent};
+use crate::adapters::{Choice, Outbound, Sent};
 use crate::http::{Ctx, json_or_error};
 use crate::oauth::value_str;
 use crate::store::Conn;
@@ -105,12 +105,16 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
                     .bearer_auth(c.secret("access_token")),
             )
             .await?;
-            Ok(format!(
+            let said = format!(
                 "{} ({}), quality {}.",
                 value_str(&v["verified_name"]),
                 value_str(&v["display_phone_number"]),
                 value_str(&v["quality_rating"])
-            ))
+            );
+            for key in ["verified_name", "display_phone_number"] {
+                conn.account.insert(key.into(), json!(value_str(&v[key])));
+            }
+            Ok(said)
         }
         "wati" => {
             let v = send_json(
@@ -265,9 +269,176 @@ fn named(params: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The sort of file an address ends in, as WhatsApp names it.
+fn media_type(url: &str) -> &'static str {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" | "png" | "webp" | "gif" => "image",
+        "mp4" | "3gp" => "video",
+        "mp3" | "ogg" | "m4a" | "aac" | "amr" => "audio",
+        _ => "document",
+    }
+}
+
+fn file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("file")
+        .to_owned()
+}
+
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// A message with buttons, a list or a file, where the provider has them.
+async fn send_rich(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
+    let Outbound::Rich {
+        to,
+        body,
+        buttons,
+        list_button,
+        rows,
+        media_url,
+    } = out
+    else {
+        return Err("Not a message with choices.".into());
+    };
+    let c = &*conn;
+    match c.provider.id.as_str() {
+        "meta-whatsapp" | "wapi" => {
+            let mut payload = json!({ "messaging_product": "whatsapp", "recipient_type": "individual", "to": e164(to)? });
+            if buttons.is_empty() && rows.is_empty() {
+                let url = media_url.as_deref().unwrap_or_default();
+                let kind = media_type(url);
+                let mut file = json!({ "link": url });
+                if !body.is_empty() && kind != "audio" {
+                    file["caption"] = json!(cut(body, 1024));
+                }
+                if kind == "document" {
+                    file["filename"] = json!(file_name(url));
+                }
+                payload["type"] = json!(kind);
+                payload[kind] = file;
+            } else {
+                // A list takes no picture on top; buttons do.
+                let mut i = if rows.is_empty() {
+                    json!({ "type": "button", "action": { "buttons": buttons.iter().map(|b|
+                        json!({ "type": "reply", "reply": { "id": cut(&b.id, 256), "title": cut(&b.title, 20) } })).collect::<Vec<_>>() } })
+                } else {
+                    json!({ "type": "list", "action": { "button": cut(list_button, 20), "sections": [{ "title": cut(list_button, 24), "rows": rows.iter().map(|r| {
+                        let mut row = json!({ "id": cut(&r.id, 200), "title": cut(&r.title, 24) });
+                        if !r.description.is_empty() {
+                            row["description"] = json!(cut(&r.description, 72));
+                        }
+                        row
+                    }).collect::<Vec<_>>() }] } })
+                };
+                i["body"] = json!({ "text": if body.is_empty() { list_button.clone() } else { cut(body, 1024) } });
+                if let Some(url) = media_url.as_deref().filter(|_| rows.is_empty()) {
+                    let kind = media_type(url);
+                    if kind != "audio" {
+                        let mut header = json!({ "type": kind });
+                        header[kind] = json!({ "link": url });
+                        i["header"] = header;
+                    }
+                }
+                payload["type"] = json!("interactive");
+                payload["interactive"] = i;
+            }
+            let v = send_json(
+                ctx.http
+                    .post(ctx.url(&format!(
+                        "https://graph.facebook.com/{}/{}/messages",
+                        c.cfg("api_version"),
+                        c.cfg("phone_number_id")
+                    )))
+                    .bearer_auth(c.secret("access_token"))
+                    .json(&payload),
+            )
+            .await?;
+            Ok(Sent::new(value_str(&v["messages"][0]["id"]), "sent"))
+        }
+        "gupshup" => {
+            let message = if !rows.is_empty() {
+                json!({ "type": "list", "title": cut(list_button, 60), "body": cut(body, 1024),
+                    "globalButtons": [{ "type": "text", "title": cut(list_button, 20) }],
+                    "items": [{ "title": cut(list_button, 24), "options": rows.iter().map(|r| json!({ "type": "text",
+                        "title": cut(&r.title, 24), "description": cut(&r.description, 72), "postbackText": r.id })).collect::<Vec<_>>() }] })
+            } else if !buttons.is_empty() {
+                json!({ "type": "quick_reply", "content": { "type": "text", "text": cut(body, 1024) },
+                    "options": buttons.iter().map(|b| json!({ "type": "text", "title": cut(&b.title, 20), "postbackText": b.id })).collect::<Vec<_>>() })
+            } else {
+                let url = media_url.as_deref().unwrap_or_default();
+                match media_type(url) {
+                    "image" => {
+                        json!({ "type": "image", "originalUrl": url, "previewUrl": url, "caption": body })
+                    }
+                    "document" => {
+                        json!({ "type": "file", "url": url, "filename": file_name(url), "caption": body })
+                    }
+                    kind => json!({ "type": kind, "url": url, "caption": body }),
+                }
+            };
+            let v = send_json(
+                ctx.http
+                    .post(ctx.url("https://api.gupshup.io/wa/api/v1/msg"))
+                    .header("apikey", c.secret("api_key"))
+                    .form(&[
+                        ("channel", "whatsapp".to_owned()),
+                        ("source", c.cfg("source_number")),
+                        ("destination", intl_digits(to)?),
+                        ("src.name", c.cfg("app_name")),
+                        ("message", message.to_string()),
+                    ]),
+            )
+            .await?;
+            Ok(Sent::new(value_str(&v["messageId"]), "sent"))
+        }
+        _ => {
+            let plain = Outbound::Message {
+                to: to.clone(),
+                subject: String::new(),
+                body: numbered(body, buttons, rows, media_url.as_deref()),
+                template: None,
+                params: Vec::new(),
+            };
+            Box::pin(send(ctx, conn, &plain)).await
+        }
+    }
+}
+
+/// The choices as lines people answer by number, for a provider without buttons.
+fn numbered(body: &str, buttons: &[Choice], rows: &[Choice], media_url: Option<&str>) -> String {
+    let mut lines: Vec<String> = vec![body.to_owned()];
+    lines.extend(media_url.map(str::to_owned));
+    lines.extend(buttons.iter().chain(rows).enumerate().map(|(i, c)| {
+        if c.description.is_empty() {
+            format!("{}. {}", i + 1, c.title)
+        } else {
+            format!("{}. {} - {}", i + 1, c.title, c.description)
+        }
+    }));
+    lines.retain(|l| !l.is_empty());
+    lines.join("\n")
+}
+
 pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
     let c = &*conn;
     match out {
+        Outbound::Rich { .. } => Box::pin(send_rich(ctx, conn, out)).await,
         Outbound::Message {
             to,
             body,

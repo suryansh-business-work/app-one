@@ -38,6 +38,8 @@ export type Field = {
   maxSizeMb?: number;
   /** file: a list of up to 10 files instead of one. */
   multiple?: boolean;
+  /** Shown on the portal's own pages only: left out of the engine's MCP tools, workflows and file events. */
+  private?: boolean;
 };
 
 /** A stored file, as a `file` field holds it (a list of them when the field is `multiple`). */

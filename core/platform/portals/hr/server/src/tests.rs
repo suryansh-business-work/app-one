@@ -14,13 +14,13 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
-const ORG: &str = "acme";
+pub const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
-    hr: String,
-    member: String,
-    owner: String,
+pub struct World {
+    pub h: Harness,
+    pub hr: String,
+    pub member: String,
+    pub owner: String,
 }
 
 /// The key the Employee portal seals with.
@@ -37,7 +37,7 @@ fn test_hr() -> Hr {
 }
 
 impl World {
-    async fn call(
+    pub async fn call(
         &self,
         who: &str,
         method: Method,
@@ -49,12 +49,12 @@ impl World {
             .await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(&self.hr, Method::POST, path, Some(body)).await
     }
 
     /// A record as a reaction (from the Employee portal) would write it.
-    async fn seed(&self, module: &str, values: Value) -> String {
+    pub async fn seed(&self, module: &str, values: Value) -> String {
         let values: Map<String, Value> = values.as_object().unwrap().clone();
         self.h
             .records
@@ -71,7 +71,7 @@ impl World {
     }
 
     /// Hires someone who joined on 2024-01-01 with ₹1,00,000 a month (and bank details when `bank`).
-    async fn hire(&self, name: &str, email: &str, bank: bool) -> String {
+    pub async fn hire(&self, name: &str, email: &str, bank: bool) -> String {
         let mut body = json!({
             "name": name, "email": email, "jobTitle": "Engineer", "employmentType": "full-time", "joinDate": "2024-01-01",
             "compensation": { "effectiveFrom": "2024-01-01", "reason": "hire", "currency": "INR",
@@ -86,7 +86,7 @@ impl World {
     }
 }
 
-async fn world() -> World {
+pub async fn world() -> World {
     let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_hr()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "hr@acme.com", "admin", &["hr"], 1))

@@ -28,6 +28,7 @@ import { ConnectDialog } from './ConnectDialog.tsx';
 import type { RowAction } from './ConnectionRow.tsx';
 import { MapPreview } from './MapPreview.tsx';
 import { Overview } from './Overview.tsx';
+import { ReceiveDialog } from './ReceiveDialog.tsx';
 import { RequestDialog } from './RequestDialog.tsx';
 import { SendTestDialog } from './SendTestDialog.tsx';
 import { SlotPanel } from './SlotPanel.tsx';
@@ -41,7 +42,7 @@ const OVERVIEW = 'overview';
 type Dialogs =
   | { kind: 'connect'; provider: Provider; connection?: Connection }
   | { kind: 'send' | 'upload'; provider: Provider; connection: Connection }
-  | { kind: 'delete' | 'log'; connection: Connection }
+  | { kind: 'delete' | 'log' | 'receive'; connection: Connection }
   | { kind: 'export'; only?: Connection }
   | { kind: 'import' | 'request' }
   | null;
@@ -210,7 +211,8 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       case 'remove':
         return setDialog({ kind: 'delete', connection: c });
       case 'log':
-        return setDialog({ kind: 'log', connection: c });
+      case 'receive':
+        return setDialog({ kind: action, connection: c });
       case 'download':
         return setDialog({ kind: 'export', only: c });
     }
@@ -377,6 +379,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       {dialog?.kind === 'send' && <SendTestDialog org={org.slug} connection={dialog.connection} provider={dialog.provider} onClose={() => setDialog(null)} onSent={refresh} />}
       {dialog?.kind === 'upload' && <UploadDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog?.kind === 'log' && <TestLogDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'receive' && <ReceiveDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog org={org.slug} only={dialog.only} count={connections.length} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'import' && <ImportDialog org={org.slug} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog?.kind === 'request' && <RequestDialog org={org.slug} groups={groups} initialGroup={group?.id ?? 'other'} onClose={() => setDialog(null)} />}

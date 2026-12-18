@@ -3,6 +3,9 @@
 //! decisions, bank-detail changes and monthly payroll runs.
 
 mod bank;
+#[cfg(test)]
+mod desk_tests;
+mod mcp;
 mod routes;
 mod rules;
 mod store;
@@ -13,7 +16,9 @@ use futures::FutureExt;
 use mongodb::bson::{Bson, doc};
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::{Actor, Records};
+use portal_engine::schedule::Schedule;
 use portal_engine::seal::{BANK_TRANSIT_VAR, Sealer};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -25,8 +30,14 @@ const LEAVE_EVENTS: [&str; 2] = [
     "employee.leave-requests.updated",
 ];
 
+/// What Finance did with the payroll of an approved run.
+const FINANCE_PAYROLL: &str = "finance.payroll.updated";
+
 /// Who the background work acts as.
 const SYSTEM: &str = "hr@events";
+const SCHEDULE: &str = "hr@schedule";
+
+const HOUR: Duration = Duration::from_secs(3600);
 
 /// The HR extension; `sealer` seals bank account numbers (`bank.rs`), `transit` opens the ones that the Employee
 /// portal sealed for HR (`BANK_TRANSIT_KEY`, in these two portals only).
@@ -37,17 +48,6 @@ pub struct Hr {
 
 impl Extension for Hr {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        let sweeping = records.clone();
-        // Hourly: people whose last working day has passed leave (status exited, with a history entry).
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(3600));
-            loop {
-                tick.tick().await;
-                if let Err(e) = sweep_all(&sweeping).await {
-                    tracing::warn!(error = %e, "exit sweep failed");
-                }
-            }
-        });
         async move {
             // Plain account numbers from before sealing: sealed before the API serves.
             let moved = bank::migrate(records, &self.sealer)
@@ -76,6 +76,15 @@ impl Extension for Hr {
                     .await
                     .map_err(|e| e.message);
             }
+            if ev.kind == FINANCE_PAYROLL {
+                let actor = Actor {
+                    email: SYSTEM.into(),
+                    hops: ev.hops + 1,
+                };
+                return routes::payroll::finance_decided(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
             if !LEAVE_EVENTS.contains(&ev.kind.as_str()) {
                 return Ok(());
             }
@@ -100,6 +109,22 @@ impl Extension for Hr {
         .boxed()
     }
 
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![
+            // People whose last working day has passed leave (status exited, with a history entry).
+            Schedule::every("exit-sweep", HOUR, |records| async move {
+                sweep_all(&records).await
+            }),
+            Schedule::every("payroll-draft", HOUR, |records| async move {
+                draft_all(&records).await
+            }),
+        ]
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools(&self.sealer)
+    }
+
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
     }
@@ -120,6 +145,17 @@ async fn sweep_all(records: &Records) -> Result<(), String> {
         store::sweep_exits(records, org, &actor)
             .await
             .map_err(|e| e.message)?;
+    }
+    Ok(())
+}
+
+/// Prepares due payroll runs where the organization asked for it. One organization's problem does not stop the rest.
+async fn draft_all(records: &Records) -> Result<(), String> {
+    let actor = Actor::person(SCHEDULE);
+    for org in portal_engine::schedule::orgs(records).await? {
+        if let Err(e) = routes::payroll::draft_due(records, &org, &actor).await {
+            tracing::warn!(org, error = %e.message, "payroll not drafted");
+        }
     }
     Ok(())
 }

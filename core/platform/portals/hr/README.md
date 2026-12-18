@@ -14,7 +14,7 @@ The HR desk: people, pay, leave and payroll. Only the organization's owners and 
 | payroll-runs, payroll-lines | One run per month. Each run has one line per employee, with breakdown, adjustments, holds, issues and published status. |
 | bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. |
 | targets, candidates, reviews | Monthly targets, the hiring pipeline (every careers-page application from the Website portal arrives as an `applied` candidate) and reviews. |
-| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, and the salary template. |
+| settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), and the salary template. |
 
 Modules whose records follow the rules below are `"writes": "extension"`: employees, employee-history,
 compensation, leave, leave-adjustments, payroll-runs, payroll-lines, bank-requests and settings. The generic records
@@ -29,16 +29,26 @@ plain records.
 - `employee.profiles.updated` (when `contactUpdatedAt` changes) updates the contact fields on `employees`.
 - `employee.targets.updated` (when `submittedAt` changes) marks the target `submitted`.
 
-The extension also listens to the leave-request events and refreshes that person's `leaveBalances`.
+The extension also listens to the leave-request events and refreshes that person's `leaveBalances`, and to
+`finance.payroll.updated`: when Finance releases the payroll of an approved run, its payslips are published as if HR had
+pressed Release; a release or return by Finance is written in the run's history.
+
+## Schedules
+
+Hourly, on one replica at a time (`portal_engine::schedule`), in every organization:
+
+- `exit-sweep` exits people whose last working day has passed.
+- `payroll-draft` prepares the run of every due month when `settings.autoDraft` is on and pay is recorded. A month that ever
+  had a run, even a deleted one, is left alone. Nothing is approved on its own.
 
 ## Extension API (`server/`, all under `/api/o/{org}/hr`)
 
 | Area | Routes |
 | --- | --- |
-| Overview | `GET overview` |
-| Settings | `GET` and `PUT settings` |
+| Overview | `GET overview`: counts (with who joined and left this month), people by department, upcoming joiners, exits and probation ends, the latest run, due months, and `unrecorded` (members of the Employee portal without an employee record) |
+| Settings | `GET` (with `nextCode`, the next free employee code) and `PUT settings` |
 | People | `POST hire`<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
-| Leave | `GET leave/balances?year`<br>`POST leave/adjustments`<br>`POST leave/{id}/decision` |
+| Leave | `GET leave/balances?year`<br>`POST leave/adjustments`<br>`POST leave/{id}/{decision, cancel}` |
 | Bank requests | `POST bank-requests/{id}/decision` |
 | Bank numbers (owners and admins) | `POST employees/{id}/bank/reveal`<br>`POST bank-requests/{id}/reveal` |
 | Payroll runs | `GET` and `POST payroll/runs`<br>`GET` and `DELETE payroll/runs/{id}`<br>`POST payroll/runs/{id}/{recompute, approve, return, release}` |
@@ -47,6 +57,21 @@ The extension also listens to the leave-request events and refreshes that person
 Nobody in HR decides about themselves: their own bank change or account, pay, leave, leave balance and salary line (adjustments, hold) answer 403 and wait for another owner or admin. When the organization has no other owner or admin, they may.
 
 Members get 403 on every route. Only the organization's owners and admins (and platform admins) can use the two reveal routes to see full account numbers.
+
+### MCP tools (`server/src/mcp.rs`)
+
+Beside the generic record tools, with the same rules as the routes. Writes take a `reason`; * needs `confirm`.
+
+| Area | Tools |
+| --- | --- |
+| Read | `get_hr_overview`, `get_employee_profile`, `list_leave_balances`, `list_payroll_runs`, `get_payroll_run` |
+| People | `hire_employee`, `change_employee_job`, `record_employee_exit`*, `cancel_employee_exit`, `rehire_employee`* |
+| Leave | `decide_leave_request`*, `cancel_leave_request`*, `adjust_leave_balance`* |
+| Payroll | `prepare_payroll_run`, `recompute_payroll_run`, `approve_payroll_run`*, `return_payroll_run`*, `release_payroll_run`*, `delete_payroll_draft`*, `hold_salary`*, `release_salary_hold`* |
+
+Their answers hold only listed fields: no amounts, account numbers, PAN, UAN or home details (`hasPay` and
+`hasBankAccount` say whether they are recorded). Pay revisions, bank details, bank decisions and one-off amounts have no
+tool on purpose: HR does those on the web.
 
 ### Bank account numbers
 
@@ -62,8 +87,17 @@ Members get 403 on every route. Only the organization's owners and admins (and p
 The calculation rules are pure functions, each with unit tests that use the reference numbers.
 
 - **Money:** amounts are counted in paise and stored in rupees.
-- **Compensation:** totals and CTC. A revision applies from its start date.
+- **Compensation:** totals and CTC. A revision applies from its start date, one a day.
+- **People:**
+  - A generated employee code steps over codes already given.
+  - A manager must still work here, and nobody can report to someone who reports up to them.
+  - A job change must change something; its note is kept in the history.
+  - Someone with direct reports leaves only when the exit names who takes them (`handOverTo`); they move at once. One of the reports may take over, and then reports to the leaver's manager.
+  - A rehire sets the whole job; a department, location or manager left out of the request stays, an empty one is cleared.
 - **Leave:**
+  - Approving checks the balance again as of the last day asked for. Unpaid leave has no balance.
+  - HR may cancel waiting or approved leave, with a reason.
+  - Unpaid leave in a month whose payroll is approved or released is neither approved nor cancelled.
   - Leave years can start in any month.
   - Quotas are granted yearly or monthly, and mid-year joiners get a share.
   - Unused leave carries forward up to a cap.
@@ -76,8 +110,10 @@ The calculation rules are pure functions, each with unit tests that use the refe
   - Adjustments are added to a line.
   - Issues: `no-compensation`, `no-bank`, `negative-net` and `unsupported-currency` (pay set in another currency than the organization's) block payment. `pending-leave` and `target-not-reviewed` are warnings.
   - The pay date depends on the pay timing and pay day. The drafting window opens a set number of days before the pay day.
+  - A run is prepared at most one month ahead.
+  - A draft whose pay, leave, targets or bank details changed since it was worked out names the people (`stale`) and is not approved until it is recomputed.
   - A run moves draft → approved → released. Only a draft can be edited or deleted. An approved run can be sent back with a note. Releasing a run publishes the payable lines, and the Employee portal turns them into payslips.
-- **Exits:** a past last working day exits the person straight away; otherwise they serve notice. A scheduled exit can be cancelled. Only someone who has left can be rehired. An hourly sweep exits people whose last day has passed.
+- **Exits:** a past last working day exits the person straight away; otherwise they serve notice. A scheduled exit can be cancelled. Only someone who has left can be rehired.
 
 ## Web (`web/src`)
 
@@ -98,5 +134,5 @@ Every page has a Vitest file next to it.
 - Some reference features are not part of dashapp: pods, clubs, venues, hosts, coins, accounts that were never recorded, and public share links.
 - HR "release" publishes payslips. Finance's own release or return of the payroll it got from an approved run comes back
   through reactions on `finance.payroll.updated` (released: status and `releasedAt`; returned: back to draft with
-  the note). A run Finance releases before HR does is marked released without publishing its payslips.
+  the note).
 - "Today" is the UTC date.

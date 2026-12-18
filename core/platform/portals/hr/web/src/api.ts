@@ -58,7 +58,11 @@ export const num = (rec: Rec | null | undefined, key: string): number | null => 
 
 export type Person = { id: string; name: string; jobTitle?: string | null; date: string };
 export type Overview = {
-  counts: { headcount: number; onboarding: number; active: number; onNotice: number; exited: number; pendingLeave: number; pendingBank: number; draftRuns: number };
+  counts: { headcount: number; onboarding: number; active: number; onNotice: number; exited: number; pendingLeave: number; pendingBank: number; draftRuns: number; joinedThisMonth: number; exitedThisMonth: number };
+  /** People still here by department, largest first; "" is no department. */
+  departments: Array<{ name: string; count: number }>;
+  /** Members who use the Employee portal without an employee record (their emails). */
+  unrecorded: string[];
   upcomingExits: Person[];
   upcomingJoiners: Person[];
   probationEnding: Person[];
@@ -82,5 +86,8 @@ export type Profile = {
 };
 
 export type BalanceRows = { year: number; from: string; to: string; rows: Array<{ employee: { id: string; name: string; email: string; employeeCode?: string | null }; balances: Balance[] }> };
-export type RunAnswer = { run: Rec; lines: Rec[] };
+/** `stale` (a draft only): whose pay, leave, targets or bank details changed since the run was worked out. */
+export type RunAnswer = { run: Rec; lines: Rec[]; stale?: string[] };
+/** HR settings with the code the next hire gets. */
+export type SettingsAnswer = { settings: Rec; nextCode: string };
 export type LineAnswer = { run: Rec; line: Rec };

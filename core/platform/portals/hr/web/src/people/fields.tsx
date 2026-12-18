@@ -1,6 +1,6 @@
 /** The employee forms' field groups (personal, job, bank), shared by the hire wizard and the profile dialogs. */
 import { listQuery, moduleApi, useApi, useChoices, withQuery, type RecordPage } from '@dashapp/platform-ui';
-import { hrApi, parseJson, text, type CompLine, type Rec } from '../api.ts';
+import { hrApi, parseJson, text, type CompLine, type Rec, type SettingsAnswer } from '../api.ts';
 import { Choice, Field, Row } from '../common.tsx';
 import { choicesOf } from '../labels.ts';
 import { EMPLOYEE_LIMITS as L, type BankValues, type JobValues, type PersonalValues } from './schemas.ts';
@@ -19,7 +19,7 @@ export const employeesPath = (org: string, q = '', status = '') =>
 
 /** HR settings, for the defaults the forms start from. */
 export function useSettings(org: string, enabled = true) {
-  const state = useApi<{ settings: Rec }>(enabled ? hrApi(org, 'settings') : null);
+  const state = useApi<SettingsAnswer>(enabled ? hrApi(org, 'settings') : null);
   const s = state.data?.settings ?? null;
   const tags = (key: string) => (Array.isArray(s?.values[key]) ? (s?.values[key] as string[]) : []);
   return {
@@ -28,7 +28,8 @@ export function useSettings(org: string, enabled = true) {
     departments: tags('departments'),
     locations: tags('locations'),
     template: parseJson<CompLine[]>(s?.values.salaryTemplate, []),
-    nextCode: s ? `${text(s, 'codePrefix') || 'EMP'}-${String(typeof s.values.nextCode === 'number' ? s.values.nextCode : 1).padStart(typeof s.values.codeDigits === 'number' ? s.values.codeDigits : 4, '0')}` : null,
+    /** The next free code, as the server would give it. */
+    nextCode: state.data?.nextCode ?? null,
   };
 }
 
@@ -73,7 +74,7 @@ export function JobFields({ value, onChange, errors, prefix = '', managers, depa
           : <Field label="Work location" value={value.location} onChange={set('location')} error={err('location')} />}
       </Row>
       <Row>
-        <Choice label="Reports to" value={value.managerId} onChange={set('managerId')} options={managers.map((m) => [m.id, text(m, 'name')])} allowEmpty="Nobody" />
+        <Choice label="Reports to" value={value.managerId} onChange={set('managerId')} options={managers.map((m) => [m.id, text(m, 'name')])} allowEmpty="Nobody" error={err('managerId')} />
         <Choice label="Employment type" value={value.employmentType} onChange={set('employmentType')} options={choicesOf(employment, value.employmentType)} error={err('employmentType')} />
       </Row>
       <Row>

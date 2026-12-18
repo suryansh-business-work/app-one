@@ -1,4 +1,4 @@
-/** People: everyone on record, searchable by name and filtered by status; `?employee=<id>` opens a profile, `?hire=1` the hire. */
+/** People: everyone on record, searchable by name and filtered by status; `?employee=<id>` opens a profile, `?hire=1` the hire (`&email=` fills in the work email). */
 import { SectionHeader, StatusChip, formatDate, useApi, useChoices, useDebounced, type RecordPage } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
@@ -24,9 +24,9 @@ export function People({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
   const [employee, setEmployee] = useParam('employee');
   const [hire, setHire] = useParam('hire');
-  const [, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   if (!canAct) return <Stack spacing={2}><SectionHeader title={title} /><NoAccess /></Stack>;
-  if (hire) return <HireWizard org={org} onCancel={() => setHire(null)} onDone={(e) => setParams({ employee: e.id })} />;
+  if (hire) return <HireWizard org={org} email={params.get('email') ?? ''} onCancel={() => setParams({})} onDone={(e) => setParams({ employee: e.id })} />;
   if (employee) return <Profile org={org} id={employee} canAct={canAct} onBack={() => setEmployee(null)} />;
   return <EmployeeList title={title} org={org} onOpen={setEmployee} onHire={() => setHire('1')} />;
 }

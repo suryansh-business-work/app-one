@@ -23,7 +23,7 @@ describe('Leave requests', () => {
     expect(within(rows[1]!).getByText(/First half/)).toBeInTheDocument();
     expect(within(rows[1]!).getByText('0.5 days')).toBeInTheDocument();
     expect(within(rows[2]!).getByText('Approved')).toBeInTheDocument();
-    expect(within(rows[2]!).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(rows[2]!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel leave']);
   });
 
   it('filters by status', async () => {
@@ -84,5 +84,63 @@ describe('Leave requests', () => {
     renderPage(<LeaveRequests title="Leave requests" />, member);
     expect(screen.getByText(/Only HR managers can open this/)).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
+  });
+
+  it('marks unpaid leave', async () => {
+    const types = page([record({ name: 'Casual', code: 'casual', paid: true }), record({ name: 'Sick', code: 'sick', paid: false })]);
+    mockApi({ [`GET ${M('leave')}`]: page([approved, waiting]), [`GET ${M('leave-types')}`]: types });
+    open();
+    expect(await screen.findAllByText('Unpaid')).toHaveLength(1);
+    expect(screen.getByText('Unpaid').closest('tr')).toHaveTextContent('Ravi Kumar');
+  });
+
+  it('searches, turns pages and starts again from the first page', async () => {
+    const api = mockApi({ [`GET ${M('leave')}`]: { ...page([waiting]), total: 120 } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Go to next page' }));
+    await vi.waitFor(() => expect(api.to(`GET ${M('leave')}`).at(-1)!.query.get('page')).toBe('2'));
+    api.set(`GET ${M('leave')}`, page([]));
+    await userEvent.type(screen.getByLabelText('Search by employee, reason or who decided'), 'asha');
+    await vi.waitFor(() => {
+      const last = api.to(`GET ${M('leave')}`).at(-1)!.query;
+      expect([last.get('q'), last.get('page')]).toEqual(['asha', '1']);
+    });
+    expect(await screen.findByText('No request matches.')).toBeInTheDocument();
+  });
+
+  it('opens filtered from a link, and shows everything again', async () => {
+    const api = mockApi({ [`GET ${M('leave')}`]: page([waiting]) });
+    renderPage(<LeaveRequests title="Leave requests" />, { ...admin, path: '/o/acme?status=pending' });
+    await screen.findByText('Asha Rao');
+    expect(api.to(`GET ${M('leave')}`)[0]!.query.get('f.status')).toBe('pending');
+    await userEvent.click(screen.getByLabelText('Status'));
+    await userEvent.click(screen.getByRole('option', { name: 'All' }));
+    await vi.waitFor(() => expect(api.to(`GET ${M('leave')}`).at(-1)!.query.get('f.status')).toBeNull());
+  });
+
+  it('cancels approved leave only with a reason', async () => {
+    const api = mockApi({ [`GET ${M('leave')}`]: page([approved]), [`POST ${HR}/leave/l1/cancel`]: { leave: approved } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel leave' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('The days go back to their balance, and the employee sees your reason.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel leave' }));
+    expect(within(dialog).getByText('Say why the leave is cancelled')).toBeInTheDocument();
+    expect(api.to(`POST ${HR}/leave/l1/cancel`)).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText('Why it is cancelled'), 'Booked twice');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel leave' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/leave/l1/cancel`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/leave/l1/cancel`)[0]!.body).toEqual({ note: 'Booked twice' });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('closes the cancel form of a waiting request without cancelling', async () => {
+    const api = mockApi({ [`GET ${M('leave')}`]: page([waiting]) });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel leave' }));
+    expect(screen.getByText(/The request is closed without a decision/)).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 });

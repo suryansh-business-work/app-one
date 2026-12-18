@@ -1,4 +1,4 @@
-/** The HR desk: head counts, what needs a decision, who joins or leaves soon, holidays and this month's payroll. */
+/** The HR desk: head counts, what needs a decision, people by department, who joins or leaves soon, holidays and this month's payroll. */
 import { Card, SectionHeader, Stat, StatusChip, dates, formatDate, formatMoney, sectionPath, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -33,6 +33,23 @@ function People({ title, people, empty, org }: Readonly<{ title: string; people:
   );
 }
 
+/** Members who use the Employee portal without an employee record, each with a way to hire them. */
+function Unrecorded({ emails, org }: Readonly<{ emails: string[]; org: string }>) {
+  const shown = emails.slice(0, 5);
+  return (
+    <Alert severity="warning">
+      {emails.length === 1 ? 'A member uses' : `${emails.length} members use`} the Employee portal without an employee record. Add {emails.length === 1 ? 'one' : 'them'}:{' '}
+      {shown.map((email, i) => (
+        <span key={email}>
+          {i > 0 && ', '}
+          <Link color="inherit" component={RouterLink} to={`${sectionPath(org, 'people')}?hire=1&email=${encodeURIComponent(email)}`}>{email}</Link>
+        </span>
+      ))}
+      {emails.length > shown.length && ` and ${emails.length - shown.length} more`}
+    </Alert>
+  );
+}
+
 export function Desk({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
   const state = useApi<Overview>(canAct ? hrApi(org, 'overview') : null);
@@ -43,22 +60,25 @@ export function Desk({ title }: Readonly<{ title: string }>) {
       <Loaded state={state}>
         {(o) => (
           <Stack spacing={2}>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, gap: 1.5 }}>
               <Stat label="Head count" value={o.counts.headcount} hint={`${o.counts.active} active, ${o.counts.onboarding} onboarding`} />
               <Stat label="On notice" value={o.counts.onNotice} />
+              <Stat label="Joined this month" value={o.counts.joinedThisMonth} />
+              <Stat label="Left this month" value={o.counts.exitedThisMonth} />
               <Stat label="Leave to decide" value={o.counts.pendingLeave} />
               <Stat label="Bank changes to decide" value={o.counts.pendingBank} />
             </Box>
             {(o.counts.pendingLeave > 0 || o.counts.pendingBank > 0) && (
               <Alert severity="warning" action={
                 <Stack direction="row" spacing={1}>
-                  {o.counts.pendingLeave > 0 && <Button color="inherit" size="small" component={RouterLink} to={sectionPath(org, 'leave')}>Leave</Button>}
-                  {o.counts.pendingBank > 0 && <Button color="inherit" size="small" component={RouterLink} to={sectionPath(org, 'bank-requests')}>Bank changes</Button>}
+                  {o.counts.pendingLeave > 0 && <Button color="inherit" size="small" component={RouterLink} to={`${sectionPath(org, 'leave')}?status=pending`}>Leave</Button>}
+                  {o.counts.pendingBank > 0 && <Button color="inherit" size="small" component={RouterLink} to={`${sectionPath(org, 'bank-requests')}?status=pending`}>Bank changes</Button>}
                 </Stack>
               }>
                 Requests are waiting for a decision.
               </Alert>
             )}
+            {o.unrecorded.length > 0 && <Unrecorded emails={o.unrecorded} org={org} />}
             <Card title="Payroll" action={<Button size="small" color="inherit" component={RouterLink} to={sectionPath(org, 'payroll')}>All runs</Button>}>
               {o.payroll ? (
                 <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -77,6 +97,17 @@ export function Desk({ title }: Readonly<{ title: string }>) {
               <People org={org} title="Joining soon" people={o.upcomingJoiners} empty="Nobody joins in the next 30 days." />
               <People org={org} title="Leaving soon" people={o.upcomingExits} empty="Nobody leaves in the next 30 days." />
               <People org={org} title="Probation ending" people={o.probationEnding} empty="No probation ends in the next 30 days." />
+              <Card title="People by department">
+                {o.departments.length === 0 ? <Typography variant="body2" color="text.secondary">Nobody works here yet.</Typography> : (
+                  <List dense disablePadding aria-label="People by department">
+                    {o.departments.map((d) => (
+                      <ListItem key={d.name} disableGutters secondaryAction={<Typography variant="body2">{d.count}</Typography>}>
+                        <ListItemText primary={d.name || 'No department'} />
+                      </ListItem>
+                    ))}
+                  </List>
+                )}
+              </Card>
               <Card title="Holidays">
                 {o.holidays.length === 0 ? <Typography variant="body2" color="text.secondary">No holidays coming up.</Typography> : (
                   <List dense disablePadding>

@@ -158,6 +158,8 @@ pub struct JobInput {
     pub notice_period_days: Option<f64>,
     pub effective_date: String,
     pub reason: String,
+    /// A few words for the history (a job change only).
+    pub note: Option<String>,
 }
 
 /// The job fields of a hire or a job change; `joining` checks the probation date.
@@ -378,7 +380,7 @@ impl HireInput {
             probation_end_date: self.probation_end_date.clone(),
             notice_period_days: self.notice_period_days,
             effective_date: self.join_date.clone(),
-            reason: String::new(),
+            ..JobInput::default()
         }
     }
     pub fn personal(&self) -> PersonalInput {
@@ -439,6 +441,8 @@ pub struct ExitInput {
     pub exit_date: String,
     pub reason: Option<String>,
     pub eligible_for_rehire: bool,
+    /// Who the leaver's direct reports report to from now on (needed when there are any).
+    pub hand_over_to: Option<String>,
 }
 
 pub fn check_exit(e: &ExitInput) -> Check {
@@ -468,8 +472,14 @@ pub fn check_exit(e: &ExitInput) -> Check {
 pub struct RehireInput {
     pub join_date: String,
     pub job_title: Option<String>,
+    /// Like the location and the manager: left out keeps the old one, empty clears it.
     pub department: Option<String>,
+    pub location: Option<String>,
+    pub manager_id: Option<String>,
     pub employment_type: Option<String>,
+    /// Left out: no probation this time.
+    pub probation_end_date: Option<String>,
+    pub notice_period_days: Option<f64>,
     pub reason: String,
 }
 
@@ -671,6 +681,7 @@ mod tests {
             exit_date: "2026-12-01".into(),
             reason: None,
             eligible_for_rehire: true,
+            hand_over_to: None,
         };
         assert!(check_exit(&exit("2026-11-01")).0.is_empty());
         assert_eq!(

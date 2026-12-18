@@ -434,6 +434,9 @@ fn describe_field(f: &Field) -> Value {
     if let Some(list) = &f.option_list {
         d["optionList"] = json!(list);
     }
+    if f.private {
+        d["private"] = json!("people read it in the portal; these tools never show it");
+    }
     match f.kind {
         FieldType::Ref => {
             d["module"] = json!(f.module);
@@ -454,6 +457,23 @@ fn describe_field(f: &Field) -> Value {
         _ => {}
     }
     d
+}
+
+/// A record as the engine's tools show it: without its `private` fields, and `hidden` names the ones it has.
+fn shown(records: &crate::records::Records, module: &str, r: &RecordView) -> Value {
+    let values = records.shareable(module, &r.values);
+    let hidden: Vec<&String> = r
+        .values
+        .iter()
+        .filter(|(k, v)| !v.is_null() && !values.contains_key(*k))
+        .map(|(k, _)| k)
+        .collect();
+    let mut out = r.json();
+    if !hidden.is_empty() {
+        out["hidden"] = json!(hidden);
+    }
+    out["values"] = Value::Object(values);
+    out
 }
 
 fn outcome(o: Outcome) -> Result<RecordView, McpError> {
@@ -740,6 +760,7 @@ impl PortalMcp {
             page: a.page.unwrap_or(1),
             page_size: a.page_size.unwrap_or(25),
             filters,
+            shareable: true,
             ..Default::default()
         };
         let (items, total) = self
@@ -754,6 +775,10 @@ impl PortalMcp {
             "ok",
         )
         .await;
+        let items: Vec<Value> = items
+            .iter()
+            .map(|r| shown(&self.state.records, &a.module, r))
+            .collect();
         json_result(&json!({ "items": items, "total": total }))
     }
 
@@ -775,7 +800,7 @@ impl PortalMcp {
             .with_refs(&a.org, module, std::slice::from_mut(&mut r))
             .await
             .map_err(api)?;
-        json_result(&r)
+        json_result(&shown(&self.state.records, &a.module, &r))
     }
 
     #[tool(description = "Create a record. Ask the user first.")]
@@ -801,7 +826,7 @@ impl PortalMcp {
             "created",
         )
         .await;
-        json_result(&r)
+        json_result(&shown(&self.state.records, &a.module, &r))
     }
 
     #[tool(
@@ -847,7 +872,7 @@ impl PortalMcp {
             "updated",
         )
         .await;
-        json_result(&r)
+        json_result(&shown(&self.state.records, &a.module, &r))
     }
 
     #[tool(

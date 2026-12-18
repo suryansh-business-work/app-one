@@ -51,6 +51,10 @@ export const setActive = (org: string, id: string, active: boolean) =>
 export const testConnection = (org: string, id: string) => request<Result & { connection: Connection }>(`${one(org, id)}/test`, { method: 'POST' });
 export const sendTest = (org: string, id: string, body: SendInput) => request<Result>(`${one(org, id)}/send`, { method: 'POST', body });
 
+/** Where a provider posts incoming messages. `signed`: whether Meta's signature is checked (null for other providers). */
+export type InboundAddress = { url: string; verifyToken: string | null; signed: boolean | null; lastAt: string | null };
+export const inboundAddress = (org: string, id: string, renew: boolean) => request<InboundAddress>(`${one(org, id)}/inbound`, { method: 'POST', body: { renew } });
+
 /** The download file: the named connections (all when empty), with their secrets sealed by the passphrase if given. */
 export const exportConnections = (org: string, ids: string[], passphrase: string) =>
   request<unknown>(`${base(org)}/export`, { method: 'POST', body: { ids, passphrase } });

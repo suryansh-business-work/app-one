@@ -11,6 +11,7 @@
 
 use crate::def::PortalDef;
 use crate::error::{ApiError, ApiResult};
+use crate::file_events::{self, Place};
 use crate::files::{self, FileMeta};
 use crate::http::AppState;
 use crate::records::Records;
@@ -310,6 +311,8 @@ impl Media<'_> {
             "size": file.size as i64, "position": position, "createdBy": by, "createdAt": now, "updatedAt": now,
         };
         self.coll().insert_one(&row).await?;
+        let at = Place::at(module, &g.id, record);
+        file_events::moved(self.records, org, &[(file.id.clone(), at)], by).await;
         Ok(MediaItem::from_doc(&row))
     }
 
@@ -367,7 +370,7 @@ impl Media<'_> {
         let spec = self.spec(module)?;
         Self::check_file(spec, file)?;
         #[allow(clippy::cast_possible_wrap)]
-        let row = self
+        let old = self
             .coll()
             .find_one_and_update(
                 doc! { "_id": item, "orgId": org, "module": module, "record": record },
@@ -376,22 +379,41 @@ impl Media<'_> {
                     "updatedAt": DateTime::now(),
                 } },
             )
-            .return_document(ReturnDocument::After)
             .await?
             .ok_or_else(|| ApiError::not_found("This image does not exist."))?;
+        let row = self
+            .coll()
+            .find_one(doc! { "_id": item })
+            .await?
+            .ok_or_else(|| ApiError::not_found("This image does not exist."))?;
+        let text = |k| old.get_str(k).unwrap_or_default().to_owned();
+        let places = [
+            (text("fileId"), Place::default()),
+            (file.id.clone(), Place::at(module, &text("group"), record)),
+        ];
+        file_events::moved(
+            self.records,
+            org,
+            &places,
+            &format!("files@{}", self.records.def.id),
+        )
+        .await;
         Ok(MediaItem::from_doc(&row))
     }
 
     /// Removes an image (its file goes once nothing uses it).
     pub async fn remove(&self, org: &str, module: &str, record: &str, item: &str) -> ApiResult<()> {
         self.spec(module)?;
-        let res = self
+        let gone = self
             .coll()
-            .delete_one(doc! { "_id": item, "orgId": org, "module": module, "record": record })
-            .await?;
-        if res.deleted_count == 0 {
-            return Err(ApiError::not_found("This image does not exist."));
-        }
+            .find_one_and_delete(
+                doc! { "_id": item, "orgId": org, "module": module, "record": record },
+            )
+            .await?
+            .ok_or_else(|| ApiError::not_found("This image does not exist."))?;
+        let file = gone.get_str("fileId").unwrap_or_default().to_owned();
+        let by = format!("files@{}", self.records.def.id);
+        file_events::moved(self.records, org, &[(file, Place::default())], &by).await;
         Ok(())
     }
 }
@@ -600,7 +622,7 @@ async fn store_image(
         let mime = files::sniff(&bytes, &name)
             .filter(|m| IMAGE_TYPES.contains(m))
             .ok_or_else(|| file_error("Use a PNG, JPEG, GIF or WebP image."))?;
-        return Ok(files::store(&s.records.db, org, by, &name, mime, &bytes).await?);
+        return Ok(files::save(&s.records, org, by, &name, mime, &bytes).await?);
     }
     Err(ApiError::bad_request(
         "Send the image in a part named file.",

@@ -12,6 +12,9 @@ export const decisionSchema = z
   .refine((v) => v.approve || v.note.length >= 3, { message: 'Say why the request is declined', path: ['note'] })
   .transform((v) => (v.note ? { approve: v.approve, note: v.note } : { approve: v.approve }));
 
+/** Cancelling a waiting or approved request always says why. */
+export const cancelSchema = z.object({ note: optionalNote.refine((v) => v.length >= 3, 'Say why the leave is cancelled') });
+
 export type AdjustValues = { employeeId: string; leaveType: string; leaveYear: string; days: string; note: string };
 
 /** Days added (positive) or taken away (negative), in half days, with a reason. */

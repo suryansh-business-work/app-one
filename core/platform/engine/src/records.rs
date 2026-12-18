@@ -100,6 +100,8 @@ pub struct ListQuery {
     pub deleted: bool,
     /// Only records whose owner field (`Module::owner`) holds this email: a member's view of an owned module.
     pub owner: Option<String>,
+    /// Leave `private` fields out of the search: for callers that are not shown them.
+    pub shareable: bool,
 }
 
 pub enum Outcome {
@@ -166,6 +168,16 @@ impl Records {
 
     pub fn coll(&self, module: &str) -> Collection<Document> {
         self.db.collection(module)
+    }
+
+    /// A record's values without the fields marked `private`: what may leave the portal's own pages.
+    pub fn shareable(&self, module: &str, values: &Map<String, Value>) -> Map<String, Value> {
+        let m = self.def.module(module);
+        values
+            .iter()
+            .filter(|(k, _)| !m.and_then(|m| m.field(k)).is_some_and(|f| f.private))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// A module as defined. What checks or names choices needs the organization's own: [`Records::def_for`].
@@ -308,7 +320,7 @@ impl Records {
             let ors: Vec<Document> = module
                 .fields
                 .iter()
-                .filter(|f| f.search)
+                .filter(|f| f.search && !(q.shareable && f.private))
                 .map(|f| doc! { format!("values.{}", f.key): pattern.clone() })
                 .collect();
             if !ors.is_empty() {
@@ -782,6 +794,8 @@ impl Records {
         self.commit(tx).await?;
         self.push_change(org, module, &view, None, "created", actor)
             .await;
+        let files = crate::file_events::changes(module, &view.id, None, &view.values);
+        crate::file_events::moved(self, org, &files, &actor.email).await;
         Ok(view)
     }
 
@@ -848,6 +862,8 @@ impl Records {
         self.commit(tx).await?;
         self.push_change(org, module, &view, Some(&current), "updated", actor)
             .await;
+        let files = crate::file_events::changes(module, id, Some(&current.values), &view.values);
+        crate::file_events::moved(self, org, &files, &actor.email).await;
         Ok(Outcome::Done(view))
     }
 

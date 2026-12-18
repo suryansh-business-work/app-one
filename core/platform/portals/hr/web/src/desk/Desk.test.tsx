@@ -1,13 +1,15 @@
 import { formatDate } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Overview } from '../api.ts';
 import { HR, admin, member } from '../fixtures.ts';
 import { Desk } from './Desk.tsx';
 
 const overview = (patch: Partial<Overview> = {}): Overview => ({
-  counts: { headcount: 12, onboarding: 1, active: 10, onNotice: 1, exited: 3, pendingLeave: 2, pendingBank: 1, draftRuns: 1 },
+  counts: { headcount: 12, onboarding: 1, active: 10, onNotice: 1, exited: 3, pendingLeave: 2, pendingBank: 1, draftRuns: 1, joinedThisMonth: 7, exitedThisMonth: 4 },
+  departments: [{ name: 'Sales', count: 9 }, { name: '', count: 3 }],
+  unrecorded: [],
   upcomingExits: [{ id: 'e9', name: 'Meera Shah', jobTitle: 'Designer', date: '2026-12-31' }],
   upcomingJoiners: [],
   probationEnding: [],
@@ -23,8 +25,8 @@ describe('HR desk', () => {
     renderPage(<Desk title="Desk" />, admin);
     expect(await screen.findByText('Requests are waiting for a decision.')).toBeInTheDocument();
     expect(screen.getByText('10 active, 1 onboarding')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Leave' })).toHaveAttribute('href', '/o/acme/leave');
-    expect(screen.getByRole('link', { name: 'Bank changes' })).toHaveAttribute('href', '/o/acme/bank-requests');
+    expect(screen.getByRole('link', { name: 'Leave' })).toHaveAttribute('href', '/o/acme/leave?status=pending');
+    expect(screen.getByRole('link', { name: 'Bank changes' })).toHaveAttribute('href', '/o/acme/bank-requests?status=pending');
     expect(screen.getByText('2 blocking')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /December 2026/ })).toHaveAttribute('href', '/o/acme/payroll?run=run1');
     expect(screen.getByRole('link', { name: 'Meera Shah' })).toHaveAttribute('href', '/o/acme/people?employee=e9');
@@ -59,5 +61,28 @@ describe('HR desk', () => {
     renderPage(<Desk title="Desk" />, member);
     expect(screen.getByText(/Only HR managers can open this/)).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
+  });
+
+  it('counts this month’s moves and people by department', async () => {
+    mockApi({ [`GET ${HR}/overview`]: overview() });
+    renderPage(<Desk title="Desk" />, admin);
+    expect((await screen.findByText('Joined this month')).parentElement).toHaveTextContent('7');
+    expect(screen.getByText('Left this month').parentElement).toHaveTextContent('4');
+    const rows = within(screen.getByRole('list', { name: 'People by department' })).getAllByRole('listitem').map((r) => r.textContent);
+    expect(rows).toEqual(['Sales9', 'No department3']);
+    expect(screen.queryByText(/without an employee record/)).not.toBeInTheDocument();
+  });
+
+  it('says when nobody works here yet, and links members without a record to the hire form', async () => {
+    const api = mockApi({ [`GET ${HR}/overview`]: overview({ departments: [], unrecorded: ['nia@acme.com'] }) });
+    const { unmount } = renderPage(<Desk title="Desk" />, admin);
+    expect(await screen.findByText('Nobody works here yet.')).toBeInTheDocument();
+    expect(screen.getByText(/A member uses the Employee portal without an employee record. Add one:/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'nia@acme.com' })).toHaveAttribute('href', '/o/acme/people?hire=1&email=nia%40acme.com');
+    unmount();
+    api.set(`GET ${HR}/overview`, overview({ unrecorded: ['a@x.io', 'b@x.io', 'c@x.io', 'd@x.io', 'e@x.io', 'f@x.io', 'g@x.io'] }));
+    renderPage(<Desk title="Desk" />, admin);
+    expect(await screen.findByText(/7 members use the Employee portal/)).toHaveTextContent('a@x.io, b@x.io, c@x.io, d@x.io, e@x.io and 2 more');
+    expect(screen.queryByRole('link', { name: 'f@x.io' })).not.toBeInTheDocument();
   });
 });

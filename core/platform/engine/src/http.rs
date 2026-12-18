@@ -406,6 +406,7 @@ pub fn list_query(q: &HashMap<String, String>) -> ApiResult<ListQuery> {
         .collect();
     filters.sort();
     Ok(ListQuery {
+        shareable: false,
         q: q.get("q").cloned(),
         page,
         page_size,

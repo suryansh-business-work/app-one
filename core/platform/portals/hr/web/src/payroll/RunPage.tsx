@@ -11,13 +11,14 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrApi, hrDelete, hrPost, num, parseJson, text, type Rec, type RunAnswer, type RunEvent } from '../api.ts';
-import { Field, Loaded } from '../common.tsx';
-import { RUN_EVENT, RUN_STATUS, RUN_TONE, label } from '../labels.ts';
+import { Choice, Field, Loaded, someNames } from '../common.tsx';
+import { RUN_EVENT, RUN_STATUS, RUN_TONE, label, options } from '../labels.ts';
 import { LineDrawer } from './LineDrawer.tsx';
-import { IssueChips, blockingLines } from './parts.tsx';
+import { IssueChips, SHOW, blockingLines, matching } from './parts.tsx';
 import { returnSchema } from './schemas.ts';
 
 type Props = Readonly<{ org: string; id: string; onBack: () => void }>;
@@ -33,13 +34,16 @@ export function RunPage({ org, id, onBack }: Props) {
 }
 
 function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data: RunAnswer; reload: () => void; onDeleted: () => void }>) {
-  const { run, lines } = data;
+  const { run, lines, stale = [] } = data;
   const status = text(run, 'status');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [show, setShow] = useState('');
   const blocking = blockingLines(lines);
+  const shown = matching(lines, q, show);
   const history = parseJson<RunEvent[]>(run.values.history, []);
   const base = `payroll/runs/${encodeURIComponent(run.id)}`;
 
@@ -71,11 +75,14 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
       {status === 'draft' && blocking.length > 0 && (
         <Alert severity="warning">{blocking.length} {blocking.length === 1 ? 'salary has' : 'salaries have'} an issue that blocks payment. Fix or hold {blocking.length === 1 ? 'it' : 'them'} before approving.</Alert>
       )}
+      {stale.length > 0 && (
+        <Alert severity="warning">Pay, leave, targets or bank details changed since this run was worked out, for {someNames(stale, 5)}. Recompute it before approving.</Alert>
+      )}
       {problem && <Alert severity="error">{problem}</Alert>}
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
         {status === 'draft' && <>
           <Button variant="outlined" color="inherit" disabled={busy} onClick={() => void act(() => hrPost(org, `${base}/recompute`))}>Recompute</Button>
-          <Button variant="contained" color="inherit" disabled={busy || blocking.length > 0} onClick={() => void act(() => hrPost(org, `${base}/approve`))}>Approve</Button>
+          <Button variant="contained" color="inherit" disabled={busy || blocking.length > 0 || stale.length > 0} onClick={() => void act(() => hrPost(org, `${base}/approve`))}>Approve</Button>
           <Button variant="outlined" color="error" disabled={busy} onClick={remove}>Delete</Button>
         </>}
         {status === 'approved' && <>
@@ -94,16 +101,24 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
       <Card title="Salaries">
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Open a salary to see its breakdown, adjust it, hold it or preview its payslip.</Typography>
         {lines.length === 0 ? <Typography color="text.secondary">Nobody is in this run.</Typography> : (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
+            <TextField size="small" label="Search by name, code or department" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
+            <Choice label="Show" value={show} onChange={setShow} options={options(SHOW)} allowEmpty="Everyone" />
+          </Stack>
+        )}
+        {lines.length > 0 && shown.length === 0 && <Typography color="text.secondary">No salary matches.</Typography>}
+        {shown.length > 0 && (
           <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small">
-              <TableHead><TableRow>{['Employee', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+              <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
               <TableBody>
-                {lines.map((l) => (
+                {shown.map((l) => (
                   <TableRow key={l.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(l.id)}>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(l, 'employeeName')}</Typography>
                       <Typography variant="caption" color="text.secondary">{text(l, 'employeeCode')}</Typography>
                     </TableCell>
+                    <TableCell>{text(l, 'department')}</TableCell>
                     <TableCell>{num(l, 'payableDays') ?? ''}</TableCell>
                     <TableCell>{num(l, 'lopDays') ?? ''}</TableCell>
                     <TableCell>{formatMoney(num(l, 'gross'))}</TableCell>

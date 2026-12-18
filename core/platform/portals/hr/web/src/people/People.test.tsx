@@ -57,7 +57,7 @@ describe('People', () => {
 describe('Hiring', () => {
   const routes = () => ({
     [`GET ${M('employees')}`]: page([ravi]),
-    [`GET ${HR}/settings`]: { settings },
+    [`GET ${HR}/settings`]: { settings, nextCode: 'EMP-0003' },
     [`POST ${HR}/hire`]: { status: 201, body: { employee: asha } },
     [`GET ${HR}/employees/e1/profile`]: profile(),
   });
@@ -158,4 +158,29 @@ describe('Hiring', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Add employee' })).toBeInTheDocument();
   });
+
+  it('hires a member without a record from their email, and pays from the joining date', async () => {
+    const api = mockApi({ ...routes(), [`GET ${HR}/settings`]: { status: 500, body: { error: 'Settings are unavailable' } } });
+    open('/o/acme?hire=1&email=nia%40acme.com');
+    expect(await screen.findByText('Leave empty to use the next code.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^Name/), 'Nia Roy');
+    await next();
+    expect(await screen.findByLabelText(/Work email/)).toHaveValue('nia@acme.com');
+    await userEvent.type(screen.getByLabelText(/Job title/), 'Designer');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-07');
+    await next();
+    expect(await screen.findByLabelText(/Effective from/)).toHaveValue('2026-12-07');
+    // A pay date chosen by hand stays when the joining date moves.
+    setDate(screen.getByLabelText(/Effective from/), '2026-12-10');
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    setDate(await screen.findByLabelText(/Date of joining/), '2026-12-08');
+    await next();
+    expect(await screen.findByLabelText(/Effective from/)).toHaveValue('2026-12-10');
+    await userEvent.type(screen.getByLabelText('Monthly amount'), '40000');
+    await next();
+    await next();
+    await userEvent.click(await screen.findByRole('button', { name: 'Hire employee' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/hire`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/hire`)[0]!.body).toMatchObject({ email: 'nia@acme.com', joinDate: '2026-12-08', compensation: { effectiveFrom: '2026-12-10' } });
+  }, 30_000);
 });

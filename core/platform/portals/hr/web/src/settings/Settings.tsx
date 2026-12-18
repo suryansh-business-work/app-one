@@ -55,6 +55,7 @@ export function settingsValues(rec: Rec): SettingsValues {
     payTiming: text(rec, 'payTiming') || 'same-month',
     payDay: n('payDay', 30),
     draftLeadDays: n('draftLeadDays', 5),
+    autoDraft: rec.values.autoDraft === true,
     salaryTemplate: parseJson<CompLine[]>(rec.values.salaryTemplate, []).map((l) => ({
       label: l.label, kind: l.kind, amount: l.amount ? String(l.amount) : '', targetLinked: l.targetLinked === true,
     })),
@@ -145,6 +146,10 @@ function SettingsForm({ org, settings, onSaved }: Readonly<{ org: string; settin
               <Field label="Pay day" value={value.payDay} onChange={(payDay) => set({ payDay })} error={errors.payDay} type="number" help="Day of the month; a short month pays on its last day." />
             </Row>
             <Field label="Draft the run (days before)" value={value.draftLeadDays} onChange={(draftLeadDays) => set({ draftLeadDays })} error={errors.draftLeadDays} type="number" />
+            <Box>
+              <FormControlLabel label="Prepare the run automatically" control={<Checkbox checked={value.autoDraft} onChange={(e) => set({ autoDraft: e.target.checked })} />} />
+              <FormHelperText>On that day a draft is made for you. HR still checks and approves it; a draft you delete is not made again.</FormHelperText>
+            </Box>
           </Stack>
         </Card>
 

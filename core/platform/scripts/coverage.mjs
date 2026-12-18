@@ -1,5 +1,6 @@
 // Runs every web workspace's tests with coverage and fails unless lines,
-// statements, functions and branches are all at 100%.
+// statements, functions and branches are all at 100%. A web app that is only its generated main.tsx has nothing of
+// its own to test (ui covers it) and is left out; any other file in src must come with tests.
 // Usage: node scripts/coverage.mjs [workspace dir ...]   (default: ui and every portal web)
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
@@ -10,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 const OWN_GATE = new Set(['portals/client/web']);
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const generatedOnly = (d) => existsSync(join(root, d, 'src')) && readdirSync(join(root, d, 'src')).every((f) => f === 'main.tsx');
 const all = ['ui', ...readdirSync(join(root, 'portals')).sort().map((p) => `portals/${p}/web`)]
-  .filter((d) => existsSync(join(root, d, 'package.json')) && !OWN_GATE.has(d));
+  .filter((d) => existsSync(join(root, d, 'package.json')) && !OWN_GATE.has(d) && !generatedOnly(d));
 const dirs = process.argv.length > 2 ? process.argv.slice(2) : all;
 
 const args = [
