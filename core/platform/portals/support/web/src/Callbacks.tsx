@@ -7,6 +7,7 @@ import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, recor
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
@@ -165,7 +166,7 @@ export function CallbackPage({ id, onBack }: Readonly<{ id: string; onBack: () =
           <KeyValues
             columns={1}
             items={[
-              ['Phone', str(v.phone) ? <a key="tel" href={`tel:${str(v.phone)}`}>{str(v.phone)}</a> : '—'],
+              ['Phone', str(v.phone) ? <Link key="tel" href={`tel:${str(v.phone).replace(/[^\d+]/g, '')}`}>{str(v.phone)}</Link> : '—'],
               ['Email', str(v.email) || '—'],
               ['Preferred time', str(v.preferredTime) ? formatDateTime(str(v.preferredTime)) : 'Any time'],
               ['Asked', formatDateTime(cb.createdAt)],

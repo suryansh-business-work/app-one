@@ -2,13 +2,16 @@
 //! exactly like a click. Reads answer what a page shows; writes need a reason; changing many tickets at once and
 //! emailing a transcript also need `confirm: true`.
 
+use crate::mail_rules::{self, WordRule};
 use crate::routes::{
     self, CallbackInput, FaqInput, OutcomeInput, ProblemInput, ReplyInput, TriageInput,
 };
 use crate::rules::{TicketInput, text};
+use crate::sos::{self, SosInput};
 use crate::table::{self, Change, Filter, Selection};
 use crate::transcripts::{self, About};
-use crate::{ask, customers, rating};
+use crate::visitor_chat::{self, VisitorInput};
+use crate::{alerts, ask, customers, payments, rating};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use portal_engine::records::RecordView;
@@ -30,7 +33,7 @@ args!(TicketArgs {
     ticket: String,
 });
 args!(ListArgs {
-    /// tickets, callbacks, problems, chats, faq-submissions or learnings.
+    /// tickets, callbacks, problems, chats, faq-submissions, learnings or sos-alerts.
     table: String,
     /// Words to search for.
     #[serde(default)]
@@ -188,6 +191,70 @@ args!(ThreadsArgs {
     mailbox: Option<String>,
 });
 
+args!(PaymentArgs {
+    ticket: String,
+    /// The reference of a payment, refund or order, or "" to take it off.
+    reference: String,
+});
+args!(SosArgs {
+    /// Who needs help.
+    #[serde(default)]
+    name: String,
+    /// How to reach them: a phone number, or an email.
+    #[serde(default)]
+    phone: String,
+    #[serde(default)]
+    email: String,
+    /// What happened.
+    #[serde(default)]
+    message: String,
+    /// Where they are, in words.
+    #[serde(default)]
+    place: String,
+});
+args!(AlertArgs {
+    /// The urgent alert's id.
+    alert: String,
+});
+args!(ResolveArgs {
+    /// The urgent alert's id.
+    alert: String,
+    /// How it ended.
+    resolution: String,
+});
+args!(WordsArgs {
+    /// The mailbox's id.
+    mailbox: String,
+    /// All its rules, first one first: the list replaces the one before.
+    rules: Vec<WordRule>,
+});
+args!(RuleArgs {
+    /// The alert rule's id.
+    rule: String,
+});
+args!(NothingArgs {});
+args!(LearningArgs {
+    /// The learning's id.
+    learning: String,
+});
+args!(PublishArgs {
+    /// The learning's id.
+    learning: String,
+    /// published or draft.
+    status: String,
+});
+args!(VisitorArgs {
+    /// The chat's id.
+    chat: String,
+    name: String,
+    /// Leave out to clear it.
+    #[serde(default)]
+    email: String,
+    /// Leave out to clear it.
+    #[serde(default)]
+    phone: String,
+});
+
 fn about(of: &str) -> ApiResult<About> {
     match of {
         "ticket" => Ok(About::Ticket),
@@ -207,6 +274,8 @@ async fn whole(call: &ToolCall, ticket: RecordView) -> ApiResult<Value> {
 pub fn tools() -> Vec<McpTool> {
     let mut all = ticket_tools();
     all.extend(other_tools());
+    all.extend(urgent_tools());
+    all.extend(upkeep_tools());
     all
 }
 
@@ -214,7 +283,7 @@ fn ticket_tools() -> Vec<McpTool> {
     vec![
         McpTool::read(
             "support_list",
-            "List tickets, callbacks, problems, chats, questions or learnings like their page: search, filter by any column (also dates and assignee), sort, 25 a page.",
+            "List tickets, callbacks, problems, chats, questions, learnings or urgent alerts like their page: search, filter by any column (also dates and assignee), sort, 25 a page.",
             |call: ToolCall, a: ListArgs| async move {
                 let q = table::Query {
                     q: a.q,
@@ -339,6 +408,163 @@ fn ticket_tools() -> Vec<McpTool> {
                 customers::history(&call.state.records, &call.org, &a.email, &a.phone).await
             },
         ),
+    ]
+}
+
+fn urgent_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::write(
+            "support_raise_urgent_alert",
+            "Log that someone needs help right now. It rings on every open Support page and goes out by the alert rules.",
+            |call: ToolCall, a: SosArgs| async move {
+                let input = SosInput {
+                    name: a.name,
+                    phone: a.phone,
+                    email: a.email,
+                    message: a.message,
+                    place: a.place,
+                    ..SosInput::default()
+                };
+                let by = &call.actor.email;
+                Ok(record(
+                    &sos::raise(&call.state.records, &call.org, &input, "agent", by).await?,
+                ))
+            },
+        ),
+        McpTool::write(
+            "support_take_urgent_alert",
+            "Take an urgent alert: the ringing stops and the person hears that someone is on it.",
+            |call: ToolCall, a: AlertArgs| async move {
+                let by = &call.actor.email;
+                Ok(record(
+                    &sos::acknowledge(&call.state.records, &call.org, &a.alert, by).await?,
+                ))
+            },
+        ),
+        McpTool::write(
+            "support_resolve_urgent_alert",
+            "End an urgent alert with how it ended.",
+            |call: ToolCall, a: ResolveArgs| async move {
+                let by = &call.actor.email;
+                let done =
+                    sos::resolve(&call.state.records, &call.org, &a.alert, &a.resolution, by)
+                        .await?;
+                Ok(record(&done))
+            },
+        ),
+        McpTool::write(
+            "support_urgent_alert_to_ticket",
+            "Open an urgent ticket about an urgent alert, for what is left to do.",
+            |call: ToolCall, a: AlertArgs| async move {
+                let by = &call.actor.email;
+                let (_, ticket) =
+                    sos::to_ticket(&call.state.records, &call.org, &a.alert, by).await?;
+                whole(&call, ticket).await
+            },
+        ),
+    ]
+}
+
+fn upkeep_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::write(
+            "support_link_payment",
+            "Say which payment, refund or order a ticket is about. Finance and the shop then keep its status on the ticket, and a finished refund resolves it.",
+            |call: ToolCall, a: PaymentArgs| async move {
+                let by = &call.actor.email;
+                let t = payments::link(&call.state.records, &call.org, &a.ticket, &a.reference, by)
+                    .await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_name_chat_visitor",
+            "Write down who the visitor of a chat is: name, email and phone number.",
+            |call: ToolCall, a: VisitorArgs| async move {
+                let input = VisitorInput {
+                    visitor: a.name,
+                    email: a.email,
+                    phone: a.phone,
+                };
+                let by = &call.actor.email;
+                let chat =
+                    visitor_chat::name_visitor(&call.state.records, &call.org, &a.chat, &input, by)
+                        .await?;
+                Ok(record(&chat))
+            },
+        ),
+        McpTool::write(
+            "support_set_mail_words",
+            "Set the word rules of a mailbox: emails that say one of the words get the rule's category (grievance for complaints), priority and colleague. Owners and admins only.",
+            |call: ToolCall, a: WordsArgs| async move {
+                if call.person.as_ref().is_some_and(|p| !p.manages()) {
+                    return Err(ApiError::forbidden(
+                        "Only owners and admins change a mailbox's rule.",
+                    ));
+                }
+                let by = &call.actor.email;
+                let saved = mail_rules::save_rules(
+                    &call.state.records,
+                    &call.org,
+                    &a.mailbox,
+                    &a.rules,
+                    by,
+                )
+                .await?;
+                Ok(
+                    json!({ "mailbox": text(&saved.values, "mailbox"), "rules": mail_rules::of(&saved) }),
+                )
+            },
+        ),
+        McpTool::read(
+            "support_alert_results",
+            "How the last alert of each alert rule went, by rule id: its status, and the error when it failed.",
+            |call: ToolCall, _: NothingArgs| async move {
+                alerts::results(&call.state.records, &call.org).await
+            },
+        ),
+        McpTool::write(
+            "support_test_alert",
+            "Send a test message to where an alert rule sends.",
+            |call: ToolCall, a: RuleArgs| async move {
+                let by = &call.actor.email;
+                Ok(record(
+                    &alerts::test(&call.state.records, &call.org, &a.rule, by).await?,
+                ))
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "support_publish_learning",
+            "Publish a learning video or take it back to draft.",
+            |call: ToolCall, a: PublishArgs| async move {
+                let by = &call.actor.email;
+                let saved = routes::publish_learning(
+                    &call.state.records,
+                    &call.org,
+                    &a.learning,
+                    &a.status,
+                    by,
+                )
+                .await?;
+                Ok(record(&saved))
+            },
+        ),
+        McpTool::write(
+            "support_delete_learning",
+            "Take a learning video off every list.",
+            |call: ToolCall, a: LearningArgs| async move {
+                routes::remove_learning(
+                    &call.state.records,
+                    &call.org,
+                    &a.learning,
+                    &call.actor.email,
+                )
+                .await?;
+                Ok(json!({ "deleted": true }))
+            },
+        )
+        .confirmed(),
     ]
 }
 

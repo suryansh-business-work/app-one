@@ -41,6 +41,9 @@ export const settings: SupportSettings = {
   customerWhatsapp: false,
   callbackAiCheck: false,
   publicHelp: false,
+  helpExtras: [],
+  chatAi: false,
+  chatWelcome: 'Hi! How can we help?',
   problem: {
     categories: [
       { key: 'BUG', label: 'Bug', active: true, sortOrder: 0 },

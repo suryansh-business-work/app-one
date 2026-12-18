@@ -1,6 +1,6 @@
-import { check } from '@dashapp/platform-ui';
+import { check, dates } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Insights } from './api.ts';
@@ -76,6 +76,23 @@ describe('Learning insights', () => {
     await vi.waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('to')).toBe('2026-11-30'));
     const last = api.to(`GET ${API}/insights`).at(-1);
     expect([last?.query.get('from'), last?.query.get('learning')]).toEqual(['2026-11-01', 'l1']);
+  });
+
+  it('jumps to the last week, and shows another figure by day', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: settings, [`GET ${M('learnings')}`]: page([]), [`GET ${API}/insights`]: insights });
+    render();
+    await screen.findByText('Getting started');
+    const last = within(screen.getByRole('group', { name: 'Last days' }));
+    expect(last.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(last.getByRole('button', { name: '7 days' }));
+    expect(last.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
+    const today = dates.todayKey();
+    await waitFor(() => expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('from')).toBe(dates.addDays(today, -6)));
+    expect(api.to(`GET ${API}/insights`).at(-1)?.query.get('to')).toBe(today);
+    expect(await screen.findByLabelText('Views per day from 2026-12-01 to 2026-12-02')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Show'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Likes' }));
+    expect(await screen.findByLabelText('Likes per day from 2026-12-01 to 2026-12-02')).toBeInTheDocument();
   });
 
   it('shows when the figures cannot be loaded', async () => {

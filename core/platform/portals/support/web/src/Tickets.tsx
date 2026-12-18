@@ -20,10 +20,10 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  changeTickets, num, openTicket, rateTicket, ratingLink, reopenTicket, replyToTicket, setTicketStatus, str, ticketPath, triageTicket,
+  changeTickets, linkPayment, num, openTicket, rateTicket, ratingLink, reopenTicket, replyToTicket, setTicketStatus, str, ticketPath, triageTicket,
   type NewTicket, type TicketChange, type TicketDetail,
 } from './api.ts';
-import { Attach, CHANNELS, Chip, Empty, filesOf, labelOf, Loading, Message, PRIORITIES, Problem, SelectField, SLA_TEXT, TICKET_STATUSES, useParam } from './common.tsx';
+import { Attach, CHANNELS, Chip, Empty, filesOf, labelOf, Loading, Message, PRIORITIES, Problem, SelectField, SLA_TEXT, TICKET_STATUSES, useParam, wasRead } from './common.tsx';
 import { CustomerCard } from './Customers.tsx';
 import { chime, useLiveReload } from './live.ts';
 import { QueueTable, type Cells } from './QueueTable.tsx';
@@ -284,17 +284,18 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
         <Card title="Conversation">
           <Stack spacing={1} sx={{ mb: 2 }}>
             {data.replies.length === 0 ? <Empty>No messages yet.</Empty> : data.replies.map((r) => (
-              <Message key={r.id} who={who(r)} when={formatDateTime(r.createdAt)} body={str(r.values.body)} kind={kindOf(r)} files={filesOf(r.values.attachments)} />
+              <Message key={r.id} who={who(r)} when={formatDateTime(r.createdAt)} body={str(r.values.body)} kind={kindOf(r)} files={filesOf(r.values.attachments)} read={str(r.values.role) === 'agent' && wasRead(r.createdAt, v.customerReadAt)} />
             ))}
           </Stack>
           <Stack spacing={1}>
-            <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, m: 'agent' | 'note' | null) => m && setMode(m)} aria-label="Reply or note">
+            <ToggleButtonGroup size="small" exclusive disabled={busy} value={mode} onChange={(_, m: 'agent' | 'note' | null) => m && setMode(m)} aria-label="Reply or note">
               <ToggleButton value="agent">Reply to customer</ToggleButton>
               <ToggleButton value="note">Internal note</ToggleButton>
             </ToggleButtonGroup>
             <TextField
               label={mode === 'agent' ? 'Reply' : 'Note'}
               value={body}
+              disabled={busy}
               onChange={(e) => setBody(e.target.value)}
               multiline
               minRows={3}
@@ -320,6 +321,7 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
               )}
             </Stack>
           </Card>
+          <PaymentCard key={str(v.paymentRef)} ticket={t} busy={busy} onSave={(reference) => void act(() => linkPayment(org.slug, id, reference))} />
           <Card title="Details">
             <KeyValues
               columns={1}
@@ -345,6 +347,29 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
       {dialog === 'feedback' && <FeedbackDialog onClose={() => setDialog(null)} onSubmit={async (b) => { setFresh(await rateTicket(org.slug, id, b)); setDialog(null); }} />}
       {data.reopen.expired && <Typography variant="body2" color="text.secondary">The {data.reopen.days}-day reopen window has passed: a new message needs a new ticket.</Typography>}
     </Stack>
+  );
+}
+
+/** The payment, refund or order a ticket is about. Finance and the shop keep its status, and a finished refund resolves the ticket. */
+function PaymentCard({ ticket, busy, onSave }: Readonly<{ ticket: PortalRecord; busy: boolean; onSave: (reference: string) => void }>) {
+  const kept = str(ticket.values.paymentRef);
+  const status = str(ticket.values.paymentStatus);
+  const [reference, setReference] = useState(kept);
+  return (
+    <Card title="Payment" action={kept ? <Chip value={status || 'Not heard yet'} /> : undefined}>
+      <Stack spacing={1}>
+        <TextField
+          label="Payment, refund or order"
+          value={reference}
+          disabled={busy}
+          onChange={(e) => setReference(e.target.value)}
+          size="small"
+          slotProps={{ htmlInput: { maxLength: 120 } }}
+          helperText="Its reference. The customer hears when a refund is done, and the ticket is resolved."
+        />
+        {reference.trim() !== kept && <Box><Button size="small" disabled={busy} onClick={() => onSave(reference.trim())}>{reference.trim() ? 'Follow this payment' : 'Take it off'}</Button></Box>}
+      </Stack>
+    </Card>
   );
 }
 

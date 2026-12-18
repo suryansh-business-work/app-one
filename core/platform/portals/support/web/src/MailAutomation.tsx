@@ -2,7 +2,7 @@
  * Mail automation: the support mailboxes and what happens to an email that arrives in one. Each mailbox opens a
  * ticket (or a problem report) and answers the sender with its reply, which must carry the ticket reference.
  * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview, worded by AI when that is
- * on), the reply time. Below them, the latest emails with what became of each.
+ * on), the reply time; they also keep its word rules and its incoming address (MailSorting.tsx). Below them, the latest emails with what became of each.
  */
 import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, ScrollBox, SectionHeader, sectionPath, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -22,9 +22,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { listPath, num, previewMail, saveMailRule, str, threadsPath, type MailThread } from './api.ts';
+import { addressesPath, listPath, num, previewMail, saveMailRule, str, threadsPath, type MailAddress, type MailThread } from './api.ts';
 import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
 import { useLiveReload } from './live.ts';
+import { IncomingAddress, rowsOf, WordRules } from './MailSorting.tsx';
 import { replyTemplateSchema, slaSchema } from './schemas.ts';
 
 const TICKET_TYPES = [
@@ -39,6 +40,10 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
   const list = useApi<RecordPage>(listPath(org.slug, 'mailboxes', {}, '', { field: 'mailbox', dir: 'asc' }));
   const [editing, setEditing] = useState<PortalRecord | null>(null);
   const [adding, setAdding] = useState(false);
+  const [sorting, setSorting] = useState<PortalRecord | null>(null);
+  const [addressing, setAddressing] = useState<PortalRecord | null>(null);
+  const addresses = useApi<{ items: MailAddress[] }>(addressesPath(org.slug));
+  const addressOf = (m: PortalRecord) => addresses.data?.items.find((a) => a.mailbox === m.id);
 
   if (editing) {
     return (
@@ -71,6 +76,8 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
                   <TableCell>Mailbox</TableCell>
                   <TableCell>Opens</TableCell>
                   <TableCell>Reply time</TableCell>
+                  <TableCell>Word rules</TableCell>
+                  <TableCell>Incoming address</TableCell>
                   <TableCell>State</TableCell>
                   <TableCell>Last email</TableCell>
                   <TableCell />
@@ -82,9 +89,19 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
                     <TableCell>{str(m.values.mailbox)}{str(m.values.displayName) ? ` (${str(m.values.displayName)})` : ''}</TableCell>
                     <TableCell>{TICKET_TYPES.find((t) => t.value === m.values.ticketType)?.label ?? '—'}</TableCell>
                     <TableCell>{num(m.values.slaMinHours) ?? 24}–{num(m.values.slaMaxHours) ?? 48} hours</TableCell>
+                    <TableCell>{rowsOf(m).length || 'None'}</TableCell>
+                    <TableCell>{addressOf(m) ? 'In use' : 'None'}</TableCell>
                     <TableCell><Chip value={m.values.active === false ? 'closed' : 'active'} /></TableCell>
                     <TableCell>{str(m.values.lastReceivedAt) ? formatDateTime(str(m.values.lastReceivedAt)) : 'None yet'}</TableCell>
-                    <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing(m)}>Change rule</Button>}</TableCell>
+                    <TableCell align="right">
+                      {manager && (
+                        <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+                          <Button size="small" onClick={() => setEditing(m)}>Change rule</Button>
+                          {m.values.ticketType !== 'problem' && <Button size="small" onClick={() => setSorting(m)}>Word rules</Button>}
+                          <Button size="small" onClick={() => setAddressing(m)}>Address</Button>
+                        </Stack>
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -93,6 +110,8 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
         )}
       </Card>
       <Threads />
+      {sorting && <WordRules mailbox={sorting} onClose={() => setSorting(null)} onDone={() => { setSorting(null); list.reload(); }} />}
+      {addressing && <IncomingAddress mailbox={addressing} address={addressOf(addressing)} onClose={() => setAddressing(null)} onChanged={addresses.reload} />}
       {adding && <AddMailbox onClose={() => setAdding(false)} onDone={() => { setAdding(false); list.reload(); }} />}
     </Stack>
   );

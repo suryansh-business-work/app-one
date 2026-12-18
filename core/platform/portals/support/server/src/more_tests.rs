@@ -16,7 +16,7 @@ const PNG: &[u8] = &[
 ];
 
 impl World {
-    async fn ticket(&self, change: Value) -> String {
+    pub async fn ticket(&self, change: Value) -> String {
         let mut v = new_ticket();
         for (k, x) in change.as_object().unwrap() {
             v[k] = x.clone();
@@ -26,7 +26,7 @@ impl World {
         made["ticket"]["id"].as_str().unwrap().to_owned()
     }
 
-    async fn table(&self, module: &str, query: Value) -> Vec<String> {
+    pub async fn table(&self, module: &str, query: Value) -> Vec<String> {
         let (s, page) = self.post(&format!("/table/{module}"), query).await;
         assert_eq!(s, StatusCode::OK, "{page}");
         page["items"]
@@ -45,14 +45,14 @@ impl World {
             .collect()
     }
 
-    async fn settings(&self, change: Value) {
+    pub async fn settings(&self, change: Value) {
         let (s, saved) = self
             .call(&self.owner, Method::PUT, "/settings", Some(change))
             .await;
         assert_eq!(s, StatusCode::OK, "{saved}");
     }
 
-    async fn sent(&self, kind: &str) -> Vec<Value> {
+    pub async fn sent(&self, kind: &str) -> Vec<Value> {
         self.all("outbox")
             .await
             .into_iter()
@@ -61,7 +61,12 @@ impl World {
             .collect()
     }
 
-    async fn public(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    pub async fn public(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         self.h
             .call(
                 method,
@@ -73,7 +78,7 @@ impl World {
     }
 
     /// A path of this organization asked by someone who is only in another one, and by nobody.
-    async fn closed_to_others(&self, method: Method, path: &str, body: Option<Value>) {
+    pub async fn closed_to_others(&self, method: Method, path: &str, body: Option<Value>) {
         let full = format!("/api/o/{ORG}/support{path}");
         let stranger = sso("stranger@other.com", false);
         let (s, v) = self
@@ -537,27 +542,14 @@ async fn transcripts_are_files_and_emails() {
 
 #[tokio::test]
 async fn a_closed_ticket_is_rated_from_the_emailed_link_once() {
-    let w = world().await;
+    let w = world_with(true).await;
     let id = w.ticket(json!({})).await;
     let link = format!("/tickets/{id}/rating-link");
     let status = format!("/tickets/{id}/status");
     let (s, v) = w.post(&link, json!({})).await;
     assert!(s.is_client_error(), "{v}");
     w.post(&status, json!({ "status": "closed" })).await;
-    let mail = w
-        .sent("update")
-        .await
-        .into_iter()
-        .find(|m| m["subject"].as_str().unwrap().starts_with("How did we do"))
-        .unwrap();
-    let token = mail["body"]
-        .as_str()
-        .unwrap()
-        .rsplit("/s/")
-        .next()
-        .unwrap()
-        .trim()
-        .to_owned();
+    let token = w.token("How did we do", 1).await;
     let path = format!("/api/t/{token}");
     let (s, page) = w.h.call(Method::GET, &path, None, None).await;
     assert_eq!(s, StatusCode::OK, "{page}");
@@ -598,6 +590,14 @@ async fn a_closed_ticket_is_rated_from_the_emailed_link_once() {
     let (s, v) = w.post(&link, json!({})).await;
     assert_eq!(s, StatusCode::OK);
     assert!(v["url"].as_str().unwrap().contains("/s/"), "{v}");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn only_the_team_copies_a_rating_link() {
+    let w = world().await;
+    let id = w.ticket(json!({})).await;
+    let link = format!("/tickets/{id}/rating-link");
     w.closed_to_others(Method::POST, &link, Some(json!({})))
         .await;
     w.h.drop().await;

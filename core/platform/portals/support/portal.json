@@ -13,6 +13,7 @@
         { "value": "account", "label": "Account" },
         { "value": "booking", "label": "Booking" },
         { "value": "safety", "label": "Safety" },
+        { "value": "grievance", "label": "Grievance" },
         { "value": "feature-request", "label": "Feature request" },
         { "value": "other", "label": "Other" }
       ]
@@ -79,7 +80,10 @@
         { "key": "rating", "label": "Rating", "type": "number", "help": "The customer's 1 to 5 rating once it is resolved." },
         { "key": "feedback", "label": "Feedback", "type": "longtext" },
         { "key": "description", "label": "Description", "type": "longtext", "search": true },
-        { "key": "attachments", "label": "Attachments", "type": "file", "multiple": true }
+        { "key": "attachments", "label": "Attachments", "type": "file", "multiple": true },
+        { "key": "customerReadAt", "label": "Customer read it", "type": "datetime", "help": "When the customer last opened the ticket on their own page." },
+        { "key": "paymentRef", "label": "Payment or order", "type": "text", "search": true, "help": "The reference of the payment, refund or order this ticket is about. Finance and the shop keep its status up to date." },
+        { "key": "paymentStatus", "label": "Payment status", "type": "select", "filter": true, "options": [{ "value": "pending", "label": "Pending" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }, { "value": "refund-processing", "label": "Refund on its way" }, { "value": "refund-failed", "label": "Refund failed" }, { "value": "partly-refunded", "label": "Partly refunded" }, { "value": "refunded", "label": "Refunded" }] }
       ]
     },
     {
@@ -275,6 +279,7 @@
         { "key": "ticketType", "label": "Each email opens", "type": "select", "required": true, "defaultValue": "support", "list": true, "filter": true, "options": [{ "value": "support", "label": "A support ticket" }, { "value": "problem", "label": "A reported problem" }] },
         { "key": "slaMinHours", "label": "Respond within (from, hours)", "type": "number", "defaultValue": 24 },
         { "key": "slaMaxHours", "label": "Respond within (to, hours)", "type": "number", "defaultValue": 48 },
+        { "key": "sortingRules", "label": "Word rules", "type": "longtext", "help": "Kept by the Mail automation page." },
         { "key": "lastReceivedAt", "label": "Last email", "type": "datetime", "list": true },
         { "key": "lastError", "label": "Last error", "type": "text" }
       ]
@@ -293,10 +298,10 @@
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "slack", "label": "Slack" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }] },
         { "key": "to", "label": "To", "type": "text", "required": true, "list": true, "search": true },
         { "key": "body", "label": "Message", "type": "longtext", "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sending", "label": "Sending" }, { "value": "sent", "label": "Sent" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
         { "key": "sentAt", "label": "Sent", "type": "datetime", "list": true },
         { "key": "error", "label": "Error", "type": "text" },
-        { "key": "event", "label": "Alert for", "type": "select", "filter": true, "options": [{ "value": "ticket-created", "label": "New ticket" }, { "value": "ticket-reopened", "label": "Ticket reopened" }, { "value": "low-rating", "label": "Low rating" }, { "value": "callback-requested", "label": "Callback requested" }, { "value": "chat-started", "label": "Chat started" }, { "value": "faq-submitted", "label": "FAQ question" }, { "value": "problem-reported", "label": "Problem reported" }] },
+        { "key": "event", "label": "Alert for", "type": "select", "filter": true, "options": [{ "value": "ticket-created", "label": "New ticket" }, { "value": "ticket-reopened", "label": "Ticket reopened" }, { "value": "low-rating", "label": "Low rating" }, { "value": "callback-requested", "label": "Callback requested" }, { "value": "chat-started", "label": "Chat started" }, { "value": "faq-submitted", "label": "FAQ question" }, { "value": "problem-reported", "label": "Problem reported" }, { "value": "sos-raised", "label": "Urgent alert" }] },
         { "key": "mailbox", "label": "Mailbox", "type": "ref", "module": "mailboxes", "filter": true },
         { "key": "fromEmail", "label": "Sender", "type": "email", "search": true },
         { "key": "fromName", "label": "Sender name", "type": "text" },
@@ -316,7 +321,7 @@
       "defaultSort": { "field": "createdAt", "dir": "asc" },
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "event", "label": "When", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "ticket-created", "label": "A ticket is opened" }, { "value": "ticket-reopened", "label": "A ticket is reopened" }, { "value": "low-rating", "label": "A ticket is rated 2 or less" }, { "value": "callback-requested", "label": "A callback is requested" }, { "value": "chat-started", "label": "A chat starts" }, { "value": "faq-submitted", "label": "A question is submitted" }, { "value": "problem-reported", "label": "A problem is reported" }] },
+        { "key": "event", "label": "When", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "ticket-created", "label": "A ticket is opened" }, { "value": "ticket-reopened", "label": "A ticket is reopened" }, { "value": "low-rating", "label": "A ticket is rated 2 or less" }, { "value": "callback-requested", "label": "A callback is requested" }, { "value": "chat-started", "label": "A chat starts" }, { "value": "faq-submitted", "label": "A question is submitted" }, { "value": "problem-reported", "label": "A problem is reported" }, { "value": "sos-raised", "label": "Someone asks for urgent help" }] },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "slack", "list": true, "filter": true, "options": [{ "value": "slack", "label": "Slack" }, { "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }] },
         { "key": "destination", "label": "Send to", "type": "text", "required": true, "list": true, "search": true, "help": "A Slack channel (#support), an email address or a phone number." },
         { "key": "active", "label": "On", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
@@ -345,7 +350,10 @@
         { "key": "rating", "label": "Rating", "type": "number" },
         { "key": "feedback", "label": "Feedback", "type": "longtext" },
         { "key": "pageUrl", "label": "Started on", "type": "url" },
-        { "key": "ticket", "label": "Ticket", "type": "ref", "module": "tickets", "filter": true }
+        { "key": "ticket", "label": "Ticket", "type": "ref", "module": "tickets", "filter": true },
+        { "key": "withAi", "label": "AI is answering", "type": "boolean", "filter": true },
+        { "key": "visitorReadAt", "label": "Visitor read it", "type": "datetime" },
+        { "key": "agentReadAt", "label": "Agent read it", "type": "datetime" }
       ]
     },
     {
@@ -359,9 +367,36 @@
         { "key": "chat", "label": "Chat", "type": "ref", "module": "chats", "required": true, "list": true, "filter": true },
         { "key": "author", "label": "From", "type": "text", "required": true, "list": true, "search": true },
         { "key": "authorEmail", "label": "Email", "type": "email" },
-        { "key": "role", "label": "Role", "type": "select", "required": true, "defaultValue": "visitor", "list": true, "filter": true, "options": [{ "value": "visitor", "label": "Visitor" }, { "value": "agent", "label": "Agent" }, { "value": "system", "label": "System" }] },
+        { "key": "role", "label": "Role", "type": "select", "required": true, "defaultValue": "visitor", "list": true, "filter": true, "options": [{ "value": "visitor", "label": "Visitor" }, { "value": "agent", "label": "Agent" }, { "value": "ai", "label": "AI assistant" }, { "value": "system", "label": "System" }] },
         { "key": "body", "label": "Message", "type": "longtext", "list": true, "search": true },
         { "key": "attachments", "label": "Attachments", "type": "file", "multiple": true }
+      ]
+    },
+    {
+      "id": "sos-alerts",
+      "name": "Urgent alerts",
+      "singular": "Urgent alert",
+      "description": "Calls for help from customers who are in trouble right now, with where they are, who took each one and how it ended.",
+      "titleField": "name", "writes": "extension",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "alertNo", "label": "Alert no.", "type": "text", "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "list": true, "search": true },
+        { "key": "email", "label": "Email", "type": "email", "search": true },
+        { "key": "message", "label": "What happened", "type": "longtext", "list": true, "search": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "acknowledged", "label": "Acknowledged" }, { "value": "resolved", "label": "Resolved" }] },
+        { "key": "cameFrom", "label": "Came from", "type": "select", "filter": true, "options": [{ "value": "web", "label": "Help page" }, { "value": "app", "label": "App" }, { "value": "agent", "label": "Logged by an agent" }] },
+        { "key": "latitude", "label": "Latitude", "type": "number" },
+        { "key": "longitude", "label": "Longitude", "type": "number" },
+        { "key": "place", "label": "Place", "type": "text", "search": true, "help": "The place in words, when the person typed it." },
+        { "key": "acknowledgedBy", "label": "Taken by", "type": "email", "list": true },
+        { "key": "acknowledgedAt", "label": "Taken at", "type": "datetime" },
+        { "key": "resolvedBy", "label": "Resolved by", "type": "email" },
+        { "key": "resolvedAt", "label": "Resolved at", "type": "datetime" },
+        { "key": "resolution", "label": "How it ended", "type": "longtext" },
+        { "key": "ticket", "label": "Ticket", "type": "ref", "module": "tickets", "filter": true }
       ]
     },
     {
@@ -382,6 +417,9 @@
         { "key": "customerWhatsapp", "label": "WhatsApp updates to customers", "type": "boolean", "defaultValue": false },
         { "key": "callbackAiCheck", "label": "AI checks callback reasons", "type": "boolean", "defaultValue": false },
         { "key": "publicHelp", "label": "Public help page", "type": "boolean", "defaultValue": false },
+        { "key": "helpExtras", "label": "The help page also offers", "type": "multiselect", "defaultValue": [], "options": [{ "value": "chat", "label": "Live chat" }, { "value": "tickets", "label": "My tickets" }, { "value": "sos", "label": "Urgent help" }] },
+        { "key": "chatAi", "label": "AI answers chats first", "type": "boolean", "defaultValue": false },
+        { "key": "chatWelcome", "label": "Chat welcome", "type": "text", "defaultValue": "Hi! How can we help?" },
         { "key": "problemCategories", "label": "Problem categories", "type": "longtext", "help": "Kept by the Settings page." },
         { "key": "problemQuestion", "label": "Problem question", "type": "text", "defaultValue": "What's going on?" },
         { "key": "problemHint", "label": "Problem helper text", "type": "text", "defaultValue": "At least 10 characters." },
@@ -405,6 +443,7 @@
     }
   ],
   "kpis": [
+    { "id": "sos-open", "label": "Urgent alerts", "module": "sos-alerts", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "acknowledged"] }], "format": "number", "hint": "Calls for help that are not resolved", "featured": true },
     { "id": "open", "label": "Open tickets", "module": "tickets", "kind": "count", "where": [{ "field": "status", "op": "in", "value": ["open", "waiting-on-customer"] }], "format": "number", "hint": "Tickets not yet resolved", "featured": true },
     { "id": "urgent", "label": "Urgent open", "module": "tickets", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "open" }, { "field": "priority", "op": "in", "value": ["high", "urgent"] }], "format": "number", "hint": "High and urgent tickets still open", "featured": true },
     { "id": "callbacks", "label": "Callbacks to make", "module": "callbacks", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Customers waiting for a call", "featured": true },
@@ -429,6 +468,7 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "sos", "label": "Urgent alerts", "kind": "custom", "module": "sos-alerts", "group": "Queues" },
     { "id": "tickets", "label": "Tickets", "kind": "custom", "module": "tickets", "group": "Queues" },
     { "id": "callbacks", "label": "Callbacks", "kind": "custom", "module": "callbacks", "group": "Queues" },
     { "id": "live-chat", "label": "Live chat", "kind": "custom", "module": "chats", "group": "Queues" },
@@ -444,7 +484,7 @@
     { "id": "learning-insights", "label": "Insights", "kind": "custom", "module": "learning-activity", "group": "Learnings" },
     { "id": "mail-automation", "label": "Mail automation", "kind": "custom", "module": "mailboxes", "group": "Automation" },
     { "id": "outbox", "label": "Outgoing messages", "kind": "module", "module": "outbox", "group": "Automation" },
-    { "id": "alert-rules", "label": "Alert rules", "kind": "module", "module": "alert-rules", "group": "Automation" },
+    { "id": "alert-rules", "label": "Alert rules", "kind": "custom", "module": "alert-rules", "group": "Automation" },
     { "id": "settings", "label": "Settings", "kind": "custom", "module": "settings", "group": "Settings" },
     { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],

@@ -23,10 +23,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 
-const FORMS: Limit = Limit::per_minute(5, 300);
+pub const FORMS: Limit = Limit::per_minute(5, 300);
 const READS: Limit = Limit::per_minute(60, 6000);
 /// Who a visitor's form is written by when it has no email.
-const VISITOR: &str = "visitor@support";
+pub const VISITOR: &str = "visitor@support";
+/// What customers read in place of a colleague without a name.
+pub const TEAM: &str = "Support";
 /// FAQs or articles one answer holds.
 const MOST: i64 = 200;
 
@@ -53,18 +55,52 @@ async fn open(
         .limiter
         .check(scope, client_ip(headers).as_deref(), org, limit)?;
     let closed = || ApiError::not_found("This help page is not open.");
-    let found = state
-        .records
-        .db
-        .collection::<Document>(ORGS)
-        .find_one(doc! { "_id": org, "status": { "$nin": ["suspended", "deleted", "disabled"] } })
-        .await?
-        .ok_or_else(closed)?;
+    let name = running(&state.records, org).await?.ok_or_else(closed)?;
     let s = settings(&state.records, org).await?;
     if !s.public_help {
         return Err(closed());
     }
-    Ok((found.get_str("name").unwrap_or(org).to_owned(), s))
+    Ok((name, s))
+}
+
+/// The name of an organization that is in use; None when it is gone or suspended.
+pub async fn running(records: &Records, org: &str) -> ApiResult<Option<String>> {
+    Ok(records
+        .db
+        .collection::<Document>(ORGS)
+        .find_one(doc! { "_id": org, "status": { "$nin": ["suspended", "deleted", "disabled"] } })
+        .await?
+        .map(|o| o.get_str("name").unwrap_or(org).to_owned()))
+}
+
+/// The settings, when the open help page also offers `extra` (chat, tickets or sos).
+pub async fn offered(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: &str,
+    extra: &str,
+    scope: &str,
+    limit: Limit,
+) -> ApiResult<Settings> {
+    let (_, s) = open(state, headers, org, scope, limit).await?;
+    if s.offers(extra) {
+        Ok(s)
+    } else {
+        Err(ApiError::not_found("This is not offered here."))
+    }
+}
+
+/// How a customer sees a colleague: by name, never by address.
+pub async fn public_name(records: &Records, email: &str) -> ApiResult<String> {
+    if !is_email(email) {
+        return Ok(TEAM.into());
+    }
+    let name = records.staff().name_of(email).await?;
+    Ok(if name.contains('@') {
+        TEAM.into()
+    } else {
+        name
+    })
 }
 
 async fn info(
@@ -81,7 +117,7 @@ async fn info(
         .map(|c| json!({ "value": c.key, "label": c.label }))
         .collect();
     Ok(Json(json!({
-        "org": name,
+        "org": name, "extras": s.help_extras, "chatWelcome": s.chat_welcome,
         "problem": { "categories": categories, "question": p.question, "hint": p.hint, "minLength": p.min_length },
     })))
 }
@@ -89,7 +125,7 @@ async fn info(
 type Q = Query<HashMap<String, String>>;
 
 /// Live records of `module` that match the search box and `extra`, in the module's own order.
-async fn found(
+pub async fn found(
     records: &Records,
     org: &str,
     module: &str,
@@ -126,7 +162,7 @@ async fn found(
 }
 
 /// The names of the choices of `module`.`field` in this organization, by value, in their order.
-fn labels(records: &Records, org: &str, module: &str, field: &str) -> Vec<(String, String)> {
+pub fn labels(records: &Records, org: &str, module: &str, field: &str) -> Vec<(String, String)> {
     records
         .def_for(org)
         .module(module)
@@ -247,15 +283,15 @@ async fn article(
 
 /// A form with the hidden box a person never sees.
 #[derive(Deserialize)]
-struct Form<T> {
+pub struct Form<T> {
     #[serde(default)]
-    website: String,
+    pub website: String,
     #[serde(flatten)]
-    input: T,
+    pub input: T,
 }
 
 /// The sender's own address writes the record, so its history says who sent it.
-fn sender(email: &str) -> ApiResult<String> {
+pub fn sender(email: &str) -> ApiResult<String> {
     let email = email.trim().to_lowercase();
     if email.is_empty() {
         return Ok(VISITOR.into());
@@ -267,7 +303,7 @@ fn sender(email: &str) -> ApiResult<String> {
     }
 }
 
-fn thanks(message: &str, reference: Option<String>) -> (StatusCode, Json<Value>) {
+pub fn thanks(message: &str, reference: Option<String>) -> (StatusCode, Json<Value>) {
     let mut out = Map::new();
     out.insert("message".into(), json!(message));
     if let Some(r) = reference {

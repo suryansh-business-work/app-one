@@ -1,5 +1,5 @@
 /**
- * The table of a queue (tickets, callbacks, problems): every field as a column with its filter and sort, search,
+ * The table of a queue (tickets, callbacks, urgent alerts, learnings): every field as a column with its filter and sort, search,
  * saved views and export, answered by the server a page at a time, and up to date by itself.
  */
 import { DataTable, moduleColumns, usePortal, type BulkAction, type ColumnFilter, type DataColumn, type FetchRows, type PortalRecord } from '@dashapp/platform-ui';
@@ -9,6 +9,8 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tableBody, tableRows } from './api.ts';
 import { SelectField, type Option } from './common.tsx';
 import { useLiveReload } from './live.ts';
+
+const NEWEST = { field: 'createdAt', dir: 'desc' } as const;
 
 export type Cells = Record<string, (record: PortalRecord) => ReactNode>;
 
@@ -27,6 +29,8 @@ type Props = Readonly<{
   extra?: ReactNode;
   filters?: readonly ColumnFilter[];
   urgentFirst?: boolean;
+  /** The order it starts in (default the newest first). */
+  sort?: Readonly<{ field: string; dir: 'asc' | 'desc' }>;
   onOpen: (id: string) => void;
   emptyText: string;
   searchPlaceholder: string;
@@ -53,7 +57,7 @@ export function useQueueColumns(module: string, shown: readonly string[], create
 }
 
 export function QueueTable({
-  module, ariaLabel, shown, cells, createdLabel, statuses, startStatus = '', extra, filters, urgentFirst = false, onOpen, emptyText, searchPlaceholder, bulkActions, reloadRef,
+  module, ariaLabel, shown, cells, createdLabel, statuses, startStatus = '', extra, filters, urgentFirst = false, sort = NEWEST, onOpen, emptyText, searchPlaceholder, bulkActions, reloadRef,
 }: Props) {
   const { org } = usePortal();
   const [status, setStatus] = useState(startStatus);
@@ -82,7 +86,7 @@ export function QueueTable({
         rowLabel={(r) => String(r.values[shown[1]!] ?? r.id)}
         onRowClick={(r) => onOpen(r.id)}
         externalFilters={external}
-        defaultSort={{ field: 'createdAt', dir: 'desc' }}
+        defaultSort={sort}
         emptyText={emptyText}
         searchPlaceholder={searchPlaceholder}
         bulkActions={bulkActions}

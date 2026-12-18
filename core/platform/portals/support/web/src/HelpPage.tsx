@@ -1,7 +1,8 @@
 /**
  * An organization's public help page (`/help/<org>`): its FAQs with a search, categories and who they are for; its
- * published articles; and three forms for anyone: ask a question, report a problem, ask for a call. Open only while
- * the switch in Settings is on.
+ * published articles; and three forms for anyone: ask a question, report a problem, ask for a call. Settings can add
+ * live chat, the link to one's own tickets and the urgent-help form. Open only while the switch in Settings is on.
+ * `?tab=chat` opens a tab at once; the chat button adds `from`, the page it was pressed on.
  */
 import { ApiError, check, Empty, errorMessage, formatDateTime, Loading, Problem, request, useApi, useDebounced, withQuery, type z } from '@dashapp/platform-ui';
 import ExpandMore from '@mui/icons-material/ExpandMore';
@@ -21,15 +22,29 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { SelectField, type Option } from './common.tsx';
-import { callbackSchema, problemSchema, questionSchema } from './schemas.ts';
+import { callbackSchema, myTicketsSchema, problemSchema, questionSchema, urgentSchema } from './schemas.ts';
+import { VisitorChat } from './VisitorChat.tsx';
 
-type Info = { org: string; problem: { categories: Option[]; question: string; hint: string; minLength: number } };
+type Extra = 'chat' | 'tickets' | 'sos';
+type Info = { org: string; extras: Extra[]; chatWelcome: string; problem: { categories: Option[]; question: string; hint: string; minLength: number } };
 type Faqs = { items: Array<{ id: string; question: string; answer: string; topic: string | null }>; categories: Option[]; audiences: Option[] };
 type Articles = { items: Array<{ id: string; title: string; category: string | null; updatedAt: string }> };
 type Article = { title: string; body: string | null; updatedAt: string };
-type Place = 'faqs' | 'articles' | 'question' | 'problem' | 'callback';
+type Place = 'faqs' | 'articles' | 'question' | 'problem' | 'callback' | Extra;
+const EXTRAS: Array<{ value: Extra; label: string }> = [
+  { value: 'chat', label: 'Live chat' },
+  { value: 'tickets', label: 'My tickets' },
+  { value: 'sos', label: 'Urgent help' },
+];
+
+/** What the page's address asks for: the tab to open, and the page the chat button was pressed on. */
+function asked() {
+  const params = new URLSearchParams(window.location.search);
+  const from = params.get('from') ?? '';
+  return { tab: params.get('tab'), from: /^https?:\/\//.test(from) ? from.slice(0, 500) : '' };
+}
 
 const query = (path: string, values: Record<string, string>) =>
   withQuery(path, new URLSearchParams(Object.entries(values).filter(([, v]) => v)).toString());
@@ -37,12 +52,15 @@ const query = (path: string, values: Record<string, string>) =>
 export function HelpPage({ org }: Readonly<{ org: string }>) {
   const base = `/api/public/o/${encodeURIComponent(org)}/support`;
   const info = useApi<Info>(base);
-  const [place, setPlace] = useState<Place>('faqs');
+  const [{ tab, from }] = useState(asked);
+  const [picked, setPlace] = useState<Place | null>(null);
   if (info.error) {
     return info.error instanceof ApiError && info.error.status === 404 ? <Alert severity="info">This help page is not open.</Alert> : <Problem error={info.error} retry={info.reload} />;
   }
   if (!info.data) return <Loading />;
-  const { problem } = info.data;
+  const { problem, extras, chatWelcome } = info.data;
+  const offered = EXTRAS.filter((e) => extras.includes(e.value));
+  const place = picked ?? offered.find((e) => e.value === tab)?.value ?? 'faqs';
   return (
     <Stack spacing={2}>
       <Typography variant="h5" component="h1">{info.data.org} help</Typography>
@@ -52,6 +70,7 @@ export function HelpPage({ org }: Readonly<{ org: string }>) {
         <Tab value="question" label="Ask a question" />
         <Tab value="problem" label="Report a problem" />
         <Tab value="callback" label="Get a call" />
+        {offered.map((e) => <Tab key={e.value} value={e.value} label={e.label} />)}
       </Tabs>
       {place === 'faqs' && <FaqList base={base} onAsk={() => setPlace('question')} />}
       {place === 'articles' && <ArticleList base={base} />}
@@ -94,7 +113,57 @@ export function HelpPage({ org }: Readonly<{ org: string }>) {
           submitLabel="Ask for a call"
         />
       )}
+      {place === 'chat' && <VisitorChat org={org} base={base} welcome={chatWelcome} from={from} />}
+      {place === 'tickets' && (
+        <SendForm
+          key="tickets"
+          path={`${base}/tickets/link`}
+          intro="We will email you a link that opens your tickets. Use the address you wrote to us from."
+          schema={myTicketsSchema}
+          fields={[{ key: 'email', label: 'Your email' }]}
+          submitLabel="Email me the link"
+        />
+      )}
+      {place === 'sos' && <UrgentForm base={base} />}
     </Stack>
+  );
+}
+
+type Spot = { latitude: number; longitude: number };
+
+/** Urgent help: how to reach the person first, and where they are when they choose to say it. */
+function UrgentForm({ base }: Readonly<{ base: string }>) {
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const locate = () => {
+    const no = () => setNote('Your browser did not share your location. Please write where you are.');
+    setNote(null);
+    if (!navigator.geolocation) {
+      no();
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(({ coords }) => setSpot({ latitude: coords.latitude, longitude: coords.longitude }), no, { enableHighAccuracy: true, timeout: 15_000 });
+  };
+  return (
+    <SendForm
+      path={`${base}/sos`}
+      intro="This alerts our team at once. If someone is in danger, call your local emergency number first."
+      schema={urgentSchema}
+      fields={[
+        { key: 'phone', label: 'Phone' },
+        { key: 'name', label: 'Your name (optional)' },
+        { key: 'email', label: 'Email (optional)' },
+        { key: 'message', label: 'What is happening (optional)', lines: 2 },
+        { key: 'place', label: 'Where you are (optional)' },
+      ]}
+      more={spot ?? undefined}
+      submitLabel="Send the alert"
+    >
+      {spot ? (
+        <Alert severity="info" action={<Button size="small" color="inherit" onClick={() => setSpot(null)}>Take it off</Button>}>Your location goes with the alert.</Alert>
+      ) : <Box><Button size="small" onClick={locate}>Add my location</Button></Box>}
+      {note && <Alert severity="warning">{note}</Alert>}
+    </SendForm>
   );
 }
 
@@ -181,7 +250,16 @@ function ArticleView({ path, onBack }: Readonly<{ path: string; onBack: () => vo
 type Field = { key: string; label: string; lines?: number; type?: string; options?: Option[]; help?: string };
 
 /** A form anyone can send: checked here and by the server, then a thank-you with its reference. */
-function SendForm({ path, intro, schema, fields, submitLabel }: Readonly<{ path: string; intro?: string; schema: z.ZodType; fields: Field[]; submitLabel: string }>) {
+function SendForm({ path, intro, schema, fields, submitLabel, more, children }: Readonly<{
+  path: string;
+  intro?: string;
+  schema: z.ZodType;
+  fields: Field[];
+  submitLabel: string;
+  /** Sent with the form's values, such as a location. */
+  more?: object;
+  children?: ReactNode;
+}>) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, ''])));
   // People never see this box; a program that fills every box gives itself away.
   const [website, setWebsite] = useState('');
@@ -200,11 +278,11 @@ function SendForm({ path, intro, schema, fields, submitLabel }: Readonly<{ path:
     setBusy(true);
     try {
       const time = values.preferredTime;
-      setDone(await request(path, { method: 'POST', body: { ...values, website, ...(time ? { preferredTime: new Date(time).toISOString() } : {}) } }));
+      setDone(await request(path, { method: 'POST', body: { ...values, ...more, website, ...(time ? { preferredTime: new Date(time).toISOString() } : {}) } }));
     } catch (error) {
       const refused = error instanceof ApiError ? error.fields : {};
       setErrors(refused);
-      if (Object.keys(refused).length === 0) setProblem(errorMessage(error));
+      if (!fields.some((f) => refused[f.key])) setProblem(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -231,6 +309,7 @@ function SendForm({ path, intro, schema, fields, submitLabel }: Readonly<{ path:
           helperText={errors[f.key] ?? f.help}
         />
       ))}
+      {children}
       <Box aria-hidden sx={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}>
         <label>Website<input name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label>
       </Box>

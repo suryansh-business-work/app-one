@@ -460,4 +460,37 @@ describe('Tickets, live and with files', () => {
     fireEvent.click(button);
     expect(await screen.findByText('Links are down')).toBeInTheDocument();
   });
+
+  it('shows which replies the customer read', async () => {
+    const at = (id: string, role: string, createdAt: string) => record({ ticket: 't1', author: 'agent@acme.com', role, body: id }, { id, createdAt });
+    mockApi({
+      [`GET ${API}/tickets/t1`]: ticketAnswer({ replies: [at('first', 'agent', '2026-12-10T10:00:00Z'), at('note', 'note', '2026-12-10T10:00:00Z'), at('late', 'agent', '2026-12-12T10:00:00Z')] }, { customerReadAt: '2026-12-11T10:00:00Z' }),
+    });
+    detail();
+    expect(await screen.findByText('first')).toBeInTheDocument();
+    expect(screen.getAllByText(/ · Read$/)).toHaveLength(1);
+  });
+
+  it('follows the payment a ticket is about, and takes it off', async () => {
+    const PAY = `PUT ${API}/tickets/t1/payment`;
+    const api = mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer(), [PAY]: ticketAnswer({}, { paymentRef: 'RF-7' }) });
+    detail();
+    const field = await screen.findByLabelText('Payment, refund or order');
+    expect(screen.queryByRole('button', { name: 'Follow this payment' })).not.toBeInTheDocument();
+    fireEvent.change(field, { target: { value: ' RF-7 ' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Follow this payment' }));
+    expect(await screen.findByText('Not heard yet')).toBeInTheDocument();
+    expect(screen.getByLabelText('Payment, refund or order')).toHaveValue('RF-7');
+    api.set(PAY, ticketAnswer());
+    fireEvent.change(screen.getByLabelText('Payment, refund or order'), { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Take it off' }));
+    await waitFor(() => expect(screen.queryByText('Not heard yet')).not.toBeInTheDocument());
+    expect(api.to(PAY).map((c) => c.body)).toEqual([{ reference: 'RF-7' }, { reference: '' }]);
+  });
+
+  it('shows how the payment stands', async () => {
+    mockApi({ [`GET ${API}/tickets/t1`]: ticketAnswer({}, { paymentRef: 'RF-7', paymentStatus: 'refund-processing' }) });
+    detail();
+    expect(await screen.findByText('Refund on its way')).toBeInTheDocument();
+  });
 });

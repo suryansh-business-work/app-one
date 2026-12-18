@@ -2,12 +2,14 @@ import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi } from '@dashapp/platform-ui/testing';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { PublicPage, publicPage } from './PublicPage.tsx';
+
+afterEach(() => window.history.replaceState(null, '', '/'));
 
 describe('The public pages', () => {
   it('reads the page from the address', () => {
-    expect(publicPage('/s/abc_D-1')).toEqual({ kind: 'rating', token: 'abc_D-1' });
+    expect(publicPage('/s/abc_D-1')).toEqual({ kind: 'link', token: 'abc_D-1' });
     expect(publicPage('/help/acme-corp/')).toEqual({ kind: 'help', org: 'acme-corp' });
     expect(publicPage('/o/acme/s/tickets')).toBeNull();
     expect(publicPage('/help/')).toBeNull();
@@ -16,8 +18,8 @@ describe('The public pages', () => {
 
 describe('Rating a ticket', () => {
   const LINK = '/api/t/abc';
-  const answer = (over: object = {}) => ({ org: { name: 'Acme Corp', logo: null }, page: { ticketNo: 'ST-ABC123', subject: 'Refund not received', rated: false, open: false, ...over } });
-  const show = () => render(<PublicPage page={{ kind: 'rating', token: 'abc' }} />);
+  const answer = (over: object = {}) => ({ kind: 'rating', org: { name: 'Acme Corp', logo: null }, page: { ticketNo: 'ST-ABC123', subject: 'Refund not received', rated: false, open: false, ...over } });
+  const show = () => render(<PublicPage page={{ kind: 'link', token: 'abc' }} />);
 
   it('takes the stars and a comment once', async () => {
     const api = mockApi({ [`GET ${LINK}`]: answer(), [`POST ${LINK}`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { rating: 'Rating must be 1-5' } } } });
@@ -68,7 +70,7 @@ describe('Rating a ticket', () => {
 
 describe('The help page', () => {
   const BASE = '/api/public/o/acme/support';
-  const info = { org: 'Acme Corp', problem: { categories: [{ value: 'BUG', label: 'Bug' }], question: "What's going on?", hint: 'At least 10 characters.', minLength: 10 } };
+  const info = { org: 'Acme Corp', extras: [], chatWelcome: 'Hi! How can we help?', problem: { categories: [{ value: 'BUG', label: 'Bug' }], question: "What's going on?", hint: 'At least 10 characters.', minLength: 10 } };
   const faq = { id: 'q1', question: 'How do refunds work?', answer: 'Within 5 days.', topic: 'Payments' };
   const faqs = { items: [faq, { ...faq, id: 'q2', question: 'Where are you?', topic: null }], categories: [{ value: 'payments', label: 'Payments' }, { value: 'visits', label: 'Visits' }], audiences: [{ value: 'customers', label: 'Customers' }] };
   const show = () => render(<PublicPage page={{ kind: 'help', org: 'acme' }} />);
@@ -187,5 +189,69 @@ describe('The help page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ask for a call' }));
     expect(await screen.findByText('We will call you. Your reference is CB-1.')).toBeInTheDocument();
     expect(api.to(POST)[0]?.body).toMatchObject({ name: 'Ravi', preferredTime: new Date('2026-12-11T15:00').toISOString() });
+  });
+
+  it('offers only what Settings adds, whatever the address asks for', async () => {
+    window.history.replaceState(null, '', '/help/acme?tab=chat');
+    mockApi({ [`GET ${BASE}`]: { ...info, extras: ['tickets'] }, [`GET ${BASE}/faqs`]: faqs });
+    show();
+    expect(await screen.findByRole('tab', { name: 'My tickets' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Live chat' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Urgent help' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'FAQs' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('emails a customer the link to their tickets', async () => {
+    const POST = `POST ${BASE}/tickets/link`;
+    const api = mockApi({ [`GET ${BASE}`]: { ...info, extras: ['tickets'] }, [`GET ${BASE}/faqs`]: faqs, [POST]: { message: 'If we know this address, the link is on its way.' } });
+    show();
+    await tab('My tickets');
+    await userEvent.click(screen.getByRole('button', { name: 'Email me the link' }));
+    expect(await screen.findByText('Enter your email')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Your email'), { target: { value: 'asha@example.com' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Email me the link' }));
+    expect(await screen.findByText('If we know this address, the link is on its way.')).toBeInTheDocument();
+    expect(api.to(POST)[0]?.body).toEqual({ email: 'asha@example.com', website: '' });
+  });
+});
+
+describe('Urgent help', () => {
+  const BASE = '/api/public/o/acme/support';
+  const POST = `POST ${BASE}/sos`;
+  const info = { org: 'Acme Corp', extras: ['sos'], chatWelcome: 'Hi!', problem: { categories: [], question: '', hint: '', minLength: 10 } };
+  const open = () => {
+    window.history.replaceState(null, '', '/help/acme?tab=sos');
+    return render(<PublicPage page={{ kind: 'help', org: 'acme' }} />);
+  };
+  const locateWith = (find: unknown) => Object.defineProperty(window.navigator, 'geolocation', { configurable: true, value: find && { getCurrentPosition: find } });
+
+  it('asks for a way to reach the person, and sends where they are', async () => {
+    const api = mockApi({ [`GET ${BASE}`]: info, [POST]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { latitude: 'This location is not valid' } } } });
+    locateWith((found: (p: object) => void) => found({ coords: { latitude: 26.8, longitude: 80.9 } }));
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Send the alert' }));
+    expect(await screen.findByText('Enter a phone number, so we can reach you')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '+919800000000' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add my location' }));
+    expect(screen.getByText('Your location goes with the alert.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Send the alert' }));
+    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
+    expect(api.to(POST)[0]?.body).toMatchObject({ phone: '+919800000000', latitude: 26.8, longitude: 80.9 });
+    await userEvent.click(screen.getByRole('button', { name: 'Take it off' }));
+    api.set(POST, { message: 'We got your alert.', reference: 'SOS-1' });
+    await userEvent.click(screen.getByRole('button', { name: 'Send the alert' }));
+    expect(await screen.findByText('We got your alert. Your reference is SOS-1.')).toBeInTheDocument();
+    expect(api.to(POST)[1]?.body).not.toHaveProperty('latitude');
+  });
+
+  it.each([
+    ['refuses', (_: unknown, refuse: () => void) => refuse()],
+    ['has no location', undefined],
+  ])('asks for the place in words when the browser %s', async (_, find) => {
+    mockApi({ [`GET ${BASE}`]: info });
+    locateWith(find);
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Add my location' }));
+    expect(await screen.findByText('Your browser did not share your location. Please write where you are.')).toBeInTheDocument();
   });
 });

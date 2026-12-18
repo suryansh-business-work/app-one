@@ -60,12 +60,15 @@ const TONES: Record<string, Tone> = {
   new: 'info', converted: 'good', ignored: 'neutral',
   'in-review': 'warn',
   draft: 'neutral', published: 'good',
-  queued: 'warn', sent: 'good', failed: 'bad',
+  queued: 'warn', sending: 'warn', sent: 'good', failed: 'bad',
+  acknowledged: 'warn', online: 'good',
+  paid: 'good', refunded: 'good', 'refund-processing': 'warn', 'refund-failed': 'bad', 'partly-refunded': 'info',
   low: 'neutral', medium: 'info', high: 'warn', urgent: 'bad',
   met: 'good', late: 'bad', overdue: 'bad', 'due-soon': 'warn', 'on-track': 'info',
 };
 const LABELS: Record<string, string> = {
   'waiting-on-customer': 'Waiting on customer', 'in-review': 'In review', 'due-soon': 'Due soon', 'on-track': 'On track',
+  'refund-processing': 'Refund on its way', 'refund-failed': 'Refund failed', 'partly-refunded': 'Partly refunded',
 };
 const title = (v: string) => LABELS[v] ?? v.charAt(0).toUpperCase() + v.slice(1);
 
@@ -125,13 +128,16 @@ export function Files({ files }: Readonly<{ files: FileValue[] }>) {
   );
 }
 
-/** One message of a thread: who, when, what and its files, with notes and system lines set apart. */
-export function Message({ who, when, body, kind, files = [] }: Readonly<{ who: string; when: string; body: string; kind: 'mine' | 'theirs' | 'note' | 'system'; files?: FileValue[] }>) {
+/** Whether what was written at `at` was on screen when the other side last looked (`seen`). */
+export const wasRead = (at: string, seen: unknown): boolean => typeof seen === 'string' && Date.parse(at) <= Date.parse(seen);
+
+/** One message of a thread: who, when, what, its files and whether the other side opened it, with notes and system lines set apart. */
+export function Message({ who, when, body, kind, files = [], read = false }: Readonly<{ who: string; when: string; body: string; kind: 'mine' | 'theirs' | 'note' | 'system'; files?: FileValue[]; read?: boolean }>) {
   const bg = { mine: 'action.selected', theirs: 'background.paper', note: 'warning.light', system: 'action.hover' }[kind];
   return (
     <Box sx={{ alignSelf: kind === 'mine' ? 'flex-end' : kind === 'system' ? 'center' : 'flex-start', maxWidth: '85%', bgcolor: bg, border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
       <Typography variant="caption" color="text.secondary" component="div">
-        {who}{kind === 'note' ? ' · internal note' : ''} · {when}
+        {who}{kind === 'note' ? ' · internal note' : ''} · {when}{read ? ' · Read' : ''}
       </Typography>
       <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body}</Typography>
       <Files files={files} />

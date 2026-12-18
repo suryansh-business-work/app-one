@@ -4,20 +4,28 @@
 //! save cannot do (numbering, response times, status moves, threads, transcripts, alerts and the checks the pages
 //! show), and finishes the tickets the website's contact form opens.
 
+mod alerts;
 mod ask;
 mod customers;
 mod docx;
 mod help;
+mod mail_rules;
 mod mcp;
 #[cfg(test)]
 mod more_tests;
+mod my_tickets;
+#[cfg(test)]
+mod new_tests;
+mod payments;
 mod rating;
 mod routes;
 mod rules;
+mod sos;
 mod table;
 #[cfg(test)]
 mod tests;
 mod transcripts;
+mod visitor_chat;
 
 use portal_engine::ai::PromptDef;
 use portal_engine::error::{ApiError, ApiResult};
@@ -31,6 +39,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 pub struct Support;
+
+const CSP: &str = "default-src 'self'; img-src 'self' data:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; \
+font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 /// Who the extension's own writes are recorded as.
 pub const SYSTEM: &str = "support@events";
@@ -107,6 +118,20 @@ async fn check_topic_unused(records: &Records, org: &str, topic: &str) -> ApiRes
 }
 
 impl Extension for Support {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(visitor_chat::init(records))
+    }
+
+    fn bindings(&self) -> Vec<String> {
+        payments::EVENTS.map(str::to_owned).to_vec()
+    }
+
+    /// Learnings play videos from wherever the organization keeps them; everything else stays as strict as the
+    /// engine's own policy.
+    fn csp(&self) -> Option<&'static str> {
+        Some(CSP)
+    }
+
     fn before_write<'a>(
         &'a self,
         records: &'a Records,
@@ -126,6 +151,15 @@ impl Extension for Support {
                         Err(ApiError::invalid(wrong))
                     }
                 }
+                ("alert-rules", WriteKind::Create | WriteKind::Update) => {
+                    match alerts::check_destination(
+                        draft.text("channel"),
+                        draft.text("destination"),
+                    ) {
+                        Some(why) => Err(routes::field_error("destination", why)),
+                        None => Ok(()),
+                    }
+                }
                 _ => Ok(()),
             }
         })
@@ -142,6 +176,9 @@ impl Extension for Support {
                 "communications.messages.created" | "communications.messages.updated" => {
                     message_result(records, ev).await
                 }
+                kind if payments::EVENTS.contains(&kind) => {
+                    payments::take(records, ev).await.map_err(|e| e.message)
+                }
                 _ => Ok(()),
             }
         })
@@ -154,14 +191,25 @@ impl Extension for Support {
             .merge(ask::router())
             .merge(rating::router())
             .merge(customers::router())
+            .merge(mail_rules::router())
+            .merge(payments::router())
+            .merge(sos::router())
+            .merge(alerts::router())
+            .merge(visitor_chat::router())
     }
 
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         help::router()
+            .merge(mail_rules::public_router())
+            .merge(my_tickets::public_router())
+            .merge(sos::public_router())
+            .merge(visitor_chat::public_router())
     }
 
     fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
-        vec![rating::page()]
+        let mut all = my_tickets::pages();
+        all.push(rating::page());
+        all
     }
 
     fn ai_prompts(&self) -> Vec<PromptDef> {

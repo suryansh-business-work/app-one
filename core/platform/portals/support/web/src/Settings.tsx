@@ -3,7 +3,7 @@
  * customers get (WhatsApp updates, the public help page, the AI check of callback reasons), the Report a Problem form (categories, prompt, minimum length, screenshots) and the rules for learnings. Everyone
  * sees them; owners and admins change them.
  */
-import { ApiError, Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import { ApiError, Card, check, CodeBlock, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -29,6 +29,8 @@ type Draft = {
   slaLowHours: string;
   reopenDays: string;
   utcOffsetMinutes: string;
+  chatWelcome: string;
+  helpExtras: string[];
   problemQuestion: string;
   problemHint: string;
   problemMinLength: string;
@@ -46,6 +48,12 @@ const CUSTOMER_SWITCHES: Array<[string, string, string]> = [
   ['customerWhatsapp', 'Also tell customers by WhatsApp', 'Ticket updates go to their phone number as well as their email. WhatsApp is connected in Integrations.'],
   ['publicHelp', 'Public help page', 'Anyone can read the FAQs and published articles, ask a question, report a problem or ask for a call.'],
   ['callbackAiCheck', 'AI checks callback reasons', 'When a reason on the help page is unclear, the customer is asked to say more.'],
+];
+/** What the help page can also offer. */
+const EXTRAS: Array<[string, string, string]> = [
+  ['chat', 'Live chat', 'Visitors chat with the team on the help page, and on your own website with the chat button.'],
+  ['tickets', 'My tickets', 'Customers get a personal link to read and answer their tickets. Emails about a ticket carry one too.'],
+  ['sos', 'Urgent help', 'Someone in trouble sends an alert with their place. It rings on every open Support page until a colleague takes it.'],
 ];
 const SWITCHES: Array<[string, string]> = [
   ['learningThumbnail', 'A thumbnail is required'],
@@ -68,6 +76,8 @@ export function draftOf(s: SupportSettings): Draft {
     slaLowHours: String(s.sla.low),
     reopenDays: String(s.reopenDays),
     utcOffsetMinutes: String(s.utcOffsetMinutes),
+    chatWelcome: s.chatWelcome,
+    helpExtras: s.helpExtras,
     problemQuestion: s.problem.question,
     problemHint: s.problem.hint,
     problemMinLength: String(s.problem.minLength),
@@ -78,7 +88,7 @@ export function draftOf(s: SupportSettings): Draft {
     learningMinSeconds: String(l.minSeconds),
     learningMaxSeconds: String(l.maxSeconds),
     switches: {
-      customerWhatsapp: s.customerWhatsapp, publicHelp: s.publicHelp, callbackAiCheck: s.callbackAiCheck,
+      customerWhatsapp: s.customerWhatsapp, publicHelp: s.publicHelp, callbackAiCheck: s.callbackAiCheck, chatAi: s.chatAi,
       learningThumbnail: l.thumbnail, learningDescription: l.description, learningVertical: l.vertical, learningComments: l.comments,
       learningShare: l.share, learningDownload: l.download, learningSave: l.save, learningRating: l.rating, learningInsights: l.insights,
     },
@@ -95,6 +105,8 @@ export function bodyOf(d: Draft): Record<string, unknown> {
     slaLowHours: Number(d.slaLowHours),
     reopenDays: Number(d.reopenDays),
     utcOffsetMinutes: Number(d.utcOffsetMinutes),
+    chatWelcome: d.chatWelcome.trim(),
+    helpExtras: d.helpExtras,
     problemQuestion: d.problemQuestion.trim(),
     problemHint: d.problemHint.trim(),
     problemMinLength: Number(d.problemMinLength),
@@ -108,6 +120,9 @@ export function bodyOf(d: Draft): Record<string, unknown> {
     ...d.switches,
   };
 }
+
+/** The line an organization puts on its own website to get the chat button (web/public/chat.js). */
+export const chatTag = (origin: string, org: string) => `<script defer src="${origin}/chat.js" data-org="${org}"></script>`;
 
 export function Settings({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -195,9 +210,39 @@ export function Settings({ title }: Readonly<{ title: string }>) {
               <FormHelperText sx={{ mt: 0 }}>{help}</FormHelperText>
             </Box>
           ))}
-          {draft.switches.publicHelp && <Link href={`/help/${org.slug}`} target="_blank" rel="noreferrer" variant="body2">Open the help page</Link>}
+          {draft.switches.publicHelp && (
+            <>
+              <Typography variant="subtitle2">The help page also offers</Typography>
+              {EXTRAS.map(([key, label, help]) => (
+                <Box key={key}>
+                  <FormControlLabel
+                    label={label}
+                    control={<Checkbox checked={draft.helpExtras.includes(key)} disabled={readOnly} onChange={(e) => set('helpExtras', EXTRAS.map(([k]) => k).filter((k) => (k === key ? e.target.checked : draft.helpExtras.includes(k))))} />}
+                  />
+                  <FormHelperText sx={{ mt: 0 }}>{help}</FormHelperText>
+                </Box>
+              ))}
+              <Link href={`/help/${org.slug}`} target="_blank" rel="noreferrer" variant="body2">Open the help page</Link>
+            </>
+          )}
         </Stack>
       </Card>
+      {draft.switches.publicHelp && draft.helpExtras.includes('chat') && (
+        <Card title="Live chat with visitors">
+          <Stack spacing={1.5}>
+            <TextField label="First line of the chat" size="small" value={draft.chatWelcome} onChange={(e) => set('chatWelcome', e.target.value)} error={Boolean(errors.chatWelcome)} helperText={errors.chatWelcome} disabled={readOnly} />
+            <Box>
+              <FormControlLabel label="AI answers chats first" control={<Switch checked={draft.switches.chatAi!} disabled={readOnly} onChange={(e) => set('switches', { ...draft.switches, chatAi: e.target.checked })} />} />
+              <FormHelperText sx={{ mt: 0 }}>It answers from the FAQs and published articles, and gives the chat to the team when it cannot help or the visitor asks for a person.</FormHelperText>
+            </Box>
+            <Box>
+              <Typography variant="subtitle2">Chat button for your website</Typography>
+              <Typography variant="body2" color="text.secondary">Put this line at the end of every page.</Typography>
+              <CodeBlock label="Chat button code" text={chatTag(window.location.origin, org.slug)} />
+            </Box>
+          </Stack>
+        </Card>
+      )}
       <Card title="Report a Problem form">
         <Stack spacing={1.5}>
           <Typography variant="subtitle2">Categories</Typography>

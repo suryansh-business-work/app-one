@@ -31,6 +31,43 @@ export const feedbackSchema = z.object({
   comment: z.string().trim().max(1000, tooLong(1000)),
 });
 
+/** Who a chat's visitor is. */
+export const visitorSchema = z.object({
+  visitor: z.string().trim().min(1, "Enter the visitor's name").max(120, tooLong(120)),
+  email: optionalEmail('Enter a valid email'),
+  phone: z.string().trim().max(40, tooLong(40)),
+});
+
+/** A chat a visitor starts: only the message is needed. */
+export const startChatSchema = z.object({
+  visitor: z.string().trim().max(120, tooLong(120)),
+  email: optionalEmail('Enter a valid email'),
+  message: z.string().trim().min(1, 'Write a message').max(2000, tooLong(2000)),
+});
+
+/** The address a customer's list of tickets goes to. */
+export const myTicketsSchema = z.object({ email: z.string().trim().min(1, 'Enter your email').regex(EMAIL, 'Enter a valid email') });
+
+/** A new ticket from a customer's own page. */
+export const customerTicketSchema = z.object({
+  subject: z.string().trim().min(1, 'Subject is required').max(200, tooLong(200)),
+  message: z.string().trim().min(1, 'Message is required').max(10000, tooLong(10000)),
+});
+
+const digits = (v: string) => v.replace(/\D/g, '').length;
+/** An urgent alert: a way to reach the person, and little else. */
+export const urgentSchema = z
+  .object({
+    name: z.string().trim().max(120, tooLong(120)),
+    phone: z.string().trim().refine((v) => !v || digits(v) >= 6, 'Enter a valid phone number'),
+    email: optionalEmail('Enter a valid email'),
+    message: z.string().trim().max(1000, tooLong(1000)),
+    place: z.string().trim().max(300, tooLong(300)),
+  })
+  .refine((v) => v.phone || v.email, { message: 'Enter a phone number, so we can reach you', path: ['phone'] });
+
+export const resolutionSchema = z.object({ resolution: z.string().trim().min(1, 'Write how it ended').max(2000, tooLong(2000)) });
+
 /** A question from the public help page. */
 export const questionSchema = z.object({
   question: z.string().trim().min(1, 'Question is required').min(5, 'Use at least 5 characters').max(500, tooLong(500)),
@@ -129,6 +166,7 @@ export const settingsSchema = z
     slaLowHours: slaHours,
     reopenDays: whole(0, 30),
     utcOffsetMinutes: whole(-720, 840),
+    chatWelcome: z.string().trim().max(300, tooLong(300)),
     problemQuestion: z.string().trim().max(500, tooLong(500)),
     problemHint: z.string().trim().max(500, tooLong(500)),
     problemMinLength: whole(1, 5000),

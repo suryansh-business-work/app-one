@@ -3,6 +3,7 @@
 //! plain record save cannot: numbering, response times, status moves, threads, alerts and checks.
 
 use crate::Support;
+use crate::mail_rules;
 use crate::rules::{
     self, Activity, LearningFacts, LearningInput, ReplyContext, Settings, SettingsInput,
     TicketInput, TranscriptLine, flag, iso, now_ms, number, parse_ms, text,
@@ -11,7 +12,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use mongodb::bson::Document;
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::http::{AppState, limited};
 use portal_engine::live::Audience;
 use portal_engine::records::{Actor, ListQuery, Outcome, RecordView, Records};
@@ -63,7 +66,14 @@ pub fn router(_ext: Arc<Support>) -> Router<AppState> {
         )
         .route("/o/{org}/support/problems", post(report_problem))
         .route("/o/{org}/support/learnings", post(create_learning))
-        .route("/o/{org}/support/learnings/{id}", put(update_learning))
+        .route(
+            "/o/{org}/support/learnings/{id}",
+            put(update_learning).delete(delete_learning),
+        )
+        .route(
+            "/o/{org}/support/learnings/{id}/status",
+            post(learning_status),
+        )
         .route(
             "/o/{org}/support/learnings/{id}/activity",
             post(learning_activity),
@@ -187,11 +197,39 @@ pub async fn queue(
     if let Some(Value::String(s)) = v.get_mut("subject") {
         *s = s.chars().take(500).collect();
     }
-    create(records, org, "outbox", v, email).await
+    let full = text(&v, "body").unwrap_or_default();
+    let kept = rules::without_links(&full);
+    if kept == full || text(&v, "status").as_deref() != Some("queued") {
+        return create(records, org, "outbox", v, email).await;
+    }
+    // Only the message that leaves carries the link. The record is saved as "sending", which nobody sends, and the
+    // event that hands the message to Communications is written here with the whole text.
+    v.insert("body".into(), json!(kept));
+    v.insert("status".into(), json!("sending"));
+    let made = create(records, org, "outbox", v, email).await?;
+    if records.events {
+        let mut values = made.values.clone();
+        values.insert("body".into(), json!(full));
+        values.insert("status".into(), json!("queued"));
+        let ev = Envelope::new(
+            "support.outbox.created",
+            "support",
+            org,
+            email,
+            0,
+            json!({ "id": made.id, "title": text(&values, "subject"), "values": values, "changed": [], "source": null }),
+        );
+        records
+            .db
+            .collection::<Document>(OUTBOX)
+            .insert_one(ev.outbox_doc())
+            .await?;
+    }
+    Ok(made)
 }
 
 /// One alert per active rule for `event`, linked to the record it is about.
-async fn alert(
+pub async fn alert(
     records: &Records,
     org: &str,
     event: &str,
@@ -236,7 +274,7 @@ pub fn file_ids(list: &[Value]) -> Value {
 }
 
 /// Whose address goes on a record: a person's, none for a tool (`mcp@support` is nobody's address).
-fn address(by: &str) -> Value {
+pub fn address(by: &str) -> Value {
     if is_email(by) { json!(by) } else { Value::Null }
 }
 
@@ -513,7 +551,7 @@ pub struct ReplyInput {
 }
 
 /// Whether a customer's message may still open `ticket` again.
-fn customer_may_reply(ticket: &RecordView, s: &Settings) -> ApiResult<()> {
+pub fn customer_may_reply(ticket: &RecordView, s: &Settings) -> ApiResult<()> {
     let status = text(&ticket.values, "status").unwrap_or_default();
     let resolved = text(&ticket.values, "resolvedAt").and_then(|r| parse_ms(&r));
     if rules::is_done(&status)
@@ -544,7 +582,7 @@ pub async fn add_reply(
     }
     let mut reply = obj(json!({
         "ticket": ticket.id, "author": author, "role": role,
-        "body": if body.is_empty() { "(attachment)".to_owned() } else { body.clone() },
+        "body": if body.is_empty() { "(attachment)".to_owned() } else { rules::without_links(&body) },
         "attachments": file_ids(attachments),
     }));
     if role != "customer" {
@@ -606,6 +644,9 @@ async fn tell_reply(
             body.push_str("\n\n");
         }
         body.push_str(&rules::files_line(files));
+    }
+    if let Some(line) = crate::my_tickets::page_line(records, org, ticket, email).await? {
+        body.push_str(&line);
     }
     let message = |channel: &str, to: String| {
         json!({
@@ -671,7 +712,7 @@ async fn ticket_reply(
     Ok(Json(ticket_answer(&state.records, &org, saved).await?))
 }
 
-async fn system_note(
+pub async fn system_note(
     records: &Records,
     org: &str,
     ticket: &str,
@@ -752,6 +793,8 @@ pub async fn tell_customer(
     let v = &ticket.values;
     let no = number_of(ticket);
     let subject = format!("{what}: {} [{no}]", text(v, "subject").unwrap_or_default());
+    let page = crate::my_tickets::page_line(records, org, ticket, email).await?;
+    let body = format!("{body}{}", page.unwrap_or_default());
     let message = |channel: &str, to: String| {
         json!({ "subject": subject, "kind": "update", "channel": channel, "to": to, "body": body,
                 "ticketNo": no, "ticket": ticket.id })
@@ -887,7 +930,12 @@ pub struct TriageInput {
 }
 
 /// `assignee` may hold a ticket: a colleague who can open Support, or the person assigning it to themselves.
-async fn check_assignee(records: &Records, org: &str, assignee: &str, by: &str) -> ApiResult<()> {
+pub async fn check_assignee(
+    records: &Records,
+    org: &str,
+    assignee: &str,
+    by: &str,
+) -> ApiResult<()> {
     if !is_email(assignee) {
         return Err(field_error("assignee", "Enter a valid email"));
     }
@@ -914,7 +962,11 @@ async fn tell_assignee(
     }
     let no = number_of(ticket);
     let subject = text(&ticket.values, "subject").unwrap_or_default();
-    let who = records.staff().name_of(by).await?;
+    let who = if by == crate::SYSTEM {
+        "A mail rule".to_owned()
+    } else {
+        records.staff().name_of(by).await?
+    };
     let link = format!(
         "{}/o/{org}/tickets?ticket={}",
         portal_engine::config::portal_url("support"),
@@ -1299,12 +1351,12 @@ async fn callback_outcome(
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct ChatInput {
-    visitor: String,
-    email: String,
-    phone: String,
-    message: String,
-    page_url: String,
+pub struct ChatInput {
+    pub visitor: String,
+    pub email: String,
+    pub phone: String,
+    pub message: String,
+    pub page_url: String,
 }
 
 pub async fn messages_of(records: &Records, org: &str, chat: &str) -> ApiResult<Vec<RecordView>> {
@@ -1320,11 +1372,14 @@ pub async fn chat_answer(records: &Records, org: &str, chat: RecordView) -> ApiR
         .await?;
     let chat = c.remove(0);
     let messages = messages_of(records, org, &chat.id).await?;
-    Ok(json!({ "chat": view(&chat), "messages": messages.iter().map(view).collect::<Vec<_>>() }))
+    let presence = crate::visitor_chat::presence(records, org, &chat.id).await?;
+    Ok(
+        json!({ "chat": view(&chat), "messages": messages.iter().map(view).collect::<Vec<_>>(), "presence": presence }),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn post_message(
+pub async fn post_message(
     records: &Records,
     org: &str,
     chat: &str,
@@ -1344,14 +1399,15 @@ async fn post_message(
     Ok(())
 }
 
-async fn start_chat(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<ChatInput>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let (email, _) = person(&state, &headers, &org).await?;
-    let records = &state.records;
+/// Starts a chat with the visitor's first message. `with_ai`: the assistant answers first, so the team is alerted only
+/// when it hands the chat over.
+pub async fn open_chat(
+    records: &Records,
+    org: &str,
+    input: &ChatInput,
+    with_ai: bool,
+    email: &str,
+) -> ApiResult<RecordView> {
     let mut e = FieldErrors::new();
     if input.visitor.trim().is_empty() {
         e.insert("visitor".into(), "Enter the visitor's name".into());
@@ -1366,7 +1422,7 @@ async fn start_chat(
     let now = iso(now_ms());
     let mut v = obj(json!({
         "visitor": input.visitor.trim(), "status": "waiting", "lastMessageAt": now,
-        "lastMessage": rules::preview_of(&input.message), "unread": 1,
+        "lastMessage": rules::preview_of(&input.message), "unread": 1, "withAi": with_ai,
     }));
     for (k, val) in [
         ("email", &input.email),
@@ -1377,38 +1433,52 @@ async fn start_chat(
             v.insert(k.into(), json!(val.trim()));
         }
     }
-    let chat = create(records, &org, "chats", v, &email).await?;
+    let chat = create(records, org, "chats", v, email).await?;
     let no = rules::ticket_no("CH", &chat.id);
     let chat = save(
         records,
-        &org,
+        org,
         "chats",
         &chat,
         obj(json!({ "chatNo": no })),
-        &email,
+        email,
     )
     .await?;
     post_message(
         records,
-        &org,
+        org,
         &chat.id,
         input.visitor.trim(),
         "visitor",
         input.message.trim(),
         &[],
-        &email,
+        email,
     )
     .await?;
-    alert(
-        records,
-        &org,
-        "chat-started",
-        &format!("{no} {}", input.visitor.trim()),
-        &rules::preview_of(&input.message),
-        ("", ""),
-        &email,
-    )
-    .await?;
+    if !with_ai {
+        alert(
+            records,
+            org,
+            "chat-started",
+            &format!("{no} {}", input.visitor.trim()),
+            &rules::preview_of(&input.message),
+            ("", ""),
+            email,
+        )
+        .await?;
+    }
+    Ok(chat)
+}
+
+async fn start_chat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<ChatInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let (email, _) = person(&state, &headers, &org).await?;
+    let records = &state.records;
+    let chat = open_chat(records, &org, &input, false, &email).await?;
     Ok((
         StatusCode::CREATED,
         Json(chat_answer(records, &org, chat).await?),
@@ -1457,7 +1527,7 @@ async fn claim(
         org,
         "chats",
         &chat,
-        obj(json!({ "agent": email, "status": status, "lastMessageAt": iso(now_ms()), "lastMessage": notice })),
+        obj(json!({ "agent": email, "status": status, "withAi": false, "lastMessageAt": iso(now_ms()), "lastMessage": notice })),
         email,
     )
     .await
@@ -1479,6 +1549,12 @@ pub async fn send_chat(
     };
     let body = rules::check_body(&input.body, input.attachments.len())
         .map_err(|_| field_error("body", "Message text or attachment required"))?;
+    if rules::without_links(&body) != body {
+        return Err(field_error(
+            "body",
+            "Send a personal link by email: the whole team can read the chat",
+        ));
+    }
     let status = text(&chat.values, "status").unwrap_or_else(|| "waiting".into());
     let mut set = Map::new();
     if role == "agent" {
@@ -1495,6 +1571,8 @@ pub async fn send_chat(
         )
         .await?;
         set.insert("unread".into(), json!(0));
+        set.insert("agentReadAt".into(), json!(iso(now_ms())));
+        set.insert("withAi".into(), json!(false));
         if status == "waiting" {
             set.insert("status".into(), json!("active"));
         }
@@ -1570,21 +1648,21 @@ pub async fn close_chat(
     id: &str,
     email: &str,
 ) -> ApiResult<RecordView> {
+    close_with(records, org, id, &format!("Chat closed by {email}."), email).await
+}
+
+pub async fn close_with(
+    records: &Records,
+    org: &str,
+    id: &str,
+    line: &str,
+    email: &str,
+) -> ApiResult<RecordView> {
     let chat = live(records, org, "chats", id).await?;
     if text(&chat.values, "status").as_deref() == Some("closed") {
         return Ok(chat);
     }
-    post_message(
-        records,
-        org,
-        id,
-        "System",
-        "system",
-        &format!("Chat closed by {email}."),
-        &[],
-        email,
-    )
-    .await?;
+    post_message(records, org, id, "System", "system", line, &[], email).await?;
     save(
         records,
         org,
@@ -1653,7 +1731,7 @@ async fn chat_read(
             &org,
             "chats",
             &chat,
-            obj(json!({ "unread": 0 })),
+            obj(json!({ "unread": 0, "agentReadAt": iso(now_ms()) })),
             &email,
         )
         .await?
@@ -2089,6 +2167,66 @@ async fn update_learning(
     Ok(Json(json!({ "learning": view(&saved) })))
 }
 
+/// Publishes a learning or takes it back to draft.
+pub async fn publish_learning(
+    records: &Records,
+    org: &str,
+    id: &str,
+    status: &str,
+    email: &str,
+) -> ApiResult<RecordView> {
+    if !matches!(status, "published" | "draft") {
+        return Err(field_error("status", "Choose one of the options."));
+    }
+    let current = live(records, org, "learnings", id).await?;
+    if text(&current.values, "status").as_deref() == Some(status) {
+        return Ok(current);
+    }
+    let set = obj(json!({ "status": status }));
+    save(records, org, "learnings", &current, set, email).await
+}
+
+async fn learning_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(input): Json<StatusInput>,
+) -> ApiResult<Json<Value>> {
+    let (email, _) = person(&state, &headers, &org).await?;
+    let saved = publish_learning(&state.records, &org, &id, &input.status, &email).await?;
+    Ok(Json(json!({ "learning": view(&saved) })))
+}
+
+/// Takes a learning off every list. What people watched stays in the insights.
+pub async fn remove_learning(records: &Records, org: &str, id: &str, email: &str) -> ApiResult<()> {
+    let current = live(records, org, "learnings", id).await?;
+    match records
+        .set_deleted(
+            org,
+            "learnings",
+            id,
+            true,
+            Some(current.version),
+            &Actor::person(email),
+        )
+        .await?
+    {
+        Outcome::Done(_) => Ok(()),
+        Outcome::Conflict(now) => Err(ApiError::conflict(view(&now))),
+        Outcome::NotFound => Err(ApiError::not_found("Learning not found")),
+    }
+}
+
+async fn delete_learning(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let (email, _) = person(&state, &headers, &org).await?;
+    remove_learning(&state.records, &org, &id, &email).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct ActivityInput {
@@ -2345,6 +2483,23 @@ pub struct InboundInput {
     pub thread_id: String,
 }
 
+/// The ticket whose number the email's subject quotes, when it is the sender's own.
+async fn quoted_ticket(
+    records: &Records,
+    org: &str,
+    input: &InboundInput,
+) -> ApiResult<Option<RecordView>> {
+    let Some(no) = mail_rules::quoted_number(&input.subject) else {
+        return Ok(None);
+    };
+    let mut m = Map::new();
+    m.insert("ticketNo".into(), json!(no));
+    let found = records.all(org, "tickets", &m).await?;
+    Ok(found.into_iter().find(|t| {
+        text(&t.values, "email").is_some_and(|e| e.eq_ignore_ascii_case(input.from_email.trim()))
+    }))
+}
+
 /// An email that arrived in a support mailbox: the first one of a thread opens a ticket (or a problem report) and
 /// is answered with the mailbox's reply; a later one on the same thread is added to that ticket.
 pub async fn receive_mail(
@@ -2408,6 +2563,28 @@ pub async fn receive_mail(
             return Ok(json!({ "skipped": "This thread was answered already.", "threaded": true }));
         }
     }
+    // Someone who quotes their ticket's number is answering it, also from a new thread.
+    if let Some(ticket) = quoted_ticket(records, org, input).await? {
+        let author = if input.from_name.trim().is_empty() {
+            input.from_email.trim()
+        } else {
+            input.from_name.trim()
+        };
+        let saved = add_reply(
+            records,
+            org,
+            &ticket,
+            "customer",
+            author,
+            &input.body,
+            &[],
+            email,
+        )
+        .await?;
+        return Ok(json!({ "ticket": view(&saved), "threaded": true }));
+    }
+    // A forwarded email may quote a personal link of ours.
+    let said = rules::without_links(input.body.trim());
     let subject = if input.subject.trim().is_empty() {
         "Email to support".to_owned()
     } else {
@@ -2429,21 +2606,40 @@ pub async fn receive_mail(
             json!({ "reporter": if sender.is_empty() { input.from_email.trim() } else { sender.as_str() }, "email": input.from_email.trim(), "platform": "email", "sourceScreen": subject }),
         );
         v.retain(|_, x| !x.is_null());
-        let made = file_problem(records, org, v, &category, &input.body, &[], email).await?;
+        let made = file_problem(records, org, v, &category, &said, &[], email).await?;
         (
             text(&made.values, "reportNo").unwrap_or_default(),
             ("problem", made.id),
         )
     } else {
-        let t = TicketInput {
+        let words = mail_rules::of(&mailbox);
+        let sorted = mail_rules::first_match(&words, &subject, &said);
+        let mut t = TicketInput {
             subject: subject.clone(),
             customer: sender.clone(),
             email: input.from_email.trim().to_owned(),
             channel: Some("email".into()),
-            description: input.body.trim().chars().take(10_000).collect(),
+            description: said.chars().take(10_000).collect(),
             ..TicketInput::default()
         };
+        if let Some((rule, _)) = sorted {
+            let some = |s: &String| (!s.is_empty()).then(|| s.clone());
+            t.category = some(&rule.category);
+            t.priority = some(&rule.priority);
+            // A colleague who left the team gets nothing; the ticket waits for anyone.
+            if !rule.assignee.is_empty() && records.staff().is_staff(org, &rule.assignee).await? {
+                t.assignee.clone_from(&rule.assignee);
+            }
+        }
         let made = open_ticket(records, org, &t, email).await?;
+        if let Some((_, word)) = sorted {
+            let line = format!("Sorted by a mail rule: the email says \"{word}\".");
+            system_note(records, org, &made.id, line, email).await?;
+        }
+        if !t.assignee.is_empty() {
+            // The rule gave it to them, not whoever brought the email in: they hear it in any case.
+            tell_assignee(records, org, &made, &t.assignee, crate::SYSTEM).await?;
+        }
         (
             text(&made.values, "ticketNo").unwrap_or_default(),
             ("ticket", made.id),

@@ -1,4 +1,4 @@
-//! The lists of Support's pages (tickets, callbacks, problems, chats), as a table asks for them: search, a filter per
+//! The lists of Support's pages (tickets, callbacks, problems, chats, urgent alerts…), as a table asks for them: search, a filter per
 //! column, any column's sort, pages, and "most urgent first". The plain record list answers one value per column and
 //! only for fields marked as filters; this one also answers dates, text, several values and whose a ticket is.
 //! With it, one change for many tickets at once.
@@ -21,13 +21,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The modules whose pages use it.
-pub const TABLES: [&str; 6] = [
+pub const TABLES: [&str; 7] = [
     "tickets",
     "callbacks",
     "problems",
     "chats",
     "faq-submissions",
     "learnings",
+    "sos-alerts",
 ];
 const PAGE_SIZES: [i64; 4] = [10, 25, 50, 100];
 /// Tickets one bulk change may cover.
