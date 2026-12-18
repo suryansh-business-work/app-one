@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Callbacks } from './Callbacks.tsx';
 import { custom } from './custom.tsx';
+import { Customers } from './Customers.tsx';
 import { FaqSubmissions } from './FaqSubmissions.tsx';
 import { LearningInsights } from './LearningInsights.tsx';
 import { Learnings } from './Learnings.tsx';
@@ -17,6 +18,7 @@ describe('custom sections', () => {
       callbacks: Callbacks,
       'live-chat': LiveChat,
       problems: Problems,
+      customers: Customers,
       'faq-submissions': FaqSubmissions,
       learnings: Learnings,
       'learning-insights': LearningInsights,

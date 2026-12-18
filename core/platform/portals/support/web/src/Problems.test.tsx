@@ -2,28 +2,28 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { agent, API, M, page, settings, ticket } from './fixtures.ts';
+import { agent, API, definition, lastQuery, M, rows, settings, T, ticket } from './fixtures.ts';
 import { Problems } from './Problems.tsx';
 
 const report = record(
   { reportNo: 'RPT-000001', reporter: 'Asha', email: 'asha@example.com', category: 'Bug', message: 'The map does not load.', platform: 'android', deviceModel: 'Pixel 8', status: 'open', screenshots: [{ id: 'f1', name: 'map.png', mime: 'image/png', size: 10 }] },
   { id: 'p1', version: 4 },
 );
-const list = () => renderPage(<Problems title="Reported problems" />, { session: agent });
-const detail = () => renderPage(<Problems title="Reported problems" />, { session: agent, path: '/o/acme?problem=p1' });
+const list = () => renderPage(<Problems title="Reported problems" />, { definition, session: agent });
+const detail = () => renderPage(<Problems title="Reported problems" />, { definition, session: agent, path: '/o/acme?problem=p1' });
 
 describe('Reported problems', () => {
   it('lists open reports', async () => {
-    const api = mockApi({ [`GET ${M('problems')}`]: page([report]) });
+    const api = mockApi({ [T('problems')]: rows([report]) });
     list();
     expect(await screen.findByText('RPT-000001')).toBeInTheDocument();
     expect(screen.getByText('Android')).toBeInTheDocument();
-    expect(api.calls[0]?.query.get('f.status')).toBe('open');
+    expect(lastQuery(api, 'problems').filters).toEqual([{ field: 'status', op: 'eq', value: 'open' }]);
   });
 
   it('takes a report down with the categories and length from Settings', async () => {
     const api = mockApi({
-      [`GET ${M('problems')}`]: page([]),
+      [T('problems')]: rows([]),
       [`GET ${API}/settings`]: settings,
       [`POST ${API}/problems`]: { problem: report },
       [`GET ${M('problems')}/p1`]: report,
@@ -83,30 +83,29 @@ describe('Reported problems', () => {
     expect(await screen.findByText('This record does not exist.')).toBeInTheDocument();
   });
 
-  it('shows a bare report in the list, searches, and opens it from the row or the button', async () => {
+  it('shows a bare report in the list, searches, and opens it from the row', async () => {
     const bare = record({ reporter: 'Kiran', message: 'Odd', platform: 'fax', status: 'open' }, { id: 'p2' });
-    const api = mockApi({ [`GET ${M('problems')}`]: page([bare]), [`GET ${M('problems')}/p2`]: bare });
+    const api = mockApi({ [T('problems')]: rows([bare]), [`GET ${M('problems')}/p2`]: bare });
     list();
-    const row = (await screen.findByText('Kiran')).closest('tr')!;
+    const row = await screen.findByLabelText('Open Kiran');
     expect(within(row).getAllByText('—')).toHaveLength(2);
-    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'odd' } });
-    await waitFor(() => expect(api.to(`GET ${M('problems')}`).at(-1)?.query.get('q')).toBe('odd'));
-    await userEvent.click(within(screen.getByText('Kiran').closest('tr')!).getByText('Odd'));
+    fireEvent.change(screen.getByLabelText('Reporter, message or report number'), { target: { value: 'odd' } });
+    await waitFor(() => expect(lastQuery(api, 'problems').q).toBe('odd'));
+    await userEvent.click(within(screen.getByLabelText('Open Kiran')).getByText('Odd'));
     expect(await screen.findByText('Report · Problem')).toBeInTheDocument();
     expect(screen.getByText('No screenshots.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '← All reports' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Report' }));
-    expect(await screen.findByText('Report · Problem')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Open Kiran')).toBeInTheDocument();
   });
 
   it('shows when the list cannot be loaded', async () => {
-    mockApi({ [`GET ${M('problems')}`]: { status: 500, body: { error: 'Reports are down' } } });
+    mockApi({ [T('problems')]: { status: 500, body: { error: 'Reports are down' } } });
     list();
     expect(await screen.findByText('Reports are down')).toBeInTheDocument();
   });
 
   it('still checks a report when the settings are missing, and closes on Cancel', async () => {
-    const api = mockApi({ [`GET ${M('problems')}`]: page([]), [`GET ${API}/settings`]: { status: 500, body: { error: 'Settings are down' } } });
+    const api = mockApi({ [T('problems')]: rows([]), [`GET ${API}/settings`]: { status: 500, body: { error: 'Settings are down' } } });
     list();
     await userEvent.click(await screen.findByRole('button', { name: 'Report a problem' }));
     let dialog = screen.getByRole('dialog');

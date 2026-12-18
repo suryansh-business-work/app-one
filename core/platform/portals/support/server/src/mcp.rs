@@ -1,0 +1,506 @@
+//! MCP tools of Support: what the pages do, through the same functions, so a tool numbers, times and tells people
+//! exactly like a click. Reads answer what a page shows; writes need a reason; changing many tickets at once and
+//! emailing a transcript also need `confirm: true`.
+
+use crate::routes::{
+    self, CallbackInput, FaqInput, OutcomeInput, ProblemInput, ReplyInput, TriageInput,
+};
+use crate::rules::{TicketInput, text};
+use crate::table::{self, Change, Filter, Selection};
+use crate::transcripts::{self, About};
+use crate::{ask, customers, rating};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::mcp::{McpTool, ToolCall, schemars};
+use portal_engine::records::RecordView;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+macro_rules! args {
+    ($(#[$doc:meta])* $name:ident { $($(#[$field_doc:meta])* $field:ident: $kind:ty,)* }) => {
+        $(#[$doc])*
+        #[derive(Deserialize, schemars::JsonSchema)]
+        #[schemars(crate = "portal_engine::mcp::schemars")]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct $name { $($(#[$field_doc])* $field: $kind,)* }
+    };
+}
+
+args!(TicketArgs {
+    /// The ticket's id.
+    ticket: String,
+});
+args!(ListArgs {
+    /// tickets, callbacks, problems, chats, faq-submissions or learnings.
+    table: String,
+    /// Words to search for.
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    filters: Vec<Filter>,
+    /// The field to sort by, with "-" in front for newest or highest first.
+    #[serde(default)]
+    sort: Option<String>,
+    /// Tickets only: open, overdue and urgent ones first.
+    #[serde(default)]
+    urgent_first: bool,
+    /// From 1.
+    #[serde(default)]
+    page: u64,
+});
+args!(OpenArgs {
+    subject: String,
+    /// What the customer wrote or said.
+    description: String,
+    #[serde(default)]
+    customer: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    phone: String,
+    /// One of the ticket categories of this organization.
+    #[serde(default)]
+    category: Option<String>,
+    /// low, medium, high or urgent.
+    #[serde(default)]
+    priority: Option<String>,
+    /// One of the ticket channels.
+    #[serde(default)]
+    channel: Option<String>,
+    /// The email of a colleague who can open Support.
+    #[serde(default)]
+    assignee: String,
+});
+args!(ReplyArgs {
+    /// The ticket's or chat's id.
+    id: String,
+    body: String,
+    /// agent (default, the customer gets it), note (the team only, tickets only) or customer (logs what they said;
+    /// visitor for a chat).
+    #[serde(default)]
+    role: Option<String>,
+});
+args!(StatusArgs {
+    ticket: String,
+    /// open, waiting-on-customer, resolved or closed. The customer is told about the last two.
+    status: String,
+});
+args!(TriageArgs {
+    ticket: String,
+    /// low, medium, high or urgent.
+    #[serde(default)]
+    priority: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    /// A colleague's email, or "" to unassign.
+    #[serde(default)]
+    assignee: Option<String>,
+});
+args!(ReopenArgs {
+    ticket: String,
+    /// Why, for the conversation.
+    #[serde(default)]
+    why: String,
+});
+args!(BulkArgs {
+    /// The tickets' ids, at most 500.
+    tickets: Vec<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    priority: Option<String>,
+    /// A colleague's email, or "" to unassign.
+    #[serde(default)]
+    assignee: Option<String>,
+});
+args!(TranscriptArgs {
+    /// ticket or chat.
+    of: String,
+    id: String,
+});
+args!(SendTranscriptArgs {
+    /// ticket or chat.
+    of: String,
+    id: String,
+    /// Leave out for the customer's own address.
+    #[serde(default)]
+    to: String,
+});
+args!(CustomerArgs {
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    phone: String,
+});
+args!(CallbackArgs {
+    name: String,
+    phone: String,
+    #[serde(default)]
+    email: String,
+    /// What the customer wants to talk about.
+    #[serde(default)]
+    about: String,
+    #[serde(default)]
+    preferred_time: Option<String>,
+});
+args!(AboutArgs {
+    /// The reason the customer gave.
+    about: String,
+});
+args!(OutcomeArgs {
+    callback: String,
+    /// contacted or closed.
+    action: String,
+    #[serde(default)]
+    duration_minutes: Option<f64>,
+    #[serde(default)]
+    conclusion: Option<String>,
+});
+args!(ChatArgs {
+    /// The chat's id.
+    chat: String,
+});
+args!(QuestionArgs {
+    /// The submitted question's id.
+    submission: String,
+    question: String,
+    answer: String,
+    #[serde(default)]
+    category: Option<String>,
+});
+args!(SubmissionArgs {
+    /// The submitted question's id.
+    submission: String,
+});
+args!(ProblemArgs {
+    /// One of the problem categories in Settings.
+    category: String,
+    message: String,
+    /// Who reported it.
+    reporter: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    phone: String,
+});
+args!(ThreadsArgs {
+    /// One mailbox's id; leave out for all.
+    #[serde(default)]
+    mailbox: Option<String>,
+});
+
+fn about(of: &str) -> ApiResult<About> {
+    match of {
+        "ticket" => Ok(About::Ticket),
+        "chat" => Ok(About::Chat),
+        _ => Err(ApiError::bad_request("of must be ticket or chat.")),
+    }
+}
+
+fn record(r: &RecordView) -> Value {
+    routes::view(r)
+}
+
+async fn whole(call: &ToolCall, ticket: RecordView) -> ApiResult<Value> {
+    routes::ticket_answer(&call.state.records, &call.org, ticket).await
+}
+
+pub fn tools() -> Vec<McpTool> {
+    let mut all = ticket_tools();
+    all.extend(other_tools());
+    all
+}
+
+fn ticket_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "support_list",
+            "List tickets, callbacks, problems, chats, questions or learnings like their page: search, filter by any column (also dates and assignee), sort, 25 a page.",
+            |call: ToolCall, a: ListArgs| async move {
+                let q = table::Query {
+                    q: a.q,
+                    page: a.page,
+                    filters: a.filters,
+                    dir: a.sort.as_ref().map(|s| {
+                        if s.starts_with('-') {
+                            portal_engine::def::Dir::Desc
+                        } else {
+                            portal_engine::def::Dir::Asc
+                        }
+                    }),
+                    sort: a.sort.map(|s| s.trim_start_matches('-').to_owned()),
+                    urgent_first: a.urgent_first,
+                    ..table::Query::default()
+                };
+                let (rows, total) = table::page(&call.state.records, &call.org, &a.table, &q).await?;
+                Ok(json!({ "items": rows.iter().map(record).collect::<Vec<_>>(), "total": total }))
+            },
+        ),
+        McpTool::read(
+            "support_get_ticket",
+            "One ticket with its whole conversation, its response time and whether it may still be reopened.",
+            |call: ToolCall, a: TicketArgs| async move {
+                let t = routes::live(&call.state.records, &call.org, "tickets", &a.ticket).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_open_ticket",
+            "Open a ticket for a customer. It is numbered, gets its response time, and the customer (and the assignee) are told.",
+            |call: ToolCall, a: OpenArgs| async move {
+                let input = TicketInput {
+                    subject: a.subject,
+                    description: a.description,
+                    customer: a.customer,
+                    email: a.email,
+                    phone: a.phone,
+                    category: a.category,
+                    priority: a.priority,
+                    channel: a.channel,
+                    assignee: a.assignee,
+                    attachments: Vec::new(),
+                };
+                let t = routes::open_for(&call.state.records, &call.org, &input, &call.actor.email).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_reply_to_ticket",
+            "Add a message to a ticket. An agent reply is sent to the customer; a note stays inside the team.",
+            |call: ToolCall, a: ReplyArgs| async move {
+                let input = ReplyInput { body: a.body, role: a.role, ..ReplyInput::default() };
+                let t = routes::reply_to(&call.state.records, &call.org, &a.id, &input, &call.actor.email).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_set_ticket_status",
+            "Move a ticket to another status. Resolving or closing it tells the customer.",
+            |call: ToolCall, a: StatusArgs| async move {
+                let t = routes::set_status(&call.state.records, &call.org, &a.ticket, &a.status, &call.actor.email).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_triage_ticket",
+            "Set a ticket's priority, category or assignee. A new assignee gets an email.",
+            |call: ToolCall, a: TriageArgs| async move {
+                let input = TriageInput { priority: a.priority, category: a.category, assignee: a.assignee };
+                let t = routes::triage(&call.state.records, &call.org, &a.ticket, &input, &call.actor.email).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_reopen_ticket",
+            "Open a resolved or closed ticket again, with the reason in its conversation.",
+            |call: ToolCall, a: ReopenArgs| async move {
+                let t = routes::reopen(&call.state.records, &call.org, &a.ticket, &a.why, &call.actor.email).await?;
+                whole(&call, t).await
+            },
+        ),
+        McpTool::write(
+            "support_change_tickets",
+            "Change the status, priority or assignee of many tickets at once. Customers are told when theirs is resolved or closed. Answers how many changed and which failed.",
+            |call: ToolCall, a: BulkArgs| async move {
+                let selection = Selection { ids: a.tickets, ..Selection::default() };
+                let change = Change { status: a.status, priority: a.priority, assignee: a.assignee };
+                table::bulk(&call.state.records, &call.org, &selection, &change, &call.actor.email).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "support_rating_link",
+            "A link the customer can rate a resolved or closed ticket on, once. Nothing is sent.",
+            |call: ToolCall, a: TicketArgs| async move {
+                let url = rating::link_for(&call.state.records, &call.org, &a.ticket, &call.actor.email).await?;
+                Ok(json!({ "url": url }))
+            },
+        ),
+        McpTool::read(
+            "support_transcript",
+            "The conversation of a ticket or a chat as plain text, without internal notes.",
+            |call: ToolCall, a: TranscriptArgs| async move {
+                let t = transcripts::read(&call.state.records, &call.org, about(&a.of)?, &a.id).await?;
+                Ok(json!({ "reference": t.no, "text": t.text() }))
+            },
+        ),
+        McpTool::write(
+            "support_email_transcript",
+            "Email the conversation of a ticket or a chat to its customer or to an address.",
+            |call: ToolCall, a: SendTranscriptArgs| async move {
+                let to = transcripts::send(&call.state.records, &call.org, about(&a.of)?, &a.id, &a.to, &call.actor.email).await?;
+                Ok(json!({ "to": to }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "support_customer_history",
+            "Every ticket, callback, chat, problem and question of one customer, by email or phone number, newest first.",
+            |call: ToolCall, a: CustomerArgs| async move {
+                customers::history(&call.state.records, &call.org, &a.email, &a.phone).await
+            },
+        ),
+    ]
+}
+
+fn other_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::write(
+            "support_request_callback",
+            "Add a callback request for a customer.",
+            |call: ToolCall, a: CallbackArgs| async move {
+                let input = CallbackInput {
+                    name: a.name,
+                    phone: a.phone,
+                    email: a.email,
+                    reason: a.about,
+                    preferred_time: a.preferred_time,
+                    ticket: None,
+                };
+                let made = routes::new_callback(
+                    &call.state.records,
+                    &call.org,
+                    input,
+                    false,
+                    &call.actor.email,
+                )
+                .await?;
+                Ok(record(&made))
+            },
+        ),
+        McpTool::read(
+            "support_check_callback_reason",
+            "Ask AI whether a callback reason says what the call is about, and what to ask when it does not.",
+            |call: ToolCall, a: AboutArgs| async move {
+                ask::check_reason(&call.state.records, &call.org, &a.about, &call.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "support_record_call",
+            "Record that a callback was made (contacted) or close the request.",
+            |call: ToolCall, a: OutcomeArgs| async move {
+                let input = OutcomeInput {
+                    action: a.action,
+                    duration_minutes: a.duration_minutes,
+                    conclusion: a.conclusion,
+                };
+                let saved = routes::record_call(
+                    &call.state.records,
+                    &call.org,
+                    &a.callback,
+                    input,
+                    &call.actor.email,
+                )
+                .await?;
+                Ok(record(&saved))
+            },
+        ),
+        McpTool::read(
+            "support_get_chat",
+            "One live chat with its messages.",
+            |call: ToolCall, a: ChatArgs| async move {
+                let chat = routes::live(&call.state.records, &call.org, "chats", &a.chat).await?;
+                routes::chat_answer(&call.state.records, &call.org, chat).await
+            },
+        ),
+        McpTool::write(
+            "support_reply_to_chat",
+            "Answer in a live chat, or log what the visitor said (role visitor).",
+            |call: ToolCall, a: ReplyArgs| async move {
+                let input = ReplyInput {
+                    body: a.body,
+                    role: a.role,
+                    ..ReplyInput::default()
+                };
+                let chat = routes::send_chat(
+                    &call.state.records,
+                    &call.org,
+                    &a.id,
+                    &input,
+                    &call.actor.email,
+                )
+                .await?;
+                routes::chat_answer(&call.state.records, &call.org, chat).await
+            },
+        ),
+        McpTool::write(
+            "support_close_chat",
+            "Close a live chat.",
+            |call: ToolCall, a: ChatArgs| async move {
+                let chat =
+                    routes::close_chat(&call.state.records, &call.org, &a.chat, &call.actor.email)
+                        .await?;
+                Ok(record(&chat))
+            },
+        ),
+        McpTool::write(
+            "support_chat_to_ticket",
+            "Turn a chat into a ticket that starts with what was said.",
+            |call: ToolCall, a: ChatArgs| async move {
+                let (_, ticket) =
+                    routes::escalate(&call.state.records, &call.org, &a.chat, &call.actor.email)
+                        .await?;
+                Ok(record(&ticket))
+            },
+        ),
+        McpTool::write(
+            "support_publish_question",
+            "Publish a question someone asked as an FAQ, with its answer.",
+            |call: ToolCall, a: QuestionArgs| async move {
+                let input = FaqInput {
+                    question: a.question,
+                    answer: a.answer,
+                    category: a.category,
+                    ..FaqInput::default()
+                };
+                let (_, faq) = routes::publish_question(
+                    &call.state.records,
+                    &call.org,
+                    &a.submission,
+                    input,
+                    &call.actor.email,
+                )
+                .await?;
+                Ok(record(&faq))
+            },
+        ),
+        McpTool::write(
+            "support_ignore_question",
+            "Set a submitted question aside.",
+            |call: ToolCall, a: SubmissionArgs| async move {
+                let sub = routes::ignore(
+                    &call.state.records,
+                    &call.org,
+                    &a.submission,
+                    &call.actor.email,
+                )
+                .await?;
+                Ok(record(&sub))
+            },
+        ),
+        McpTool::write(
+            "support_report_problem",
+            "File a problem someone reported about the product, numbered and with its alert.",
+            |call: ToolCall, a: ProblemArgs| async move {
+                let input = ProblemInput {
+                    reporter: a.reporter,
+                    email: a.email,
+                    phone: a.phone,
+                    category: a.category,
+                    message: a.message,
+                    ..ProblemInput::default()
+                };
+                let made =
+                    routes::take_report(&call.state.records, &call.org, input, &call.actor.email)
+                        .await?;
+                Ok(json!({ "reportNo": text(&made.values, "reportNo"), "report": record(&made) }))
+            },
+        ),
+        McpTool::read(
+            "support_mail_threads",
+            "The latest emails the mailboxes answered, with each one's ticket or report and its status.",
+            |call: ToolCall, a: ThreadsArgs| async move {
+                routes::threads_of(&call.state.records, &call.org, a.mailbox.as_deref()).await
+            },
+        ),
+    ]
+}

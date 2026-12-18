@@ -186,6 +186,12 @@ pub struct Settings {
     pub sla: Sla,
     pub reopen_days: i64,
     pub utc_offset_minutes: i64,
+    /// Ticket updates also go to the customer's phone on WhatsApp.
+    pub customer_whatsapp: bool,
+    /// A customer's callback reason is read by AI before the request is taken.
+    pub callback_ai_check: bool,
+    /// The help page at `/help/<org>` answers visitors who are not signed in.
+    pub public_help: bool,
     pub problem: ProblemForm,
     pub learning: LearningRules,
 }
@@ -227,6 +233,9 @@ impl Settings {
             },
             reopen_days: int("reopenDays", 3).max(0),
             utc_offset_minutes: int("utcOffsetMinutes", 330),
+            customer_whatsapp: yes("customerWhatsapp", false),
+            callback_ai_check: yes("callbackAiCheck", false),
+            public_help: yes("publicHelp", false),
             problem: ProblemForm {
                 categories,
                 question: text(v, "problemQuestion").unwrap_or_else(|| "What's going on?".into()),
@@ -262,6 +271,9 @@ impl Settings {
             "sla": { "urgent": self.sla.urgent, "high": self.sla.high, "medium": self.sla.medium, "low": self.sla.low },
             "reopenDays": self.reopen_days,
             "utcOffsetMinutes": self.utc_offset_minutes,
+            "customerWhatsapp": self.customer_whatsapp,
+            "callbackAiCheck": self.callback_ai_check,
+            "publicHelp": self.public_help,
             "problem": {
                 "categories": p.categories, "question": p.question, "hint": p.hint, "minLength": p.min_length,
                 "screenshots": p.screenshots, "maxScreenshots": p.max_screenshots,
@@ -283,6 +295,8 @@ impl Settings {
             "slaUrgentHours": self.sla.urgent, "slaHighHours": self.sla.high,
             "slaMediumHours": self.sla.medium, "slaLowHours": self.sla.low,
             "reopenDays": self.reopen_days, "utcOffsetMinutes": self.utc_offset_minutes,
+            "customerWhatsapp": self.customer_whatsapp, "callbackAiCheck": self.callback_ai_check,
+            "publicHelp": self.public_help,
             "problemCategories": serde_json::to_string(&p.categories).unwrap_or_default(),
             "problemQuestion": p.question, "problemHint": p.hint, "problemMinLength": p.min_length,
             "problemScreenshots": p.screenshots, "problemMaxScreenshots": p.max_screenshots,
@@ -355,6 +369,9 @@ pub struct SettingsInput {
     pub sla_low_hours: Option<f64>,
     pub reopen_days: Option<f64>,
     pub utc_offset_minutes: Option<f64>,
+    pub customer_whatsapp: Option<bool>,
+    pub callback_ai_check: Option<bool>,
+    pub public_help: Option<bool>,
     pub problem_categories: Option<Vec<CategoryInput>>,
     pub problem_question: Option<String>,
     pub problem_hint: Option<String>,
@@ -427,6 +444,15 @@ pub fn apply_settings(current: &Settings, input: &SettingsInput) -> Result<Setti
         (-720, 840),
         s.utc_offset_minutes,
     );
+    for (raw, slot) in [
+        (input.customer_whatsapp, &mut s.customer_whatsapp),
+        (input.callback_ai_check, &mut s.callback_ai_check),
+        (input.public_help, &mut s.public_help),
+    ] {
+        if let Some(b) = raw {
+            *slot = b;
+        }
+    }
     if let Some(rows) = &input.problem_categories {
         match normalize_categories(rows) {
             Ok(c) => s.problem.categories = c,
@@ -711,6 +737,34 @@ pub fn preview_of(body: &str) -> String {
 
 // ---------- transcripts ----------
 
+/// "1 file is attached to your ticket.": what an email says in place of the files it cannot carry.
+pub fn files_line(n: usize) -> String {
+    if n == 1 {
+        "1 file was added to your ticket.".into()
+    } else {
+        format!("{n} files were added to your ticket.")
+    }
+}
+
+/// How many files a message carries.
+pub fn files_of(values: &Map<String, Value>) -> usize {
+    values
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// What a message reads as in a transcript: its text, its files, or both.
+pub fn said(body: &str, files: usize) -> String {
+    let body = body.trim();
+    let body = if body == "(attachment)" { "" } else { body };
+    match (body.is_empty(), files) {
+        (_, 0) => body.to_owned(),
+        (true, n) => format!("[{n} attachment{}]", if n == 1 { "" } else { "s" }),
+        (false, n) => format!("{body} [{n} attachment{}]", if n == 1 { "" } else { "s" }),
+    }
+}
+
 pub struct TranscriptLine {
     pub who: String,
     pub when: String,
@@ -909,6 +963,8 @@ pub fn check_faq(question: &str, answer: &str) -> FieldErrors {
     }
     if answer.trim().is_empty() {
         e.insert("answer".into(), "Question and answer are required".into());
+    } else if answer.trim().chars().count() > 5000 {
+        e.insert("answer".into(), "Use at most 5000 characters".into());
     }
     e
 }

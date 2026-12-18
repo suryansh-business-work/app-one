@@ -1,6 +1,7 @@
 /** Pieces every Support page shares: loading and error states, the `?id=` detail parameter, labels and chips. */
-import { StatusChip, type Tone } from '@dashapp/platform-ui';
+import { FieldInput, fileUrl, StatusChip, usePortal, type Field, type FileValue, type Tone } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -96,8 +97,36 @@ export function SelectField({ label, value, onChange, options, all, error, disab
   );
 }
 
-/** One message of a thread: who, when and what, with notes and system lines set apart. */
-export function Message({ who, when, body, kind }: Readonly<{ who: string; when: string; body: string; kind: 'mine' | 'theirs' | 'note' | 'system' }>) {
+const ATTACHMENTS: Field = { key: 'attachments', label: 'Files', type: 'file', multiple: true, help: 'Photos, PDFs and other files, up to 10.' };
+
+/** Files added to a message of `module`, uploaded as soon as they are picked. */
+export function Attach({ module, files, onChange }: Readonly<{ module: string; files: FileValue[]; onChange: (files: FileValue[]) => void }>) {
+  return <FieldInput field={ATTACHMENTS} value={files} module={module} onChange={(v) => onChange(v as FileValue[])} />;
+}
+
+/** The files a record's field holds. */
+export const filesOf = (v: unknown): FileValue[] =>
+  Array.isArray(v) ? v.filter((f): f is FileValue => typeof f === 'object' && f !== null && typeof (f as FileValue).id === 'string') : [];
+
+/** A message's files: pictures as small previews, the rest by name. */
+export function Files({ files }: Readonly<{ files: FileValue[] }>) {
+  const { org } = usePortal();
+  if (!files.length) return null;
+  return (
+    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
+      {files.map((f) => (
+        <Link key={f.id} href={fileUrl(org.slug, f.id)} target="_blank" rel="noreferrer" variant="caption">
+          {(f.mime ?? '').startsWith('image/')
+            ? <Box component="img" src={fileUrl(org.slug, f.id)} alt={f.name || 'Picture'} sx={{ height: 72, maxWidth: 160, objectFit: 'cover', borderRadius: 1, display: 'block' }} />
+            : f.name || 'File'}
+        </Link>
+      ))}
+    </Box>
+  );
+}
+
+/** One message of a thread: who, when, what and its files, with notes and system lines set apart. */
+export function Message({ who, when, body, kind, files = [] }: Readonly<{ who: string; when: string; body: string; kind: 'mine' | 'theirs' | 'note' | 'system'; files?: FileValue[] }>) {
   const bg = { mine: 'action.selected', theirs: 'background.paper', note: 'warning.light', system: 'action.hover' }[kind];
   return (
     <Box sx={{ alignSelf: kind === 'mine' ? 'flex-end' : kind === 'system' ? 'center' : 'flex-start', maxWidth: '85%', bgcolor: bg, border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
@@ -105,6 +134,7 @@ export function Message({ who, when, body, kind }: Readonly<{ who: string; when:
         {who}{kind === 'note' ? ' · internal note' : ''} · {when}
       </Typography>
       <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body}</Typography>
+      <Files files={files} />
     </Box>
   );
 }

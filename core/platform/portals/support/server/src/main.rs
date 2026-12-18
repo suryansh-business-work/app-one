@@ -4,15 +4,29 @@
 //! save cannot do (numbering, response times, status moves, threads, transcripts, alerts and the checks the pages
 //! show), and finishes the tickets the website's contact form opens.
 
+mod ask;
+mod customers;
+mod docx;
+mod help;
+mod mcp;
+#[cfg(test)]
+mod more_tests;
+mod rating;
 mod routes;
 mod rules;
+mod table;
 #[cfg(test)]
 mod tests;
+mod transcripts;
 
+use portal_engine::ai::PromptDef;
+use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
+use portal_engine::links::PublicPage;
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -48,28 +62,114 @@ async fn finish_website_ticket(records: &Records, ev: &Envelope) -> Result<(), S
         body: rules::text(v, "description").unwrap_or_default(),
         attachments: Value::Array(Vec::new()),
     };
-    routes::start_ticket(records, &ev.org_id, ticket, Some(first), SYSTEM)
+    let made = routes::start_ticket(records, &ev.org_id, ticket, Some(first), SYSTEM)
         .await
-        .map(|_| ())
+        .map_err(|e| e.message)?;
+    routes::acknowledge(records, &ev.org_id, &made, SYSTEM)
+        .await
         .map_err(|e| e.message)
 }
 
+/// Communications could not send one of our messages: the ticket's conversation says so.
+async fn message_result(records: &Records, ev: &Envelope) -> Result<(), String> {
+    let values = &ev.data["values"];
+    if !matches!(values["status"].as_str(), Some("failed" | "skipped")) {
+        return Ok(());
+    }
+    let Some(id) = ev.data["source"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("support.outbox:"))
+    else {
+        return Ok(());
+    };
+    let why = values["error"]
+        .as_str()
+        .filter(|w| !w.trim().is_empty())
+        .unwrap_or("no reason was given");
+    routes::note_not_sent(records, &ev.org_id, id, why, SYSTEM)
+        .await
+        .map_err(|e| e.message)
+}
+
+/// A topic that learnings are filed under stays.
+async fn check_topic_unused(records: &Records, org: &str, topic: &str) -> ApiResult<()> {
+    let mut of_topic = Map::new();
+    of_topic.insert("topic".into(), Value::from(topic));
+    match records.all(org, "learnings", &of_topic).await?.len() {
+        0 => Ok(()),
+        1 => Err(routes::refuse(
+            "1 learning uses this topic. Move it to another topic first.",
+        )),
+        n => Err(routes::refuse(format!(
+            "{n} learnings use this topic. Move them to another topic first."
+        ))),
+    }
+}
+
 impl Extension for Support {
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            match (draft.module.as_str(), draft.kind) {
+                ("learning-topics", WriteKind::Delete) => {
+                    let id = draft.current.as_ref().map_or("", |c| c.id.as_str());
+                    check_topic_unused(records, &draft.org, id).await
+                }
+                ("faqs", WriteKind::Create | WriteKind::Update) => {
+                    let wrong = rules::check_faq(draft.text("question"), draft.text("answer"));
+                    if wrong.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(ApiError::invalid(wrong))
+                    }
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
     fn on_event<'a>(
         &'a self,
         records: &'a Records,
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            if ev.kind == "website.submissions.created" {
-                finish_website_ticket(records, ev).await?;
+            match ev.kind.as_str() {
+                "website.submissions.created" => finish_website_ticket(records, ev).await,
+                "communications.messages.created" | "communications.messages.updated" => {
+                    message_result(records, ev).await
+                }
+                _ => Ok(()),
             }
-            Ok(())
         })
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
+            .merge(table::router())
+            .merge(transcripts::router())
+            .merge(ask::router())
+            .merge(rating::router())
+            .merge(customers::router())
+    }
+
+    fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
+        help::router()
+    }
+
+    fn public_pages(self: Arc<Self>) -> Vec<PublicPage> {
+        vec![rating::page()]
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        ask::prompts()
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools()
     }
 }
 

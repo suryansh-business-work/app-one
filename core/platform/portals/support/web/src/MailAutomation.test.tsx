@@ -1,6 +1,6 @@
 import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, M, owner, page } from './fixtures.ts';
@@ -40,7 +40,7 @@ describe('Mail automation', () => {
   it('walks the rule: the reference is required, the preview renders, the times are checked', async () => {
     const api = mockApi({
       [`GET ${M('mailboxes')}`]: page([mailbox]),
-      [`POST ${API}/mail/preview`]: { text: 'Hi Asha, we logged ST-PREVIEW.', byAi: false },
+      [`POST ${API}/mail/preview`]: { text: 'Hi Asha, we logged ST-PREVIEW.', byAi: false, note: 'AI is not connected, so this is your own message.' },
       [`PUT ${API}/mailboxes/mb1/rule`]: { mailbox },
     });
     renderPage(<MailAutomation title="Mail automation" />, { session: owner });
@@ -55,6 +55,7 @@ describe('Mail automation', () => {
     await userEvent.type(reply, ' Reference: {{{{ticket_no}}');
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
     expect(await screen.findByText('Hi Asha, we logged ST-PREVIEW.')).toBeInTheDocument();
+    expect(screen.getByText('AI is not connected, so this is your own message.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     const longest = screen.getByLabelText('Longest (hours)');
     await userEvent.clear(longest);
@@ -129,7 +130,8 @@ describe('Mail automation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
     expect(await screen.findByText('Hello there, ST-1')).toBeInTheDocument();
     expect(screen.queryByText('Preview is unavailable')).not.toBeInTheDocument();
-    expect(api.to(`POST ${API}/mail/preview`)[0]?.body).toEqual({ mailbox: 'new@acme.com', replyTemplate: 'Logged as {{ticket_no}}', slaMinHours: 24, slaMaxHours: 48 });
+    expect(api.to(`POST ${API}/mail/preview`)[0]?.body).toEqual({ mailbox: 'new@acme.com', replyTemplate: 'Logged as {{ticket_no}}', slaMinHours: 24, slaMaxHours: 48, aiEnabled: true });
+    expect(screen.getByText('Worded by AI for a sample email')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(screen.getByLabelText('Shortest (hours)'), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText('Longest (hours)'), { target: { value: '8' } });
@@ -154,5 +156,34 @@ describe('Mail automation', () => {
     expect(screen.getByText('The reply promises an answer within this time.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Change rule' })).toBeInTheDocument();
+  });
+
+  it('lists the latest emails with what became of each', async () => {
+    const thread = { fromName: null, fromEmail: null, subject: null, mailbox: 'help@acme.com', reference: null, byAi: false, reply: 'sent', at: '2026-12-10T10:00:00Z', ticket: null, problem: null, status: null };
+    const THREADS = `GET ${API}/mail/threads`;
+    const api = mockApi({ [`GET ${M('mailboxes')}`]: page([mailbox]), [THREADS]: { status: 500, body: { error: 'Emails are down' } } });
+    renderPage(<MailAutomation title="Mail automation" />, { session: agent });
+    expect(await screen.findByText('Emails are down')).toBeInTheDocument();
+    api.set(THREADS, { items: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No emails yet.')).toBeInTheDocument();
+    cleanup();
+    api.set(THREADS, {
+      items: [
+        { ...thread, id: 'o1', fromName: 'Asha', subject: 'Refund', reference: 'ST-ABC123', byAi: true, ticket: 't1', status: 'open' },
+        { ...thread, id: 'o2', fromEmail: 'ravi@example.com', subject: 'Crash', problem: 'p1', status: 'in-review' },
+        { ...thread, id: 'o3', reference: 'ST-GONE' },
+        { ...thread, id: 'o4' },
+      ],
+    });
+    renderPage(<MailAutomation title="Mail automation" />, { session: agent });
+    const table = await screen.findByRole('table', { name: 'Latest emails' });
+    const line = within(table).getAllByRole('row');
+    expect(within(line[1]!).getByRole('link', { name: 'ST-ABC123' })).toHaveAttribute('href', '/o/acme/tickets?ticket=t1');
+    expect(line[1]).toHaveTextContent('Worded by AI');
+    expect(within(line[2]!).getByText('ravi@example.com')).toBeInTheDocument();
+    expect(within(line[2]!).getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/o/acme/problems?problem=p1');
+    expect(within(line[3]!).getByText('ST-GONE')).toBeInTheDocument();
+    expect(within(line[4]!).getAllByText('—')).toHaveLength(4);
   });
 });

@@ -20,15 +20,21 @@ export const ticketSchema = z.object({
   assignee: optionalEmail('Enter a valid email'),
 });
 
-export const replySchema = z.object({
-  body: z.string().trim().min(1, 'Reply text is required').max(10000, 'Use at most 10000 characters'),
-});
+/** A message: text, files or both. */
+export const replySchema = (files: number) =>
+  z.object({ body: z.string().trim().min(files ? 0 : 1, 'Reply text is required').max(10000, 'Use at most 10000 characters') });
 
 export const reasonSchema = z.object({ reason: z.string().trim().max(500, tooLong(500)) });
 
 export const feedbackSchema = z.object({
   rating: z.number({ error: 'Rating must be 1-5' }).int('Rating must be 1-5').min(1, 'Rating must be 1-5').max(5, 'Rating must be 1-5'),
   comment: z.string().trim().max(1000, tooLong(1000)),
+});
+
+/** A question from the public help page. */
+export const questionSchema = z.object({
+  question: z.string().trim().min(1, 'Question is required').min(5, 'Use at least 5 characters').max(500, tooLong(500)),
+  email: optionalEmail('Enter a valid email'),
 });
 
 export const callbackSchema = z.object({

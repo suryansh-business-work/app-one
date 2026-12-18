@@ -1,22 +1,19 @@
 /**
- * Callback requests: people who asked to be called. The list by status, a new request taken over the phone or
- * chat, and one request's page (`?callback=<id>`) where the agent records the call: how long it took, what was
+ * Callback requests: people who asked to be called. The queue as a table, a new request taken over the phone or
+ * chat (AI can say whether its reason is clear), and one request's page (`?callback=<id>`) where the agent records the call: how long it took, what was
  * agreed, then marks it contacted or closes it.
  */
-import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
-import { callbackOutcome, listPath, num, requestCallback, str } from './api.ts';
-import { Chip, Empty, Loading, Problem, SelectField, useParam } from './common.tsx';
+import { callbackOutcome, checkReason, num, requestCallback, str } from './api.ts';
+import { Chip, Empty, Loading, Problem, useParam } from './common.tsx';
+import { CustomerCard } from './Customers.tsx';
+import { QueueTable, type Cells } from './QueueTable.tsx';
 import { callbackSchema, outcomeSchema } from './schemas.ts';
 
 const STATUSES = [
@@ -39,11 +36,14 @@ export function Callbacks({ title }: Readonly<{ title: string }>) {
   return <CallbackList title={title} onOpen={setOpen} />;
 }
 
+const SHOWN = ['requestNo', 'name', 'phone', 'preferredTime', 'status', 'createdAt'];
+const CELLS: Cells = {
+  preferredTime: (c) => (str(c.values.preferredTime) ? formatDateTime(str(c.values.preferredTime)) : 'Any time'),
+  status: (c) => <Chip value={c.values.status} />,
+};
+
 function CallbackList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: string) => void }>) {
-  const { org } = usePortal();
-  const [status, setStatus] = useState('pending');
   const [creating, setCreating] = useState(false);
-  const list = useApi<RecordPage>(listPath(org.slug, 'callbacks', { status }, '', { field: 'createdAt', dir: 'desc' }));
   return (
     <Stack spacing={2}>
       <SectionHeader
@@ -51,39 +51,18 @@ function CallbackList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: 
         description="People who asked us to call them back."
         actions={<Button variant="contained" color="inherit" onClick={() => setCreating(true)}>New request</Button>}
       />
-      <Box sx={{ maxWidth: 260 }}>
-        <SelectField label="Status" value={status} onChange={setStatus} options={STATUSES} all="All" />
-      </Box>
-      <Card>
-        {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
-          <Empty>No callback requests here.</Empty>
-        ) : (
-          <Table size="small" aria-label="Callback requests">
-            <TableHead>
-              <TableRow>
-                <TableCell>Request</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell>Phone</TableCell>
-                <TableCell>Preferred time</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Asked</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {list.data?.items.map((c) => (
-                <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(c.id)}>
-                  <TableCell>{str(c.values.requestNo) || '—'}</TableCell>
-                  <TableCell><Button size="small" onClick={(e) => { e.stopPropagation(); onOpen(c.id); }}>{str(c.values.name)}</Button></TableCell>
-                  <TableCell>{str(c.values.phone)}</TableCell>
-                  <TableCell>{str(c.values.preferredTime) ? formatDateTime(str(c.values.preferredTime)) : 'Any time'}</TableCell>
-                  <TableCell><Chip value={c.values.status} /></TableCell>
-                  <TableCell>{formatDateTime(c.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+      <QueueTable
+        module="callbacks"
+        ariaLabel="Callback requests"
+        shown={SHOWN}
+        cells={CELLS}
+        createdLabel="Asked"
+        statuses={STATUSES}
+        startStatus="pending"
+        onOpen={onOpen}
+        emptyText="No callback requests here."
+        searchPlaceholder="Name, phone or request number"
+      />
       {creating && <NewCallbackDialog onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); onOpen(id); }} />}
     </Stack>
   );
@@ -93,6 +72,20 @@ function NewCallbackDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
   const { org } = usePortal();
   const [draft, setDraft] = useState({ name: '', phone: '', email: '', reason: '', preferredTime: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [checking, setChecking] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const readReason = async () => {
+    setChecking(true);
+    setSaid(null);
+    try {
+      const answer = await checkReason(org.slug, draft.reason);
+      setSaid({ ok: answer.clear, text: answer.clear ? 'The reason is clear.' : answer.message });
+    } catch (error) {
+      setSaid({ ok: false, text: errorMessage(error) });
+    } finally {
+      setChecking(false);
+    }
+  };
   const field = (key: keyof typeof draft, label: string, extra: object = {}) => (
     <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
   );
@@ -117,6 +110,8 @@ function NewCallbackDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
       </Stack>
       {field('preferredTime', 'Preferred time', { type: 'datetime-local', slotProps: { inputLabel: { shrink: true } } })}
       {field('reason', 'Reason', { multiline: true, minRows: 2 })}
+      <Box><Button size="small" disabled={checking || !draft.reason.trim()} onClick={() => void readReason()}>{checking ? 'Checking…' : 'Check the reason with AI'}</Button></Box>
+      {said && <Alert severity={said.ok ? 'success' : 'warning'}>{said.text}</Alert>}
     </FormDialog>
   );
 }
@@ -193,6 +188,7 @@ export function CallbackPage({ id, onBack }: Readonly<{ id: string; onBack: () =
             </Stack>
           )}
         </Card>
+        <CustomerCard email={str(v.email)} phone={str(v.phone)} ticket={id} />
       </Box>
     </Stack>
   );

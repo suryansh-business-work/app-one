@@ -1,5 +1,6 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Callbacks } from './Callbacks.tsx';
+import { Customers } from './Customers.tsx';
 import { FaqSubmissions } from './FaqSubmissions.tsx';
 import { LearningInsights } from './LearningInsights.tsx';
 import { Learnings } from './Learnings.tsx';
@@ -15,6 +16,7 @@ export const custom: CustomSections = {
   callbacks: Callbacks,
   'live-chat': LiveChat,
   problems: Problems,
+  customers: Customers,
   'faq-submissions': FaqSubmissions,
   learnings: Learnings,
   'learning-insights': LearningInsights,

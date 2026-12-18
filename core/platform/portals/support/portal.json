@@ -40,6 +40,14 @@
         { "value": "technical", "label": "Technical" },
         { "value": "other", "label": "Other" }
       ]
+    },
+    {
+      "id": "faq-audiences", "name": "FAQ audiences",
+      "description": "Who an FAQ is written for. An FAQ without one is for everyone.",
+      "options": [
+        { "value": "customers", "label": "Customers" },
+        { "value": "partners", "label": "Partners" }
+      ]
     }
   ],
   "modules": [
@@ -142,6 +150,8 @@
         { "key": "question", "label": "Question", "type": "text", "required": true, "list": true, "search": true },
         { "key": "answer", "label": "Answer", "type": "longtext", "required": true, "search": true },
         { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "general", "list": true, "filter": true, "optionList": "faq-categories" },
+        { "key": "topic", "label": "Topic", "type": "text", "list": true, "search": true, "help": "A smaller group inside the category, such as Refunds." },
+        { "key": "audience", "label": "For", "type": "select", "list": true, "filter": true, "optionList": "faq-audiences", "help": "Empty is for everyone." },
         { "key": "active", "label": "Shown", "type": "boolean", "defaultValue": true, "list": true, "filter": true },
         { "key": "sortOrder", "label": "Order", "type": "number", "defaultValue": 0, "list": true }
       ]
@@ -369,6 +379,9 @@
         { "key": "slaLowHours", "label": "First reply: low (hours)", "type": "number", "defaultValue": 72 },
         { "key": "reopenDays", "label": "Reopen window (days)", "type": "number", "defaultValue": 3 },
         { "key": "utcOffsetMinutes", "label": "Time zone (minutes from UTC)", "type": "number", "defaultValue": 330, "help": "Days are counted in this zone: 330 is India, 0 is UTC." },
+        { "key": "customerWhatsapp", "label": "WhatsApp updates to customers", "type": "boolean", "defaultValue": false },
+        { "key": "callbackAiCheck", "label": "AI checks callback reasons", "type": "boolean", "defaultValue": false },
+        { "key": "publicHelp", "label": "Public help page", "type": "boolean", "defaultValue": false },
         { "key": "problemCategories", "label": "Problem categories", "type": "longtext", "help": "Kept by the Settings page." },
         { "key": "problemQuestion", "label": "Problem question", "type": "text", "defaultValue": "What's going on?" },
         { "key": "problemHint", "label": "Problem helper text", "type": "text", "defaultValue": "At least 10 characters." },
@@ -420,6 +433,7 @@
     { "id": "callbacks", "label": "Callbacks", "kind": "custom", "module": "callbacks", "group": "Queues" },
     { "id": "live-chat", "label": "Live chat", "kind": "custom", "module": "chats", "group": "Queues" },
     { "id": "problems", "label": "Reported problems", "kind": "custom", "module": "problems", "group": "Queues" },
+    { "id": "customers", "label": "Customer history", "kind": "custom", "module": "tickets", "group": "Queues" },
     { "id": "ticket-replies", "label": "Ticket replies", "kind": "module", "module": "ticket-replies", "group": "Queues" },
     { "id": "chat-messages", "label": "Chat messages", "kind": "module", "module": "chat-messages", "group": "Queues" },
     { "id": "articles", "label": "Articles", "kind": "module", "module": "articles", "group": "Knowledge" },

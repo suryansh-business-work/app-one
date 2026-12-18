@@ -1,6 +1,6 @@
 /**
- * Support settings: first-reply times by priority, the reopen window and the time zone it is counted in, the
- * Report a Problem form (categories, prompt, minimum length, screenshots) and the rules for learnings. Everyone
+ * Support settings: first-reply times by priority, the reopen window and the time zone it is counted in, what
+ * customers get (WhatsApp updates, the public help page, the AI check of callback reasons), the Report a Problem form (categories, prompt, minimum length, screenshots) and the rules for learnings. Everyone
  * sees them; owners and admins change them.
  */
 import { ApiError, Card, check, errorMessage, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
@@ -11,6 +11,7 @@ import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormGroup from '@mui/material/FormGroup';
 import FormHelperText from '@mui/material/FormHelperText';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
@@ -41,6 +42,11 @@ type Draft = {
   categories: Row[];
 };
 
+const CUSTOMER_SWITCHES: Array<[string, string, string]> = [
+  ['customerWhatsapp', 'Also tell customers by WhatsApp', 'Ticket updates go to their phone number as well as their email. WhatsApp is connected in Integrations.'],
+  ['publicHelp', 'Public help page', 'Anyone can read the FAQs and published articles, ask a question, report a problem or ask for a call.'],
+  ['callbackAiCheck', 'AI checks callback reasons', 'When a reason on the help page is unclear, the customer is asked to say more.'],
+];
 const SWITCHES: Array<[string, string]> = [
   ['learningThumbnail', 'A thumbnail is required'],
   ['learningDescription', 'A description is required'],
@@ -72,6 +78,7 @@ export function draftOf(s: SupportSettings): Draft {
     learningMinSeconds: String(l.minSeconds),
     learningMaxSeconds: String(l.maxSeconds),
     switches: {
+      customerWhatsapp: s.customerWhatsapp, publicHelp: s.publicHelp, callbackAiCheck: s.callbackAiCheck,
       learningThumbnail: l.thumbnail, learningDescription: l.description, learningVertical: l.vertical, learningComments: l.comments,
       learningShare: l.share, learningDownload: l.download, learningSave: l.save, learningRating: l.rating, learningInsights: l.insights,
     },
@@ -179,6 +186,17 @@ export function Settings({ title }: Readonly<{ title: string }>) {
           {num('reopenDays', 'Days a resolved ticket or closed chat can be reopened', 'Whole calendar days after the day it was resolved.')}
           {num('utcOffsetMinutes', 'Time zone (minutes from UTC)', 'India is 330.')}
         </Box>
+      </Card>
+      <Card title="Customers">
+        <Stack spacing={1}>
+          {CUSTOMER_SWITCHES.map(([key, label, help]) => (
+            <Box key={key}>
+              <FormControlLabel label={label} control={<Switch checked={draft.switches[key]!} disabled={readOnly} onChange={(e) => set('switches', { ...draft.switches, [key]: e.target.checked })} />} />
+              <FormHelperText sx={{ mt: 0 }}>{help}</FormHelperText>
+            </Box>
+          ))}
+          {draft.switches.publicHelp && <Link href={`/help/${org.slug}`} target="_blank" rel="noreferrer" variant="body2">Open the help page</Link>}
+        </Stack>
       </Card>
       <Card title="Report a Problem form">
         <Stack spacing={1.5}>

@@ -1,13 +1,15 @@
 /**
  * Mail automation: the support mailboxes and what happens to an email that arrives in one. Each mailbox opens a
  * ticket (or a problem report) and answers the sender with its reply, which must carry the ticket reference.
- * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview), the reply time.
+ * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview, worded by AI when that is
+ * on), the reply time. Below them, the latest emails with what became of each.
  */
-import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, SectionHeader, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, SectionHeader, sectionPath, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
@@ -19,8 +21,10 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { listPath, num, previewMail, saveMailRule, str } from './api.ts';
+import { Link as RouterLink } from 'react-router-dom';
+import { listPath, num, previewMail, saveMailRule, str, threadsPath, type MailThread } from './api.ts';
 import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
+import { useLiveReload } from './live.ts';
 import { replyTemplateSchema, slaSchema } from './schemas.ts';
 
 const TICKET_TYPES = [
@@ -86,8 +90,55 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
           </Table>
         )}
       </Card>
+      <Threads />
       {adding && <AddMailbox onClose={() => setAdding(false)} onDone={() => { setAdding(false); list.reload(); }} />}
     </Stack>
+  );
+}
+
+/** The latest emails the mailboxes took, and how each one's ticket or report stands. */
+function Threads() {
+  const { org } = usePortal();
+  const list = useApi<{ items: MailThread[] }>(threadsPath(org.slug));
+  useLiveReload(['outbox', 'tickets', 'problems'], list.reload);
+  const about = (t: MailThread) => {
+    const section = t.ticket ? 'tickets' : 'problems';
+    const id = t.ticket ?? t.problem;
+    if (!id) return t.reference ?? '—';
+    const query = new URLSearchParams({ [t.ticket ? 'ticket' : 'problem']: id }).toString();
+    return <Link component={RouterLink} to={`${sectionPath(org.slug, section)}?${query}`}>{t.reference ?? 'Open'}</Link>;
+  };
+  return (
+    <Card title="Latest emails">
+      {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.items.length ? (
+        <Empty>No emails yet.</Empty>
+      ) : (
+        <Table size="small" aria-label="Latest emails">
+          <TableHead>
+            <TableRow>
+              <TableCell>From</TableCell>
+              <TableCell>Subject</TableCell>
+              <TableCell>Opened</TableCell>
+              <TableCell>Status</TableCell>
+              <TableCell>Reply</TableCell>
+              <TableCell>Arrived</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {list.data.items.map((t) => (
+              <TableRow key={t.id}>
+                <TableCell>{t.fromName || t.fromEmail || '—'}</TableCell>
+                <TableCell>{t.subject ?? '—'}</TableCell>
+                <TableCell>{about(t)}</TableCell>
+                <TableCell><Chip value={t.status} /></TableCell>
+                <TableCell><Chip value={t.reply} />{t.byAi ? ' Worded by AI' : ''}</TableCell>
+                <TableCell>{formatDateTime(t.at)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Card>
   );
 }
 
@@ -124,16 +175,20 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
   const [slaMinHours, setMin] = useState(String(num(v.slaMinHours) ?? 24));
   const [slaMaxHours, setMax] = useState(String(num(v.slaMaxHours) ?? 48));
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ text: string; byAi: boolean; note?: string } | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [previewProblem, setPreviewProblem] = useState<string | null>(null);
 
   const showPreview = async () => {
     setPreviewProblem(null);
+    setPreviewing(true);
     try {
-      const made = await previewMail(org.slug, { mailbox: str(v.mailbox), replyTemplate, slaMinHours: Number(slaMinHours) || 24, slaMaxHours: Number(slaMaxHours) || 48 });
-      setPreview(made.text);
+      const made = await previewMail(org.slug, { mailbox: str(v.mailbox), replyTemplate, slaMinHours: Number(slaMinHours) || 24, slaMaxHours: Number(slaMaxHours) || 48, aiEnabled });
+      setPreview(made);
     } catch (error) {
       setPreviewProblem(errorMessage(error));
+    } finally {
+      setPreviewing(false);
     }
   };
 
@@ -176,11 +231,13 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
               <Stack spacing={1.5}>
                 <TextField label="Reply message" value={replyTemplate} onChange={(e) => setReplyTemplate(e.target.value)} multiline minRows={6} size="small" error={Boolean(errors.replyTemplate)} helperText={errors.replyTemplate ?? `You can use ${VARIABLES.join(' ')}`} />
                 <FormControlLabel control={<Switch checked={aiEnabled} onChange={(e) => setAiEnabled(e.target.checked)} />} label="Let AI word the reply (falls back to this message)" />
-                <Box><Button size="small" onClick={() => void showPreview()}>Preview</Button></Box>
+                <Box><Button size="small" disabled={previewing} onClick={() => void showPreview()}>{previewing ? 'Writing…' : 'Preview'}</Button></Box>
                 {previewProblem && <Alert severity="error">{previewProblem}</Alert>}
+                {preview?.note && <Alert severity="warning">{preview.note}</Alert>}
                 {preview !== null && (
                   <Paper variant="outlined" sx={{ p: 1.5 }} aria-label="Preview">
-                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{preview}</Typography>
+                    {preview.byAi && <Typography variant="caption" color="text.secondary">Worded by AI for a sample email</Typography>}
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{preview.text}</Typography>
                   </Paper>
                 )}
               </Stack>

@@ -111,3 +111,17 @@ describe('Support settings', () => {
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
   });
 });
+
+describe('What customers get', () => {
+  it('turns each part on, with a link to the help page once it is', async () => {
+    const api = mockApi({ [`GET ${API}/settings`]: { ...settings, canEdit: true }, [`PUT ${API}/settings`]: { ...settings, publicHelp: true, canEdit: true } });
+    renderPage(<Settings title="Settings" />, { session: owner });
+    const help = await screen.findByLabelText('Public help page');
+    expect(screen.queryByRole('link', { name: 'Open the help page' })).not.toBeInTheDocument();
+    await userEvent.click(help);
+    expect(screen.getByRole('link', { name: 'Open the help page' })).toHaveAttribute('href', '/help/acme');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${API}/settings`)[0]?.body).toMatchObject({ publicHelp: true, customerWhatsapp: false, callbackAiCheck: false });
+  });
+});
