@@ -1,0 +1,115 @@
+{
+  "id": "ecomm",
+  "name": "Ecomm",
+  "description": "The online shop: products with variants, categories and stock, orders from payment to delivery, returns and refunds, reviews, shipping, taxes and loyalty.",
+  "modules": [
+    {
+      "id": "products",
+      "name": "Products",
+      "singular": "Product",
+      "description": "What the shop sells.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "sku",
+          "label": "SKU",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "archived",
+              "label": "Archived"
+            }
+          ],
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "price",
+          "label": "Price",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "active",
+      "label": "Products on sale",
+      "module": "products",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "active"
+        }
+      ],
+      "format": "number",
+      "hint": "Active products",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "products",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Products by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "products",
+      "label": "Products",
+      "kind": "module",
+      "module": "products"
+    }
+  ],
+  "reactions": []
+}

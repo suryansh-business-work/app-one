@@ -1,0 +1,9 @@
+[package]
+name = "portal-intel"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Intel portal: Ask questions about the business in plain words: answers come from the organization's own records and files with their sources, and changes are proposed for approval."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

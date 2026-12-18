@@ -1,0 +1,116 @@
+{
+  "id": "uploads",
+  "name": "Uploads",
+  "description": "Every file of the organization in one place: library with folders, details and history, bulk uploads, upload links, image tools, and size, format and compression rules.",
+  "modules": [
+    {
+      "id": "library",
+      "name": "Files",
+      "singular": "File",
+      "description": "Files uploaded here and kept for the team.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            {
+              "value": "image",
+              "label": "Image"
+            },
+            {
+              "value": "document",
+              "label": "Document"
+            },
+            {
+              "value": "video",
+              "label": "Video"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "defaultValue": "document",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "folder",
+          "label": "Folder",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "file",
+          "label": "File",
+          "type": "file",
+          "maxSizeMb": 25
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "images",
+      "label": "Images",
+      "module": "library",
+      "kind": "count",
+      "where": [
+        {
+          "field": "kind",
+          "op": "eq",
+          "value": "image"
+        }
+      ],
+      "format": "number",
+      "hint": "Pictures in the library",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-kind",
+      "title": "By kind",
+      "module": "library",
+      "kind": "group",
+      "field": "kind",
+      "chart": "doughnut",
+      "description": "Files by kind.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "library",
+      "label": "Files",
+      "kind": "module",
+      "module": "library"
+    }
+  ],
+  "reactions": []
+}

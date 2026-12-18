@@ -318,6 +318,62 @@ services:
     ports:
       - "127.0.0.1:9117:8080"
 
+  portal-ecomm:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-ecomm:${IMAGE_TAG:-latest}
+    env_file: platform/ecomm.env
+    ports:
+      - "127.0.0.1:9118:8080"
+
+  portal-uploads:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-uploads:${IMAGE_TAG:-latest}
+    env_file: platform/uploads.env
+    ports:
+      - "127.0.0.1:9119:8080"
+
+  portal-workflows:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-workflows:${IMAGE_TAG:-latest}
+    env_file: platform/workflows.env
+    ports:
+      - "127.0.0.1:9120:8080"
+
+  portal-agents:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-agents:${IMAGE_TAG:-latest}
+    env_file: platform/agents.env
+    ports:
+      - "127.0.0.1:9121:8080"
+
+  portal-intel:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-intel:${IMAGE_TAG:-latest}
+    env_file: platform/intel.env
+    ports:
+      - "127.0.0.1:9122:8080"
+
+  portal-localization:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-localization:${IMAGE_TAG:-latest}
+    env_file: platform/localization.env
+    ports:
+      - "127.0.0.1:9123:8080"
+
+  portal-mcp:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-mcp:${IMAGE_TAG:-latest}
+    env_file: platform/mcp.env
+    ports:
+      - "127.0.0.1:9124:8080"
+
+  portal-tests:
+    <<: *portal
+    image: suryanshbusiness/dashapp-portal-tests:${IMAGE_TAG:-latest}
+    env_file: platform/tests.env
+    ports:
+      - "127.0.0.1:9125:8080"
+
 networks:
   backend:
   frontend:

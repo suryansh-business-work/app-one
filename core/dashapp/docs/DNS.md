@@ -35,6 +35,14 @@ One A record per portal, all to the same server. Once all of them resolve, the n
 | A | `developers` | `148.135.136.107` |
 | A | `hr` | `148.135.136.107` |
 | A | `employee` | `148.135.136.107` |
+| A | `ecomm` | `148.135.136.107` |
+| A | `uploads` | `148.135.136.107` |
+| A | `workflows` | `148.135.136.107` |
+| A | `agents` | `148.135.136.107` |
+| A | `intel` | `148.135.136.107` |
+| A | `localization` | `148.135.136.107` |
+| A | `mcp` | `148.135.136.107` |
+| A | `tests` | `148.135.136.107` |
 
 ## Mail for Mailflare (mail.dashapp.cloud)
 

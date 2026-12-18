@@ -1,0 +1,101 @@
+{
+  "id": "workflows",
+  "name": "Workflows",
+  "description": "Work that runs by itself: a canvas of steps with AI, conditions, approvals and messages, started by hand, on a schedule or by what happens in any portal, with every run kept.",
+  "modules": [
+    {
+      "id": "workflows",
+      "name": "Workflows",
+      "singular": "Workflow",
+      "description": "Automations and whether they are switched on.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "live",
+              "label": "Live"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            }
+          ],
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "live",
+      "label": "Live workflows",
+      "module": "workflows",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "live"
+        }
+      ],
+      "format": "number",
+      "hint": "Switched on",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "workflows",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Workflows by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "workflows",
+      "label": "Workflows",
+      "kind": "module",
+      "module": "workflows"
+    }
+  ],
+  "reactions": []
+}

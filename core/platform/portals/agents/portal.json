@@ -1,0 +1,105 @@
+{
+  "id": "agents",
+  "name": "Agents",
+  "description": "Chat bots that answer customers on WhatsApp: build them on a canvas, link numbers, watch live chats, take over from the bot, and read every run.",
+  "modules": [
+    {
+      "id": "bots",
+      "name": "Bots",
+      "singular": "Bot",
+      "description": "Chat bots and whether they answer.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "test",
+              "label": "Test"
+            },
+            {
+              "value": "live",
+              "label": "Live"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            }
+          ],
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "live",
+      "label": "Live bots",
+      "module": "bots",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "live"
+        }
+      ],
+      "format": "number",
+      "hint": "Bots that answer customers now",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "bots",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Bots by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "bots",
+      "label": "Bots",
+      "kind": "module",
+      "module": "bots"
+    }
+  ],
+  "reactions": []
+}

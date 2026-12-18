@@ -1,0 +1,9 @@
+[package]
+name = "portal-localization"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Localization portal: Portals and apps in every language the organization works in: languages, texts with translation progress, AI translation and the business's own wording."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

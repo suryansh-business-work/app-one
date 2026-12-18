@@ -1,0 +1,9 @@
+[package]
+name = "portal-mcp"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud MCP portal: Connect Claude, ChatGPT and other AI apps to the portals: setup guides, connected apps, the tools they may use, limits, usage and a log of every call."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

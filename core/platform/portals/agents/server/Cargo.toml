@@ -1,0 +1,9 @@
+[package]
+name = "portal-agents"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Agents portal: Chat bots that answer customers on WhatsApp: build them on a canvas, link numbers, watch live chats, take over from the bot, and read every run."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

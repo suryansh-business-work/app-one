@@ -184,6 +184,8 @@ fn text_value(f: &Field, n: usize) -> String {
         format!("x{n}"),
         // Capital letters only (code prefixes, currency codes).
         format!("AB{}", char::from(b'A' + u8::try_from(n % 26).unwrap_or(0))),
+        // A language code.
+        ["en", "hi", "ta", "bn", "mr"][n % 5].to_owned(),
         // Digits (bank accounts, UAN), an IFSC, a PAN and a month key.
         format!("{:012}", 100_000_000_000 + n),
         format!("HDFC0{:06}", n),

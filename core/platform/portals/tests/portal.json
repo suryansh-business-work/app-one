@@ -1,0 +1,132 @@
+{
+  "id": "tests",
+  "name": "Tests",
+  "description": "Quality of the software: test runs and coverage from CI, release confidence, manual test cases on a board, bugs grouped by error, logs and API speed.",
+  "modules": [
+    {
+      "id": "test-cases",
+      "name": "Test cases",
+      "singular": "Test case",
+      "description": "Checks people do by hand.",
+      "titleField": "title",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "updatedAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "to-do",
+              "label": "To do"
+            },
+            {
+              "value": "testing",
+              "label": "Testing"
+            },
+            {
+              "value": "passed",
+              "label": "Passed"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ],
+          "defaultValue": "to-do",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "priority",
+          "label": "Priority",
+          "type": "select",
+          "options": [
+            {
+              "value": "low",
+              "label": "Low"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "high",
+              "label": "High"
+            }
+          ],
+          "defaultValue": "medium",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "steps",
+          "label": "Steps",
+          "type": "longtext"
+        },
+        {
+          "key": "expected",
+          "label": "Expected result",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "failed",
+      "label": "Failed",
+      "module": "test-cases",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "failed"
+        }
+      ],
+      "format": "number",
+      "hint": "Cases that failed last time",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "test-cases",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Test cases by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "test-cases",
+      "label": "Test cases",
+      "kind": "module",
+      "module": "test-cases"
+    }
+  ],
+  "reactions": []
+}

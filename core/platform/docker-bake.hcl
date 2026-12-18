@@ -7,7 +7,7 @@ group "default" { targets = ["portal"] }
 
 target "portal" {
   name     = "portal-${id}"
-  matrix   = { id = ["admin", "analytics", "logs", "ai", "crm", "marketing", "website", "communications", "finance", "legal", "support", "tech", "developers", "employee", "hr", "integrations", "client"] }
+  matrix   = { id = ["admin", "analytics", "logs", "ai", "crm", "marketing", "website", "communications", "finance", "legal", "support", "tech", "developers", "employee", "hr", "integrations", "client", "ecomm", "uploads", "workflows", "agents", "intel", "localization", "mcp", "tests"] }
   context  = "."
   args     = { PORTAL = id }
   tags     = ["${REPO}-${id}:${TAG}"]

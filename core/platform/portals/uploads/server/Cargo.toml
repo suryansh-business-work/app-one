@@ -1,0 +1,9 @@
+[package]
+name = "portal-uploads"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Uploads portal: Every file of the organization in one place: library with folders, details and history, bulk uploads, upload links, image tools, and size, format and compression rules."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

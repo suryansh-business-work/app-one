@@ -1,0 +1,9 @@
+[package]
+name = "portal-tests"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "dashapp.cloud Tests portal: Quality of the software: test runs and coverage from CI, release confidence, manual test cases on a board, bugs grouped by error, logs and API speed."
+
+[dependencies]
+portal-engine = { path = "../../../engine" }

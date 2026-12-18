@@ -1,0 +1,120 @@
+{
+  "id": "intel",
+  "name": "Intel",
+  "description": "Ask questions about the business in plain words: answers come from the organization's own records and files with their sources, and changes are proposed for approval.",
+  "modules": [
+    {
+      "id": "sources",
+      "name": "Sources",
+      "singular": "Source",
+      "description": "Where answers come from.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "type": "select",
+          "options": [
+            {
+              "value": "portal",
+              "label": "Portal"
+            },
+            {
+              "value": "files",
+              "label": "Files"
+            },
+            {
+              "value": "connection",
+              "label": "Connection"
+            }
+          ],
+          "defaultValue": "files",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "on",
+              "label": "On"
+            },
+            {
+              "value": "off",
+              "label": "Off"
+            }
+          ],
+          "defaultValue": "on",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "notes",
+          "label": "Notes",
+          "type": "longtext"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "on",
+      "label": "Sources in use",
+      "module": "sources",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "on"
+        }
+      ],
+      "format": "number",
+      "hint": "Sources answers may use",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "sources",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Sources by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "sources",
+      "label": "Sources",
+      "kind": "module",
+      "module": "sources"
+    }
+  ],
+  "reactions": []
+}

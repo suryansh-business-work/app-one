@@ -1,0 +1,113 @@
+{
+  "id": "localization",
+  "name": "Localization",
+  "description": "Portals and apps in every language the organization works in: languages, texts with translation progress, AI translation and the business's own wording.",
+  "modules": [
+    {
+      "id": "languages",
+      "name": "Languages",
+      "singular": "Language",
+      "description": "Languages people can choose.",
+      "titleField": "name",
+      "boardField": "status",
+      "unique": [
+        [
+          "code"
+        ]
+      ],
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "code",
+          "label": "Code",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "pattern": "^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?$",
+          "patternMessage": "Use a code like en, hi or pt-BR."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "draft",
+              "label": "Draft"
+            },
+            {
+              "value": "live",
+              "label": "Live"
+            }
+          ],
+          "defaultValue": "draft",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "rtl",
+          "label": "Right to left",
+          "type": "boolean",
+          "list": true
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "live",
+      "label": "Live languages",
+      "module": "languages",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "live"
+        }
+      ],
+      "format": "number",
+      "hint": "Languages people can choose",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "languages",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Languages by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "languages",
+      "label": "Languages",
+      "kind": "module",
+      "module": "languages"
+    }
+  ],
+  "reactions": []
+}

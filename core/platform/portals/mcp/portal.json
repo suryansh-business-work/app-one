@@ -1,0 +1,130 @@
+{
+  "id": "mcp",
+  "name": "MCP",
+  "description": "Connect Claude, ChatGPT and other AI apps to the portals: setup guides, connected apps, the tools they may use, limits, usage and a log of every call.",
+  "modules": [
+    {
+      "id": "connections",
+      "name": "Connections",
+      "singular": "Connection",
+      "description": "AI apps connected to the portals.",
+      "titleField": "name",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "app",
+          "label": "AI app",
+          "type": "select",
+          "options": [
+            {
+              "value": "claude",
+              "label": "Claude"
+            },
+            {
+              "value": "chatgpt",
+              "label": "ChatGPT"
+            },
+            {
+              "value": "cursor",
+              "label": "Cursor"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "defaultValue": "claude",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "options": [
+            {
+              "value": "active",
+              "label": "Active"
+            },
+            {
+              "value": "paused",
+              "label": "Paused"
+            },
+            {
+              "value": "revoked",
+              "label": "Revoked"
+            }
+          ],
+          "defaultValue": "active",
+          "list": true,
+          "filter": true,
+          "required": true
+        },
+        {
+          "key": "person",
+          "label": "Person",
+          "type": "email",
+          "list": true,
+          "search": true
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "active",
+      "label": "Active connections",
+      "module": "connections",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "active"
+        }
+      ],
+      "format": "number",
+      "hint": "AI apps that can use tools now",
+      "featured": true
+    }
+  ],
+  "widgets": [
+    {
+      "id": "by-status",
+      "title": "By status",
+      "module": "connections",
+      "kind": "group",
+      "field": "status",
+      "chart": "doughnut",
+      "description": "Connections by status.",
+      "featured": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "kind": "overview"
+    },
+    {
+      "id": "connections",
+      "label": "Connections",
+      "kind": "module",
+      "module": "connections"
+    }
+  ],
+  "reactions": []
+}
