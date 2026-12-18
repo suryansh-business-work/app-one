@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { t } from '../i18n/texts.ts';
 import { recordTitle } from '../fields.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { tokens } from '../theme.ts';
 import type { BoardColumn, Module, PortalRecord, SessionApp } from '../types.ts';
 import { FieldValue } from './FieldValue.tsx';
@@ -31,21 +32,21 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
   const current = menu ? menu.record.values[module.boardField ?? ''] : null;
 
   return (
-    <Box sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(220px, 1fr)', gap: 1, overflowX: 'auto', pb: 1 }}>
+    <ScrollBox label={module.name} sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(260px, 1fr)', gap: 1.5, pb: 1 }}>
       {columns.map((column) => (
-        <Box key={column.value || 'other'} component="section" aria-label={`${column.label}: ${column.total}`} sx={{ bgcolor: tokens.raised, border: 1, borderColor: 'divider', borderRadius: 1, p: 0.75, minHeight: 160 }}>
+        <Box key={column.value || 'other'} component="section" aria-label={`${column.label}: ${column.total}`} sx={{ bgcolor: tokens.raised, border: 1, borderColor: 'divider', borderRadius: 1, p: 1, minHeight: 160 }}>
           <Stack direction="row" sx={{ alignItems: 'center', mb: 0.75, px: 0.5 }}>
             <Typography variant="subtitle2" sx={{ flexGrow: 1 }} noWrap>{column.label}</Typography>
             <Chip label={column.total} sx={{ bgcolor: tokens.card }} />
           </Stack>
-          <Stack spacing={0.75}>
+          <Stack spacing={1}>
             {column.items.map((record) => (
               <Card key={record.id} sx={{ position: 'relative' }}>
-                <CardActionArea onClick={() => onOpen(record)} sx={{ p: 1, pr: 4 }}>
+                <CardActionArea onClick={() => onOpen(record)} sx={{ p: 1.5, pr: 6 }}>
                   <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{recordTitle(module.titleField, record, t('Untitled {{record}}', { record: module.singular.toLowerCase() }))}</Typography>
                   {record.source && <Box sx={{ ml: -0.75, mt: 0.25 }}><SourceChip source={record.source} apps={apps} /></Box>}
                   {details.map((field) => (
-                    <Stack key={field.key} direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.25, fontSize: 12, minWidth: 0 }}>
+                    <Stack key={field.key} direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.5, fontSize: '0.8125rem', minWidth: 0 }}>
                       <Typography variant="caption" sx={{ flexShrink: 0 }}>{field.label}</Typography>
                       <Box sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} /></Box>
                     </Stack>
@@ -72,6 +73,6 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
           ))}
         </Menu>
       )}
-    </Box>
+    </ScrollBox>
   );
 }

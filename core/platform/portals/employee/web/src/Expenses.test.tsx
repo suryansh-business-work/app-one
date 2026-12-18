@@ -28,7 +28,7 @@ describe('Expenses', () => {
     expect(await screen.findByText('Client lunch')).toBeInTheDocument();
     expect(screen.getByText('Meals')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 'https://bills.example/1');
+    expect(screen.getByRole('link', { name: 'Open the receipt of Train to Pune' })).toHaveAttribute('href', 'https://bills.example/1');
     expect(screen.getAllByText('Not attached')).toHaveLength(2);
   });
 

@@ -191,7 +191,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                 return (
                   <g key={a.key}>
                     <path d={`M ${a.x1} ${a.y1} C ${a.x1} ${mid}, ${a.x2} ${mid}, ${a.x2} ${a.y2}`} fill="none" style={{ stroke: tokens.textSecondary }} strokeWidth={1.5} markerEnd="url(#flow-arrow)" />
-                    {a.name && <text x={(a.x1 + a.x2) / 2 + 4} y={mid} fontSize={11} style={{ fill: tokens.textSecondary }}>{a.name}</text>}
+                    {a.name && <text x={(a.x1 + a.x2) / 2 + 4} y={mid} fontSize={13} style={{ fill: tokens.textSecondary }}>{a.name}</text>}
                   </g>
                 );
               })}
@@ -199,6 +199,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
             {graph.nodes.map((node) => {
               const problems = nodeIssues(node.id);
               const isSelected = node.id === selected;
+              const title = summaryOf?.(node) || node.id;
               return (
                 <Paper
                   key={node.id}
@@ -206,7 +207,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  aria-label={`${label(node)} ${node.id}${problems.length ? `, ${tn(problems.length, '{{count}} problem', '{{count}} problems')}` : ''}`}
+                  aria-label={`${label(node)} ${title}${problems.length ? `, ${tn(problems.length, '{{count}} problem', '{{count}} problems')}` : ''}`}
                   onPointerDown={(event) => pointerDown(event, node)}
                   onKeyDown={(event) => keyDown(event, node)}
                   sx={{
@@ -217,7 +218,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                   }}
                 >
                   <Typography variant="caption" color="text.secondary" component="div" noWrap>{label(node)}</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{summaryOf?.(node) || node.id}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{title}</Typography>
                 </Paper>
               );
             })}

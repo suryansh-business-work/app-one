@@ -1,5 +1,5 @@
 /** The page of one order: what was bought, its money, where it goes, what happened, and what can be done next. */
-import { ActionButton, Card, DetailHero, DetailPage, Empty, formatDateTime, formatMoney, StatTile, StatusChip, useApi, useChoices, type PortalRecord } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, Empty, formatDateTime, formatMoney, ScrollBox, StatTile, StatusChip, useApi, useChoices, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Table from '@mui/material/Table';
@@ -26,7 +26,7 @@ const BUTTONS: Array<[OrderAction, Open, string]> = [
 function Lines({ order }: Readonly<{ order: Order }>) {
   return (
     <Card title="Products">
-      <Box sx={{ overflowX: 'auto' }}>
+      <ScrollBox label="Products">
         <Table size="small" aria-label="Products">
           <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Pieces</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Amount</TableCell></TableRow></TableHead>
           <TableBody>
@@ -45,7 +45,7 @@ function Lines({ order }: Readonly<{ order: Order }>) {
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <Box sx={{ maxWidth: 340, ml: 'auto', mt: 1.5 }}>
         <Totals of={order} paid={num(order.record, 'paid')} refunded={num(order.record, 'refunded')} due={num(order.record, 'due')} />
       </Box>

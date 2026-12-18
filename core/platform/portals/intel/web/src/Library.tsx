@@ -3,7 +3,7 @@
  * with folders, tags, who may find it, and a trash. Answers quote notes like any record.
  */
 import {
-  canManage, DetailDrawer, Empty, FormDialog, KeyValues, Loading, Problem, SectionHeader, StatusChip, useApi, useConfirm, useDebounced, usePortal,
+  canManage, DetailDrawer, Empty, FormDialog, KeyValues, Loading, Problem, ScrollBox, SectionHeader, StatusChip, useApi, useConfirm, useDebounced, usePortal,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -146,23 +146,25 @@ export function Library({ title }: Readonly<{ title: string }>) {
       )}
       {data && data.items.length > 0 && (
         <TableContainer component={Paper} variant="outlined">
-          <Table size="small" aria-label={count(data.items.length, 'note', 'notes')}>
-            <TableHead><TableRow><TableCell>Note</TableCell><TableCell>Folder</TableCell><TableCell>Who finds it</TableCell><TableCell>Last changed</TableCell></TableRow></TableHead>
-            <TableBody>
-              {data.items.map((n) => (
-                <TableRow key={n.id} hover>
-                  <TableCell>
-                    <Link component="button" type="button" onClick={() => setOpen(n.id)} sx={{ fontWeight: 600, textAlign: 'left' }}>{n.title}</Link>
-                    <Typography variant="caption" color="text.secondary" component="div">{n.body}</Typography>
-                    {n.tags.map((t) => <StatusChip key={t} label={t} />)}
-                  </TableCell>
-                  <TableCell>{n.folder || '—'}</TableCell>
-                  <TableCell>{seenBy(n.visibility)}</TableCell>
-                  <TableCell>{when(n.updatedAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label={count(data.items.length, 'note', 'notes')}>
+            <Table size="small" aria-label={count(data.items.length, 'note', 'notes')}>
+              <TableHead><TableRow><TableCell>Note</TableCell><TableCell>Folder</TableCell><TableCell>Who finds it</TableCell><TableCell>Last changed</TableCell></TableRow></TableHead>
+              <TableBody>
+                {data.items.map((n) => (
+                  <TableRow key={n.id} hover>
+                    <TableCell>
+                      <Link component="button" type="button" onClick={() => setOpen(n.id)} sx={{ fontWeight: 600, textAlign: 'left' }}>{n.title}</Link>
+                      <Typography variant="caption" color="text.secondary" component="div">{n.body}</Typography>
+                      {n.tags.map((t) => <StatusChip key={t} label={t} />)}
+                    </TableCell>
+                    <TableCell>{n.folder || '—'}</TableCell>
+                    <TableCell>{seenBy(n.visibility)}</TableCell>
+                    <TableCell>{when(n.updatedAt)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </TableContainer>
       )}
       {open && !editing && <NoteDrawer key={open} id={open} onClose={() => setOpen('')} onChanged={notes.reload} onEdit={setEditing} />}

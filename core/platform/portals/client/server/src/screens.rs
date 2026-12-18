@@ -349,7 +349,10 @@ fn projects(c: &Ctx) -> Screen {
     Screen::new(
         "projects",
         "Projects",
-        column([section("Projects", [lst]).set("actions", actions)]),
+        column([
+            txt("Projects", "title"),
+            section("All projects", [lst]).set("actions", actions),
+        ]),
     )
     .state("projects.q", "")
     .state("projects.status", "")
@@ -670,6 +673,7 @@ async fn payments(r: &Records, c: &Ctx) -> ApiResult<Screen> {
         ));
     }
     let root = column([
+        txt("Payments", "title"),
         grid(
             200,
             [
@@ -1022,7 +1026,8 @@ fn support(c: &Ctx) -> Screen {
         "support",
         "Support",
         column([
-            section("Support", [
+            txt("Support", "title"),
+            section("Tickets", [
                 txt("Ask a question, report a problem or request a change. Replies arrive here as a chat.", "caption"),
                 lst,
             ])

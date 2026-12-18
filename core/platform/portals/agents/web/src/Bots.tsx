@@ -88,7 +88,7 @@ function BotList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: strin
     { field: 'stats.failed', header: 'Failed', type: 'number', align: 'right', hidden: true },
     { field: 'stats.lastAt', header: 'Last run', type: 'datetime' },
     {
-      field: 'actions', header: '', type: 'actions',
+      field: 'actions', header: 'Actions', type: 'actions',
       render: (b) => (
         <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
           {b.values.status === 'live' && <Button size="small" color="inherit" onClick={() => setStarting(b)}>Start for a contact</Button>}

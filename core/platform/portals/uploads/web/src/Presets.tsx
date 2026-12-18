@@ -62,7 +62,7 @@ export function Presets({ title }: Readonly<{ title: string }>) {
     { field: 'active', header: 'Offered', type: 'boolean', render: (p) => <StatusChip label={p.active ? 'Offered' : 'Hidden'} tone={p.active ? 'good' : 'neutral'} /> },
   ];
   const buttons: DataColumn<Preset> = {
-    field: 'buttons', header: '', type: 'actions',
+    field: 'buttons', header: 'Actions', type: 'actions',
     render: (p) => (
       <>
         <Button size="small" color="inherit" onClick={() => setOpen({ preset: p })}>Change</Button>

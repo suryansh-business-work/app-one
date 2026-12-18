@@ -25,7 +25,7 @@ describe('Request logs', () => {
     expect(await screen.findByText('12.5 ms')).toBeInTheDocument();
     expect(screen.getByText('40 ms')).toBeInTheDocument();
     expect(screen.getByText('25% of requests')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Requests per day' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Requests per day' })).toBeInTheDocument();
     expect(await screen.findByText('GET /api/v1/whoami 429')).toBeInTheDocument();
     expect(screen.getByText('CI key')).toBeInTheDocument();
     expect(api.to(`GET ${STATS}`)[0]?.query.get('days')).toBe('7');

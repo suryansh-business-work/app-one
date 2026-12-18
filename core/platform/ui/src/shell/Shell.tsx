@@ -5,6 +5,7 @@ import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
 import Menu from '@mui/icons-material/Menu';
 import Search from '@mui/icons-material/Search';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
@@ -20,11 +21,12 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
-import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { t } from '../i18n/texts.ts';
 import { canManage, sectionPath } from '../context.ts';
-import { tokens } from '../theme.ts';
+import { useScrollStop } from '../kit/ScrollBox.tsx';
+import { TOUCH, tokens } from '../theme.ts';
 import type { PortalDefinition, Section, Session, SessionOrg } from '../types.ts';
 import { AppLauncher } from './AppLauncher.tsx';
 import { Footer } from './Footer.tsx';
@@ -34,9 +36,21 @@ import { sectionIcon } from './sectionIcon.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import { UserMenu } from './UserMenu.tsx';
 
-export const HEADER_HEIGHT = 48;
-export const NAV_WIDTH = 220;
-export const NAV_ICON_WIDTH = 60;
+/** The first tab stop of a page, shown while it has the focus: jumps over the header and the menu to the page itself. */
+function SkipLink() {
+  const toPage = (event: MouseEvent) => {
+    event.preventDefault();
+    document.getElementById(PAGE_ID)!.focus();
+  };
+  return (
+    <Button
+      href={`#${PAGE_ID}`} onClick={toPage} variant="contained"
+      sx={{ position: 'fixed', top: 8, left: 8, zIndex: 'tooltip', '&:not(:focus)': { clipPath: 'inset(50%)', pointerEvents: 'none' } }}
+    >
+      {t('Skip to content')}
+    </Button>
+  );
+}
 
 /** Sections this person sees: the members section only for organization owners and admins. */
 export function visibleSections(definition: PortalDefinition, session: Session, org: SessionOrg): Section[] {
@@ -45,15 +59,15 @@ export function visibleSections(definition: PortalDefinition, session: Session, 
 
 type HeaderProps = Readonly<{ session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void }>;
 
-/** 48px header: organization (switcher), portal name, app launcher and account menu. */
+/** The header: organization (switcher), portal name, app launcher and account menu. */
 export function Header({ session, org, portalName, section, onMenu }: HeaderProps) {
   return (
     <Box
       component="header"
-      sx={{ position: 'sticky', top: 0, zIndex: 'appBar', height: HEADER_HEIGHT, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5, px: { xs: 0.5, sm: 1.5 }, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
+      sx={{ position: 'sticky', top: 0, zIndex: 'appBar', height: tokens.header, flexShrink: 0, display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 0.5 }, px: { xs: 0.5, sm: 1.5 }, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
     >
       {onMenu && <IconButton aria-label={t('Open navigation')} onClick={onMenu}><Menu fontSize="small" /></IconButton>}
-      {org && <OrgAvatar org={org} size={26} />}
+      {org && <Box sx={{ display: { xs: 'none', sm: 'block' }, mr: 0.5 }}><OrgAvatar org={org} size={32} /></Box>}
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flexGrow: 1 }}>
         <OrgSwitcher orgs={session.orgs} current={org} section={section}>
           <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: { xs: 110, sm: 240 } }}>{org?.name ?? t('Organizations')}</Box>
@@ -67,6 +81,17 @@ export function Header({ session, org, portalName, section, onMenu }: HeaderProp
       <UserMenu session={session} org={org} />
     </Box>
   );
+}
+
+const PAGE_ID = 'page';
+/** The page itself can be focused (by the skip link) but is no tab stop, so it shows no ring around the whole page. */
+const PAGE = { component: 'main', id: PAGE_ID } as const;
+
+/** The scrolling page. A long page with nothing to tab to is a tab stop itself, so the arrow keys scroll it. */
+function Page({ sx, children }: Readonly<{ sx: object; children: ReactNode }>) {
+  const ref = useRef<HTMLElement>(null);
+  const stop = useScrollStop(ref);
+  return <Box ref={ref} {...PAGE} tabIndex={stop ? 0 : -1} sx={{ flexGrow: 1, minWidth: 0, overflowY: 'auto', '&:focus, &:focus-visible': { outline: stop ? `2px solid ${tokens.focus}` : 'none', outlineOffset: -2 }, ...sx }}>{children}</Box>;
 }
 
 const MODE_KEY = 'dashapp.nav.mode';
@@ -113,7 +138,7 @@ function useNavState() {
   return { mode, setMode, closed, toggleGroup };
 }
 
-const headingSx = { fontSize: '0.6875rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'text.secondary' } as const;
+const headingSx = { fontSize: '0.8125rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'text.secondary' } as const;
 const selectedSx = { '&.Mui-selected': { bgcolor: tokens.accentSoft, color: tokens.accentText, '&:hover': { bgcolor: tokens.accentSoft } } } as const;
 
 type NavProps = Readonly<{
@@ -168,19 +193,19 @@ export function NavList({ sections, org, active, mode, closed, onToggleGroup, on
             <ListItemButton
               component={RouterLink} to={sectionPath(org, section.id)} selected={selected} onClick={onNavigate}
               aria-current={selected ? 'page' : undefined} aria-label={full ? undefined : section.label}
-              sx={{ borderRadius: 1, mb: 0.25, py: 0.25, minHeight: 32, justifyContent: full ? 'flex-start' : 'center', ...selectedSx }}
+              sx={{ borderRadius: 1, mb: 0.25, py: 0.25, justifyContent: full ? 'flex-start' : 'center', ...selectedSx }}
             >
-              <ListItemIcon sx={{ minWidth: full ? 28 : 0, color: 'inherit', '& svg': { fontSize: 18 } }}><Icon /></ListItemIcon>
-              {full && <ListItemText primary={section.label} slotProps={{ primary: { noWrap: true, sx: { fontWeight: selected ? 600 : 500, fontSize: '0.8125rem' } } }} />}
+              <ListItemIcon sx={{ minWidth: full ? 34 : 0, color: 'inherit', '& svg': { fontSize: 20 } }}><Icon /></ListItemIcon>
+              {full && <ListItemText primary={section.label} slotProps={{ primary: { noWrap: true, variant: 'body2', sx: { fontWeight: selected ? 600 : 500 } } }} />}
             </ListItemButton>
           );
           return (
             <Fragment key={section.id}>
               {heading && full && (
-                <ListSubheader disableSticky disableGutters sx={{ bgcolor: 'transparent', mt: 1, lineHeight: 2 }}>
+                <ListSubheader component="div" disableSticky disableGutters sx={{ bgcolor: 'transparent', mt: 1, lineHeight: 1.5 }}>
                   <ButtonBase
                     onClick={() => onToggleGroup(heading)} disabled={!!needle} aria-expanded={needle ? true : !closed.includes(heading)}
-                    sx={{ ...headingSx, width: '100%', justifyContent: 'space-between', px: 1, borderRadius: 1, '&:hover': { color: 'text.primary' } }}
+                    sx={{ ...headingSx, width: '100%', minHeight: 36, [TOUCH]: { minHeight: 44 }, justifyContent: 'space-between', px: 1, borderRadius: 1, '&:hover': { color: 'text.primary' } }}
                   >
                     {heading}
                     {!needle && (closed.includes(heading) ? <KeyboardArrowDown sx={{ fontSize: 18 }} aria-hidden /> : <KeyboardArrowUp sx={{ fontSize: 18 }} aria-hidden />)}
@@ -212,6 +237,9 @@ export function NavList({ sections, org, active, mode, closed, onToggleGroup, on
  */
 const FRAME = { height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const;
 
+/** The room between the sections of a page: every page is a stack of them. */
+const SECTIONS = { '& > .MuiStack-root > :not(style) ~ :not(style)': { mt: tokens.section } } as const;
+
 type ShellProps = Readonly<{ definition: PortalDefinition; session: Session; org: SessionOrg; section: string; children: ReactNode }>;
 
 /** Header, section navigation (full or icons; a drawer under 900px), main content and footer. */
@@ -224,28 +252,28 @@ export function Shell({ definition, session, org, section, children }: ShellProp
   const list = (mode: NavMode, onMode?: (mode: NavMode) => void) => (
     <NavList sections={sections} org={org.slug} active={section} mode={mode} closed={nav.closed} onToggleGroup={nav.toggleGroup} onMode={onMode} onNavigate={() => setOpen(false)} />
   );
-  const width = nav.mode === 'full' ? NAV_WIDTH : NAV_ICON_WIDTH;
 
   return (
     <Box sx={FRAME}>
+      <SkipLink />
       <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} />
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
           <Box
             component="aside" aria-label={t('Menu')}
-            sx={{ width, flexShrink: 0, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', transition: 'width 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}
+            sx={{ width: nav.mode === 'full' ? tokens.nav : tokens.navIcons, flexShrink: 0, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', transition: 'width 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}
           >
             <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
               {list(nav.mode, nav.setMode)}
             </Box>
           </Box>
         ) : (
-          <Drawer open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: NAV_WIDTH + 40, display: 'flex', flexDirection: 'column' } } }}>
+          <Drawer open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: 300, maxWidth: '85vw', display: 'flex', flexDirection: 'column' } } }}>
             <Typography variant="subtitle2" sx={{ px: 2, pt: 1.5 }}>{definition.name}</Typography>
             {list('full')}
           </Drawer>
         )}
-        <Box component="main" sx={{ flexGrow: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', p: { xs: 1.5, md: 2 } }}>{children}</Box>
+        <Page sx={{ overflowX: 'hidden', p: { xs: 2, md: tokens.pagePadding }, ...SECTIONS }}>{children}</Page>
       </Box>
       <Footer website={session.website} />
     </Box>
@@ -256,8 +284,9 @@ export function Shell({ definition, session, org, section, children }: ShellProp
 export function BareShell({ session, portalName, children }: Readonly<{ session: Session | null; portalName: string; children: ReactNode }>) {
   return (
     <Box sx={FRAME}>
+      {session && <SkipLink />}
       {session && <Header session={session} org={null} portalName={portalName} />}
-      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, overflowY: 'auto', p: 2, display: 'grid', placeItems: 'center' }}>{children}</Box>
+      <Page sx={{ p: 2, display: 'grid', placeItems: 'center' }}>{children}</Page>
       <Footer website={session?.website} />
     </Box>
   );

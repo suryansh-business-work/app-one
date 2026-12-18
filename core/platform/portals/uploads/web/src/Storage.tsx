@@ -1,6 +1,6 @@
 /** How much is stored: per portal, type and person, how it grew, and the largest files. */
 import {
-  Card, errorMessage, fileSize, KeyValues, Loading, notifyError, notifySuccess, PartsChart, Problem, request, SectionHeader, sectionPath, Stat, TrendChart, useApi,
+  Card, errorMessage, fileSize, KeyValues, Loading, notifyError, notifySuccess, PartsChart, Problem, request, ScrollBox, SectionHeader, sectionPath, Stat, TrendChart, useApi,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -29,18 +29,20 @@ function Breakdown({ title, head, rows, label, filter }: Readonly<{ title: strin
   const { org } = useLibrary();
   return (
     <Card title={title}>
-      <Table size="small" aria-label={title}>
-        <TableHead><TableRow><TableCell>{head}</TableCell><TableCell align="right">Files</TableCell><TableCell align="right">Space</TableCell></TableRow></TableHead>
-        <TableBody>
-          {rows.map((r) => (
-            <TableRow key={r.key}>
-              <TableCell><Link component={RouterLink} to={`${sectionPath(org, 'files')}?${new URLSearchParams({ [filter]: r.key }).toString()}`}>{label(r.key)}</Link></TableCell>
-              <TableCell align="right">{r.files.toLocaleString()}</TableCell>
-              <TableCell align="right">{fileSize(r.bytes)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ScrollBox label={title}>
+        <Table size="small" aria-label={title}>
+          <TableHead><TableRow><TableCell>{head}</TableCell><TableCell align="right">Files</TableCell><TableCell align="right">Space</TableCell></TableRow></TableHead>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell><Link component={RouterLink} to={`${sectionPath(org, 'files')}?${new URLSearchParams({ [filter]: r.key }).toString()}`}>{label(r.key)}</Link></TableCell>
+                <TableCell align="right">{r.files.toLocaleString()}</TableCell>
+                <TableCell align="right">{fileSize(r.bytes)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
     </Card>
   );
 }

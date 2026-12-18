@@ -2,7 +2,7 @@
  * Customer history: everything one person asked Support, found by their email or phone number. A ticket's page shows
  * the same in short (`CustomerCard`).
  */
-import { Card, formatDateTime, KeyValues, SectionHeader, sectionPath, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, KeyValues, ScrollBox, SectionHeader, sectionPath, useApi, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -60,26 +60,28 @@ export function Customers({ title }: Readonly<{ title: string }>) {
         <>
           <Card title={h.name ?? 'Customer'}><Summary history={h} /></Card>
           <Card title="History">
-            <Table size="small" aria-label="History">
-              <TableHead>
-                <TableRow>
-                  <TableCell>When</TableCell>
-                  <TableCell>What</TableCell>
-                  <TableCell>About</TableCell>
-                  <TableCell>Status</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {h.items.map((item) => (
-                  <TableRow key={`${item.module}-${item.id}`}>
-                    <TableCell>{formatDateTime(item.at)}</TableCell>
-                    <TableCell>{KINDS[item.module].label}{item.no ? ` ${item.no}` : ''}</TableCell>
-                    <TableCell><Link component={RouterLink} to={itemPath(org.slug, item)}>{item.title || 'Open'}</Link></TableCell>
-                    <TableCell><Chip value={item.status} /></TableCell>
+            <ScrollBox label="History">
+              <Table size="small" aria-label="History">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>When</TableCell>
+                    <TableCell>What</TableCell>
+                    <TableCell>About</TableCell>
+                    <TableCell>Status</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {h.items.map((item) => (
+                    <TableRow key={`${item.module}-${item.id}`}>
+                      <TableCell>{formatDateTime(item.at)}</TableCell>
+                      <TableCell>{KINDS[item.module].label}{item.no ? ` ${item.no}` : ''}</TableCell>
+                      <TableCell><Link component={RouterLink} to={itemPath(org.slug, item)}>{item.title || 'Open'}</Link></TableCell>
+                      <TableCell><Chip value={item.status} /></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Card>
         </>
       )}

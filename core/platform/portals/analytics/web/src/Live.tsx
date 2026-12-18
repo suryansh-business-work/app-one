@@ -1,4 +1,4 @@
-import { Card, SectionHeader, Stat, TrendChart, usePolling, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, ScrollBox, SectionHeader, Stat, TrendChart, usePolling, usePortal, useApi } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -52,17 +52,19 @@ export function Live({ title }: Readonly<{ title: string }>) {
               {d.feed.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">Nothing happened in the last half hour.</Typography>
               ) : (
-                <Table size="small">
-                  <TableBody>
-                    {d.feed.map((e, i) => (
-                      <TableRow key={`${e.at}-${i}`}>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell>
-                        <TableCell>{personLabel(e.actor)}</TableCell>
-                        <TableCell>{describeEvent(e)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="Latest activity">
+                  <Table size="small" aria-label="Latest activity">
+                    <TableBody>
+                      {d.feed.map((e, i) => (
+                        <TableRow key={`${e.at}-${i}`}>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell>
+                          <TableCell>{personLabel(e.actor)}</TableCell>
+                          <TableCell>{describeEvent(e)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               )}
             </Card>
           </Stack>

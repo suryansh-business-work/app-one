@@ -138,8 +138,9 @@ export function ConfigForm({ config, onChange, readOnly, issues, autoChecks, thr
 
   return (
     <Stack spacing={2}>
-      <Box aria-label="Weightage total">
+      <Box>
         <LinearProgress
+          aria-label="Weightage total"
           variant="determinate"
           value={Number.isFinite(total) ? Math.min(100, Math.max(0, total)) : 0}
           color={state.severity === 'success' ? 'success' : state.severity === 'error' ? 'error' : state.severity === 'warning' ? 'warning' : 'info'}

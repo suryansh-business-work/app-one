@@ -3,7 +3,7 @@
  * rate reads "Not enough data"), the funnel chart with Marketing and Sales brackets, the stage table, the lost and
  * by-type cards, the AI insights card (advice), and notices for truncation, unstaged leads and the bottleneck.
  */
-import { Card, FunnelChart, SectionHeader, Stat, StatusChip, useApi, usePortal, type FunnelPhase, type FunnelStage } from '@dashapp/platform-ui';
+import { Card, FunnelChart, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal, type FunnelPhase, type FunnelStage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -126,28 +126,30 @@ export function LeadsFunnelPage({ title }: Readonly<{ title: string }>) {
             <FunnelChart title="Leads funnel" stages={chart.stages} phases={chart.phases} unit="leads" />
           </Card>
           <Card title="Stages">
-            <Table size="small" aria-label="Funnel stages">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Stage</TableCell><TableCell>Phase</TableCell><TableCell align="right">Here now</TableCell>
-                  <TableCell align="right">Reached</TableCell><TableCell align="right">From previous</TableCell>
-                  <TableCell align="right">Drop-off</TableCell><TableCell align="right">Lost here</TableCell>
-                  <TableCell align="right">Stale</TableCell><TableCell align="right">Days in stage</TableCell><TableCell align="right">Win chance</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {f.stages.map((s) => (
-                  <TableRow key={s.key}>
-                    <TableCell><StatusChip label={s.name} tone={TONE_OF[s.tone] ?? 'neutral'} /></TableCell>
-                    <TableCell>{s.phase === 'marketing' ? 'Marketing' : 'Sales'}</TableCell>
-                    <TableCell align="right">{s.current}</TableCell><TableCell align="right">{s.reached}</TableCell>
-                    <TableCell align="right">{cell(s.conversionFromPrevious)}</TableCell><TableCell align="right">{s.dropOff}</TableCell>
-                    <TableCell align="right">{s.lostHere}</TableCell><TableCell align="right">{s.stale}</TableCell>
-                    <TableCell align="right">{fixed(s.avgDaysInStage)}</TableCell><TableCell align="right">{`${s.probability}%`}</TableCell>
+            <ScrollBox label="Funnel stages">
+              <Table size="small" aria-label="Funnel stages">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Stage</TableCell><TableCell>Phase</TableCell><TableCell align="right">Here now</TableCell>
+                    <TableCell align="right">Reached</TableCell><TableCell align="right">From previous</TableCell>
+                    <TableCell align="right">Drop-off</TableCell><TableCell align="right">Lost here</TableCell>
+                    <TableCell align="right">Stale</TableCell><TableCell align="right">Days in stage</TableCell><TableCell align="right">Win chance</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {f.stages.map((s) => (
+                    <TableRow key={s.key}>
+                      <TableCell><StatusChip label={s.name} tone={TONE_OF[s.tone] ?? 'neutral'} /></TableCell>
+                      <TableCell>{s.phase === 'marketing' ? 'Marketing' : 'Sales'}</TableCell>
+                      <TableCell align="right">{s.current}</TableCell><TableCell align="right">{s.reached}</TableCell>
+                      <TableCell align="right">{cell(s.conversionFromPrevious)}</TableCell><TableCell align="right">{s.dropOff}</TableCell>
+                      <TableCell align="right">{s.lostHere}</TableCell><TableCell align="right">{s.stale}</TableCell>
+                      <TableCell align="right">{fixed(s.avgDaysInStage)}</TableCell><TableCell align="right">{`${s.probability}%`}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Card>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
             <Card title="Lost">
@@ -159,14 +161,16 @@ export function LeadsFunnelPage({ title }: Readonly<{ title: string }>) {
             </Card>
             {!type && (
               <Card title="By type">
-                <Table size="small" aria-label="Funnel by type">
-                  <TableHead><TableRow><TableCell>Type</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Won</TableCell><TableCell align="right">Lead to win</TableCell></TableRow></TableHead>
-                  <TableBody>
-                    {r.byType.filter((t) => t.leads > 0).map((t) => (
-                      <TableRow key={t.leadType}><TableCell>{t.label}</TableCell><TableCell align="right">{t.leads}</TableCell><TableCell align="right">{t.won}</TableCell><TableCell align="right">{cell(t.conversionRate)}</TableCell></TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="Funnel by type">
+                  <Table size="small" aria-label="Funnel by type">
+                    <TableHead><TableRow><TableCell>Type</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Won</TableCell><TableCell align="right">Lead to win</TableCell></TableRow></TableHead>
+                    <TableBody>
+                      {r.byType.filter((t) => t.leads > 0).map((t) => (
+                        <TableRow key={t.leadType}><TableCell>{t.label}</TableCell><TableCell align="right">{t.leads}</TableCell><TableCell align="right">{t.won}</TableCell><TableCell align="right">{cell(t.conversionRate)}</TableCell></TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               </Card>
             )}
           </Box>

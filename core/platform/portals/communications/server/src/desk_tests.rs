@@ -113,6 +113,20 @@ async fn reads_a_log_with_counts_filters_window_and_sort() {
     assert_eq!(r["items"][0]["values"]["recipient"], "a@acme.com");
     let (_, r) = w.get("/logs/messages?q=b%40acme&sort=createdAt").await;
     assert_eq!(r["total"], 1);
+    // The Slack workspace reads one channel at a time.
+    for channel in ["#support", "#ops"] {
+        w.seed(
+            "slack-messages",
+            json!({ "title": "Hi", "channel": channel, "text": "Hi", "status": "sent" }),
+        )
+        .await;
+    }
+    let (s, r) = w
+        .get("/logs/slack-messages?eq.channel=%23support&sort=createdAt&dir=desc&pageSize=100")
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["total"], 1);
+    assert_eq!(r["items"][0]["values"]["channel"], "#support");
     // The window goes by when the row was logged.
     let future = at(-1);
     let (_, r) = w.get(&format!("/logs/messages?from={future}")).await;

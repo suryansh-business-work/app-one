@@ -18,6 +18,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { msg, t } from '../i18n/texts.ts';
 import { useSavedLayout } from '../engine/layouts.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { notifyError, notifySuccess } from '../feedback/notify.tsx';
 import { paletteOf, tokens } from '../theme.ts';
 import { downloadPng } from './png.ts';
@@ -29,7 +30,7 @@ import {
 export type DashboardWidget = SizeLimits & {
   id: string;
   title: string;
-  /** Default size in cells (12 columns wide, rows 76px tall). */
+  /** Default size in cells (12 columns wide, rows `CELL_HEIGHT` tall). */
   w: number;
   h: number;
   /** Buttons in the widget's header (a period picker, a link). */
@@ -70,7 +71,7 @@ function WidgetCard({ widget, item, editing, onMenu, onPointerDown, onKey, cardR
   return (
     <Paper ref={cardRef} variant="outlined" component="section" aria-label={widget.title} data-widget={widget.id}
       sx={{ gridColumn: `${item.x + 1} / span ${item.w}`, gridRow: `${item.y + 1} / span ${item.h}`, display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative', overflow: 'hidden', outline: editing ? `1px dashed ${tokens.borderStrong}` : undefined }}>
-      <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5, px: 1.25, pt: 0.75, minHeight: 36 }}>
+      <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5, px: 2, pt: 1, minHeight: 48 }}>
         {editing && (
           <Tooltip title={t('Drag to move; arrow keys move, Shift+arrows resize')}>
             <IconButton size="small" aria-label={t('Move {{widget}}', { widget: widget.title })} onPointerDown={(e) => onPointerDown(e, 'move')} onKeyDown={onKey} sx={{ cursor: 'grab', touchAction: 'none', ml: -0.75 }}>
@@ -82,11 +83,11 @@ function WidgetCard({ widget, item, editing, onMenu, onPointerDown, onKey, cardR
         {!editing && widget.actions}
         {(editing || !widget.noExport) && <IconButton size="small" aria-label={t('{{widget}} options', { widget: widget.title })} onClick={(e) => onMenu(e.currentTarget)}><MoreVert fontSize="small" /></IconButton>}
       </Stack>
-      <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto', px: 1.25, pb: 1.25, pointerEvents: editing ? 'none' : undefined }}>{widget.render()}</Box>
+      <ScrollBox label={widget.title} sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto', px: 2, pb: 2, pointerEvents: editing ? 'none' : undefined }}>{widget.render()}</ScrollBox>
       {editing && (
         <Box role="presentation" onPointerDown={(e) => onPointerDown(e, 'resize')}
-          sx={{ position: 'absolute', right: 0, bottom: 0, width: 18, height: 18, cursor: 'nwse-resize', touchAction: 'none', color: tokens.textMuted, display: 'grid', placeItems: 'center' }}>
-          <OpenInFull sx={{ fontSize: 12, transform: 'rotate(90deg)' }} />
+          sx={{ position: 'absolute', right: 0, bottom: 0, width: 24, height: 24, cursor: 'nwse-resize', touchAction: 'none', color: tokens.textMuted, display: 'grid', placeItems: 'center' }}>
+          <OpenInFull sx={{ fontSize: 16, transform: 'rotate(90deg)' }} />
         </Box>
       )}
     </Paper>

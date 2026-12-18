@@ -31,7 +31,7 @@ describe('CRM home dashboard', () => {
     renderPage(<HomeDashboard title="Home" />, { session: member, definition });
     expect(await screen.findByText('Business leads')).toBeInTheDocument();
     expect(screen.getByText('20%')).toBeInTheDocument();
-    expect(screen.getByText('Services offered', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByText('Services offered', { selector: '.MuiTypography-caption' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'This month' }));
     await waitFor(() => expect(api.calls.at(-1)?.query.get('range')).toBe('month'));
   });

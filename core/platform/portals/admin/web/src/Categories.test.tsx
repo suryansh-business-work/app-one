@@ -43,7 +43,7 @@ describe('Categories', () => {
     await userEvent.type(within(dialog).getByLabelText('Name'), 'ottery');
     await userEvent.clear(within(dialog).getByLabelText('Order'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    await screen.findByRole('treeitem', { name: 'Arts' });
+    await screen.findByRole('button', { name: 'Arts' });
     expect(api.to(`POST ${ADMIN}/categories`)[0]?.body).toEqual({
       values: { name: 'Pottery', description: '', icon: '', sortOrder: 0, active: true, image: null, level: 'category', parent: 'c1' },
     });
@@ -73,19 +73,19 @@ describe('Categories', () => {
   it('deletes a branch with what is under it', async () => {
     const api = mockApi({ [`GET ${M}/categories`]: pageOf([arts, pottery, wheel]), [`DELETE ${ADMIN}/categories/c1`]: { deleted: 3 } });
     page();
-    await userEvent.click(await screen.findByRole('treeitem', { name: 'Arts' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Arts' }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete “Arts” and the 2 under it? You can restore them from the deleted records.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await screen.findByRole('treeitem', { name: 'Arts' });
+    await screen.findByRole('button', { name: 'Arts' });
     expect(api.to(`DELETE ${ADMIN}/categories/c1`)[0]?.query.get('version')).toBe('4');
   });
 
   it('lets members look without adding', async () => {
     mockApi({ [`GET ${M}/categories`]: pageOf([arts]) });
     page(member);
-    expect(await screen.findByRole('treeitem', { name: 'Arts' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Arts' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add under Arts' })).not.toBeInTheDocument();
   });
 });
@@ -125,15 +125,15 @@ describe('Categories, more cases', () => {
   it('shows the details of a card and where its parent comes from', async () => {
     mockApi({ [`GET ${M}/categories`]: pageOf([arts, pottery, detailed, odd]) });
     page(member);
-    await userEvent.click(await screen.findByRole('treeitem', { name: 'Glaze' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Glaze' }));
     expect(screen.getByText('Pottery (ref)')).toBeInTheDocument();
     expect(screen.getByText('Colours and finishes')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Glaze' })).toHaveAttribute('src', expect.stringContaining('f3'));
     expect(screen.getAllByText('Hidden').length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole('treeitem', { name: 'Pottery' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pottery' }));
     expect(screen.getByText('Parent').nextElementSibling).toHaveTextContent('Arts');
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('treeitem', { name: 'Loose' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Loose' }));
     expect(screen.getByText('Parent').nextElementSibling).toHaveTextContent('—');
     expect(screen.getByText('Super category', { selector: '.MuiChip-label' })).toBeInTheDocument();
   });
@@ -142,7 +142,7 @@ describe('Categories, more cases', () => {
     upload.mockResolvedValue({ id: 'f5', name: 'new.png', mime: 'image/png', size: 1 });
     const api = mockApi({ [`GET ${M}/categories`]: pageOf([arts, pottery, detailed]), [`PUT ${ADMIN}/categories/c4`]: detailed });
     page();
-    await userEvent.click(await screen.findByRole('treeitem', { name: 'Glaze' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Glaze' }));
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Edit sub-category')).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('Categories, more cases', () => {
     upload.mockRejectedValueOnce(new Error('Too large')).mockRejectedValueOnce('offline');
     mockApi({ [`GET ${M}/categories`]: pageOf([odd]) });
     page();
-    await userEvent.click(await screen.findByRole('treeitem', { name: 'Loose' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Loose' }));
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Edit super category')).toBeInTheDocument();
@@ -200,7 +200,7 @@ describe('Categories, more cases', () => {
   it('deletes a card with nothing under it, or keeps it on cancel', async () => {
     const api = mockApi({ [`GET ${M}/categories`]: pageOf([arts, pottery, wheel]), [`DELETE ${ADMIN}/categories/c3`]: { deleted: 1 } });
     page();
-    await userEvent.click(await screen.findByRole('treeitem', { name: 'Wheel' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Wheel' }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(within(screen.getByRole('dialog')).getByText('Delete “Wheel”? You can restore it from the deleted records.')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));

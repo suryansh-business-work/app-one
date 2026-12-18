@@ -1,4 +1,4 @@
-import { Card, Empty, FormDialog, Loading, Problem, request, SectionHeader, useApi, useConfirm, useDebounced, usePortal, withQuery } from '@dashapp/platform-ui';
+import { Card, Empty, FormDialog, Loading, Problem, request, ScrollBox, SectionHeader, useApi, useConfirm, useDebounced, usePortal, withQuery } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -152,35 +152,37 @@ export function Schedules({ title }: Readonly<{ title: string }>) {
       {error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : data.items.length === 0 ? <Empty>No schedules yet.</Empty> : (
         <Card>
           <Scroll>
-            <Table size="small" aria-label="Schedules">
-              <TableHead>
-                <TableRow><TableCell>On</TableCell><TableCell>Schedule</TableCell><TableCell>When</TableCell><TableCell>Next</TableCell><TableCell>Last</TableCell><TableCell align="right">Runs</TableCell><TableCell /></TableRow>
-              </TableHead>
-              <TableBody>
-                {data.items.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell><Switch size="small" checked={s.enabled} disabled={busy || !data.mayManage} onChange={() => void toggle(s)} slotProps={{ input: { 'aria-label': `${s.name} is on` } }} /></TableCell>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.name}</Typography>
-                      <Link component={RouterLink} to={flowPage(org.slug, s.workflow)} variant="caption" color="inherit">{workflows.find((w) => w.id === s.workflow)?.name ?? 'Its workflow'}</Link>
-                      {s.note && <Typography variant="caption" color="error" component="div">{s.note}</Typography>}
-                    </TableCell>
-                    <TableCell>{described(s.cron)}<Typography variant="caption" color="text.secondary" component="div">{s.zone}</Typography></TableCell>
-                    <TableCell>{when(s.nextAt)}</TableCell>
-                    <TableCell>{s.lastRun ? <Link component={RouterLink} to={runPage(org.slug, s.lastRun)} color="inherit">{when(s.lastAt)}</Link> : '—'}</TableCell>
-                    <TableCell align="right">{s.maxRuns ? `${s.runs} of ${s.maxRuns}` : s.runs}</TableCell>
-                    <TableCell align="right">
-                      {data.mayManage && (
-                        <Box sx={{ whiteSpace: 'nowrap' }}>
-                          <Button size="small" color="inherit" aria-label={`Change ${s.name}`} onClick={() => setOpen(s)}>Change</Button>
-                          <Button size="small" color="error" aria-label={`Delete ${s.name}`} disabled={busy} onClick={() => void remove(s)}>Delete</Button>
-                        </Box>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollBox label="Schedules">
+              <Table size="small" aria-label="Schedules">
+                <TableHead>
+                  <TableRow><TableCell>On</TableCell><TableCell>Schedule</TableCell><TableCell>When</TableCell><TableCell>Next</TableCell><TableCell>Last</TableCell><TableCell align="right">Runs</TableCell><TableCell /></TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.items.map((s) => (
+                    <TableRow key={s.id}>
+                      <TableCell><Switch size="small" checked={s.enabled} disabled={busy || !data.mayManage} onChange={() => void toggle(s)} slotProps={{ input: { 'aria-label': `${s.name} is on` } }} /></TableCell>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.name}</Typography>
+                        <Link component={RouterLink} to={flowPage(org.slug, s.workflow)} variant="caption" color="inherit">{workflows.find((w) => w.id === s.workflow)?.name ?? 'Its workflow'}</Link>
+                        {s.note && <Typography variant="caption" color="error" component="div">{s.note}</Typography>}
+                      </TableCell>
+                      <TableCell>{described(s.cron)}<Typography variant="caption" color="text.secondary" component="div">{s.zone}</Typography></TableCell>
+                      <TableCell>{when(s.nextAt)}</TableCell>
+                      <TableCell>{s.lastRun ? <Link component={RouterLink} to={runPage(org.slug, s.lastRun)} color="inherit">{when(s.lastAt)}</Link> : '—'}</TableCell>
+                      <TableCell align="right">{s.maxRuns ? `${s.runs} of ${s.maxRuns}` : s.runs}</TableCell>
+                      <TableCell align="right">
+                        {data.mayManage && (
+                          <Box sx={{ whiteSpace: 'nowrap' }}>
+                            <Button size="small" color="inherit" aria-label={`Change ${s.name}`} onClick={() => setOpen(s)}>Change</Button>
+                            <Button size="small" color="error" aria-label={`Delete ${s.name}`} disabled={busy} onClick={() => void remove(s)}>Delete</Button>
+                          </Box>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Scroll>
         </Card>
       )}

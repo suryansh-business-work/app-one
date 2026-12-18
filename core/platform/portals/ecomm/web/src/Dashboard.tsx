@@ -1,5 +1,5 @@
 /** The shop's front page: how sales go, what waits for someone, what sells and what runs out. */
-import { Card, Empty, formatDate, formatMoney, PartsChart, SectionHeader, sectionPath, Stat, TrendChart, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
+import { Card, Empty, formatDate, formatMoney, PartsChart, ScrollBox, SectionHeader, sectionPath, Stat, TrendChart, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -79,18 +79,20 @@ function TopProducts({ data }: Readonly<{ data: Data }>) {
   return (
     <Card title="Best sellers">
       {data.topProducts.length === 0 ? <Empty>No sales in these days.</Empty> : (
-        <Table size="small" aria-label="Best sellers">
-          <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Pieces</TableCell><TableCell align="right">Sales</TableCell></TableRow></TableHead>
-          <TableBody>
-            {data.topProducts.map((p) => (
-              <TableRow key={p.product}>
-                <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Photo id={p.image} size={28} /><RecordLink section="products" id={p.product}>{p.name}</RecordLink></Stack></TableCell>
-                <TableCell align="right">{p.units}</TableCell>
-                <TableCell align="right">{formatMoney(p.sales, data.currency)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Best sellers">
+          <Table size="small" aria-label="Best sellers">
+            <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Pieces</TableCell><TableCell align="right">Sales</TableCell></TableRow></TableHead>
+            <TableBody>
+              {data.topProducts.map((p) => (
+                <TableRow key={p.product}>
+                  <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Photo id={p.image} size={28} /><RecordLink section="products" id={p.product}>{p.name}</RecordLink></Stack></TableCell>
+                  <TableCell align="right">{p.units}</TableCell>
+                  <TableCell align="right">{formatMoney(p.sales, data.currency)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );
@@ -100,18 +102,20 @@ function LowStock({ rows }: Readonly<{ rows: Data['lowStock'] }>) {
   return (
     <Card title="Running low">
       {rows.length === 0 ? <Empty>Every product has enough stock.</Empty> : (
-        <Table size="small" aria-label="Running low">
-          <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Left</TableCell><TableCell align="right">Low at</TableCell></TableRow></TableHead>
-          <TableBody>
-            {rows.map((r) => (
-              <TableRow key={r.variant}>
-                <TableCell><RecordLink section="products" id={r.product}>{nameOf(r)}</RecordLink></TableCell>
-                <TableCell align="right">{r.stock}</TableCell>
-                <TableCell align="right">{r.lowStockAt}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Running low">
+          <Table size="small" aria-label="Running low">
+            <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Left</TableCell><TableCell align="right">Low at</TableCell></TableRow></TableHead>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.variant}>
+                  <TableCell><RecordLink section="products" id={r.product}>{nameOf(r)}</RecordLink></TableCell>
+                  <TableCell align="right">{r.stock}</TableCell>
+                  <TableCell align="right">{r.lowStockAt}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );

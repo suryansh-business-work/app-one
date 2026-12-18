@@ -5,6 +5,7 @@
 import { check, dates, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
@@ -17,7 +18,7 @@ const COLUMNS: Column[] = [
   { label: 'Employee', value: (r) => str(r.values.submittedBy) || '—' },
   { label: 'What for', value: (r) => str(r.values.description) },
   { label: 'Category', value: (r) => str(r.values.category) },
-  { label: 'Receipt', value: (r) => (str(r.values.receipt) ? <a href={str(r.values.receipt)} target="_blank" rel="noreferrer">Open</a> : 'Missing') },
+  { label: 'Receipt', value: (r) => (str(r.values.receipt) ? <Link href={str(r.values.receipt)} target="_blank" rel="noreferrer">Open</Link> : 'Missing') },
   { label: 'Amount', value: (r) => formatMoney(num(r.values.amount)), align: 'right' },
 ];
 

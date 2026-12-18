@@ -59,7 +59,7 @@ function Working({ onChanged }: Readonly<{ onChanged: () => void }>) {
         <Box sx={tiles}>
           <StatTile label="Records" value={h.records.toLocaleString()} />
           <StatTile label="Passages" value={h.passages.toLocaleString()} hint="Pieces of text a search looks through" />
-          <StatTile label="Suspicious text" value={<Link component={RouterLink} to={`${sectionPath(org.slug, 'records')}?flagged=true`}>{h.suspicious.toLocaleString()}</Link>} hint="Reads like orders to an AI" />
+          <StatTile label="Suspicious text" value={<Link component={RouterLink} to={`${sectionPath(org.slug, 'records')}?flagged=true`} sx={TAPPABLE}>{h.suspicious.toLocaleString()}</Link>} hint="Reads like orders to an AI" />
           <StatTile label="Last change heard" value={when(h.lastEventAt)} />
         </Box>
         {h.outdated > 0 && <Alert severity="info">{count(h.outdated, 'record waits', 'records wait')} to be written by newer rules and cannot be found until then. Write the index again to do it now.</Alert>}
@@ -68,6 +68,9 @@ function Working({ onChanged }: Readonly<{ onChanged: () => void }>) {
     </Card>
   );
 }
+
+/** A link on its own line: at least 24px high and wide, as WCAG asks of everything a finger must hit. */
+const TAPPABLE = { display: 'inline-block', minWidth: 24, lineHeight: '28px' } as const;
 
 function SourceCard({ source, manager, onChanged }: Readonly<{ source: PortalSource; manager: boolean; onChanged: () => void }>) {
   const { org } = usePortal();
@@ -85,7 +88,7 @@ function SourceCard({ source, manager, onChanged }: Readonly<{ source: PortalSou
     >
       <Typography variant="body2">
         {source.on
-          ? <Link component={RouterLink} to={`${sectionPath(org.slug, 'records')}?portal=${encodeURIComponent(source.id)}`}>{count(source.records, 'record', 'records')}</Link>
+          ? <Link component={RouterLink} to={`${sectionPath(org.slug, 'records')}?portal=${encodeURIComponent(source.id)}`} sx={TAPPABLE}>{count(source.records, 'record', 'records')}</Link>
           : 'Switched off: nobody finds its records.'}
       </Typography>
       <Typography variant="caption" color="text.secondary" component="div">Last change {when(source.lastEventAt)}</Typography>
@@ -95,7 +98,7 @@ function SourceCard({ source, manager, onChanged }: Readonly<{ source: PortalSou
       </Stack>
       {own.length > 0 && <Typography variant="caption" color="text.secondary" component="div">Only your own: {own.join(', ')}</Typography>}
       {source.leftOut.length > 0 && <Typography variant="caption" color="text.secondary" component="div">Never read: {source.leftOut.join(', ')}</Typography>}
-      {source.url && <Link href={source.url} target="_blank" rel="noreferrer" variant="body2">Open {source.name}</Link>}
+      {source.url && <Link href={source.url} target="_blank" rel="noreferrer" variant="body2" sx={TAPPABLE}>Open {source.name}</Link>}
     </Card>
   );
 }

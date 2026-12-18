@@ -2,7 +2,7 @@
  * Learnings: short help videos by topic. The table with how each one is doing, and the form that adds or changes
  * one; the server checks it against the rules on the Settings page (length, formats, thumbnail, description).
  */
-import { Card, check, errorMessage, FormDialog, SectionHeader, uploadFile, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, ScrollBox, SectionHeader, uploadFile, useApi, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -54,36 +54,38 @@ export function Learnings({ title }: Readonly<{ title: string }>) {
         {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No learnings yet.</Empty>
         ) : (
-          <Table size="small" aria-label="Learnings">
-            <TableHead>
-              <TableRow>
-                <TableCell>Title</TableCell>
-                <TableCell>Topic</TableCell>
-                <TableCell>Language</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell align="right">Views</TableCell>
-                <TableCell align="right">Plays</TableCell>
-                <TableCell align="right">Likes</TableCell>
-                <TableCell align="right">Helpful</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {list.data?.items.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell>{str(l.values.title)}</TableCell>
-                  <TableCell>{topicLabel(l.values.topic)}</TableCell>
-                  <TableCell>{LANGUAGES.find((x) => x.value === l.values.language)?.label ?? '—'}</TableCell>
-                  <TableCell><Chip value={l.values.status} /></TableCell>
-                  <TableCell align="right">{num(l.values.views) ?? 0}</TableCell>
-                  <TableCell align="right">{num(l.values.plays) ?? 0}</TableCell>
-                  <TableCell align="right">{num(l.values.likes) ?? 0}</TableCell>
-                  <TableCell align="right">{num(l.values.helpful) ?? 0}</TableCell>
-                  <TableCell align="right"><Button size="small" onClick={() => setEditing(l)}>Edit</Button></TableCell>
+          <ScrollBox label="Learnings">
+            <Table size="small" aria-label="Learnings">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Title</TableCell>
+                  <TableCell>Topic</TableCell>
+                  <TableCell>Language</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell align="right">Views</TableCell>
+                  <TableCell align="right">Plays</TableCell>
+                  <TableCell align="right">Likes</TableCell>
+                  <TableCell align="right">Helpful</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {list.data?.items.map((l) => (
+                  <TableRow key={l.id}>
+                    <TableCell>{str(l.values.title)}</TableCell>
+                    <TableCell>{topicLabel(l.values.topic)}</TableCell>
+                    <TableCell>{LANGUAGES.find((x) => x.value === l.values.language)?.label ?? '—'}</TableCell>
+                    <TableCell><Chip value={l.values.status} /></TableCell>
+                    <TableCell align="right">{num(l.values.views) ?? 0}</TableCell>
+                    <TableCell align="right">{num(l.values.plays) ?? 0}</TableCell>
+                    <TableCell align="right">{num(l.values.likes) ?? 0}</TableCell>
+                    <TableCell align="right">{num(l.values.helpful) ?? 0}</TableCell>
+                    <TableCell align="right"><Button size="small" onClick={() => setEditing(l)}>Edit</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {editing && (

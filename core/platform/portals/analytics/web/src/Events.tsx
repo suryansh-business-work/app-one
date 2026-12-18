@@ -1,4 +1,4 @@
-import { Card, SectionHeader, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, ScrollBox, SectionHeader, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -37,26 +37,28 @@ export function Events({ title }: Readonly<{ title: string }>) {
                   {rows.length === 0 ? (
                     <Typography variant="body2" color="text.secondary">{d.events.length === 0 ? 'No events in this period.' : 'No event matches.'}</Typography>
                   ) : (
-                    <Table size="small">
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Event</TableCell>
-                          <TableCell align="right">Count</TableCell>
-                          <TableCell align="right">People</TableCell>
-                          <TableCell>Last sent</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {rows.map((e) => (
-                          <TableRow key={e.name} selected={e.name === selected}>
-                            <TableCell><Button size="small" color="inherit" onClick={() => setSelected(e.name)} sx={{ textTransform: 'none' }}>{e.name}</Button></TableCell>
-                            <TableCell align="right">{e.count.toLocaleString()}</TableCell>
-                            <TableCell align="right">{e.people.toLocaleString()}</TableCell>
-                            <TableCell>{when(e.lastAt)}</TableCell>
+                    <ScrollBox label="Event names">
+                      <Table size="small" aria-label="Event names">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Event</TableCell>
+                            <TableCell align="right">Count</TableCell>
+                            <TableCell align="right">People</TableCell>
+                            <TableCell>Last sent</TableCell>
                           </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                        </TableHead>
+                        <TableBody>
+                          {rows.map((e) => (
+                            <TableRow key={e.name} selected={e.name === selected}>
+                              <TableCell><Button size="small" color="inherit" onClick={() => setSelected(e.name)} sx={{ textTransform: 'none' }}>{e.name}</Button></TableCell>
+                              <TableCell align="right">{e.count.toLocaleString()}</TableCell>
+                              <TableCell align="right">{e.people.toLocaleString()}</TableCell>
+                              <TableCell>{when(e.lastAt)}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </ScrollBox>
                   )}
                 </Card>
                 {d.series ? (
@@ -72,22 +74,24 @@ export function Events({ title }: Readonly<{ title: string }>) {
               </Box>
               {d.recent.length > 0 && (
                 <Card title={`Latest ${selected}`}>
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow><TableCell>When</TableCell><TableCell>Who</TableCell><TableCell>Platform</TableCell><TableCell>Screen</TableCell><TableCell>Session</TableCell></TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {d.recent.map((e, i) => (
-                        <TableRow key={`${e.sessionId}-${e.at}-${i}`}>
-                          <TableCell>{when(e.at)}</TableCell>
-                          <TableCell>{personLabel(e.actor)}</TableCell>
-                          <TableCell>{e.platform || '—'}</TableCell>
-                          <TableCell>{e.screenName || '—'}</TableCell>
-                          <TableCell sx={{ fontFamily: 'monospace' }}>{e.sessionId}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                  <ScrollBox label={`Latest ${selected}`}>
+                    <Table size="small" aria-label={`Latest ${selected}`}>
+                      <TableHead>
+                        <TableRow><TableCell>When</TableCell><TableCell>Who</TableCell><TableCell>Platform</TableCell><TableCell>Screen</TableCell><TableCell>Session</TableCell></TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {d.recent.map((e, i) => (
+                          <TableRow key={`${e.sessionId}-${e.at}-${i}`}>
+                            <TableCell>{when(e.at)}</TableCell>
+                            <TableCell>{personLabel(e.actor)}</TableCell>
+                            <TableCell>{e.platform || '—'}</TableCell>
+                            <TableCell>{e.screenName || '—'}</TableCell>
+                            <TableCell sx={{ fontFamily: 'monospace' }}>{e.sessionId}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </ScrollBox>
                 </Card>
               )}
             </Stack>

@@ -4,7 +4,7 @@
  * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview, worded by AI when that is
  * on), the reply time. Below them, the latest emails with what became of each.
  */
-import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, SectionHeader, sectionPath, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, ScrollBox, SectionHeader, sectionPath, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -64,30 +64,32 @@ export function MailAutomation({ title }: Readonly<{ title: string }>) {
         {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No support mailboxes yet.</Empty>
         ) : (
-          <Table size="small" aria-label="Mailboxes">
-            <TableHead>
-              <TableRow>
-                <TableCell>Mailbox</TableCell>
-                <TableCell>Opens</TableCell>
-                <TableCell>Reply time</TableCell>
-                <TableCell>State</TableCell>
-                <TableCell>Last email</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {list.data?.items.map((m) => (
-                <TableRow key={m.id}>
-                  <TableCell>{str(m.values.mailbox)}{str(m.values.displayName) ? ` (${str(m.values.displayName)})` : ''}</TableCell>
-                  <TableCell>{TICKET_TYPES.find((t) => t.value === m.values.ticketType)?.label ?? '—'}</TableCell>
-                  <TableCell>{num(m.values.slaMinHours) ?? 24}–{num(m.values.slaMaxHours) ?? 48} hours</TableCell>
-                  <TableCell><Chip value={m.values.active === false ? 'closed' : 'active'} /></TableCell>
-                  <TableCell>{str(m.values.lastReceivedAt) ? formatDateTime(str(m.values.lastReceivedAt)) : 'None yet'}</TableCell>
-                  <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing(m)}>Change rule</Button>}</TableCell>
+          <ScrollBox label="Mailboxes">
+            <Table size="small" aria-label="Mailboxes">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Mailbox</TableCell>
+                  <TableCell>Opens</TableCell>
+                  <TableCell>Reply time</TableCell>
+                  <TableCell>State</TableCell>
+                  <TableCell>Last email</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {list.data?.items.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell>{str(m.values.mailbox)}{str(m.values.displayName) ? ` (${str(m.values.displayName)})` : ''}</TableCell>
+                    <TableCell>{TICKET_TYPES.find((t) => t.value === m.values.ticketType)?.label ?? '—'}</TableCell>
+                    <TableCell>{num(m.values.slaMinHours) ?? 24}–{num(m.values.slaMaxHours) ?? 48} hours</TableCell>
+                    <TableCell><Chip value={m.values.active === false ? 'closed' : 'active'} /></TableCell>
+                    <TableCell>{str(m.values.lastReceivedAt) ? formatDateTime(str(m.values.lastReceivedAt)) : 'None yet'}</TableCell>
+                    <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing(m)}>Change rule</Button>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Threads />
@@ -113,30 +115,32 @@ function Threads() {
       {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.items.length ? (
         <Empty>No emails yet.</Empty>
       ) : (
-        <Table size="small" aria-label="Latest emails">
-          <TableHead>
-            <TableRow>
-              <TableCell>From</TableCell>
-              <TableCell>Subject</TableCell>
-              <TableCell>Opened</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Reply</TableCell>
-              <TableCell>Arrived</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {list.data.items.map((t) => (
-              <TableRow key={t.id}>
-                <TableCell>{t.fromName || t.fromEmail || '—'}</TableCell>
-                <TableCell>{t.subject ?? '—'}</TableCell>
-                <TableCell>{about(t)}</TableCell>
-                <TableCell><Chip value={t.status} /></TableCell>
-                <TableCell><Chip value={t.reply} />{t.byAi ? ' Worded by AI' : ''}</TableCell>
-                <TableCell>{formatDateTime(t.at)}</TableCell>
+        <ScrollBox label="Latest emails">
+          <Table size="small" aria-label="Latest emails">
+            <TableHead>
+              <TableRow>
+                <TableCell>From</TableCell>
+                <TableCell>Subject</TableCell>
+                <TableCell>Opened</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Reply</TableCell>
+                <TableCell>Arrived</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHead>
+            <TableBody>
+              {list.data.items.map((t) => (
+                <TableRow key={t.id}>
+                  <TableCell>{t.fromName || t.fromEmail || '—'}</TableCell>
+                  <TableCell>{t.subject ?? '—'}</TableCell>
+                  <TableCell>{about(t)}</TableCell>
+                  <TableCell><Chip value={t.status} /></TableCell>
+                  <TableCell><Chip value={t.reply} />{t.byAi ? ' Worded by AI' : ''}</TableCell>
+                  <TableCell>{formatDateTime(t.at)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );

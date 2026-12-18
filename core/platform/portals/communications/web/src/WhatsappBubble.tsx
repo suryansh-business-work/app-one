@@ -51,13 +51,13 @@ function Media({ header }: Readonly<{ header: WaHeader }>) {
   if (header.kind === 'video' && url) return <Box component="video" src={url} controls aria-label="Header video" sx={{ width: '100%', borderRadius: 1, mb: 0.5, display: 'block' }} />;
   return (
     <Box sx={{ p: 1.5, mb: 0.5, borderRadius: 1, bgcolor: 'rgba(0,0,0,0.08)', textAlign: 'center' }}>
-      <Typography variant="caption">{header.kind === 'document' ? header.text || 'Document' : `Add the ${header.kind} address to see it here`}</Typography>
+      <Typography variant="caption" sx={{ color: 'inherit' }}>{header.kind === 'document' ? header.text || 'Document' : `Add the ${header.kind} address to see it here`}</Typography>
     </Box>
   );
 }
 
 /** WhatsApp's own colours, in light and dark. */
-const COLOURS = { light: { page: '#efeae2', bubble: '#ffffff', text: '#111b21', link: '#027eb5' }, dark: { page: '#0b141a', bubble: '#202c33', text: '#e9edef', link: '#53bdeb' } };
+const COLOURS = { light: { page: '#efeae2', bubble: '#ffffff', text: '#111b21', quiet: '#54656f', link: '#006a99' }, dark: { page: '#0b141a', bubble: '#202c33', text: '#e9edef', quiet: '#aebac1', link: '#53bdeb' } };
 
 /** `mode`: how the reader's phone is set; as this portal is when left out. */
 export function WhatsappBubble({ body, header, footer = '', buttons = [], mode }: Readonly<{ body: string; header?: WaHeader; footer?: string; buttons?: WaButton[]; mode?: 'light' | 'dark' }>) {
@@ -68,7 +68,7 @@ export function WhatsappBubble({ body, header, footer = '', buttons = [], mode }
       <Box sx={{ maxWidth: 320, p: 1, borderRadius: 1.5, borderTopLeftRadius: 0, bgcolor: c.bubble }}>
         {header && header.kind !== 'none' && <Media header={header} />}
         <Typography variant="body2" component="div" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{formatted(body)}</Typography>
-        {footer && <Typography variant="caption" component="div" sx={{ opacity: 0.65, mt: 0.5 }}>{footer}</Typography>}
+        {footer && <Typography variant="caption" component="div" sx={{ color: c.quiet, mt: 0.5 }}>{footer}</Typography>}
         {buttons.map((b, i) => {
           const url = b.kind === 'url' ? safeUrl(b.value) : null;
           const line = { display: 'block', textAlign: 'center', py: 0.75, mt: 0.75, borderTop: 1, borderColor: 'divider', color: c.link } as const;

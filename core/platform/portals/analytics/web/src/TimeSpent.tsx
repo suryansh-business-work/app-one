@@ -1,4 +1,4 @@
-import { Card, SectionHeader, Stat, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, ScrollBox, SectionHeader, Stat, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -48,22 +48,24 @@ export function TimeSpent({ title }: Readonly<{ title: string }>) {
               <TrendChart title="Time by platform (minutes)" type="doughnut" axis="category" labels={t.platforms.map((p) => p.key || 'Not given')} series={[{ key: 'p', label: 'Minutes', data: minutes(t.platforms.map((p) => p.timeMs)) }]} />
             </Box>
             <Card title="People who spent the most time">
-              <Table size="small">
-                <TableHead>
-                  <TableRow><TableCell>Who</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Active days</TableCell><TableCell align="right">Per active day</TableCell><TableCell align="right">Sessions</TableCell></TableRow>
-                </TableHead>
-                <TableBody>
-                  {t.users.map((u) => (
-                    <TableRow key={u.actor}>
-                      <TableCell>{personLabel(u.actor)}</TableCell>
-                      <TableCell align="right">{formatDuration(u.totalTimeMs)}</TableCell>
-                      <TableCell align="right">{u.activeDays}</TableCell>
-                      <TableCell align="right">{formatDuration(u.avgDailyMs)}</TableCell>
-                      <TableCell align="right">{u.sessions}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ScrollBox label="People who spent the most time">
+                <Table size="small" aria-label="People who spent the most time">
+                  <TableHead>
+                    <TableRow><TableCell>Who</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Active days</TableCell><TableCell align="right">Per active day</TableCell><TableCell align="right">Sessions</TableCell></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {t.users.map((u) => (
+                      <TableRow key={u.actor}>
+                        <TableCell>{personLabel(u.actor)}</TableCell>
+                        <TableCell align="right">{formatDuration(u.totalTimeMs)}</TableCell>
+                        <TableCell align="right">{u.activeDays}</TableCell>
+                        <TableCell align="right">{formatDuration(u.avgDailyMs)}</TableCell>
+                        <TableCell align="right">{u.sessions}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             </Card>
           </Stack>
         )}

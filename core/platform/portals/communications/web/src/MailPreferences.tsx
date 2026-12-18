@@ -2,7 +2,7 @@
  * Mail preferences: who switched which kind of email (or WhatsApp message) off, from where and why; one person's
  * preferences today; and a change recorded by hand for someone who asked by phone or reply.
  */
-import { Card, check, FormDialog, formatDateTime, LogView, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, formatDateTime, LogView, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -76,24 +76,26 @@ function Person({ org, email, channel }: Readonly<{ org: string; email: string; 
   if (!data) return <Loading />;
   return (
     <Stack spacing={1}>
-      <Table size="small" aria-label={`Preferences of ${data.email}`}>
-        <TableHead>
-          <TableRow>
-            <TableCell>Category</TableCell>
-            <TableCell>Today</TableCell>
-            <TableCell>Changed</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {data.categories.map((c) => (
-            <TableRow key={c.category}>
-              <TableCell>{categoryLabel(c.category)}{c.optional ? '' : ' (always sent)'}</TableCell>
-              <TableCell><StatusChip label={c.subscribed ? 'Receives' : 'Switched off'} tone={c.subscribed ? 'good' : 'warn'} /></TableCell>
-              <TableCell>{c.changedAt ? formatDateTime(c.changedAt) : '—'}</TableCell>
+      <ScrollBox label={`Preferences of ${data.email}`}>
+        <Table size="small" aria-label={`Preferences of ${data.email}`}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Category</TableCell>
+              <TableCell>Today</TableCell>
+              <TableCell>Changed</TableCell>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {data.categories.map((c) => (
+              <TableRow key={c.category}>
+                <TableCell>{categoryLabel(c.category)}{c.optional ? '' : ' (always sent)'}</TableCell>
+                <TableCell><StatusChip label={c.subscribed ? 'Receives' : 'Switched off'} tone={c.subscribed ? 'good' : 'warn'} /></TableCell>
+                <TableCell>{c.changedAt ? formatDateTime(c.changedAt) : '—'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
       <Typography variant="caption" color="text.secondary">
         {data.history.length ? `${data.history.length} change${data.history.length === 1 ? '' : 's'} on record.` : 'No change on record: this person receives everything.'}
       </Typography>
@@ -152,26 +154,28 @@ export function MailPreferences({ title }: Readonly<{ title: string }>) {
           </Box>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 1.5 }}>
             <Card title="By category">
-              <Table size="small" aria-label="By category">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Category</TableCell>
-                    <TableCell align="right">Opted out now</TableCell>
-                    <TableCell align="right">Opt-outs</TableCell>
-                    <TableCell align="right">Opt-ins</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {s.by_category.map((r) => (
-                    <TableRow key={r.category}>
-                      <TableCell>{categoryLabel(r.category)}</TableCell>
-                      <TableCell align="right">{count(r.opted_out_now)}</TableCell>
-                      <TableCell align="right">{count(r.opt_outs)}</TableCell>
-                      <TableCell align="right">{count(r.opt_ins)}</TableCell>
+              <ScrollBox label="By category">
+                <Table size="small" aria-label="By category">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Category</TableCell>
+                      <TableCell align="right">Opted out now</TableCell>
+                      <TableCell align="right">Opt-outs</TableCell>
+                      <TableCell align="right">Opt-ins</TableCell>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {s.by_category.map((r) => (
+                      <TableRow key={r.category}>
+                        <TableCell>{categoryLabel(r.category)}</TableCell>
+                        <TableCell align="right">{count(r.opted_out_now)}</TableCell>
+                        <TableCell align="right">{count(r.opt_outs)}</TableCell>
+                        <TableCell align="right">{count(r.opt_ins)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             </Card>
             <Card title="Where changes came from">
               {s.by_source.length ? <BucketBars items={s.by_source} label="Where changes came from" name={(k) => ORIGINS[k] ?? k} /> : <Empty>No change in this period.</Empty>}

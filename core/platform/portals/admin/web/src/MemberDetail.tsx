@@ -3,7 +3,7 @@
  * them. The server says what the viewer may do (`can`), and why not.
  */
 import {
-  ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatDate, formatDateTime, KeyValues, Loading, Problem, sectionPath, StatTile, useApi, usePortal, type TabItem,
+  ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatDate, formatDateTime, KeyValues, Loading, Problem, ScrollBox, sectionPath, StatTile, useApi, usePortal, type TabItem,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -132,14 +132,16 @@ function Details({ person }: Readonly<{ person: Full }>) {
 
 function Lines({ label, heads, rows }: Readonly<{ label: string; heads: string[]; rows: Array<{ id: string; cells: ReactNode[] }> }>) {
   return (
-    <Table size="small" aria-label={label}>
-      <TableHead>
-        <TableRow>{heads.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
-      </TableHead>
-      <TableBody>
-        {rows.map((r) => <TableRow key={r.id}>{r.cells.map((cell, i) => <TableCell key={heads[i]}>{cell}</TableCell>)}</TableRow>)}
-      </TableBody>
-    </Table>
+    <ScrollBox label={label}>
+      <Table size="small" aria-label={label}>
+        <TableHead>
+          <TableRow>{heads.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => <TableRow key={r.id}>{r.cells.map((cell, i) => <TableCell key={heads[i]}>{cell}</TableCell>)}</TableRow>)}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

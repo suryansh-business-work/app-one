@@ -5,8 +5,7 @@
  * (by hand, saved filters, AI suggestions), Bulk sends and Safety.
  */
 import {
-  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs,
-  useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
+  cleanFilter, COUNTRY_DIALS, describeFilterTree, downloadBlob, emptyFilter, FilterBuilder, FormDialog, notifyError, notifySuccess, ScrollBox, SectionHeader, sectionPath, Stat, StatusChip, UrlTabs, useApi, useConfirm, useLiveCount, usePortal, type FilterFieldDef, type FilterTree,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -334,51 +333,53 @@ function LeadsTab({ lists, reloadLists }: Readonly<{ lists: AudienceList[]; relo
       {data && rows.length === 0 && <Empty>No leads match.</Empty>}
       {rows.length > 0 && (
         <>
-          <Table size="small" aria-label="Audience">
-            <TableHead>
-              <TableRow>
-                <TableCell padding="checkbox">
-                  <Checkbox
-                    slotProps={{ input: { 'aria-label': 'Select this page' } }}
-                    checked={all || rows.every((r) => ticked.includes(r.id))}
-                    onChange={(e) => { setAll(false); setTicked(e.target.checked ? rows.map((r) => r.id) : []); }}
-                  />
-                </TableCell>
-                <TableCell>{head('name', 'Name')}</TableCell><TableCell>Phone</TableCell><TableCell>Country</TableCell><TableCell>{head('stage', 'Stage')}</TableCell><TableCell>{head('city', 'City')}</TableCell>
-                <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>AI tags</TableCell><TableCell>Left out</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map((r, i) => (
-                <TableRow key={r.id} hover>
+          <ScrollBox label="Audience">
+            <Table size="small" aria-label="Audience">
+              <TableHead>
+                <TableRow>
                   <TableCell padding="checkbox">
                     <Checkbox
-                      slotProps={{ input: { 'aria-label': `Select ${r.name}` } }}
-                      checked={all || ticked.includes(r.id)}
-                      onChange={() => undefined}
-                      onClick={(e) => {
-                        const on = (e.target as HTMLInputElement).checked;
-                        const span = e.shiftKey && last !== null ? rows.slice(Math.min(last, i), Math.max(last, i) + 1).map((x) => x.id) : [r.id];
-                        setAll(false);
-                        setLast(i);
-                        setTicked((t) => (on ? [...new Set([...t, ...span])] : t.filter((x) => !span.includes(x))));
-                      }}
+                      slotProps={{ input: { 'aria-label': 'Select this page' } }}
+                      checked={all || rows.every((r) => ticked.includes(r.id))}
+                      onChange={(e) => { setAll(false); setTicked(e.target.checked ? rows.map((r) => r.id) : []); }}
                     />
                   </TableCell>
-                  <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
-                  <TableCell>{r.whatsapp ?? r.phone ?? '—'}</TableCell>
-                  <TableCell>{countryOf(r.whatsapp ?? r.phone) ?? '—'}</TableCell>
-                  <TableCell>{r.stageName}</TableCell>
-                  <TableCell>{r.city ?? '—'}</TableCell>
-                  <TableCell>{r.area ?? '—'}</TableCell>
-                  <TableCell>{r.leadType ?? '—'}</TableCell>
-                  <TableCell>{r.tags.join(', ')}</TableCell>
-                  <TableCell>{r.aiTags.length ? <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>{r.aiTags.map((t) => <Chip key={t} size="small" variant="outlined" label={t} />)}</Stack> : ''}</TableCell>
-                  <TableCell>{r.leftOut ? 'Yes' : ''}{r.replied ? ' Replied' : ''}</TableCell>
+                  <TableCell>{head('name', 'Name')}</TableCell><TableCell>Phone</TableCell><TableCell>Country</TableCell><TableCell>{head('stage', 'Stage')}</TableCell><TableCell>{head('city', 'City')}</TableCell>
+                  <TableCell>Area</TableCell><TableCell>Type</TableCell><TableCell>Tags</TableCell><TableCell>AI tags</TableCell><TableCell>Left out</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {rows.map((r, i) => (
+                  <TableRow key={r.id} hover>
+                    <TableCell padding="checkbox">
+                      <Checkbox
+                        slotProps={{ input: { 'aria-label': `Select ${r.name}` } }}
+                        checked={all || ticked.includes(r.id)}
+                        onChange={() => undefined}
+                        onClick={(e) => {
+                          const on = (e.target as HTMLInputElement).checked;
+                          const span = e.shiftKey && last !== null ? rows.slice(Math.min(last, i), Math.max(last, i) + 1).map((x) => x.id) : [r.id];
+                          setAll(false);
+                          setLast(i);
+                          setTicked((t) => (on ? [...new Set([...t, ...span])] : t.filter((x) => !span.includes(x))));
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell><Button size="small" onClick={() => setOpen(r)}>{r.name}</Button></TableCell>
+                    <TableCell>{r.whatsapp ?? r.phone ?? '—'}</TableCell>
+                    <TableCell>{countryOf(r.whatsapp ?? r.phone) ?? '—'}</TableCell>
+                    <TableCell>{r.stageName}</TableCell>
+                    <TableCell>{r.city ?? '—'}</TableCell>
+                    <TableCell>{r.area ?? '—'}</TableCell>
+                    <TableCell>{r.leadType ?? '—'}</TableCell>
+                    <TableCell>{r.tags.join(', ')}</TableCell>
+                    <TableCell>{r.aiTags.length ? <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>{r.aiTags.map((t) => <Chip key={t} size="small" variant="outlined" label={t} />)}</Stack> : ''}</TableCell>
+                    <TableCell>{r.leftOut ? 'Yes' : ''}{r.replied ? ' Replied' : ''}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={data!.total} page={page} rowsPerPage={size} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, p) => setPage(p)} onRowsPerPageChange={(e) => { setSize(Number(e.target.value)); setPage(0); }} />
         </>
       )}
@@ -460,26 +461,28 @@ function ListsTab({ lists, loading, error, reload }: Readonly<{ lists: AudienceL
       {loading && lists.length === 0 && <Loading />}
       {!loading && lists.length === 0 && <Empty>No lists yet.</Empty>}
       {lists.length > 0 && (
-        <Table size="small" aria-label="Lists">
-          <TableHead><TableRow><TableCell>List</TableCell><TableCell>Kind</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Reachable</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
-          <TableBody>
-            {lists.map((l) => (
-              <TableRow key={l.id}>
-                <TableCell>{l.name}{l.description && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">{l.description}</Typography>}</TableCell>
-                <TableCell>{l.kind === 'manual' ? 'By hand' : l.kind === 'ai' ? 'AI' : 'Saved filter'}</TableCell>
-                <TableCell align="right">{l.count}</TableCell>
-                <TableCell align="right">{l.sendable}</TableCell>
-                <TableCell align="right">
-                  <Button size="small" onClick={() => setEditing(l)}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => void (async () => {
-                    if (!(await confirm({ title: `Delete “${l.name}”?`, message: 'The leads stay; only the list goes.', confirmLabel: 'Delete', destructive: true }))) return;
-                    try { await deleteList(org.slug, l.id); notifySuccess('List deleted.'); reload(); } catch (e) { notifyError((e as Error).message); }
-                  })()}>Delete</Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Lists">
+          <Table size="small" aria-label="Lists">
+            <TableHead><TableRow><TableCell>List</TableCell><TableCell>Kind</TableCell><TableCell align="right">Leads</TableCell><TableCell align="right">Reachable</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+            <TableBody>
+              {lists.map((l) => (
+                <TableRow key={l.id}>
+                  <TableCell>{l.name}{l.description && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">{l.description}</Typography>}</TableCell>
+                  <TableCell>{l.kind === 'manual' ? 'By hand' : l.kind === 'ai' ? 'AI' : 'Saved filter'}</TableCell>
+                  <TableCell align="right">{l.count}</TableCell>
+                  <TableCell align="right">{l.sendable}</TableCell>
+                  <TableCell align="right">
+                    <Button size="small" onClick={() => setEditing(l)}>Edit</Button>
+                    <Button size="small" color="error" onClick={() => void (async () => {
+                      if (!(await confirm({ title: `Delete “${l.name}”?`, message: 'The leads stay; only the list goes.', confirmLabel: 'Delete', destructive: true }))) return;
+                      try { await deleteList(org.slug, l.id); notifySuccess('List deleted.'); reload(); } catch (e) { notifyError((e as Error).message); }
+                    })()}>Delete</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       {editing && <ListDialog fields={fields} initial={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setSuggestions(null); notifySuccess('List saved.'); reload(); }} />}
     </Stack>

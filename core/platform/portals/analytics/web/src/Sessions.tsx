@@ -1,4 +1,4 @@
-import { Card, DataTable, KeyValues, request, SectionHeader, StatusChip, usePortal, useApi, type DataColumn, type TableQuery } from '@dashapp/platform-ui';
+import { Card, DataTable, KeyValues, request, ScrollBox, SectionHeader, StatusChip, usePortal, useApi, type DataColumn, type TableQuery } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -51,16 +51,18 @@ function SessionDialog({ id, onClose, onPerson }: Readonly<{ id: string; onClose
                   ['Country', originLabel('country', d.session.country)],
                 ]}
               />
-              <Table size="small" aria-label="Timeline">
-                <TableBody>
-                  {d.events.map((e, i) => (
-                    <TableRow key={`${e.at}-${i}`}>
-                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell>
-                      <TableCell>{describeEvent(e)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ScrollBox label="Timeline">
+                <Table size="small" aria-label="Timeline">
+                  <TableBody>
+                    {d.events.map((e, i) => (
+                      <TableRow key={`${e.at}-${i}`}>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell>
+                        <TableCell>{describeEvent(e)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             </Stack>
           )}
         </Loaded>

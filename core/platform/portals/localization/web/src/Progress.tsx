@@ -1,5 +1,5 @@
 /** The portal's first page: how far each language is, in all and per portal, and what to do next. */
-import { Card, JobsDrawer, Loading, Problem, SectionHeader, sectionPath, StatusChip, t, tn, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, JobsDrawer, Loading, Problem, ScrollBox, SectionHeader, sectionPath, StatusChip, t, tn, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -56,7 +56,7 @@ function PerPortal({ overview }: Readonly<{ overview: Overview }>) {
   const languages = targets(overview.languages);
   return (
     <Card title={t('Per portal')}>
-      <Box sx={{ overflowX: 'auto' }}>
+      <ScrollBox label={t('Approved texts per portal')}>
         <Table size="small" aria-label={t('Approved texts per portal')}>
           <TableHead>
             <TableRow>
@@ -82,7 +82,7 @@ function PerPortal({ overview }: Readonly<{ overview: Overview }>) {
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
     </Card>
   );
 }

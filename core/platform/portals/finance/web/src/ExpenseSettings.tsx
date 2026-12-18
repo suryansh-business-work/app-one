@@ -3,7 +3,7 @@
  * spend relates to). Built-in options can be renamed or switched off; new ones can be added. Keys are stored as
  * FOOD_AND_BEVERAGE whatever is typed.
  */
-import { Card, check, FormDialog, recordApi, request, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, recordApi, request, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -42,26 +42,28 @@ export function ExpenseSettings({ title }: Readonly<{ title: string }>) {
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
         {KINDS.map(({ kind, title: heading }) => (
           <Card key={kind} title={heading} action={manager && <Button size="small" onClick={() => setEditing({ kind, option: null })}>Add</Button>}>
-            <Table size="small" aria-label={heading}>
-              <TableHead>
-                <TableRow>
-                  <TableCell>Label</TableCell>
-                  <TableCell>Key</TableCell>
-                  <TableCell />
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {(options.data?.[kind] ?? []).map((o) => (
-                  <TableRow key={o.key}>
-                    <TableCell>{o.label}</TableCell>
-                    <TableCell>{o.key}</TableCell>
-                    <TableCell>{o.active ? <StatusChip label="On" tone="good" /> : <StatusChip label="Off" />}</TableCell>
-                    <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing({ kind, option: o })}>Edit</Button>}</TableCell>
+            <ScrollBox label={heading}>
+              <Table size="small" aria-label={heading}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Label</TableCell>
+                    <TableCell>Key</TableCell>
+                    <TableCell />
+                    <TableCell />
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {(options.data?.[kind] ?? []).map((o) => (
+                    <TableRow key={o.key}>
+                      <TableCell>{o.label}</TableCell>
+                      <TableCell>{o.key}</TableCell>
+                      <TableCell>{o.active ? <StatusChip label="On" tone="good" /> : <StatusChip label="Off" />}</TableCell>
+                      <TableCell align="right">{manager && <Button size="small" onClick={() => setEditing({ kind, option: o })}>Edit</Button>}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Card>
         ))}
       </Box>

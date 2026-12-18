@@ -1,5 +1,5 @@
 /** Every tool the portals offer to AI apps: what it does, what it needs, and whether it reads, changes or asks first. */
-import { Card, Empty, KeyValues, Loading, Problem, SectionHeader, StatusChip, t, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, Empty, KeyValues, Loading, Problem, ScrollBox, SectionHeader, StatusChip, t, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -53,7 +53,7 @@ function ToolDialog({ row, onClose }: Readonly<{ row: Row; onClose: () => void }
           ]} />
           <Card title={t('What it needs')}>
             {params.length === 0 ? <Empty>{t('Nothing.')}</Empty> : (
-              <Box sx={{ overflowX: 'auto' }}>
+              <ScrollBox label={t('What it needs')}>
                 <Table size="small" aria-label={t('What it needs')}>
                   <TableHead>
                     <TableRow><TableCell>{t('Name')}</TableCell><TableCell>{t('Value')}</TableCell><TableCell>{t('About')}</TableCell></TableRow>
@@ -71,7 +71,7 @@ function ToolDialog({ row, onClose }: Readonly<{ row: Row; onClose: () => void }
                     ))}
                   </TableBody>
                 </Table>
-              </Box>
+              </ScrollBox>
             )}
           </Card>
           <Box>
@@ -125,24 +125,26 @@ export function Tools({ title }: Readonly<{ title: string }>) {
           </Stack>
           {found.length === 0 ? <Empty>{t('Nothing matches.')}</Empty> : (
             <Box sx={{ overflowX: 'auto' }}>
-              <Table size="small" aria-label={t('Tools')}>
-                <TableHead>
-                  <TableRow><TableCell>{t('Tool')}</TableCell><TableCell>{t('Portal')}</TableCell><TableCell>{t('What it does')}</TableCell><TableCell>{t('Who')}</TableCell></TableRow>
-                </TableHead>
-                <TableBody>
-                  {found.slice(page * SIZE, (page + 1) * SIZE).map((r) => (
-                    <TableRow key={r.key}>
-                      <TableCell>
-                        <Link component="button" type="button" onClick={() => setOpen(r)} sx={{ fontFamily: 'monospace', textAlign: 'left' }}>{r.tool.name}</Link>
-                        <Typography variant="caption" color="text.secondary" component="div">{r.tool.description.split('\n')[0]}</Typography>
-                      </TableCell>
-                      <TableCell>{r.place}</TableCell>
-                      <TableCell><Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}><KindChip kind={r.tool.kind} />{r.off && <StatusChip label={t('Switched off')} />}</Stack></TableCell>
-                      <TableCell>{r.tool.managers ? t('Owners and admins') : t('Everybody')}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ScrollBox label={t('Tools')}>
+                <Table size="small" aria-label={t('Tools')}>
+                  <TableHead>
+                    <TableRow><TableCell>{t('Tool')}</TableCell><TableCell>{t('Portal')}</TableCell><TableCell>{t('What it does')}</TableCell><TableCell>{t('Who')}</TableCell></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {found.slice(page * SIZE, (page + 1) * SIZE).map((r) => (
+                      <TableRow key={r.key}>
+                        <TableCell>
+                          <Link component="button" type="button" onClick={() => setOpen(r)} sx={{ fontFamily: 'monospace', textAlign: 'left' }}>{r.tool.name}</Link>
+                          <Typography variant="caption" color="text.secondary" component="div">{r.tool.description.split('\n')[0]}</Typography>
+                        </TableCell>
+                        <TableCell>{r.place}</TableCell>
+                        <TableCell><Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}><KindChip kind={r.tool.kind} />{r.off && <StatusChip label={t('Switched off')} />}</Stack></TableCell>
+                        <TableCell>{r.tool.managers ? t('Owners and admins') : t('Everybody')}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
               <TablePagination component="div" count={found.length} page={page} rowsPerPage={SIZE} rowsPerPageOptions={[SIZE]} onPageChange={(_, next) => setPage(next)} />
             </Box>
           )}

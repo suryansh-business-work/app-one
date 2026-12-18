@@ -39,4 +39,31 @@ describe('client screens', () => {
     expect(fetch).toHaveBeenCalledWith('/api/o/acme/client/signals', expect.anything());
     await userEvent.click(screen.getByRole('button', { name: /Open tickets/ }));
   });
+
+  it('opens a deeper screen from the address, refuses an odd route and goes back', async () => {
+    const back = vi.spyOn(window.history, 'back').mockReturnValue();
+    const project = { schema: 1, id: 'project-p1', title: 'Shop', state: {}, root: { type: 'column', children: [
+      { type: 'text', text: 'Shop', style: 'title' },
+      { type: 'button', label: 'Back', onClick: [{ type: 'back' }] },
+      { type: 'button', label: 'Odd', onClick: [{ type: 'navigate', route: '../admin' }] },
+      { type: 'button', label: 'Invoice', onClick: [{ type: 'navigate', route: 'invoice/i1' }] },
+      { type: 'button', label: 'All payments', onClick: [{ type: 'navigate', route: 'payments' }] },
+    ] } };
+    const fetch = vi.fn(async (url: string) => (url.includes('/signals') ? new Promise<Response>(() => {}) : jsonResponse(project)));
+    vi.stubGlobal('fetch', fetch);
+    const Projects = custom.projects!;
+    const { unmount } = renderPage(<Projects title="Projects" />, { session: sessionAs('client', 'owner'), path: '/o/acme/projects?r=project%2Fp1' });
+    expect(await screen.findByRole('heading', { name: 'Shop' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/o/acme/client/screens/project/p1', expect.anything());
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(back).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Odd' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Invoice' }));
+    await userEvent.click(screen.getByRole('button', { name: 'All payments' }));
+    unmount();
+    const Support = custom.support!;
+    renderPage(<Support title="Support" />, { session: sessionAs('client', 'owner'), path: '/o/acme/support?r=//evil' });
+    expect(await screen.findByRole('heading', { name: 'Shop' })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/o/acme/client/screens/support', expect.anything());
+  });
 });

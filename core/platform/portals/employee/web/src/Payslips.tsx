@@ -1,5 +1,5 @@
 /** Payslips: every month HR has released, and one payslip in full (earnings, deductions, adjustments), printable. */
-import { Card, dates, formatDate, formatMoney, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, dates, formatDate, formatMoney, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -33,30 +33,32 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="Your salary for each month HR has released." />
       <Card>
         {items.length === 0 ? <Empty>No payslips yet. They appear here once HR releases a month's salary.</Empty> : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Month</TableCell>
-                <TableCell>Paid on</TableCell>
-                <TableCell align="right">Days paid</TableCell>
-                <TableCell align="right">Gross</TableCell>
-                <TableCell align="right">Net pay</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>{dates.formatMonth(str(p.values.month))}</TableCell>
-                  <TableCell>{str(p.values.payOn) ? formatDate(str(p.values.payOn)) : '—'}</TableCell>
-                  <TableCell align="right">{num(p.values.payableDays) ?? '—'}</TableCell>
-                  <TableCell align="right">{formatMoney(num(p.values.gross))}</TableCell>
-                  <TableCell align="right">{formatMoney(num(p.values.net))}</TableCell>
-                  <TableCell align="right"><Button size="small" onClick={() => setOpen(p.id)}>View</Button></TableCell>
+          <ScrollBox label="Payslips">
+            <Table size="small" aria-label="Payslips">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Month</TableCell>
+                  <TableCell>Paid on</TableCell>
+                  <TableCell align="right">Days paid</TableCell>
+                  <TableCell align="right">Gross</TableCell>
+                  <TableCell align="right">Net pay</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell>{dates.formatMonth(str(p.values.month))}</TableCell>
+                    <TableCell>{str(p.values.payOn) ? formatDate(str(p.values.payOn)) : '—'}</TableCell>
+                    <TableCell align="right">{num(p.values.payableDays) ?? '—'}</TableCell>
+                    <TableCell align="right">{formatMoney(num(p.values.gross))}</TableCell>
+                    <TableCell align="right">{formatMoney(num(p.values.net))}</TableCell>
+                    <TableCell align="right"><Button size="small" onClick={() => setOpen(p.id)}>View</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
     </Stack>
@@ -65,16 +67,18 @@ export function Payslips({ title }: Readonly<{ title: string }>) {
 
 function Lines({ rows }: Readonly<{ rows: Array<{ label: string; amount: number; note?: string }> }>) {
   return (
-    <Table size="small">
-      <TableBody>
-        {rows.map((r, i) => (
-          <TableRow key={`${r.label}-${i}`}>
-            <TableCell>{r.label}{r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}</TableCell>
-            <TableCell align="right">{formatMoney(r.amount)}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ScrollBox label="Amounts">
+      <Table size="small" aria-label="Amounts">
+        <TableBody>
+          {rows.map((r, i) => (
+            <TableRow key={`${r.label}-${i}`}>
+              <TableCell>{r.label}{r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}</TableCell>
+              <TableCell align="right">{formatMoney(r.amount)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

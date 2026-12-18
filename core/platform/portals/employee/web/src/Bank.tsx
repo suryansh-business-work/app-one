@@ -2,7 +2,7 @@
  * Bank account: the salary account on my HR record, and asking HR to change it. A change needs proof (a cancelled
  * cheque or the first page of the passbook) and waits for HR; one change waits at a time.
  */
-import { Card, check, FormDialog, type FileValue, formatDateTime, KeyValues, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, type FileValue, formatDateTime, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -54,33 +54,35 @@ export function Bank({ title }: Readonly<{ title: string }>) {
       <Card title="Changes you asked for">
         {changes.error && <Problem error={changes.error} retry={changes.reload} />}
         {history.length === 0 ? <Empty>No changes yet.</Empty> : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Asked on</TableCell>
-                <TableCell>Account</TableCell>
-                <TableCell>IFSC</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {history.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>{formatDateTime(c.createdAt)}</TableCell>
-                  <TableCell>{str(c.values.accountName)} · {masked(str(c.values.accountNumber))}</TableCell>
-                  <TableCell>{str(c.values.ifsc)}</TableCell>
-                  <TableCell>
-                    <Status value={c.values.status} rejected="Rejected" />
-                    {str(c.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(c.values.hrNote)}</Typography>}
-                  </TableCell>
-                  <TableCell align="right">
-                    {c.values.status === 'pending' && <Button size="small" color="inherit" onClick={() => setWithdrawing(c)}>Withdraw</Button>}
-                  </TableCell>
+          <ScrollBox label="Changes you asked for">
+            <Table size="small" aria-label="Changes you asked for">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Asked on</TableCell>
+                  <TableCell>Account</TableCell>
+                  <TableCell>IFSC</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {history.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell>{formatDateTime(c.createdAt)}</TableCell>
+                    <TableCell>{str(c.values.accountName)} · {masked(str(c.values.accountNumber))}</TableCell>
+                    <TableCell>{str(c.values.ifsc)}</TableCell>
+                    <TableCell>
+                      <Status value={c.values.status} rejected="Rejected" />
+                      {str(c.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(c.values.hrNote)}</Typography>}
+                    </TableCell>
+                    <TableCell align="right">
+                      {c.values.status === 'pending' && <Button size="small" color="inherit" onClick={() => setWithdrawing(c)}>Withdraw</Button>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {withdrawing && (

@@ -58,11 +58,11 @@ export function LeadsToolbar({ onManageServices, onFillWithAi, onDownloadTemplat
 }>) {
   return (
     <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-      <Tooltip title="Manage the catalogue of services offered"><Button variant="outlined" startIcon={<Handyman />} onClick={onManageServices}>Manage Services</Button></Tooltip>
-      <Tooltip title="Paste a free-text description and let AI populate the form"><Button variant="outlined" color="secondary" startIcon={<AutoFixHigh />} onClick={onFillWithAi}>Fill with AI</Button></Tooltip>
-      <Tooltip title="Download a blank Excel template with instructions"><Button variant="outlined" startIcon={<Description />} onClick={onDownloadTemplate}>Template</Button></Tooltip>
+      <Tooltip describeChild title="Manage the catalogue of services offered"><Button variant="outlined" startIcon={<Handyman />} onClick={onManageServices}>Manage Services</Button></Tooltip>
+      <Tooltip describeChild title="Paste a free-text description and let AI populate the form"><Button variant="outlined" color="secondary" startIcon={<AutoFixHigh />} onClick={onFillWithAi}>Fill with AI</Button></Tooltip>
+      <Tooltip describeChild title="Download a blank Excel template with instructions"><Button variant="outlined" startIcon={<Description />} onClick={onDownloadTemplate}>Template</Button></Tooltip>
       <Button variant="outlined" startIcon={<FileUpload />} onClick={onImport}>Import</Button>
-      <Tooltip title="Download every lead as an Excel file"><Button variant="outlined" startIcon={<FileDownload />} onClick={onExport}>Export all</Button></Tooltip>
+      <Tooltip describeChild title="Download every lead as an Excel file"><Button variant="outlined" startIcon={<FileDownload />} onClick={onExport}>Export all</Button></Tooltip>
     </Stack>
   );
 }
@@ -214,7 +214,7 @@ export function LeadList({ title, onOpen, onEdit, onNew }: Readonly<{ title: str
     { field: 'members', header: 'Members', type: 'number', hidden: true, value: (r) => r.members ?? null },
     ...(near ? [{
       field: 'distanceKm', header: 'Distance', type: 'number' as const, value: (r: LeadRow) => r.distanceKm,
-      render: (r: LeadRow) => (r.distanceKm === null ? '' : <Tooltip title={`Located by ${r.geoPrecision ?? 'pin'}`}><span>{distanceText(r.distanceKm)} · {(r.geoPrecision ?? 'pin').toUpperCase()}</span></Tooltip>),
+      render: (r: LeadRow) => (r.distanceKm === null ? '' : <Tooltip describeChild title={`Located by ${r.geoPrecision ?? 'pin'}`}><span>{distanceText(r.distanceKm)} · {(r.geoPrecision ?? 'pin').toUpperCase()}</span></Tooltip>),
     }] : []),
     {
       field: 'actions', header: 'Actions', type: 'actions', render: (r) => (

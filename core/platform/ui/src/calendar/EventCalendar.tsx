@@ -19,7 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatPattern } from '../i18n/formats.ts';
 import { msg, t, tn } from '../i18n/texts.ts';
-import { tokens } from '../theme.ts';
+import { TOUCH, tokens } from '../theme.ts';
 
 export type CalendarView = 'day' | 'week' | 'month' | 'year' | 'agenda';
 export type CalEvent = {
@@ -91,13 +91,21 @@ export function eventsOn(events: readonly CalEvent[], day: Date): CalEvent[] {
   return events.filter((e) => isSameDay(startOf(e), day)).sort((a, b) => Number(isAllDay(b)) - Number(isAllDay(a)) || startOf(a).getTime() - startOf(b).getTime());
 }
 
+/** A week of the grid: a row for assistive technology, while its days sit in the grid's own columns. */
+const ROW = { display: 'contents' } as const;
+
+function weeksOf(start: Date, end: Date): Date[][] {
+  const days = eachDayOfInterval({ start, end });
+  return Array.from({ length: days.length / 7 }, (_, week) => days.slice(week * 7, week * 7 + 7));
+}
+
 const timeOf = (e: CalEvent) => (isAllDay(e) ? t('All day') : format(startOf(e), 'HH:mm'));
 
 function EventChip({ event, now, onOpen, dense }: Readonly<{ event: CalEvent; now: Date; onOpen: (e: CalEvent) => void; dense?: boolean }>) {
   const urgency = dueUrgency(event, now);
   return (
     <Box component="button" type="button" onClick={() => onOpen(event)} aria-label={`${event.title}, ${timeOf(event)}, ${t(URGENCY_LABEL[urgency])}`}
-      sx={{ all: 'unset', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 0.5, width: '100%', cursor: 'pointer', borderRadius: 0.5, px: 0.5, py: dense ? 0 : 0.5, fontSize: 12, lineHeight: 1.5,
+      sx={{ all: 'unset', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 0.5, width: '100%', cursor: 'pointer', borderRadius: 0.5, px: dense ? 0.5 : 1, minHeight: dense ? 24 : 36, [TOUCH]: { minHeight: 44 }, fontSize: dense ? '0.8125rem' : '0.9375rem', lineHeight: 1.5,
         borderLeft: `3px solid ${URGENCY_COLOR[urgency]}`, bgcolor: tokens.raised, color: urgency === 'done' ? tokens.textMuted : tokens.text, textDecoration: urgency === 'done' ? 'line-through' : 'none',
         '&:hover': { bgcolor: tokens.hover }, '&:focus-visible': { outline: `2px solid ${tokens.focus}` } }}>
       {!dense && <Box component="span" sx={{ color: tokens.textMuted, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{timeOf(event)}</Box>}
@@ -181,8 +189,8 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
   const inRange = events.filter((e) => { const t = startOf(e).getTime(); return t >= fromTime && t <= toTime; });
 
   return (
-    <Paper variant="outlined" sx={{ p: { xs: 1, sm: 1.5 } }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 1, alignItems: { md: 'center' }, mb: 1.5 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 } }}>
+      <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 1.5, alignItems: { lg: 'center' }, mb: 2 }}>
         <Stack direction="row" sx={{ gap: 0.5, alignItems: 'center' }}>
           <IconButton aria-label={t('Previous')} onClick={() => go(stepDate(view, date, -1))}><ChevronLeft /></IconButton>
           <Button color="inherit" variant="outlined" size="small" onClick={() => go(startOfDay(now))}>{t('Today')}</Button>
@@ -198,27 +206,29 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
 
       {view === 'month' && (
         <Box role="grid" aria-label={viewTitle(view, date)} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-          {eachDayOfInterval({ start: range.from, end: addDays(range.from, 6) }).map((d) => (
-            <Box key={`h${d.getDay()}`} role="columnheader" sx={{ p: 0.5, textAlign: 'center', fontSize: 12, fontWeight: 600, color: tokens.textSecondary, bgcolor: tokens.raised }}>{format(d, 'EEE')}</Box>
-          ))}
-          {eachDayOfInterval({ start: range.from, end: range.to }).map((day) => {
+          <Box role="row" sx={ROW}>
+            {eachDayOfInterval({ start: range.from, end: addDays(range.from, 6) }).map((d) => (
+              <Box key={`h${d.getDay()}`} role="columnheader" sx={{ p: 0.75, textAlign: 'center', fontSize: '0.8125rem', fontWeight: 600, color: tokens.textSecondary, bgcolor: tokens.raised }}>{format(d, 'EEE')}</Box>
+            ))}
+          </Box>
+          {weeksOf(range.from, range.to).map((week) => <Box key={week[0]!.toISOString()} role="row" sx={ROW}>{week.map((day) => {
             const list = eventsOn(inRange, day);
             const today = isSameDay(day, now);
             return (
-              <Box key={day.toISOString()} role="gridcell" aria-label={format(day, 'd MMMM yyyy')}
-                sx={{ minHeight: { xs: 64, sm: 104 }, p: 0.5, borderTop: 1, borderLeft: 1, borderColor: 'divider', bgcolor: isSameMonth(day, date) ? undefined : tokens.sunken, minWidth: 0 }}>
+              <Box key={day.toISOString()} role="gridcell" data-day={format(day, 'yyyy-MM-dd')}
+                sx={{ minHeight: { xs: 68, sm: 128 }, p: { xs: 0, sm: 0.75 }, borderTop: 1, borderLeft: 1, borderColor: 'divider', bgcolor: isSameMonth(day, date) ? undefined : tokens.sunken, minWidth: 0 }}>
                 <Button size="small" onClick={() => openDay(day)} aria-label={t('Open {{name}}', { name: format(day, 'd MMMM') })}
-                  sx={{ minWidth: 0, px: 0.75, py: 0, fontWeight: today ? 700 : 400, color: today ? tokens.onAccent : 'text.secondary', bgcolor: today ? tokens.accent : undefined, borderRadius: 3 }}>
+                  sx={{ minWidth: { xs: '100%', sm: 36 }, px: 0.75, py: 0, fontWeight: today ? 700 : 500, color: today ? tokens.onAccent : 'text.secondary', borderRadius: 3, ...(today && { bgcolor: tokens.accent, '&:hover': { bgcolor: tokens.accentText } }) }}>
                   {format(day, 'd')}
                 </Button>
-                <Stack spacing={0.25} sx={{ mt: 0.25, display: { xs: 'none', sm: 'flex' } }}>
+                <Stack spacing={0.5} sx={{ mt: 0.5, display: { xs: 'none', sm: 'flex' } }}>
                   {list.slice(0, perDay).map((e) => <EventChip key={e.id} event={e} now={now} onOpen={onOpen} dense />)}
-                  {list.length > perDay && <Button size="small" color="inherit" onClick={() => openDay(day)} sx={{ justifyContent: 'flex-start', px: 0.5, py: 0, fontSize: 12 }}>{t('+{{count}} more', { count: list.length - perDay })}</Button>}
+                  {list.length > perDay && <Button size="small" color="inherit" onClick={() => openDay(day)} sx={{ justifyContent: 'flex-start', px: 0.5, py: 0, fontSize: '0.8125rem' }}>{t('+{{count}} more', { count: list.length - perDay })}</Button>}
                 </Stack>
-                {list.length > 0 && <Box sx={{ display: { xs: 'block', sm: 'none' }, fontSize: 11, color: tokens.textMuted }}>{list.length}</Box>}
+                {list.length > 0 && <Box sx={{ display: { xs: 'block', sm: 'none' }, textAlign: 'center', fontSize: '0.8125rem', fontWeight: 600, color: tokens.accentText }}>{list.length}</Box>}
               </Box>
             );
-          })}
+          })}</Box>)}
         </Box>
       )}
 
@@ -252,7 +262,7 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
       )}
 
       {view === 'year' && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 1.5 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)', xl: 'repeat(4, 1fr)' }, gap: 3 }}>
           {Array.from({ length: 12 }, (_, m) => new Date(date.getFullYear(), m, 1)).map((month) => {
             const days = eachDayOfInterval({ start: startOfWeek(month, WEEK), end: endOfWeek(endOfMonth(month), WEEK) });
             return (
@@ -264,7 +274,7 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
                     return (
                       <Box key={day.toISOString()} component="button" type="button" disabled={!isSameMonth(day, month)} onClick={() => openDay(day)}
                         aria-label={`${format(day, 'd MMMM')}${count ? `, ${tn(count, '{{count}} event', '{{count}} events')}` : ''}`}
-                        sx={{ all: 'unset', textAlign: 'center', fontSize: 11, lineHeight: '20px', borderRadius: 0.5, cursor: 'pointer', visibility: isSameMonth(day, month) ? 'visible' : 'hidden',
+                        sx={{ all: 'unset', textAlign: 'center', fontSize: '0.8125rem', lineHeight: '30px', [TOUCH]: { lineHeight: '44px' }, borderRadius: 0.5, cursor: 'pointer', visibility: isSameMonth(day, month) ? 'visible' : 'hidden',
                           fontWeight: count ? 700 : 400, color: count ? tokens.accentText : tokens.textSecondary, bgcolor: count ? tokens.accentSoft : undefined, '&:focus-visible': { outline: `2px solid ${tokens.focus}` } }}>
                         {format(day, 'd')}
                       </Box>

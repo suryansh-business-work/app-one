@@ -137,7 +137,7 @@ export function EmailStatusBadge({ email }: Readonly<{ email: string | null | un
         label={checkable ? t('Check') : t(EMAIL_STATUS_LABEL[status])}
         aria-label={checkable ? t('Check {{email}}', { email: email! }) : t('Email {{status}}', { status: t(EMAIL_STATUS_LABEL[status]) })}
         onClick={checkable ? (e) => { e.stopPropagation(); void store!.verify(email!).catch(() => undefined); } : undefined}
-        sx={{ height: 20, fontSize: 11, borderColor: COLOR[status], color: COLOR[status] }}
+        sx={{ height: 24, fontSize: '0.8125rem', borderColor: COLOR[status], color: COLOR[status] }}
       />
     </Tooltip>
   );

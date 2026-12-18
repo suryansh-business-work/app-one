@@ -1,5 +1,5 @@
 /** OTP analytics: sign-in code traffic per day over a window (newest day first) and the window's totals. */
-import { check, dates, SectionHeader, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
+import { check, dates, ScrollBox, SectionHeader, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -71,18 +71,20 @@ export function OtpAnalytics({ title }: Readonly<{ title: string }>) {
           {data.total.total === 0 ? (
             <Empty>No code was asked for between {range.start} and {range.end}.</Empty>
           ) : (
-            <Table size="small" aria-label="OTP requests per day">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Date</TableCell>
-                  {COLUMNS.map(([k, l]) => <TableCell key={k} align="right">{l}</TableCell>)}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {data.days.map((d) => <Row key={d.date} day={d} label={d.date} />)}
-                <Row day={data.total} label="Total" />
-              </TableBody>
-            </Table>
+            <ScrollBox label="OTP requests per day">
+              <Table size="small" aria-label="OTP requests per day">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Date</TableCell>
+                    {COLUMNS.map(([k, l]) => <TableCell key={k} align="right">{l}</TableCell>)}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.days.map((d) => <Row key={d.date} day={d} label={d.date} />)}
+                  <Row day={data.total} label="Total" />
+                </TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </>
       )}

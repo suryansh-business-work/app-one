@@ -26,12 +26,12 @@ export const moneyLabel = (label: string): string => label.replace('{currency}',
 /** Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). */
 export function formatValue(value: number | null | undefined, format: ValueFormat, currency: string = orgCurrency(), compact = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  if (format === 'percent') return new Intl.NumberFormat(uiLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(value);
+  if (format === 'percent') return new Intl.NumberFormat(uiLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(value + 0);
   const options: Intl.NumberFormatOptions = format === 'currency'
     ? { style: 'currency', currency, maximumFractionDigits: compact ? 0 : 2 }
     : { maximumFractionDigits: 2 };
   if (compact && Math.abs(value) >= 10_000) Object.assign(options, { notation: 'compact', maximumFractionDigits: 1 });
-  return new Intl.NumberFormat(uiLocale(), options).format(value);
+  return new Intl.NumberFormat(uiLocale(), options).format(value + 0); // -0, an empty sum, shows as 0
 }
 
 /** "15 Aug 2026" from YYYY-MM-DD, read as a local calendar date. */

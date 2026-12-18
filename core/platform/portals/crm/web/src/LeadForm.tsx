@@ -3,7 +3,7 @@
  * that has no creators or communities hides their followers and rate cards here; a lead that already has something in
  * a group keeps showing it.
  */
-import { Card, notifyError, notifySuccess, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, notifyError, notifySuccess, ScrollBox, useApi, usePortal } from '@dashapp/platform-ui';
 import MenuItem from '@mui/material/MenuItem';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -78,27 +78,29 @@ export function LeadFormGroups({ types, canManage }: Readonly<{ types: readonly 
       </Typography>
       {!a && (answer.error ? <Problem error={answer.error} retry={answer.reload} /> : <Loading />)}
       {a && (
-        <Table size="small" aria-label="Built-in details">
-          <TableHead>
-            <TableRow>
-              <TableCell>Group</TableCell>
-              <TableCell sx={{ width: 320 }}>Shown for</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {a.groups.map((g) => (
-              <TableRow key={g.id}>
-                <TableCell>
-                  {g.label}
-                  <Typography variant="caption" color="text.secondary" component="div">{g.details.join(', ')}</Typography>
-                </TableCell>
-                <TableCell>
-                  <TypesPicker hideLabel label={`${g.label} shown for`} value={g} types={types} disabled={!canManage || busy} onChange={(s) => void save(a, g, s)} />
-                </TableCell>
+        <ScrollBox label="Built-in details">
+          <Table size="small" aria-label="Built-in details">
+            <TableHead>
+              <TableRow>
+                <TableCell>Group</TableCell>
+                <TableCell sx={{ width: 320 }}>Shown for</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHead>
+            <TableBody>
+              {a.groups.map((g) => (
+                <TableRow key={g.id}>
+                  <TableCell>
+                    {g.label}
+                    <Typography variant="caption" color="text.secondary" component="div">{g.details.join(', ')}</Typography>
+                  </TableCell>
+                  <TableCell>
+                    <TypesPicker hideLabel label={`${g.label} shown for`} value={g} types={types} disabled={!canManage || busy} onChange={(s) => void save(a, g, s)} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );

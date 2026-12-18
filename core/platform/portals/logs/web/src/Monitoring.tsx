@@ -2,7 +2,7 @@
  * Monitoring: one page over every log of the period. It shows errors and how they changed, the errors seen most,
  * messages per channel, payments, blocked requests, events by portal and how often each alert rule matched.
  */
-import { Card, formatMoney, formatValue, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, DayBars, formatMoney, formatValue, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,7 +14,6 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { monitoringPath, type Monitoring as Figures, type Named } from './api.ts';
@@ -32,33 +31,30 @@ export function changeText(current: number, previous: number): string {
 
 /** One bar per day: errors in red, warnings in amber, the rest grey. */
 function LevelBars({ days }: Readonly<{ days: Figures['telemetry']['perDay'] }>) {
-  const most = Math.max(1, ...days.map((d) => d.error + d.warn + d.info + d.debug));
   return (
-    <Stack direction="row" sx={{ alignItems: 'flex-end', gap: 0.5, height: 72 }} role="img" aria-label="Logs per day">
-      {days.map((d) => (
-        <Tooltip key={d.day} title={`${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`}>
-          <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
-            <Box sx={{ height: `${((d.info + d.debug) / most) * 100}%`, bgcolor: 'action.disabled' }} />
-            <Box sx={{ height: `${(d.warn / most) * 100}%`, bgcolor: 'warning.main' }} />
-            <Box sx={{ height: `${(d.error / most) * 100}%`, bgcolor: 'error.main' }} />
-          </Box>
-        </Tooltip>
-      ))}
-    </Stack>
+    <DayBars
+      label="Logs per day"
+      bars={days.map((d) => ({
+        key: d.day, text: `${d.day}: ${d.error} errors, ${d.warn} warnings, ${d.info + d.debug} other`,
+        parts: [{ value: d.info + d.debug, color: 'action.disabled' }, { value: d.warn, color: 'warning.main' }, { value: d.error, color: 'error.main' }],
+      }))}
+    />
   );
 }
 
 function SimpleTable({ label, head, rows, empty }: Readonly<{ label: string; head: string[]; rows: ReactNode[][]; empty: string }>) {
   if (rows.length === 0) return <Typography variant="body2" color="text.secondary">{empty}</Typography>;
   return (
-    <Table size="small" aria-label={label}>
-      <TableHead><TableRow>{head.map((h, i) => <TableCell key={h} align={i === 0 ? 'left' : 'right'}>{h}</TableCell>)}</TableRow></TableHead>
-      <TableBody>
-        {rows.map((row, r) => (
-          <TableRow key={r}>{row.map((cell, i) => <TableCell key={i} align={i === 0 ? 'left' : 'right'}>{cell}</TableCell>)}</TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ScrollBox label={label}>
+      <Table size="small" aria-label={label}>
+        <TableHead><TableRow>{head.map((h, i) => <TableCell key={h} align={i === 0 ? 'left' : 'right'}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableBody>
+          {rows.map((row, r) => (
+            <TableRow key={r}>{row.map((cell, i) => <TableCell key={i} align={i === 0 ? 'left' : 'right'}>{cell}</TableCell>)}</TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

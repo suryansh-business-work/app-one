@@ -1,5 +1,5 @@
 /** Leave requests: search, the waiting ones first, approve with an optional note, decline or cancel with the reason; `?status=` filters. */
-import { FormDialog, SectionHeader, StatusChip, check, formatDate, listQuery, moduleApi, useApi, useChoices, useDebounced, withQuery, type RecordPage } from '@dashapp/platform-ui';
+import { FormDialog, SectionHeader, StatusChip, check, formatDate, listQuery, moduleApi, ScrollBox, useApi, useChoices, useDebounced, withQuery, type RecordPage } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -49,42 +49,44 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
       </Stack>
       <Loaded state={state}>
         {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status ? 'No request matches.' : 'No leave has been asked for yet.'}</Typography> : (
-          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead><TableRow>{['Employee', 'Leave type', 'Dates', 'Days', 'Reason', 'Status', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-              <TableBody>
-                {pendingFirst(page.items).map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell>{nameOf(r)}</TableCell>
-                    <TableCell>
-                      <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
-                        <span>{kinds.label(r.values.leaveType)}</span>
-                        {unpaid.has(text(r, 'leaveType')) && <StatusChip label="Unpaid" tone="neutral" />}
-                      </Stack>
-                    </TableCell>
-                    <TableCell>
-                      {text(r, 'halfDay')
-                        ? `${formatDate(text(r, 'startDate'))}, ${label(HALF_DAY, r.values.halfDay)}`
-                        : `${formatDate(text(r, 'startDate'))} to ${formatDate(text(r, 'endDate'))}`}
-                    </TableCell>
-                    <TableCell>{dayCount(num(r, 'days'))}</TableCell>
-                    <TableCell>{text(r, 'reason')}</TableCell>
-                    <TableCell><StatusChip label={label(LEAVE_STATUS, r.values.status)} tone={LEAVE_TONE[text(r, 'status')]} /></TableCell>
-                    <TableCell>
-                      {(r.values.status === 'pending' || r.values.status === 'approved') && (
-                        <Stack direction="row" spacing={0.5} aria-label={`Actions for the request from ${nameOf(r)}`}>
-                          {r.values.status === 'pending' && <>
-                            <Button size="small" color="inherit" onClick={() => setDeciding({ rec: r, approve: true })}>Approve</Button>
-                            <Button size="small" color="error" onClick={() => setDeciding({ rec: r, approve: false })}>Decline</Button>
-                          </>}
-                          <Button size="small" color="inherit" onClick={() => setCancelling(r)}>Cancel leave</Button>
+          <Paper variant="outlined">
+            <ScrollBox label="Leave requests">
+              <Table size="small" aria-label="Leave requests">
+                <TableHead><TableRow>{['Employee', 'Leave type', 'Dates', 'Days', 'Reason', 'Status', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableBody>
+                  {pendingFirst(page.items).map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell>{nameOf(r)}</TableCell>
+                      <TableCell>
+                        <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
+                          <span>{kinds.label(r.values.leaveType)}</span>
+                          {unpaid.has(text(r, 'leaveType')) && <StatusChip label="Unpaid" tone="neutral" />}
                         </Stack>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                      </TableCell>
+                      <TableCell>
+                        {text(r, 'halfDay')
+                          ? `${formatDate(text(r, 'startDate'))}, ${label(HALF_DAY, r.values.halfDay)}`
+                          : `${formatDate(text(r, 'startDate'))} to ${formatDate(text(r, 'endDate'))}`}
+                      </TableCell>
+                      <TableCell>{dayCount(num(r, 'days'))}</TableCell>
+                      <TableCell>{text(r, 'reason')}</TableCell>
+                      <TableCell><StatusChip label={label(LEAVE_STATUS, r.values.status)} tone={LEAVE_TONE[text(r, 'status')]} /></TableCell>
+                      <TableCell>
+                        {(r.values.status === 'pending' || r.values.status === 'approved') && (
+                          <Stack direction="row" spacing={0.5} aria-label={`Actions for the request from ${nameOf(r)}`}>
+                            {r.values.status === 'pending' && <>
+                              <Button size="small" color="inherit" onClick={() => setDeciding({ rec: r, approve: true })}>Approve</Button>
+                              <Button size="small" color="error" onClick={() => setDeciding({ rec: r, approve: false })}>Decline</Button>
+                            </>}
+                            <Button size="small" color="inherit" onClick={() => setCancelling(r)}>Cancel leave</Button>
+                          </Stack>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
             <Pager total={page.total} page={pageNo} onPage={setPageNo} />
           </Paper>
         )}

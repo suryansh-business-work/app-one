@@ -1,4 +1,4 @@
-import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
+import { canManage, Card, check, errorMessage, FormDialog, moduleApi, request, ScrollBox, StatusChip, usePortal, useApi, z, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -89,23 +89,25 @@ function Keys() {
           {(d) => d.keys.length === 0 ? (
             <Typography variant="body2" color="text.secondary">No keys yet.</Typography>
           ) : (
-            <Table size="small">
-              <TableHead>
-                <TableRow><TableCell>Key</TableCell><TableCell>Source</TableCell><TableCell>Created</TableCell><TableCell>Last used</TableCell><TableCell>Status</TableCell><TableCell /></TableRow>
-              </TableHead>
-              <TableBody>
-                {d.keys.map((k) => (
-                  <TableRow key={k.id}>
-                    <TableCell sx={{ fontFamily: 'monospace' }}>{k.prefix}…</TableCell>
-                    <TableCell>{sourceName(k.sourceId)}</TableCell>
-                    <TableCell>{when(k.createdAt)}<Typography variant="caption" component="div" color="text.secondary">{k.createdBy}</Typography></TableCell>
-                    <TableCell>{when(k.lastUsedAt)}</TableCell>
-                    <TableCell><StatusChip label={k.revokedAt ? 'Revoked' : 'Active'} tone={k.revokedAt ? 'neutral' : 'good'} /></TableCell>
-                    <TableCell align="right">{!k.revokedAt && <Button size="small" color="error" onClick={() => void revoke(k)}>Revoke</Button>}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollBox label="Keys">
+              <Table size="small" aria-label="Keys">
+                <TableHead>
+                  <TableRow><TableCell>Key</TableCell><TableCell>Source</TableCell><TableCell>Created</TableCell><TableCell>Last used</TableCell><TableCell>Status</TableCell><TableCell /></TableRow>
+                </TableHead>
+                <TableBody>
+                  {d.keys.map((k) => (
+                    <TableRow key={k.id}>
+                      <TableCell sx={{ fontFamily: 'monospace' }}>{k.prefix}…</TableCell>
+                      <TableCell>{sourceName(k.sourceId)}</TableCell>
+                      <TableCell>{when(k.createdAt)}<Typography variant="caption" component="div" color="text.secondary">{k.createdBy}</Typography></TableCell>
+                      <TableCell>{when(k.lastUsedAt)}</TableCell>
+                      <TableCell><StatusChip label={k.revokedAt ? 'Revoked' : 'Active'} tone={k.revokedAt ? 'neutral' : 'good'} /></TableCell>
+                      <TableCell align="right">{!k.revokedAt && <Button size="small" color="error" onClick={() => void revoke(k)}>Revoke</Button>}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </Loaded>
       </Stack>

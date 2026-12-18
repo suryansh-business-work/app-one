@@ -3,7 +3,7 @@
  * when off), an active switch that saves at once, and inline edit and delete. Duncit's `ManagedOptionList`,
  * `useManagedOptions`, `ManagedOptionRow` and `ManagedOptionEditRow`.
  */
-import { useConfirm, usePortal } from '@dashapp/platform-ui';
+import { ScrollBox, useConfirm, usePortal } from '@dashapp/platform-ui';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
@@ -178,41 +178,43 @@ export function ManagedOptionList({ list, onChanged }: Readonly<{ list: OptionLi
         {loading && rows.length === 0 ? (
           <Stack sx={{ alignItems: 'center', py: 4 }}><CircularProgress aria-label="Loading" /></Stack>
         ) : (
-          <Table size="small" aria-label={list.name}>
-            <TableHead>
-              <TableRow>
-                <TableCell sx={{ width: 80 }}>Order</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell sx={{ width: 90 }}>Active</TableCell>
-                <TableCell sx={{ width: 110 }} align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {draft && !draft.id && (
-                <EditRowView draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
-              )}
-              {rows.length === 0 && !draft && (
-                <TableRow><TableCell colSpan={4} align="center">
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{`No ${plural(item)} yet. Add the first one with "${addLabel}".`}</Typography>
-                </TableCell></TableRow>
-              )}
-              {rows.length > 0 && visible.length === 0 && !draft && (
-                <TableRow><TableCell colSpan={4} align="center">
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No matches for your search.</Typography>
-                </TableCell></TableRow>
-              )}
-              {visible.map((row) => (draft?.id === row.id ? (
-                <EditRowView key={row.id} draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
-              ) : (
-                <ReadRow
-                  key={row.id} row={row} busy={busy} disableActions={busy || Boolean(draft)}
-                  onToggleActive={() => void run(() => updateOption(org.slug, list.key, row.id, { active: !row.active }))}
-                  onEdit={() => { setDraft({ id: row.id, name: row.name, sortOrder: String(row.sortOrder), active: row.active }); setFormError(null); }}
-                  onDelete={() => void remove(row)}
-                />
-              )))}
-            </TableBody>
-          </Table>
+          <ScrollBox label={list.name}>
+            <Table size="small" aria-label={list.name}>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: 80 }}>Order</TableCell>
+                  <TableCell>Name</TableCell>
+                  <TableCell sx={{ width: 90 }}>Active</TableCell>
+                  <TableCell sx={{ width: 110 }} align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {draft && !draft.id && (
+                  <EditRowView draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
+                )}
+                {rows.length === 0 && !draft && (
+                  <TableRow><TableCell colSpan={4} align="center">
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{`No ${plural(item)} yet. Add the first one with "${addLabel}".`}</Typography>
+                  </TableCell></TableRow>
+                )}
+                {rows.length > 0 && visible.length === 0 && !draft && (
+                  <TableRow><TableCell colSpan={4} align="center">
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No matches for your search.</Typography>
+                  </TableCell></TableRow>
+                )}
+                {visible.map((row) => (draft?.id === row.id ? (
+                  <EditRowView key={row.id} draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} busy={busy} placeholder={`e.g. a new ${item}`} />
+                ) : (
+                  <ReadRow
+                    key={row.id} row={row} busy={busy} disableActions={busy || Boolean(draft)}
+                    onToggleActive={() => void run(() => updateOption(org.slug, list.key, row.id, { active: !row.active }))}
+                    onEdit={() => { setDraft({ id: row.id, name: row.name, sortOrder: String(row.sortOrder), active: row.active }); setFormError(null); }}
+                    onDelete={() => void remove(row)}
+                  />
+                )))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </CardContent>
     </Card>

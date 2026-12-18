@@ -6,8 +6,7 @@
  * quiet hours, the random gap, auto-pause and "Pause all".
  */
 import {
-  formatDateTime, FormDialog, listQuery, moduleApi, notifyError, notifySuccess, request, SectionHeader, Stat, StatusChip, useApi, usePortal, withQuery,
-  type PortalRecord,
+  formatDateTime, FormDialog, listQuery, moduleApi, notifyError, notifySuccess, request, ScrollBox, SectionHeader, Stat, StatusChip, useApi, usePortal, withQuery, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -131,23 +130,25 @@ function Recipients({ id }: Readonly<{ id: string }>) {
       {r.data && r.data.items.length === 0 && <Empty>No recipients here.</Empty>}
       {r.data && r.data.items.length > 0 && (
         <>
-          <Table size="small" aria-label="Recipients">
-            <TableHead><TableRow><TableCell>To</TableCell><TableCell>Status</TableCell><TableCell>Outcome</TableCell><TableCell align="right">Record</TableCell></TableRow></TableHead>
-            <TableBody>
-              {r.data.items.map((x) => (
-                <TableRow key={x.lead}>
-                  <TableCell>{x.recipient ?? x.lead}{x.error && <Typography variant="caption" sx={{ display: "block" }} color="error">{x.error}</Typography>}</TableCell>
-                  <TableCell>{x.status}</TableCell>
-                  <TableCell>{x.outcome === 'replied' ? 'Replied' : x.outcome === 'opted-out' ? 'Asked to stop' : '—'}</TableCell>
-                  <TableCell align="right">
-                    <Button size="small" onClick={() => void mark(x.lead, 'replied')}>Replied</Button>
-                    <Button size="small" color="warning" onClick={() => void mark(x.lead, 'opted-out')}>Opted out</Button>
-                    {x.outcome && <Button size="small" onClick={() => void mark(x.lead, 'clear')}>Clear</Button>}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Recipients">
+            <Table size="small" aria-label="Recipients">
+              <TableHead><TableRow><TableCell>To</TableCell><TableCell>Status</TableCell><TableCell>Outcome</TableCell><TableCell align="right">Record</TableCell></TableRow></TableHead>
+              <TableBody>
+                {r.data.items.map((x) => (
+                  <TableRow key={x.lead}>
+                    <TableCell>{x.recipient ?? x.lead}{x.error && <Typography variant="caption" sx={{ display: "block" }} color="error">{x.error}</Typography>}</TableCell>
+                    <TableCell>{x.status}</TableCell>
+                    <TableCell>{x.outcome === 'replied' ? 'Replied' : x.outcome === 'opted-out' ? 'Asked to stop' : '—'}</TableCell>
+                    <TableCell align="right">
+                      <Button size="small" onClick={() => void mark(x.lead, 'replied')}>Replied</Button>
+                      <Button size="small" color="warning" onClick={() => void mark(x.lead, 'opted-out')}>Opted out</Button>
+                      {x.outcome && <Button size="small" onClick={() => void mark(x.lead, 'clear')}>Clear</Button>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={r.data.total} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, p) => setPage(p)} />
         </>
       )}
@@ -257,26 +258,28 @@ export function BulkSends({ lists, title }: Readonly<{ lists: AudienceList[]; ti
       {list.loading && !list.data && <Loading />}
       {list.data && items.length === 0 && <Empty>No bulk sends yet.</Empty>}
       {items.length > 0 && (
-        <Table size="small" aria-label="Bulk sends">
-          <TableHead><TableRow><TableCell>Send</TableCell><TableCell>Channel</TableCell><TableCell>Status</TableCell><TableCell align="right">Recipients</TableCell><TableCell align="right">Sent</TableCell></TableRow></TableHead>
-          <TableBody>
-            {items.map((b) => {
-              const s = STATES[str(b.values.status)] ?? { label: str(b.values.status), tone: 'neutral' as const };
-              return (
-                <TableRow key={b.id} hover>
-                  <TableCell>
-                    <Button size="small" onClick={() => setOpen(b.id)}>{str(b.values.name)}</Button>
-                    {str(b.values.startedAt) && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">Started {formatDateTime(str(b.values.startedAt))}</Typography>}
-                  </TableCell>
-                  <TableCell>{CHANNELS[str(b.values.channel)] ?? str(b.values.channel)}</TableCell>
-                  <TableCell><StatusChip label={s.label} tone={s.tone} /></TableCell>
-                  <TableCell align="right">{typeof b.values.total === 'number' ? b.values.total : '—'}</TableCell>
-                  <TableCell align="right">{typeof b.values.sent === 'number' ? b.values.sent : '—'}</TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Bulk sends">
+          <Table size="small" aria-label="Bulk sends">
+            <TableHead><TableRow><TableCell>Send</TableCell><TableCell>Channel</TableCell><TableCell>Status</TableCell><TableCell align="right">Recipients</TableCell><TableCell align="right">Sent</TableCell></TableRow></TableHead>
+            <TableBody>
+              {items.map((b) => {
+                const s = STATES[str(b.values.status)] ?? { label: str(b.values.status), tone: 'neutral' as const };
+                return (
+                  <TableRow key={b.id} hover>
+                    <TableCell>
+                      <Button size="small" onClick={() => setOpen(b.id)}>{str(b.values.name)}</Button>
+                      {str(b.values.startedAt) && <Typography variant="caption" sx={{ display: "block" }} color="text.secondary">Started {formatDateTime(str(b.values.startedAt))}</Typography>}
+                    </TableCell>
+                    <TableCell>{CHANNELS[str(b.values.channel)] ?? str(b.values.channel)}</TableCell>
+                    <TableCell><StatusChip label={s.label} tone={s.tone} /></TableCell>
+                    <TableCell align="right">{typeof b.values.total === 'number' ? b.values.total : '—'}</TableCell>
+                    <TableCell align="right">{typeof b.values.sent === 'number' ? b.values.sent : '—'}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       {creating && <NewSend lists={lists} onClose={() => setCreating(false)} onDone={() => { setCreating(false); notifySuccess('Draft saved.'); list.reload(); }} />}
       {open && <SendDetail id={open} onClose={() => setOpen(null)} onChanged={list.reload} />}

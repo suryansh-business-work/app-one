@@ -72,7 +72,7 @@ export function Categories({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="How the organization groups what it offers: super categories, categories and sub-categories." />
       {!manager && <ReadOnly />}
       {notice && <Alert severity="info" onClose={() => setNotice(null)}>{notice}</Alert>}
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: 'flex-start' }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { xs: 'stretch', md: 'flex-start' } }}>
         <Card title="Tree">
           <TreeEditor
             nodes={toNodes(items)}

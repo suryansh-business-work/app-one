@@ -10,6 +10,7 @@ import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
@@ -66,16 +67,18 @@ export function LiveChat({ title }: Readonly<{ title: string }>) {
           ) : (
             <List dense aria-label="Chats">
               {list.data?.items.map((c) => (
-                <ListItemButton key={c.id} selected={c.id === open} onClick={() => setOpen(c.id)}>
-                  <ListItemText
-                    primary={
-                      <Badge color="error" badgeContent={num(c.values.unread) ?? 0} max={99}>
-                        <span>{str(c.values.visitor)}</span>
-                      </Badge>
-                    }
-                    secondary={`${str(c.values.lastMessage)}${str(c.values.agent) ? ` · ${str(c.values.agent)}` : ''}`}
-                  />
-                </ListItemButton>
+                <ListItem key={c.id} disablePadding>
+                  <ListItemButton selected={c.id === open} onClick={() => setOpen(c.id)}>
+                    <ListItemText
+                      primary={
+                        <Badge color="error" badgeContent={num(c.values.unread) ?? 0} max={99}>
+                          <span>{str(c.values.visitor)}</span>
+                        </Badge>
+                      }
+                      secondary={`${str(c.values.lastMessage)}${str(c.values.agent) ? ` · ${str(c.values.agent)}` : ''}`}
+                    />
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           )}

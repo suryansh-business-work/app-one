@@ -3,8 +3,7 @@
  * and revoke it. Only the first characters of a key are kept, so a lost key is rotated, never shown again.
  */
 import {
-  canManage, check, FormDialog, formatDate, formatDateTime, listQuery, moduleApi, SectionHeader, StatusChip, useApi, usePortal, withQuery,
-  type PortalRecord, type RecordPage,
+  canManage, check, FormDialog, formatDate, formatDateTime, listQuery, moduleApi, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, withQuery, type PortalRecord, type RecordPage,
 } from '@dashapp/platform-ui';
 import ContentCopy from '@mui/icons-material/ContentCopyOutlined';
 import Alert from '@mui/material/Alert';
@@ -91,7 +90,7 @@ export function ApiKeys({ title }: Readonly<{ title: string }>) {
         </Typography>
       )}
       {items.length > 0 && (
-        <Box sx={{ overflowX: 'auto' }}>
+        <ScrollBox label="API keys">
           <Table size="small" aria-label="API keys">
             <TableHead>
               <TableRow>
@@ -138,7 +137,7 @@ export function ApiKeys({ title }: Readonly<{ title: string }>) {
               })}
             </TableBody>
           </Table>
-        </Box>
+        </ScrollBox>
       )}
       {creating && <CreateKeyDialog today={today} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); done(r, 'Key created'); }} />}
       {confirm && (

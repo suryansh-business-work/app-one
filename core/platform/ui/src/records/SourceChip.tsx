@@ -14,7 +14,7 @@ export function SourceChip({ source, apps }: Readonly<{ source: string | null; a
   return (
     <Chip
       label={t('from {{portal}}', { portal: t(sourceName(source, apps)) })} title={source}
-      sx={{ height: 18, fontSize: '0.6875rem', bgcolor: tokens.violetSoft, color: tokens.violet, ml: 0.75, verticalAlign: 'middle' }}
+      sx={{ height: 22, fontSize: '0.8125rem', bgcolor: tokens.violetSoft, color: tokens.violet, ml: 0.75, verticalAlign: 'middle' }}
     />
   );
 }

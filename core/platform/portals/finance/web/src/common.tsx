@@ -1,5 +1,5 @@
 /** Pieces every Finance page shares: loading and error states, status chips, a date range, the queue of records waiting for a decision and the full log of a module. */
-import { canManage, Card, dates, ModuleSection, RevealNumber, StatusChip, useApi, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { canManage, Card, dates, ModuleSection, RevealNumber, ScrollBox, StatusChip, useApi, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
@@ -87,22 +87,24 @@ export function Queue({ title, module, status, columns, empty, action, tick = 0 
   return (
     <Card title={title}>
       {list.loading && !list.data ? <Loading /> : list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : items.length === 0 ? <Empty>{empty}</Empty> : (
-        <Table size="small" aria-label={title}>
-          <TableHead>
-            <TableRow>
-              {columns.map((c) => <TableCell key={c.label} align={c.align}>{c.label}</TableCell>)}
-              {action && <TableCell />}
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {items.map((r) => (
-              <TableRow key={r.id}>
-                {columns.map((c) => <TableCell key={c.label} align={c.align}>{c.value(r)}</TableCell>)}
-                {action && <TableCell align="right">{action(r)}</TableCell>}
+        <ScrollBox label={title}>
+          <Table size="small" aria-label={title}>
+            <TableHead>
+              <TableRow>
+                {columns.map((c) => <TableCell key={c.label} align={c.align}>{c.label}</TableCell>)}
+                {action && <TableCell />}
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHead>
+            <TableBody>
+              {items.map((r) => (
+                <TableRow key={r.id}>
+                  {columns.map((c) => <TableCell key={c.label} align={c.align}>{c.value(r)}</TableCell>)}
+                  {action && <TableCell align="right">{action(r)}</TableCell>}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );

@@ -1,4 +1,4 @@
-import { Card, check, errorMessage, moduleApi, request, SectionHeader, TrendChart, usePortal, useApi, z, ApiError, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, moduleApi, request, SectionHeader, TrendChart, usePortal, useApi, z, ApiError, ScrollBox, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -108,26 +108,28 @@ export function Funnels({ title }: Readonly<{ title: string }>) {
             series={[{ key: 'entered', label: 'People', data: answer.result.map((r) => r.entered) }]}
           />
           <Card title="Steps">
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Step</TableCell><TableCell align="right">People</TableCell><TableCell align="right">From the step before</TableCell>
-                  <TableCell align="right">From the start</TableCell><TableCell align="right">Stopped here</TableCell><TableCell align="right">Median time</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {answer.result.map((r, i) => (
-                  <TableRow key={`${i}-${answer.steps[i]?.value}`}>
-                    <TableCell>{i + 1}. {answer.steps[i] ? stepLabel(answer.steps[i]) : ''}</TableCell>
-                    <TableCell align="right">{r.entered.toLocaleString()}</TableCell>
-                    <TableCell align="right">{formatFigure(r.conversionFromPrevious, 'percent')}</TableCell>
-                    <TableCell align="right">{formatFigure(r.conversionFromStart, 'percent')}</TableCell>
-                    <TableCell align="right">{r.dropped.toLocaleString()}</TableCell>
-                    <TableCell align="right">{formatDuration(r.medianMsFromPrevious)}</TableCell>
+            <ScrollBox label="Steps">
+              <Table size="small" aria-label="Steps">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Step</TableCell><TableCell align="right">People</TableCell><TableCell align="right">From the step before</TableCell>
+                    <TableCell align="right">From the start</TableCell><TableCell align="right">Stopped here</TableCell><TableCell align="right">Median time</TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {answer.result.map((r, i) => (
+                    <TableRow key={`${i}-${answer.steps[i]?.value}`}>
+                      <TableCell>{i + 1}. {answer.steps[i] ? stepLabel(answer.steps[i]) : ''}</TableCell>
+                      <TableCell align="right">{r.entered.toLocaleString()}</TableCell>
+                      <TableCell align="right">{formatFigure(r.conversionFromPrevious, 'percent')}</TableCell>
+                      <TableCell align="right">{formatFigure(r.conversionFromStart, 'percent')}</TableCell>
+                      <TableCell align="right">{r.dropped.toLocaleString()}</TableCell>
+                      <TableCell align="right">{formatDuration(r.medianMsFromPrevious)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Card>
         </Stack>
       )}

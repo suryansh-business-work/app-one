@@ -8,6 +8,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
@@ -209,16 +210,18 @@ export function Chats({ title }: Readonly<{ title: string }>) {
           {error ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : data.items.length === 0 ? <Empty>No chats here.</Empty> : (
             <List dense disablePadding aria-label="Chats" sx={{ maxHeight: '70vh', overflow: 'auto' }}>
               {data.items.map((c) => (
-                <ListItemButton key={c.id} component="li" role="button" selected={c.id === open} onClick={() => go({ chat: c.id })} sx={{ gap: 1 }}>
-                  <ListItemText
-                    primary={nameOf(c)} secondary={`${c.lastBy === 'contact' ? '' : 'Us: '}${c.lastText}`}
-                    slotProps={{ primary: { noWrap: true, sx: { fontWeight: c.waiting ? 700 : 500 } }, secondary: { noWrap: true } }}
-                  />
-                  <Stack sx={{ alignItems: 'flex-end', flexShrink: 0 }}>
-                    <Typography variant="caption" color="text.secondary">{when(c.lastAt)}</Typography>
-                    {c.waiting ? <Badge color="warning" variant="dot" sx={{ mr: 1 }}><StatusChip label="Waiting" tone="warn" /></Badge> : c.quiet && <StatusChip label="Person" tone="info" />}
-                  </Stack>
-                </ListItemButton>
+                <ListItem key={c.id} disablePadding>
+                  <ListItemButton selected={c.id === open} onClick={() => go({ chat: c.id })} sx={{ gap: 1 }}>
+                    <ListItemText
+                      primary={nameOf(c)} secondary={`${c.lastBy === 'contact' ? '' : 'Us: '}${c.lastText}`}
+                      slotProps={{ primary: { noWrap: true, sx: { fontWeight: c.waiting ? 700 : 500 } }, secondary: { noWrap: true } }}
+                    />
+                    <Stack sx={{ alignItems: 'flex-end', flexShrink: 0 }}>
+                      <Typography variant="caption" color="text.secondary">{when(c.lastAt)}</Typography>
+                      {c.waiting ? <Badge color="warning" variant="dot" sx={{ mr: 1 }}><StatusChip label="Waiting" tone="warn" /></Badge> : c.quiet && <StatusChip label="Person" tone="info" />}
+                    </Stack>
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           )}

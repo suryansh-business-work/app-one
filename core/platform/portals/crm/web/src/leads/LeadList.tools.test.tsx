@@ -65,12 +65,12 @@ describe('Leads table, page tools', () => {
     show();
     expect(await screen.findByText('Blue Cafe')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download a blank Excel template with instructions' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Download every lead as an Excel file' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Template' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export all' }));
     expect(hrefs).toEqual([`${location.origin}${CRM}/leads/import-template`, `${location.origin}/api/o/acme/m/leads/export?format=xlsx`]);
     expect(document.querySelector('a[rel="noopener"]')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Paste a free-text description and let AI populate the form' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fill with AI' }));
     let dialog = await screen.findByRole('dialog', { name: 'Fill with AI' });
     expect(await within(dialog).findByRole('button', { name: 'Read with AI' })).toBeInTheDocument();
     const before = api.to(`GET ${CRM}/leads`).length;
@@ -93,7 +93,7 @@ describe('Leads table, page tools', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage the catalogue of services offered' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Services' }));
     expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent('/o/acme/services-offered');
   });
 

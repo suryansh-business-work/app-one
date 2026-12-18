@@ -13,6 +13,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
@@ -149,9 +150,11 @@ function ArticleList({ base }: Readonly<{ base: string }>) {
       {list.error ? <Problem error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : list.data.items.length === 0 ? <Empty>No articles match.</Empty> : (
         <List aria-label="Articles">
           {list.data.items.map((a) => (
-            <ListItemButton key={a.id} onClick={() => setOpen(a.id)}>
-              <ListItemText primary={a.title} secondary={a.category} />
-            </ListItemButton>
+            <ListItem key={a.id} disablePadding>
+              <ListItemButton onClick={() => setOpen(a.id)}>
+                <ListItemText primary={a.title} secondary={a.category} />
+              </ListItemButton>
+            </ListItem>
           ))}
         </List>
       )}

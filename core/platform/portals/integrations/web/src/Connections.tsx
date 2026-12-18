@@ -375,7 +375,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
           sx={groupTabs}
         >
           {[{ id: OVERVIEW, name: 'In use', ready: groups.reduce((n, g) => n + used(g), 0), total: groups.reduce((n, g) => n + g.slots.length, 0) }, ...groups.map((g) => ({ id: g.id, name: g.name, ready: used(g), total: g.slots.length }))].map((t) => (
-            <Tab key={t.id} value={t.id} aria-label={`${t.name}, ${t.ready} of ${t.total} in use`} label={<GroupLabel name={t.name} ready={t.ready} total={t.total} />} />
+            <Tab key={t.id} value={t.id} label={<GroupLabel name={t.name} ready={t.ready} total={t.total} />} />
           ))}
         </Tabs>
         <Box role="tabpanel" sx={{ minWidth: 0 }}>

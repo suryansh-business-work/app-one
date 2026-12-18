@@ -29,6 +29,7 @@ import { useTableViews } from '../engine/views.ts';
 import { useConfirmOrNative } from '../feedback/confirm.tsx';
 import { notify } from '../feedback/notify.tsx';
 import { useDebounced } from '../hooks.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { tokens } from '../theme.ts';
 import type { Sort } from '../types.ts';
 import { ColumnFilterPopover } from './ColumnFilterPopover.tsx';
@@ -348,7 +349,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
 
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', minWidth: 0 }}>
-      <Stack spacing={1} sx={{ p: 1, borderBottom: 1, borderColor: 'divider' }}>
+      <Stack spacing={1} sx={{ p: 1.5, borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           {searchable && (
             <TextField
@@ -356,7 +357,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
               onChange={(e) => { setSearch(e.target.value); }}
               placeholder={searchPlaceholder}
               slotProps={{ htmlInput: { 'aria-label': searchPlaceholder, type: 'search' }, input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
-              sx={{ flex: '1 1 220px', maxWidth: 360 }}
+              sx={{ flex: '8 1 220px', maxWidth: 360 }}
             />
           )}
           <Box sx={{ flexGrow: 1 }} />
@@ -431,9 +432,9 @@ export function DataTable<T>(props: DataTableProps<T>) {
         {actionError && <Alert severity="error" onClose={() => setActionError(null)}>{actionError}</Alert>}
       </Stack>
 
-      <Box sx={{ overflowX: 'auto', position: 'relative' }}>
+      <ScrollBox label={ariaLabel} sx={{ position: 'relative' }}>
         {loading && <LinearProgress aria-label={t('Loading rows')} sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1 }} />}
-        <Table aria-label={ariaLabel} size={compact ? 'small' : 'medium'} sx={compact ? undefined : { '& td, & th': { py: 1 } }} aria-busy={loading}>
+        <Table aria-label={ariaLabel} sx={compact ? { '& td, & th': { py: 0.5, height: 'auto' } } : undefined} aria-busy={loading}>
           <TableHead>
             <TableRow>
               {selectable && (
@@ -460,11 +461,11 @@ export function DataTable<T>(props: DataTableProps<T>) {
                         : column.header}
                       {filterable && (
                         <IconButton
-                          aria-label={t(filtered ? msg('Filter by {{column}} (filtered)') : msg('Filter by {{column}}'), { column: column.header.toLowerCase() })}
+                          size="small" aria-label={t(filtered ? msg('Filter by {{column}} (filtered)') : msg('Filter by {{column}}'), { column: column.header.toLowerCase() })}
                           onClick={(e) => setFilterFor({ column, anchor: e.currentTarget })}
-                          sx={{ p: 0.25, color: filtered ? 'primary.main' : 'text.disabled', '&:hover, &:focus-visible': { color: 'text.primary' } }}
+                          sx={{ color: filtered ? 'primary.main' : 'text.disabled', '&:hover, &:focus-visible': { color: 'text.primary' } }}
                         >
-                          <FilterList sx={{ fontSize: 16 }} />
+                          <FilterList sx={{ fontSize: 18 }} />
                         </IconButton>
                       )}
                     </Stack>
@@ -519,7 +520,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
             })}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <TablePagination
         component="div"
         count={data.total}

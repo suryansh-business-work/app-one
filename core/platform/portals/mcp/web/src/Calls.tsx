@@ -1,5 +1,5 @@
 /** The log of calls: who used which app and tool, when, how long it took and whether it worked. Never what was read or written. */
-import { Empty, KeyValues, Loading, Problem, SectionHeader, StatusChip, t, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Empty, KeyValues, Loading, Problem, ScrollBox, SectionHeader, StatusChip, t, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -61,34 +61,36 @@ export function Calls({ title }: Readonly<{ title: string }>) {
       {list.data && items.length === 0 && <Empty>{filtered ? t('Nothing matches.') : t('No calls yet.')}</Empty>}
       {list.data && items.length > 0 && (
         <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={t('Calls')}>
-            <TableHead>
-              <TableRow>
-                <TableCell>{t('When')}</TableCell>
-                {list.data.all && <TableCell>{t('Person')}</TableCell>}
-                <TableCell>{t('AI app')}</TableCell>
-                <TableCell>{t('Portal')}</TableCell>
-                <TableCell>{t('Tool')}</TableCell>
-                <TableCell>{t('Result')}</TableCell>
-                <TableCell align="right">{t('Took')}</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(c.at)}</TableCell>
-                  {list.data!.all && <TableCell>{c.person}</TableCell>}
-                  <TableCell>{client(c)}</TableCell>
-                  <TableCell>{portalName(portals, c.portal)}</TableCell>
-                  <TableCell sx={{ fontFamily: 'monospace' }}>{c.tool}</TableCell>
-                  <TableCell><Outcome ok={c.ok} /></TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{took(c.ms)}</TableCell>
-                  <TableCell align="right"><Button size="small" color="inherit" aria-label={t('Details of {{name}}', { name: c.tool })} onClick={() => setOpen(c)}>{t('Details')}</Button></TableCell>
+          <ScrollBox label={t('Calls')}>
+            <Table size="small" aria-label={t('Calls')}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>{t('When')}</TableCell>
+                  {list.data.all && <TableCell>{t('Person')}</TableCell>}
+                  <TableCell>{t('AI app')}</TableCell>
+                  <TableCell>{t('Portal')}</TableCell>
+                  <TableCell>{t('Tool')}</TableCell>
+                  <TableCell>{t('Result')}</TableCell>
+                  <TableCell align="right">{t('Took')}</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{when(c.at)}</TableCell>
+                    {list.data!.all && <TableCell>{c.person}</TableCell>}
+                    <TableCell>{client(c)}</TableCell>
+                    <TableCell>{portalName(portals, c.portal)}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{c.tool}</TableCell>
+                    <TableCell><Outcome ok={c.ok} /></TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{took(c.ms)}</TableCell>
+                    <TableCell align="right"><Button size="small" color="inherit" aria-label={t('Details of {{name}}', { name: c.tool })} onClick={() => setOpen(c)}>{t('Details')}</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={list.data.total} page={page} rowsPerPage={size} rowsPerPageOptions={[10, 25, 50, 100]} onPageChange={(_, next) => setPage(next)} onRowsPerPageChange={(e) => { setSize(Number(e.target.value)); setPage(0); }} />
         </Box>
       )}

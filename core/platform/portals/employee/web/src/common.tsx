@@ -1,5 +1,5 @@
 /** Pieces every Employee page shares: loading and error states, the "no record yet" state, labels and balances. */
-import { StatusChip, type Tone } from '@dashapp/platform-ui';
+import { ScrollBox, StatusChip, type Tone } from '@dashapp/platform-ui';
 import Paper from '@mui/material/Paper';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -55,31 +55,33 @@ export const daysText = (n: number | null | undefined): string => (n === null ||
 export function BalanceTable({ balances }: Readonly<{ balances: Balance[] }>) {
   if (balances.length === 0) return <Empty>HR has not set up leave types yet.</Empty>;
   return (
-    <Table size="small" aria-label="Leave balances">
-      <TableHead>
-        <TableRow>
-          <TableCell>Leave type</TableCell>
-          <TableCell align="right">Available</TableCell>
-          <TableCell align="right">Granted</TableCell>
-          <TableCell align="right">Carried over</TableCell>
-          <TableCell align="right">Adjusted</TableCell>
-          <TableCell align="right">Taken</TableCell>
-          <TableCell align="right">Waiting</TableCell>
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {balances.map((b) => (
-          <TableRow key={b.code}>
-            <TableCell>{b.name}</TableCell>
-            <TableCell align="right">{b.available === null ? 'Unpaid' : b.available}</TableCell>
-            <TableCell align="right">{b.granted}</TableCell>
-            <TableCell align="right">{b.carried}</TableCell>
-            <TableCell align="right">{b.adjusted}</TableCell>
-            <TableCell align="right">{b.taken}</TableCell>
-            <TableCell align="right">{b.pending}</TableCell>
+    <ScrollBox label="Leave balances">
+      <Table size="small" aria-label="Leave balances">
+        <TableHead>
+          <TableRow>
+            <TableCell>Leave type</TableCell>
+            <TableCell align="right">Available</TableCell>
+            <TableCell align="right">Granted</TableCell>
+            <TableCell align="right">Carried over</TableCell>
+            <TableCell align="right">Adjusted</TableCell>
+            <TableCell align="right">Taken</TableCell>
+            <TableCell align="right">Waiting</TableCell>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {balances.map((b) => (
+            <TableRow key={b.code}>
+              <TableCell>{b.name}</TableCell>
+              <TableCell align="right">{b.available === null ? 'Unpaid' : b.available}</TableCell>
+              <TableCell align="right">{b.granted}</TableCell>
+              <TableCell align="right">{b.carried}</TableCell>
+              <TableCell align="right">{b.adjusted}</TableCell>
+              <TableCell align="right">{b.taken}</TableCell>
+              <TableCell align="right">{b.pending}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }

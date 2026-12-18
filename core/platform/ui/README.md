@@ -15,7 +15,7 @@ node ../scripts/coverage.mjs ui   # the CI gate: 100% lines, statements, functio
 
 `<PortalApp definition={definition} custom={{ leads: LeadsPage }} />` loads the session and routes
 `/`, `/o/:org`, `/o/:org/:section` and everything under a section (`/o/:org/:section/*`), so a custom section owns its
-own detail pages and tabs (`/o/acme/leads/l42?tab=notes`). It mounts a `ConfirmProvider` and a `ToastHost` once, so
+own detail pages and tabs (`/o/acme/leads/l42?tab=notes`). The first Tab stop of every page is "Skip to content". It mounts a `ConfirmProvider` and a `ToastHost` once, so
 `useConfirm()` and `notify()` work on every page. `renderPage(ui)` from `/testing` does the same in tests.
 
 ## Building blocks
@@ -52,6 +52,13 @@ characters.
 | Detail page | `DetailPage, DetailHero, StatTile, ActionButton, initials` | `<DetailPage backTo="/o/acme/leads" hero={<DetailHero title="Asha Rao" chips={…} actions={…} stats={…} />} tabs={tabs} renderTab={(tab) => …} side={…} loading={loading} error={error} onRetry={reload} />` |
 | Drawers | `DetailDrawer, ShiftingDrawer, PanelSection, PanelBoundary` | `<DetailDrawer open onClose={close} title="Activity">…</DetailDrawer>`; `ShiftingDrawer` pushes the page aside and has a second `panel` |
 | Floating window | `FloatingWindow, useFloatingFrame, clampRect, initialRect` | `<FloatingWindow title="Call" onClose={end}>…</FloatingWindow>`: draggable, resizable, minimise and full screen, kept inside the window |
+
+| Scrolling box | `ScrollBox` | `<ScrollBox label="Variants"><Table>…</Table></ScrollBox>`: put every wide table in one. It scrolls sideways instead of the page, and the keyboard can scroll it |
+| Row that opens | `OpenRow` | `<OpenRow onOpen={() => open(row.id)}>…cells…</OpenRow>` in a `TableBody`: opens by click and by Enter. Never put `onClick` on a plain `TableRow` |
+
+**Sizes.** The theme gives controls, text and cards their size for the person's density (Comfortable or Compact) and for
+touch. Do not set heights, paddings or font sizes on buttons, fields, chips and tables; Comfortable text is never below 13 px. Between
+the parts of a page use `tokens.section`, inside cards the theme's spacing (`p: 2` is 16 px on a phone, 24 px on a desktop).
 
 ### Forms
 

@@ -59,7 +59,7 @@ function Endpoint({ endpoint, apiKey }: Readonly<{ endpoint: ApiEndpoint; apiKey
   );
   return (
     <Accordion disableGutters variant="outlined" slotProps={{ transition: { unmountOnExit: true } }}>
-      <AccordionSummary expandIcon={<ExpandMore />} aria-label={`${endpoint.method} ${endpoint.path}`}>
+      <AccordionSummary expandIcon={<ExpandMore />}>
         <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0, flexWrap: 'wrap' }}>
           <Chip size="small" color={METHOD_COLOR[endpoint.method]} label={endpoint.method} sx={{ fontWeight: 700 }} />
           <Typography sx={{ fontFamily: 'monospace', fontSize: 13 }}>{endpoint.path}</Typography>

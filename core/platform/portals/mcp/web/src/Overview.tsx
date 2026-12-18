@@ -1,5 +1,5 @@
 /** Overview: how much AI apps are used, by whom, for what, and what fails. */
-import { Card, Empty, Loading, numberText, Problem, SectionHeader, sectionPath, Stat, t, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, Empty, Loading, numberText, Problem, ScrollBox, SectionHeader, sectionPath, Stat, t, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -20,7 +20,7 @@ import { took } from './parts.tsx';
 function Counts({ title, what, rows }: Readonly<{ title: string; what: string; rows: Named[] }>) {
   return (
     <Card title={title}>
-      <Box sx={{ overflowX: 'auto' }}>
+      <ScrollBox label={title}>
         <Table size="small" aria-label={title}>
           <TableHead>
             <TableRow><TableCell>{what}</TableCell><TableCell align="right">{t('Calls')}</TableCell><TableCell align="right">{t('Failed')}</TableCell><TableCell align="right">{t('Took')}</TableCell></TableRow>
@@ -36,7 +36,7 @@ function Counts({ title, what, rows }: Readonly<{ title: string; what: string; r
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
     </Card>
   );
 }

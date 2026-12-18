@@ -2,7 +2,7 @@
  * Learning insights: how the learnings did over a window of days (at most 366): views, plays, people, completion
  * and helpfulness, day by day, the top learnings, and views by topic and by language.
  */
-import { Card, check, dates, SectionHeader, Stat, useApi, usePortal, z, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, dates, DayBars, ScrollBox, SectionHeader, Stat, useApi, usePortal, z, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -66,19 +66,20 @@ function Breakdown({ title, rows }: Readonly<{ title: string; rows: Array<{ key:
   return (
     <Card title={title}>
       {rows.length === 0 ? <Empty>Nothing yet.</Empty> : (
-        <Table size="small" aria-label={title}>
-          <TableHead><TableRow><TableCell /><TableCell align="right">Views</TableCell><TableCell align="right">Plays</TableCell></TableRow></TableHead>
-          <TableBody>
-            {rows.map((r) => <TableRow key={r.key}><TableCell>{r.label}</TableCell><TableCell align="right">{r.views}</TableCell><TableCell align="right">{r.plays}</TableCell></TableRow>)}
-          </TableBody>
-        </Table>
+        <ScrollBox label={title}>
+          <Table size="small" aria-label={title}>
+            <TableHead><TableRow><TableCell /><TableCell align="right">Views</TableCell><TableCell align="right">Plays</TableCell></TableRow></TableHead>
+            <TableBody>
+              {rows.map((r) => <TableRow key={r.key}><TableCell>{r.label}</TableCell><TableCell align="right">{r.views}</TableCell><TableCell align="right">{r.plays}</TableCell></TableRow>)}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );
 }
 
 export function Report({ data }: Readonly<{ data: Insights }>) {
-  const busiest = Math.max(1, ...data.daily.map((d) => d.views));
   return (
     <Stack spacing={2}>
       <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(6, 1fr)' } }}>
@@ -97,36 +98,37 @@ export function Report({ data }: Readonly<{ data: Insights }>) {
         <Stat label="Downloads" value={data.downloads} />
       </Box>
       <Card title="Views per day">
-        <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: 120 }} role="img" aria-label={`Views per day from ${data.from} to ${data.to}`}>
-          {data.daily.map((d) => (
-            <Box key={d.date} title={`${d.date}: ${d.views} views`} sx={{ flex: 1, minWidth: 2, bgcolor: 'primary.main', opacity: 0.8, height: `${(d.views / busiest) * 100}%` }} />
-          ))}
-        </Box>
+        <DayBars
+          label={`Views per day from ${data.from} to ${data.to}`} height={120}
+          bars={data.daily.map((d) => ({ key: d.date, text: `${d.date}: ${d.views} views`, parts: [{ value: d.views, color: 'primary.main' }] }))}
+        />
       </Card>
       <Card title="Top learnings">
         {data.top.length === 0 ? <Empty>No views in this window.</Empty> : (
-          <Table size="small" aria-label="Top learnings">
-            <TableHead>
-              <TableRow>
-                <TableCell>Learning</TableCell>
-                <TableCell align="right">Views</TableCell>
-                <TableCell align="right">Plays</TableCell>
-                <TableCell align="right">Likes</TableCell>
-                <TableCell align="right">Helpful</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {data.top.map((t) => (
-                <TableRow key={t.id}>
-                  <TableCell>{t.title}</TableCell>
-                  <TableCell align="right">{t.views}</TableCell>
-                  <TableCell align="right">{t.plays}</TableCell>
-                  <TableCell align="right">{t.likes}</TableCell>
-                  <TableCell align="right">{t.helpful}</TableCell>
+          <ScrollBox label="Top learnings">
+            <Table size="small" aria-label="Top learnings">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Learning</TableCell>
+                  <TableCell align="right">Views</TableCell>
+                  <TableCell align="right">Plays</TableCell>
+                  <TableCell align="right">Likes</TableCell>
+                  <TableCell align="right">Helpful</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {data.top.map((t) => (
+                  <TableRow key={t.id}>
+                    <TableCell>{t.title}</TableCell>
+                    <TableCell align="right">{t.views}</TableCell>
+                    <TableCell align="right">{t.plays}</TableCell>
+                    <TableCell align="right">{t.likes}</TableCell>
+                    <TableCell align="right">{t.helpful}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>

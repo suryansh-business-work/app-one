@@ -5,7 +5,7 @@
  * turns a field on or off at once; a switched-off field keeps its saved values but leaves the form. Below them,
  * where the form's built-in details show (`LeadForm`).
  */
-import { Card, check, FormDialog, notifyError, notifySuccess, SectionHeader, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Card, check, FormDialog, notifyError, notifySuccess, ScrollBox, SectionHeader, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -97,69 +97,71 @@ export function CustomFields({ title }: Readonly<{ title: string }>) {
       {!manage && <Alert severity="info">Only owners and admins can change dynamic fields.</Alert>}
       <Card>
         {a.fields.length === 0 ? <Empty>No dynamic fields yet.</Empty> : (
-          <Table size="small" aria-label="Dynamic fields">
-            <TableHead>
-              <TableRow>
-                {manage && <TableCell sx={{ width: 96 }}>Order</TableCell>}
-                <TableCell>Label</TableCell>
-                <TableCell>Kind</TableCell>
-                <TableCell>Shown for</TableCell>
-                <TableCell>Active</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {a.fields.map((f, i) => (
-                <TableRow
-                  key={f.key}
-                  draggable={manage}
-                  onDragStart={() => setDragging(i)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragging !== null) reorder(dragging, i);
-                    setDragging(null);
-                  }}
-                  sx={{ opacity: dragging === i ? 0.5 : 1 }}
-                >
-                  {manage && (
-                    <TableCell>
-                      <Stack direction="row" sx={{ alignItems: 'center' }}>
-                        <Typography aria-hidden sx={{ cursor: 'grab', color: 'text.secondary', px: 0.5 }}>⠿</Typography>
-                        <IconButton size="small" aria-label={`Move ${f.label} up`} disabled={i === 0} onClick={() => reorder(i, i - 1)}>↑</IconButton>
-                        <IconButton size="small" aria-label={`Move ${f.label} down`} disabled={i === a.fields.length - 1} onClick={() => reorder(i, i + 1)}>↓</IconButton>
-                      </Stack>
-                    </TableCell>
-                  )}
-                  <TableCell>
-                    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                      <span>{f.label}</span>
-                      {f.required && <Chip size="small" label="required" />}
-                      {f.kind === 'select' && f.multi && <Chip size="small" label="multi" />}
-                    </Stack>
-                    {f.hint && <Typography variant="caption" color="text.secondary" component="div">{f.hint}</Typography>}
-                  </TableCell>
-                  <TableCell>{KINDS[f.kind]}</TableCell>
-                  <TableCell>{shownFor(shownOf(f), a.leadTypes)}</TableCell>
-                  <TableCell>
-                    <Switch
-                      checked={f.active}
-                      disabled={!manage}
-                      slotProps={{ input: { 'aria-label': `${f.label} active` } }}
-                      onChange={(e) => void run(() => saveField(org.slug, { ...f, active: e.target.checked }), e.target.checked ? 'Field switched on' : 'Field switched off')}
-                    />
-                  </TableCell>
-                  <TableCell align="right">
-                    {manage && (
-                      <>
-                        <Button size="small" color="inherit" onClick={() => setEditing(f)}>Edit</Button>
-                        <Button size="small" color="error" onClick={() => void remove(f)}>Delete</Button>
-                      </>
-                    )}
-                  </TableCell>
+          <ScrollBox label="Dynamic fields">
+            <Table size="small" aria-label="Dynamic fields">
+              <TableHead>
+                <TableRow>
+                  {manage && <TableCell sx={{ width: 96 }}>Order</TableCell>}
+                  <TableCell>Label</TableCell>
+                  <TableCell>Kind</TableCell>
+                  <TableCell>Shown for</TableCell>
+                  <TableCell>Active</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {a.fields.map((f, i) => (
+                  <TableRow
+                    key={f.key}
+                    draggable={manage}
+                    onDragStart={() => setDragging(i)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (dragging !== null) reorder(dragging, i);
+                      setDragging(null);
+                    }}
+                    sx={{ opacity: dragging === i ? 0.5 : 1 }}
+                  >
+                    {manage && (
+                      <TableCell>
+                        <Stack direction="row" sx={{ alignItems: 'center' }}>
+                          <Typography aria-hidden sx={{ cursor: 'grab', color: 'text.secondary', px: 0.5 }}>⠿</Typography>
+                          <IconButton size="small" aria-label={`Move ${f.label} up`} disabled={i === 0} onClick={() => reorder(i, i - 1)}>↑</IconButton>
+                          <IconButton size="small" aria-label={`Move ${f.label} down`} disabled={i === a.fields.length - 1} onClick={() => reorder(i, i + 1)}>↓</IconButton>
+                        </Stack>
+                      </TableCell>
+                    )}
+                    <TableCell>
+                      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                        <span>{f.label}</span>
+                        {f.required && <Chip size="small" label="required" />}
+                        {f.kind === 'select' && f.multi && <Chip size="small" label="multi" />}
+                      </Stack>
+                      {f.hint && <Typography variant="caption" color="text.secondary" component="div">{f.hint}</Typography>}
+                    </TableCell>
+                    <TableCell>{KINDS[f.kind]}</TableCell>
+                    <TableCell>{shownFor(shownOf(f), a.leadTypes)}</TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={f.active}
+                        disabled={!manage}
+                        slotProps={{ input: { 'aria-label': `${f.label} active` } }}
+                        onChange={(e) => void run(() => saveField(org.slug, { ...f, active: e.target.checked }), e.target.checked ? 'Field switched on' : 'Field switched off')}
+                      />
+                    </TableCell>
+                    <TableCell align="right">
+                      {manage && (
+                        <>
+                          <Button size="small" color="inherit" onClick={() => setEditing(f)}>Edit</Button>
+                          <Button size="small" color="error" onClick={() => void remove(f)}>Delete</Button>
+                        </>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       <LeadFormGroups types={a.leadTypes} canManage={manage} />

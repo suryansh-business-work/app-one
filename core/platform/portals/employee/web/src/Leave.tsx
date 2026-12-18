@@ -2,7 +2,7 @@
  * Leave: my requests with my balances, asking for leave (the days it costs shown as you pick the dates), taking a
  * request back, and, for a manager, the team's leave.
  */
-import { Card, check, dates, errorMessage, formatDate, FormDialog, SectionHeader, useApi, useChoices, useDebounced, usePortal, UrlTabs } from '@dashapp/platform-ui';
+import { Card, check, dates, errorMessage, formatDate, FormDialog, ScrollBox, SectionHeader, useApi, useChoices, useDebounced, usePortal, UrlTabs } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -142,40 +142,42 @@ function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecor
   const kinds = useChoices('leave-requests', 'leaveType');
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
-    <Table size="small">
-      <TableHead>
-        <TableRow>
-          {who && <TableCell>Who</TableCell>}
-          <TableCell>Dates</TableCell>
-          <TableCell>Type</TableCell>
-          <TableCell align="right">Days</TableCell>
-          <TableCell>Reason</TableCell>
-          <TableCell>Status</TableCell>
-          {action && <TableCell />}
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {rows.map((r) => (
-          <TableRow key={r.id}>
-            {who && <TableCell>{str(r.values.employeeName) || str(r.values.employee)}</TableCell>}
-            <TableCell>{leaveRange(r)}</TableCell>
-            <TableCell>{kinds.label(r.values.leaveType)}</TableCell>
-            <TableCell align="right">{num(r.values.days) ?? '—'}</TableCell>
-            <TableCell>
-              {str(r.values.summary)}
-              {str(r.values.managerDecision) && (
-                <Typography variant="caption" color="text.secondary" component="div">
-                  {`${str(r.values.managerBy)} ${str(r.values.managerDecision)} it${str(r.values.managerNote) ? `: ${str(r.values.managerNote)}` : ''}`}
-                </Typography>
-              )}
-              {str(r.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(r.values.hrNote)}</Typography>}
-            </TableCell>
-            <TableCell><Status value={r.values.status} /></TableCell>
-            {action && <TableCell align="right">{action(r)}</TableCell>}
+    <ScrollBox label="Leave requests">
+      <Table size="small" aria-label="Leave requests">
+        <TableHead>
+          <TableRow>
+            {who && <TableCell>Who</TableCell>}
+            <TableCell>Dates</TableCell>
+            <TableCell>Type</TableCell>
+            <TableCell align="right">Days</TableCell>
+            <TableCell>Reason</TableCell>
+            <TableCell>Status</TableCell>
+            {action && <TableCell />}
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={r.id}>
+              {who && <TableCell>{str(r.values.employeeName) || str(r.values.employee)}</TableCell>}
+              <TableCell>{leaveRange(r)}</TableCell>
+              <TableCell>{kinds.label(r.values.leaveType)}</TableCell>
+              <TableCell align="right">{num(r.values.days) ?? '—'}</TableCell>
+              <TableCell>
+                {str(r.values.summary)}
+                {str(r.values.managerDecision) && (
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    {`${str(r.values.managerBy)} ${str(r.values.managerDecision)} it${str(r.values.managerNote) ? `: ${str(r.values.managerNote)}` : ''}`}
+                  </Typography>
+                )}
+                {str(r.values.hrNote) && <Typography variant="caption" color="text.secondary" component="div">HR: {str(r.values.hrNote)}</Typography>}
+              </TableCell>
+              <TableCell><Status value={r.values.status} /></TableCell>
+              {action && <TableCell align="right">{action(r)}</TableCell>}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

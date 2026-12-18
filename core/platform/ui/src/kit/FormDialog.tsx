@@ -67,7 +67,7 @@ export function FormDialog({ title, description, submitLabel = t('Save'), busyLa
       <form onSubmit={(event) => void submit(event)} noValidate>
         <DialogTitle id={`${id}-title`}>{title}</DialogTitle>
         <DialogContent dividers>
-          <Stack spacing={1.5}>
+          <Stack spacing={2.5}>
             {description && <Typography variant="body2" color="text.secondary">{description}</Typography>}
             {children}
             {problem && <Alert severity="error">{problem}</Alert>}

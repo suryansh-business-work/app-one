@@ -25,8 +25,9 @@ type Notice = { message: string; undo?: PortalRecord };
  * A module's records: search, filters, sort, table or board, create, edit, delete with undo, and restore.
  * `createUrl`: for a module written by its extension (`writes: 'extension'`), the extension's route that takes a new
  * record; its records stay read-only here, but "New" works through that route.
+ * `level`: 1 when it is the whole page; a part of a portal's own page has an h2.
  */
-export function ModuleSection({ module, title, createUrl }: Readonly<{ module: Module; title: string; createUrl?: string }>) {
+export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<{ module: Module; title: string; createUrl?: string; level?: 1 | 2 }>) {
   const { org, session } = usePortal();
   const base = moduleApi(org.slug, module.id);
   const [view, setView] = useState<ModuleView>('table');
@@ -76,7 +77,7 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
 
   return (
     <Stack spacing={1.5}>
-      <SectionHeader title={title} description={module.description} />
+      <SectionHeader title={title} description={module.description} level={level} />
       <ModuleToolbar
         module={module}
         query={query} onQuery={(value) => { setQuery(value); firstPage(); }}

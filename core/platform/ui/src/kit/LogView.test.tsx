@@ -30,7 +30,7 @@ describe('prettyJson and CodeBlock', () => {
     expect(prettyJson('not json')).toBe('not json');
     expect(prettyJson(null)).toBe('');
     renderPage(<CodeBlock label="Body" text='{"b":2}' />);
-    expect(screen.getByLabelText('Body').textContent).toBe('{\n  "b": 2\n}');
+    expect(screen.getByText('Body').nextElementSibling?.textContent).toBe('{\n  "b": 2\n}');
   });
 });
 
@@ -56,7 +56,7 @@ describe('LogView', () => {
     await userEvent.click(await screen.findByText('Welcome mail'));
     const panel = screen.getByRole('region', { name: 'Message log details' });
     expect(within(panel).getByText('Mailbox full')).toBeInTheDocument();
-    expect(within(panel).getByLabelText('Content').textContent).toContain('"to": "a@b.co"');
+    expect(within(panel).getByText('Content').nextElementSibling?.textContent).toContain('"to": "a@b.co"');
     expect(within(panel).getByText('Extra for m1')).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('region', { name: 'Message log details' })).not.toBeInTheDocument();

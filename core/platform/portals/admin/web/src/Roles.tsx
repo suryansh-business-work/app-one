@@ -2,13 +2,15 @@
  * Roles and permissions: the organization's roles, each with a level per portal (no access, view, edit, manage).
  * Pick a role on the left, set its levels in the matrix, save. System roles keep their names and cannot be deleted.
  */
-import { Card, check, errorMessage, FormDialog, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
+import Radio from '@mui/material/Radio';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -88,12 +90,14 @@ export function Roles({ title }: Readonly<{ title: string }>) {
           <Card title="Roles">
             <List dense aria-label="Roles" sx={{ minWidth: 220 }}>
               {items.map((r) => (
-                <ListItemButton key={r.id} selected={r.id === role?.id} onClick={() => setSelected(r.id)}>
-                  <ListItemText
-                    primary={str(r.values.name)}
-                    secondary={`${num(r.values.permissionCount)} ${num(r.values.permissionCount) === 1 ? 'portal' : 'portals'}${r.values.status === 'archived' ? ' · archived' : ''}`}
-                  />
-                </ListItemButton>
+                <ListItem key={r.id} disablePadding>
+                  <ListItemButton selected={r.id === role?.id} onClick={() => setSelected(r.id)}>
+                    <ListItemText
+                      primary={str(r.values.name)}
+                      secondary={`${num(r.values.permissionCount)} ${num(r.values.permissionCount) === 1 ? 'portal' : 'portals'}${r.values.status === 'archived' ? ' · archived' : ''}`}
+                    />
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           </Card>
@@ -121,36 +125,38 @@ export function Roles({ title }: Readonly<{ title: string }>) {
               >
                 {problem && <Alert severity="error" sx={{ mb: 1 }}>{problem}</Alert>}
                 {saved && !dirty && <Alert severity="success" sx={{ mb: 1 }}>Permissions saved.</Alert>}
-                <Table size="small" aria-label="Permission matrix">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Portal</TableCell>
-                      {LEVELS.map((l) => <TableCell key={l.value} align="center" title={l.hint}>{l.label}</TableCell>)}
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {session.apps.map((app) => {
-                      const current = draft[app.id] ?? 'none';
-                      return (
-                        <TableRow key={app.id}>
-                          <TableCell>{app.name}</TableCell>
-                          {LEVELS.map((l) => (
-                            <TableCell key={l.value} align="center">
-                              <input
-                                type="radio"
-                                name={`level-${app.id}`}
-                                aria-label={`${app.name}: ${l.label}`}
-                                checked={current === l.value}
-                                disabled={!manager}
-                                onChange={() => set(role, app.id, l.value)}
-                              />
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="Permission matrix">
+                  <Table size="small" aria-label="Permission matrix">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Portal</TableCell>
+                        {LEVELS.map((l) => <TableCell key={l.value} align="center" title={l.hint}>{l.label}</TableCell>)}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {session.apps.map((app) => {
+                        const current = draft[app.id] ?? 'none';
+                        return (
+                          <TableRow key={app.id}>
+                            <TableCell>{app.name}</TableCell>
+                            {LEVELS.map((l) => (
+                              <TableCell key={l.value} align="center">
+                                <Radio
+                                  size="small"
+                                  name={`level-${app.id}`}
+                                  slotProps={{ input: { 'aria-label': `${app.name}: ${l.label}` } }}
+                                  checked={current === l.value}
+                                  disabled={!manager}
+                                  onChange={() => set(role, app.id, l.value)}
+                                />
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               </Card>
             </Stack>
           )}

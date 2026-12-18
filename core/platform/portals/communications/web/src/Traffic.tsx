@@ -3,7 +3,7 @@
  * them, messages per day, delivery by channel and category, templates, why messages failed and what to do about it,
  * the month's targets, and warnings when a channel is stuck or keeps failing. Each person can arrange the widgets.
  */
-import { check, Card, DashboardGrid, dates, formatDateTime, formatMoney, SectionHeader, Stat, TrendChart, useApi, usePortal, z, type DashboardWidget } from '@dashapp/platform-ui';
+import { check, Card, DashboardGrid, dates, formatDateTime, formatMoney, ScrollBox, SectionHeader, Stat, TrendChart, useApi, usePortal, z, type DashboardWidget } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import Box from '@mui/material/Box';
@@ -51,7 +51,7 @@ export function HealthAlerts({ items }: Readonly<{ items: Health[] }>) {
 function Breakdown({ rows, label, name }: Readonly<{ rows: Keyed[]; label: string; name: (key: string) => string }>) {
   if (!rows.length) return <Empty>Nothing was sent in this period.</Empty>;
   return (
-    <Box sx={{ overflowX: 'auto' }}>
+    <ScrollBox label={label}>
       <Table size="small" aria-label={label}>
         <TableHead>
           <TableRow>
@@ -72,7 +72,7 @@ function Breakdown({ rows, label, name }: Readonly<{ rows: Keyed[]; label: strin
           ))}
         </TableBody>
       </Table>
-    </Box>
+    </ScrollBox>
   );
 }
 

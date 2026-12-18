@@ -4,11 +4,10 @@
  * and state; "Fetch content" reads one page and "Fetch all" reads every unfetched page one after another; "View
  * content" shows the text saved for Ask AI; a page can be removed. The lead's location shows on a Google map.
  */
-import { Empty, errorMessage, formatDateTime, FormDialog, Loading, notifyError, notifySuccess, Problem, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
+import { Empty, errorMessage, formatDateTime, FormDialog, Loading, notifyError, notifySuccess, Problem, ScrollBox, StatusChip, useApi, useConfirm, usePortal, type Tone } from '@dashapp/platform-ui';
 import DeleteOutline from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -150,7 +149,7 @@ export function WebsiteTab({ leadId, mapQuery }: Readonly<{ leadId: string; mapQ
       )}
       {website && pages.length === 0 && <Empty>No pages saved yet. Click “Scrape pages” to discover the site’s pages.</Empty>}
       {pages.length > 0 && (
-        <Box sx={{ overflowX: 'auto' }}>
+        <ScrollBox label="Website pages">
           <Table size="small" aria-label="Website pages">
             <TableHead>
               <TableRow>
@@ -179,7 +178,7 @@ export function WebsiteTab({ leadId, mapQuery }: Readonly<{ leadId: string; mapQ
               ))}
             </TableBody>
           </Table>
-        </Box>
+        </ScrollBox>
       )}
       {mapQuery && (
         <Stack spacing={1}>

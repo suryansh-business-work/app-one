@@ -10,6 +10,9 @@ import { API_ENDPOINTS, buildBody, buildCurl, buildPath } from './apiReference.t
 const definition = portal as PortalDefinition;
 const endpoint = (id: string) => API_ENDPOINTS.find((e) => e.id === id)!;
 
+/** The bar that opens one call: it starts with the method and the address. */
+const call = (method: string, path: string) => screen.getAllByRole('button').find((b) => b.textContent!.startsWith(`${method}${path}`))!;
+
 describe('the API reference', () => {
   it('fills path tokens and query parameters', () => {
     expect(buildPath(endpoint('list'), { org: 'acme', module: 'api-clients', q: 'billing sync', page: ' 2 ' })).toBe('/api/o/acme/m/api-clients?q=billing%20sync&page=2');
@@ -39,7 +42,7 @@ describe('API docs', () => {
     renderPage(<ApiDocs title="API docs" />, { definition });
     for (const g of ['API keys', 'Portal', 'Records', 'Files', 'MCP']) expect(screen.getByRole('heading', { name: g })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('API key'), 'dk_live_abc');
-    await userEvent.click(screen.getByRole('button', { name: 'GET /api/v1/whoami' }));
+    await userEvent.click(call('GET', '/api/v1/whoami'));
     expect(screen.getByLabelText('Example').textContent).toContain("x-api-key: dk_live_abc");
   });
 
@@ -47,7 +50,7 @@ describe('API docs', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ organization: { slug: 'acme' } }));
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ApiDocs title="API docs" />, { definition });
-    await userEvent.click(screen.getByRole('button', { name: 'GET /api/v1/whoami' }));
+    await userEvent.click(call('GET', '/api/v1/whoami'));
     expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled();
     expect(screen.getByText('Enter an API key above to try this call.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('API key'), 'dk_live_abc');
@@ -63,7 +66,7 @@ describe('API docs', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ error: 'Check the highlighted fields.' }, 422));
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ApiDocs title="API docs" />, { definition });
-    await userEvent.click(screen.getByRole('button', { name: 'POST /api/o/{org}/m/{module}' }));
+    await userEvent.click(call('POST', '/api/o/{org}/m/{module}'));
     const panel = screen.getByRole('region');
     expect(within(panel).getByLabelText(/org \(path\)/)).toHaveValue('acme');
     const body = within(panel).getByLabelText(/values \(body\)/);
@@ -88,7 +91,7 @@ describe('API docs', () => {
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ApiDocs title="API docs" />, { definition });
-    await userEvent.click(screen.getByRole('button', { name: 'DELETE /api/o/{org}/m/{module}/{id}' }));
+    await userEvent.click(call('DELETE', '/api/o/{org}/m/{module}/{id}'));
     const panel = screen.getByRole('region');
     expect(within(panel).getByText('This changes real data in this organization.')).toBeInTheDocument();
     for (const [name, value] of [['module', 'webhooks'], ['id', 'r1']] as const) {
@@ -118,7 +121,7 @@ describe('API docs', () => {
   it('says when the request could not be sent', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Network down'); }));
     renderPage(<ApiDocs title="API docs" />, { definition });
-    await userEvent.click(screen.getByRole('button', { name: 'GET /health' }));
+    await userEvent.click(call('GET', '/health'));
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
     expect(await screen.findByText('Network down')).toBeInTheDocument();
   });

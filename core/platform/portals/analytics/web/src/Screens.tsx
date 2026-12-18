@@ -1,4 +1,4 @@
-import { Card, SectionHeader, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, ScrollBox, SectionHeader, TrendChart, usePortal, useApi } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -32,8 +32,8 @@ export function Screens({ title }: Readonly<{ title: string }>) {
               {d.screens.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No screen views in this period. Send a screen_view event with a screenName when a screen opens.</Typography>
               ) : (
-                <Box sx={{ overflowX: 'auto' }}>
-                  <Table size="small">
+                <ScrollBox label="Screens">
+                  <Table size="small" aria-label="Screens">
                     <TableHead>
                       <TableRow>
                         <TableCell>Screen</TableCell><TableCell align="right">Views</TableCell><TableCell align="right">People</TableCell>
@@ -53,7 +53,7 @@ export function Screens({ title }: Readonly<{ title: string }>) {
                       ))}
                     </TableBody>
                   </Table>
-                </Box>
+                </ScrollBox>
               )}
             </Card>
             {d.detail && (
@@ -96,8 +96,8 @@ export function Clickstream({ title }: Readonly<{ title: string }>) {
               {d.elements.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">No clicks in this period. Send an element_click event with an elementId or elementName.</Typography>
               ) : (
-                <Box sx={{ overflowX: 'auto' }}>
-                  <Table size="small">
+                <ScrollBox label="Elements">
+                  <Table size="small" aria-label="Elements">
                     <TableHead>
                       <TableRow>
                         <TableCell>Element</TableCell><TableCell>Screen</TableCell><TableCell align="right">Clicks</TableCell>
@@ -117,7 +117,7 @@ export function Clickstream({ title }: Readonly<{ title: string }>) {
                       ))}
                     </TableBody>
                   </Table>
-                </Box>
+                </ScrollBox>
               )}
             </Card>
           </Stack>

@@ -72,7 +72,7 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
     case 'activity': return <ActivitySection title={section.label} />;
     case 'module': {
       const module = definition.modules.find((m) => m.id === section.module);
-      return module ? <ModuleSection module={module} title={section.label} /> : <Alert severity="error">{t('This section points at a module that does not exist.')}</Alert>;
+      return module ? <ModuleSection module={module} title={section.label} level={1} /> : <Alert severity="error">{t('This section points at a module that does not exist.')}</Alert>;
     }
     default: return null;
   }

@@ -71,7 +71,7 @@ export function FunnelChart({ title, stages, phases = [], unit = '', onStageClic
                 ? t('{{stage}}: {{count}}, {{share}} of the top', { stage: row.label, count: count(row.count), share: pct(row.share) })
                 : t('{{stage}}: {{count}}, {{share}} of the top, {{step}} from the stage before', { stage: row.label, count: count(row.count), share: pct(row.share), step: pct(row.fromPrevious) });
               const bar = (
-                <Box sx={{ width: `${width}%`, mx: 'auto', bgcolor: colorOf(row, i), color: '#fff', borderRadius: 0.75, px: 1, py: 0.5, minHeight: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, transition: 'width 200ms' }}>
+                <Box sx={{ width: `${width}%`, mx: 'auto', bgcolor: colorOf(row, i), color: theme.palette.getContrastText(colorOf(row, i)), borderRadius: 0.75, px: 1, py: 0.5, minHeight: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, transition: 'width 200ms' }}>
                   <Typography variant="body2" sx={{ fontWeight: 600, color: 'inherit' }} noWrap>{numberText(row.count)}</Typography>
                 </Box>
               );
@@ -84,7 +84,7 @@ export function FunnelChart({ title, stages, phases = [], unit = '', onStageClic
                     </Typography>
                   </Stack>
                   {onStageClick ? (
-                    <Box component="button" type="button" aria-label={label} onClick={() => onStageClick(row)} sx={{ all: 'unset', display: 'block', width: '100%', cursor: 'pointer', borderRadius: 0.75, '&:focus-visible': { outline: `2px solid ${c.focus}`, outlineOffset: 2 } }}>{bar}</Box>
+                    <Box component="button" type="button" aria-label={label} onClick={() => onStageClick(row)} sx={{ all: 'unset', display: 'block', width: '100%', cursor: 'pointer', borderRadius: 0.75, minHeight: 44, '&:focus-visible': { outline: `2px solid ${c.focus}`, outlineOffset: 2 } }}>{bar}</Box>
                   ) : (
                     <Box aria-label={label} role="img">{bar}</Box>
                   )}

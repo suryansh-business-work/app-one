@@ -1,9 +1,8 @@
 /** The languages of the organization: which are on, the default, and what happens by itself. */
-import { Card, FormDialog, Loading, notifySuccess, Problem, SectionHeader, t, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import { Card, FormDialog, Loading, notifySuccess, Problem, ScrollBox, SectionHeader, t, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
 import Delete from '@mui/icons-material/DeleteOutlined';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -126,7 +125,7 @@ export function Languages({ title }: Readonly<{ title: string }>) {
       {data && (
         <>
           <Card>
-            <Box sx={{ overflowX: 'auto' }}>
+            <ScrollBox label={t('Languages')}>
               <Table size="small" aria-label={t('Languages')}>
                 <TableHead>
                   <TableRow>
@@ -181,7 +180,7 @@ export function Languages({ title }: Readonly<{ title: string }>) {
                   ))}
                 </TableBody>
               </Table>
-            </Box>
+            </ScrollBox>
             <Typography variant="caption" color="text.secondary">{t('English cannot be removed: everything is translated from it, and it shows where a translation is missing.')}</Typography>
           </Card>
           <Card title={t('By itself')}>

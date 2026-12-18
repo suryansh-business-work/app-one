@@ -1,6 +1,6 @@
 import { dates, formatDate } from '@dashapp/platform-ui';
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { MonthView } from './api.ts';
@@ -35,11 +35,12 @@ describe('Team calendar', () => {
     const next = dates.shiftMonth(month, 1);
     const api = mockApi({ [`GET ${ME}/calendar`]: (c: { query: URLSearchParams }) => view(c.query.get('month') ?? '') });
     renderPage(<TeamCalendar title="Team calendar" />, { definition, session: member });
-    const cell = await screen.findByRole('gridcell', { name: `${month}-15` });
-    expect(within(cell).getByText('Founders day')).toBeInTheDocument();
-    expect(screen.getByRole('gridcell', { name: `${month}-12` })).toHaveTextContent('Ravi Kumar: Sick, first half (pending)');
+    const day = (date: string) => document.querySelector<HTMLElement>(`[data-day="${date}"]`);
+    await screen.findAllByText('Founders day');
+    expect(day(`${month}-15`)).toHaveTextContent('Founders day');
+    expect(day(`${month}-12`)).toHaveTextContent('Ravi Kumar: Sick, first half (pending)');
     await userEvent.click(screen.getByRole('button', { name: 'Next month' }));
-    expect(await screen.findByRole('gridcell', { name: `${next}-15` })).toBeInTheDocument();
+    expect(await screen.findByText(dates.formatMonth(next))).toBeInTheDocument();
     expect(api.calls.map((c) => c.query.get('month'))).toEqual([month, next]);
   });
 

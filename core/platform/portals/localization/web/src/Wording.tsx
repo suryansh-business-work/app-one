@@ -1,5 +1,5 @@
 /** The organization's own words in English: one text at a time, or one word everywhere ("Lead" becomes "Enquiry"). */
-import { FormDialog, Loading, notifySuccess, Problem, SectionHeader, t, tn, useApi, usePortal } from '@dashapp/platform-ui';
+import { FormDialog, Loading, notifySuccess, Problem, ScrollBox, SectionHeader, t, tn, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -69,25 +69,27 @@ function RenameDialog({ overview, onClose, onDone }: Readonly<{ overview: Overvi
       {items.length > 0 && (
         <>
           <Box sx={{ maxHeight: 360, overflowY: 'auto' }}>
-            <Table size="small" stickyHeader aria-label={t('What changes')}>
-              <TableHead><TableRow><TableCell padding="checkbox" /><TableCell>{t('Now')}</TableCell><TableCell>{t('Then')}</TableCell></TableRow></TableHead>
-              <TableBody>
-                {items.slice(0, SHOWN).map((i) => (
-                  <TableRow key={i.id}>
-                    <TableCell padding="checkbox">
-                      <Checkbox
-                        size="small"
-                        checked={!skipped.includes(i.id)}
-                        onChange={(e) => setSkipped(e.target.checked ? skipped.filter((id) => id !== i.id) : [...skipped, i.id])}
-                        slotProps={{ input: { 'aria-label': t('Change “{{text}}”', { text: i.now }) } }}
-                      />
-                    </TableCell>
-                    <TableCell>{i.now}</TableCell>
-                    <TableCell>{i.then}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollBox label={t('What changes')}>
+              <Table size="small" stickyHeader aria-label={t('What changes')}>
+                <TableHead><TableRow><TableCell padding="checkbox" /><TableCell>{t('Now')}</TableCell><TableCell>{t('Then')}</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {items.slice(0, SHOWN).map((i) => (
+                    <TableRow key={i.id}>
+                      <TableCell padding="checkbox">
+                        <Checkbox
+                          size="small"
+                          checked={!skipped.includes(i.id)}
+                          onChange={(e) => setSkipped(e.target.checked ? skipped.filter((id) => id !== i.id) : [...skipped, i.id])}
+                          slotProps={{ input: { 'aria-label': t('Change “{{text}}”', { text: i.now }) } }}
+                        />
+                      </TableCell>
+                      <TableCell>{i.now}</TableCell>
+                      <TableCell>{i.then}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Box>
           {items.length > SHOWN && <Alert severity="info">{t('The first {{shown}} are listed; all {{total}} change.', { shown: SHOWN, total: items.length })}</Alert>}
           <Alert severity="info">{t('Translations of these texts stay, marked as outdated until someone checks them.')}</Alert>

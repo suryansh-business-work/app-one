@@ -43,7 +43,7 @@ describe('PortalApp', () => {
     expect(await screen.findByText('Open deals')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/o/acme');
     expect(screen.getByText('Deals by stage')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Switch organization' })).toHaveTextContent('Acme Corp');
+    expect(screen.getByRole('button', { name: 'Acme Corp' })).toHaveAccessibleDescription('Switch organization');
     expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
   });
 
@@ -69,7 +69,7 @@ describe('PortalApp', () => {
     unmount();
     goTo('/o/globex/lists');
     render(<PortalApp definition={withLists} />);
-    expect(await screen.findByRole('button', { name: 'Switch organization' })).toHaveTextContent('Globex');
+    expect(await screen.findByRole('button', { name: 'Globex' })).toBeInTheDocument();
     expect(screen.queryByText('Lists')).not.toBeInTheDocument();
   });
 
@@ -145,7 +145,7 @@ describe('PortalApp sections and loading states', () => {
     mockServer();
     goTo('/o/acme/future');
     render(<PortalApp definition={wide} />);
-    await screen.findByRole('button', { name: 'Switch organization' });
+    await screen.findByRole('button', { name: 'Acme Corp' });
     expect(document.title).toBe('Future · Acme Corp · CRM · DashApp');
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
@@ -197,6 +197,6 @@ describe('PortalApp sections and loading states', () => {
     expect(await screen.findByText('Could not open CRM: Down for maintenance')).toBeInTheDocument();
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('button', { name: 'Switch organization' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Acme Corp' })).toBeInTheDocument();
   });
 });

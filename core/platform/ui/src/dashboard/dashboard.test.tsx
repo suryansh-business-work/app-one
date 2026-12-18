@@ -164,14 +164,16 @@ describe('DashboardGrid', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Customise' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Customise' }));
 
+    // The grid has no width here, so only its gap is left for the columns.
+    const column = GRID_GAP / GRID_COLUMNS;
     pointer(screen.getByRole('button', { name: 'Move Notes' }), 'pointerdown', 0, 0);
-    pointer(window, 'pointermove', 6, -3 * (CELL_HEIGHT + GRID_GAP));
+    pointer(window, 'pointermove', 6 * column, -3 * (CELL_HEIGHT + GRID_GAP));
     pointer(window, 'pointerup', 6, 0);
     pointer(window, 'pointermove', 50, 50);
 
     const leads = screen.getByRole('region', { name: 'Leads' });
     pointer(leads.querySelector('[role="presentation"]')!, 'pointerdown', 0, 0);
-    pointer(window, 'pointermove', -1, CELL_HEIGHT + GRID_GAP);
+    pointer(window, 'pointermove', -column, CELL_HEIGHT + GRID_GAP);
     pointer(window, 'pointerup', 0, 0);
 
     await userEvent.click(screen.getByRole('button', { name: 'Save layout' }));

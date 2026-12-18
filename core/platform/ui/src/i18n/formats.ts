@@ -46,8 +46,8 @@ export function dateTimeText(date: Date): string {
   return `${dateText(date)}, ${time}`;
 }
 
-/** A whole number or a decimal as the language writes it. */
-export const numberText = (value: number, options?: Intl.NumberFormatOptions): string => value.toLocaleString(uiLocale(), options);
+/** A whole number or a decimal as the language writes it. An empty sum comes as -0 from the servers: it shows as 0. */
+export const numberText = (value: number, options?: Intl.NumberFormatOptions): string => (value + 0).toLocaleString(uiLocale(), options);
 
 const STEPS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
   ['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60],

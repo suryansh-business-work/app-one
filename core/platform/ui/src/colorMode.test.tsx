@@ -1,14 +1,14 @@
 import { useTheme } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seriesColor, SERIES_COLORS_DARK } from './charts/chartTheme.ts';
-import { applyMode, choiceCookie, ColorModeProvider, COOKIE, cookieValue, parseChoice, readChoice, resolveMode, STORAGE_KEY, storedChoice } from './colorMode.tsx';
+import { applyMode, choiceCookie, ColorModeProvider, COOKIE, cookieValue, DENSITY_KEY, parseChoice, readChoice, resolveMode, saveDensity, STORAGE_KEY, storedChoice, storedDensity } from './colorMode.tsx';
 import { ThemeToggle } from './shell/ThemeToggle.tsx';
-import { cssVariables, makeTheme, palettes, paletteOf, theme, themes, tokens } from './theme.ts';
+import { cssVariables, makeTheme, palettes, paletteOf, roomySpacing, theme, themes, tokens } from './theme.ts';
 
 function clearCookie() {
-  document.cookie = `${COOKIE}=; Path=/; Max-Age=0`;
+  for (const name of [COOKIE, DENSITY_KEY]) document.cookie = `${name}=; Path=/; Max-Age=0`;
 }
 
 afterEach(() => {
@@ -17,6 +17,13 @@ afterEach(() => {
 });
 
 describe('themes', () => {
+  it('grows the comfortable spacing with the screen', () => {
+    expect(roomySpacing(1)).toBe('8px');
+    expect(roomySpacing(2)).toBe('clamp(16px, calc(16px + (100vw - 600px) * 0.0133), 24px)');
+    expect(roomySpacing(-1)).toBe('calc(-1 * 8px)');
+    expect(roomySpacing('auto')).toBe('auto');
+  });
+
   it('builds light and dark from the website tokens', () => {
     const light = makeTheme('light');
     const dark = makeTheme('dark');
@@ -116,6 +123,12 @@ function ModeProbe() {
   return <output aria-label="mode">{useTheme().palette.mode}</output>;
 }
 
+/** The least height the theme gives a button. */
+function DensityProbe() {
+  const root = useTheme().components!.MuiButton!.styleOverrides!.root as { minHeight: number };
+  return <output aria-label="button height">{root.minHeight}</output>;
+}
+
 describe('ThemeToggle', () => {
   it('switches the theme and saves the choice the website reads', async () => {
     const user = userEvent.setup();
@@ -144,9 +157,42 @@ describe('ThemeToggle', () => {
     render(<ColorModeProvider initial="dark"><ThemeToggle /><ModeProbe /></ColorModeProvider>);
     screen.getByRole('button', { name: 'Theme: Dark' }).focus();
     await user.keyboard('{Enter}');
-    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{Home}{ArrowDown}');
     await user.keyboard('{Enter}');
     expect(screen.getByLabelText('mode')).toHaveTextContent('light');
+  });
+
+  it('offers Compact as a personal choice, remembered in this browser', async () => {
+    const user = userEvent.setup();
+    const view = render(<ColorModeProvider><ThemeToggle /><DensityProbe /></ColorModeProvider>);
+    expect(screen.getByLabelText('button height')).toHaveTextContent('44');
+    await user.click(screen.getByRole('button', { name: /^Theme/ }));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Compact' })).toHaveAttribute('aria-checked', 'false');
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Compact' }));
+    expect(screen.getByLabelText('button height')).toHaveTextContent('30');
+    expect(window.localStorage.getItem(DENSITY_KEY)).toBe('compact');
+    expect(cookieValue(document.cookie, DENSITY_KEY)).toBe('compact');
+    view.unmount();
+
+    render(<ColorModeProvider><ThemeToggle /><DensityProbe /></ColorModeProvider>);
+    expect(screen.getByLabelText('button height')).toHaveTextContent('30');
+    await user.click(screen.getByRole('button', { name: /^Theme/ }));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Compact' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Compact' }));
+    expect(screen.getByLabelText('button height')).toHaveTextContent('44');
+    expect(storedDensity()).toBe('comfortable');
+  });
+
+  it('opens with the usual look when the browser blocks reading storage', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(storedChoice()).toBe('system');
+    expect(storedDensity()).toBe('comfortable');
+  });
+
+  it('keeps the density in the cookie when storage is full', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    saveDensity('compact');
+    expect(storedDensity()).toBe('compact');
   });
 
   it('starts from the saved choice', () => {

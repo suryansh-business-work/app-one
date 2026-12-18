@@ -2,7 +2,7 @@
  * Email validations: check an address (syntax, mail server, mailbox, throwaway and role addresses), see how checks
  * went over the last days and by portal, and read the log of every check with what each test found.
  */
-import { Card, check, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { Card, check, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, ScrollBox, SectionHeader, Stat, StatusChip, useApi, useDebounced, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -140,28 +140,30 @@ function Dashboard() {
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             <Box sx={{ flex: 1 }}>
               <Card title="By portal">
-                <Table size="small" aria-label="By portal">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Portal</TableCell>
-                      <TableCell align="right">Valid</TableCell>
-                      <TableCell align="right">Risky</TableCell>
-                      <TableCell align="right">Invalid</TableCell>
-                      <TableCell align="right">Total</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {s.portals.map((p) => (
-                      <TableRow key={p.portal}>
-                        <TableCell>{p.portal}</TableCell>
-                        <TableCell align="right">{p.valid}</TableCell>
-                        <TableCell align="right">{p.risky}</TableCell>
-                        <TableCell align="right">{p.invalid}</TableCell>
-                        <TableCell align="right">{p.total}</TableCell>
+                <ScrollBox label="By portal">
+                  <Table size="small" aria-label="By portal">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Portal</TableCell>
+                        <TableCell align="right">Valid</TableCell>
+                        <TableCell align="right">Risky</TableCell>
+                        <TableCell align="right">Invalid</TableCell>
+                        <TableCell align="right">Total</TableCell>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHead>
+                    <TableBody>
+                      {s.portals.map((p) => (
+                        <TableRow key={p.portal}>
+                          <TableCell>{p.portal}</TableCell>
+                          <TableCell align="right">{p.valid}</TableCell>
+                          <TableCell align="right">{p.risky}</TableCell>
+                          <TableCell align="right">{p.invalid}</TableCell>
+                          <TableCell align="right">{p.total}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               </Card>
             </Box>
             <Box sx={{ flex: 1 }}>
@@ -202,28 +204,30 @@ function Log({ onOpen }: Readonly<{ onOpen: (r: PortalRecord) => void }>) {
       </Stack>
       {list.loading && !list.data ? <Loading /> : list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : items.length === 0 ? <Empty>No checks match.</Empty> : (
         <>
-          <Table size="small" aria-label="Checks">
-            <TableHead>
-              <TableRow>
-                <TableCell>Email</TableCell>
-                <TableCell>Verdict</TableCell>
-                <TableCell>Portal</TableCell>
-                <TableCell>Checked by</TableCell>
-                <TableCell>When</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id} hover>
-                  <TableCell><Link component="button" type="button" underline="hover" onClick={() => onOpen(r)}>{str(r.values.email)}</Link></TableCell>
-                  <TableCell><Verdict value={r.values.verdict} /></TableCell>
-                  <TableCell>{str(r.values.portal) || '—'}</TableCell>
-                  <TableCell>{str(r.values.checkedBy) || r.createdBy}</TableCell>
-                  <TableCell>{formatDateTime(r.createdAt)}</TableCell>
+          <ScrollBox label="Checks">
+            <Table size="small" aria-label="Checks">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Email</TableCell>
+                  <TableCell>Verdict</TableCell>
+                  <TableCell>Portal</TableCell>
+                  <TableCell>Checked by</TableCell>
+                  <TableCell>When</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((r) => (
+                  <TableRow key={r.id} hover>
+                    <TableCell><Link component="button" type="button" underline="hover" onClick={() => onOpen(r)}>{str(r.values.email)}</Link></TableCell>
+                    <TableCell><Verdict value={r.values.verdict} /></TableCell>
+                    <TableCell>{str(r.values.portal) || '—'}</TableCell>
+                    <TableCell>{str(r.values.checkedBy) || r.createdBy}</TableCell>
+                    <TableCell>{formatDateTime(r.createdAt)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', justifyContent: 'flex-end' }}>
             <Typography variant="caption" color="text.secondary">{(page - 1) * PAGE + 1}–{Math.min(page * PAGE, total)} of {total}</Typography>
             <Button size="small" color="inherit" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
@@ -278,18 +282,20 @@ function ResultDialog({ result, canRecheck, onClose, onDone }: Readonly<{ result
         <Typography variant="caption" color="text.secondary">{formatDateTime(result.record.createdAt)}</Typography>
       </Stack>
       {str(v.suggestion) && <Alert severity="info">Did you mean {str(v.suggestion)}?</Alert>}
-      <Table size="small" aria-label="Tests">
-        <TableBody>
-          {result.checks.map((c) => (
-            <TableRow key={c.key}>
-              <TableCell>{CHECK_LABELS[c.key] ?? c.key}</TableCell>
-              <TableCell align="right">
-                {c.passed === null ? <StatusChip label="Not run" /> : c.passed ? <StatusChip label="Passed" tone="good" /> : <StatusChip label="Failed" tone="bad" />}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ScrollBox label="Tests">
+        <Table size="small" aria-label="Tests">
+          <TableBody>
+            {result.checks.map((c) => (
+              <TableRow key={c.key}>
+                <TableCell>{CHECK_LABELS[c.key] ?? c.key}</TableCell>
+                <TableCell align="right">
+                  {c.passed === null ? <StatusChip label="Not run" /> : c.passed ? <StatusChip label="Passed" tone="good" /> : <StatusChip label="Failed" tone="bad" />}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
     </FormDialog>
   );
 }

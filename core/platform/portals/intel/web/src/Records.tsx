@@ -1,5 +1,5 @@
 /** What Intel knows: every record in the index the person may see, by portal and kind, with the text answers may quote. */
-import { Empty, Loading, Problem, SectionHeader, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { Empty, Loading, Problem, ScrollBox, SectionHeader, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
@@ -50,21 +50,23 @@ export function Records({ title }: Readonly<{ title: string }>) {
       {data?.items.length === 0 && <Empty>{q || portal || flagged ? 'No record fits.' : 'Nothing yet. Records arrive as people work in the portals.'}</Empty>}
       {data && data.items.length > 0 && (
         <TableContainer component={Paper} variant="outlined">
-          <Table size="small" aria-label="Records">
-            <TableHead><TableRow><TableCell>Record</TableCell><TableCell>From</TableCell><TableCell>Last changed</TableCell></TableRow></TableHead>
-            <TableBody>
-              {data.items.map((r) => (
-                <TableRow key={r.id} hover>
-                  <TableCell>
-                    <Link component="button" type="button" onClick={() => setRecord(r)} sx={{ textAlign: 'left', mr: 1 }}>{r.title}</Link>
-                    {r.flagged && <StatusChip label="Suspicious text" tone="warn" />}
-                  </TableCell>
-                  <TableCell>{r.portalName} · {r.kind}</TableCell>
-                  <TableCell>{when(r.at)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Records">
+            <Table size="small" aria-label="Records">
+              <TableHead><TableRow><TableCell>Record</TableCell><TableCell>From</TableCell><TableCell>Last changed</TableCell></TableRow></TableHead>
+              <TableBody>
+                {data.items.map((r) => (
+                  <TableRow key={r.id} hover>
+                    <TableCell>
+                      <Link component="button" type="button" onClick={() => setRecord(r)} sx={{ textAlign: 'left', mr: 1 }}>{r.title}</Link>
+                      {r.flagged && <StatusChip label="Suspicious text" tone="warn" />}
+                    </TableCell>
+                    <TableCell>{r.portalName} · {r.kind}</TableCell>
+                    <TableCell>{when(r.at)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={data.total} page={data.page} rowsPerPage={data.pageSize} rowsPerPageOptions={[data.pageSize]} onPageChange={(_, next) => setPage(next)} />
         </TableContainer>
       )}

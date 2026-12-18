@@ -280,8 +280,8 @@ function ModelPage({ title, type, onType }: Readonly<{ title: string; type: stri
     { field: 'by', header: 'By', value: who, render: who },
     {
       field: 'actions',
-      header: '',
-      exportable: false,
+      header: 'Actions',
+      type: 'actions',
       render: (m) =>
         canManage && m.status !== 'draft' ? (
           <Button size="small" onClick={() => void startFrom(m.version, true)} disabled={starting} aria-label={`Restore version ${m.version}`}>Restore</Button>

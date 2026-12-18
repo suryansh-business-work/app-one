@@ -1,5 +1,5 @@
 /** Payroll runs, newest month first, and preparing a month; `?run=<id>` opens a run. */
-import { FormDialog, SectionHeader, StatusChip, check, dates, formatDate, formatMoney, useApi } from '@dashapp/platform-ui';
+import { FormDialog, SectionHeader, StatusChip, check, dates, formatDate, formatMoney, OpenRow, ScrollBox, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -43,21 +43,23 @@ function RunList({ title, org, onOpen }: Readonly<{ title: string; org: string; 
               </Alert>
             )}
             {data.runs.length === 0 ? <Typography color="text.secondary">No payroll has been prepared yet.</Typography> : (
-              <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-                <Table size="small">
-                  <TableHead><TableRow>{['Month', 'Status', 'Employees', 'Net pay', 'Pay date'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-                  <TableBody>
-                    {data.runs.map((r) => (
-                      <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(r.id)}>
-                        <TableCell>{dates.formatMonth(text(r, 'month'))}</TableCell>
-                        <TableCell><StatusChip label={label(RUN_STATUS, r.values.status)} tone={RUN_TONE[text(r, 'status')]} /></TableCell>
-                        <TableCell>{num(r, 'held') ? `${num(r, 'employees') ?? 0} (${num(r, 'held')} held)` : num(r, 'employees') ?? 0}</TableCell>
-                        <TableCell>{formatMoney(num(r, 'net'))}</TableCell>
-                        <TableCell>{text(r, 'payOn') && formatDate(text(r, 'payOn'))}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              <Paper variant="outlined">
+                <ScrollBox label="Payroll runs">
+                  <Table size="small" aria-label="Payroll runs">
+                    <TableHead><TableRow>{['Month', 'Status', 'Employees', 'Net pay', 'Pay date'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                    <TableBody>
+                      {data.runs.map((r) => (
+                        <OpenRow key={r.id} onOpen={() => onOpen(r.id)}>
+                          <TableCell>{dates.formatMonth(text(r, 'month'))}</TableCell>
+                          <TableCell><StatusChip label={label(RUN_STATUS, r.values.status)} tone={RUN_TONE[text(r, 'status')]} /></TableCell>
+                          <TableCell>{num(r, 'held') ? `${num(r, 'employees') ?? 0} (${num(r, 'held')} held)` : num(r, 'employees') ?? 0}</TableCell>
+                          <TableCell>{formatMoney(num(r, 'net'))}</TableCell>
+                          <TableCell>{text(r, 'payOn') && formatDate(text(r, 'payOn'))}</TableCell>
+                        </OpenRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               </Paper>
             )}
           </Stack>

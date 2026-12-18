@@ -81,7 +81,7 @@ export function FileInput({ field, files, onChange, label, help, error, org: org
         </Button>
         <Typography variant="caption" color="text.secondary">{field.multiple ? t('Up to {{max}} MB, {{count}} files', { max: maxMb, count: LIMITS.files }) : t('Up to {{max}} MB', { max: maxMb })}</Typography>
         <Box
-          component="input" ref={input} type="file" accept={acceptList(field).join(',')} multiple={field.multiple}
+          component="input" ref={input} type="file" tabIndex={-1} aria-hidden accept={acceptList(field).join(',')} multiple={field.multiple}
           aria-label={t('Upload {{field}}', { field: field.label })} onChange={(event: ChangeEvent<HTMLInputElement>) => void choose(event)}
           sx={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, overflow: 'hidden', pointerEvents: 'none' }}
         />

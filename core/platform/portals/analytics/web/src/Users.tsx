@@ -1,4 +1,4 @@
-import { Card, KeyValues, SectionHeader, TrendChart, useDebounced, usePortal, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, ScrollBox, SectionHeader, TrendChart, useDebounced, usePortal, useApi } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -42,13 +42,15 @@ export function Profile({ actor, onClose }: Readonly<{ actor: string; onClose: (
               />
               <TrendChart title="Daily time (minutes)" labels={d.appTime.daily.map((x) => x.date)} series={[{ key: 't', label: 'Minutes', data: d.appTime.daily.map((x) => Math.round(x.timeMs / 6000) / 10) }]} />
               <Card title="Latest events">
-                <Table size="small">
-                  <TableBody>
-                    {d.events.map((e, i) => (
-                      <TableRow key={`${e.at}-${i}`}><TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell><TableCell>{describeEvent(e)}</TableCell><TableCell>{e.platform}</TableCell></TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="Latest events">
+                  <Table size="small" aria-label="Latest events">
+                    <TableBody>
+                      {d.events.map((e, i) => (
+                        <TableRow key={`${e.at}-${i}`}><TableCell sx={{ whiteSpace: 'nowrap' }}>{when(e.at)}</TableCell><TableCell>{describeEvent(e)}</TableCell><TableCell>{e.platform}</TableCell></TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               </Card>
             </Stack>
           )}
@@ -79,22 +81,24 @@ export function Users({ title }: Readonly<{ title: string }>) {
               {d.users.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">{q ? 'Nobody matches.' : 'Nobody in this period.'}</Typography>
               ) : (
-                <Table size="small">
-                  <TableHead>
-                    <TableRow><TableCell>Who</TableCell><TableCell align="right">Events</TableCell><TableCell align="right">Sessions</TableCell><TableCell>Last seen</TableCell><TableCell>Platform</TableCell></TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {d.users.map((u) => (
-                      <TableRow key={u.actor} hover>
-                        <TableCell><Button size="small" color="inherit" sx={{ textTransform: 'none' }} onClick={() => setOpen(u.actor)}>{personLabel(u.actor)}</Button></TableCell>
-                        <TableCell align="right">{u.events.toLocaleString()}</TableCell>
-                        <TableCell align="right">{u.sessions.toLocaleString()}</TableCell>
-                        <TableCell>{when(u.lastSeenAt)}</TableCell>
-                        <TableCell>{u.lastPlatform || '—'}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <ScrollBox label="People">
+                  <Table size="small" aria-label="People">
+                    <TableHead>
+                      <TableRow><TableCell>Who</TableCell><TableCell align="right">Events</TableCell><TableCell align="right">Sessions</TableCell><TableCell>Last seen</TableCell><TableCell>Platform</TableCell></TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {d.users.map((u) => (
+                        <TableRow key={u.actor} hover>
+                          <TableCell><Button size="small" color="inherit" sx={{ textTransform: 'none' }} onClick={() => setOpen(u.actor)}>{personLabel(u.actor)}</Button></TableCell>
+                          <TableCell align="right">{u.events.toLocaleString()}</TableCell>
+                          <TableCell align="right">{u.sessions.toLocaleString()}</TableCell>
+                          <TableCell>{when(u.lastSeenAt)}</TableCell>
+                          <TableCell>{u.lastPlatform || '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollBox>
               )}
             </Card>
           </Stack>

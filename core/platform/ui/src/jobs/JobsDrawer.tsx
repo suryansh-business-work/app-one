@@ -117,7 +117,7 @@ export function JobsDrawer({ kind, title = t('Background jobs') }: Readonly<{ ki
     <>
       <Tooltip title={title}>
         <IconButton aria-label={t('{{title}} ({{count}} running)', { title, count: jobs.active.length })} onClick={() => setOpen(true)}>
-          <Badge badgeContent={jobs.active.length} color="primary"><WorkHistory fontSize="small" /></Badge>
+          <Badge badgeContent={jobs.active.length || null} color="primary"><WorkHistory fontSize="small" /></Badge>
         </IconButton>
       </Tooltip>
       <Drawer anchor="right" open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 420 } }, role: 'dialog', 'aria-label': title } }}>

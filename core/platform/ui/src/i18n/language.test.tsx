@@ -120,7 +120,7 @@ describe('the words MUI brings', () => {
 
 describe('the language of the person', () => {
   const openMenu = async () => {
-    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    await userEvent.click(screen.getByRole('button', { name: 'AR, Account: Asha Rao' }));
     await userEvent.click(screen.getByRole('menuitem', { name: /Language: / }));
     return within(await screen.findByRole('menu', { name: 'Language' }));
   };
@@ -161,7 +161,7 @@ describe('the language of the person', () => {
 
   it('is not offered where there is one language', async () => {
     show(i18n({ languages: [english] }));
-    await userEvent.click(screen.getByRole('button', { name: 'Account: Asha Rao' }));
+    await userEvent.click(screen.getByRole('button', { name: 'AR, Account: Asha Rao' }));
     expect(screen.queryByRole('menuitem', { name: /Language/ })).not.toBeInTheDocument();
   });
 });

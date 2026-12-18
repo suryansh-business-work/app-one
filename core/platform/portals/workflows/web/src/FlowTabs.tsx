@@ -1,4 +1,4 @@
-import { Card, DetailDrawer, FormDialog, KeyValues, Loading, Problem, request, ScoreRing, StaffPicker, Stat, useApi } from '@dashapp/platform-ui';
+import { Card, DetailDrawer, FormDialog, KeyValues, Loading, Problem, request, ScoreRing, ScrollBox, StaffPicker, Stat, useApi } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -42,23 +42,25 @@ export function Versions({ flow, catalog, org, onSaved }: Saving) {
   return (
     <Card>
       <Scroll>
-        <Table size="small" aria-label="Versions">
-          <TableHead>
-            <TableRow><TableCell>Version</TableCell><TableCell>Note</TableCell><TableCell>By</TableCell><TableCell>When</TableCell><TableCell align="right">Steps</TableCell><TableCell /></TableRow>
-          </TableHead>
-          <TableBody>
-            {data.items.map((v) => (
-              <TableRow key={v.number}>
-                <TableCell>{v.number}{v.live && <> <Status status="live" /></>}</TableCell>
-                <TableCell>{v.note}</TableCell>
-                <TableCell>{v.by}</TableCell>
-                <TableCell>{when(v.at)}</TableCell>
-                <TableCell align="right">{v.steps}</TableCell>
-                <TableCell align="right"><Button size="small" color="inherit" onClick={() => setShown(v.number)}>{`Look at ${v.number}`}</Button></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="Versions">
+          <Table size="small" aria-label="Versions">
+            <TableHead>
+              <TableRow><TableCell>Version</TableCell><TableCell>Note</TableCell><TableCell>By</TableCell><TableCell>When</TableCell><TableCell align="right">Steps</TableCell><TableCell /></TableRow>
+            </TableHead>
+            <TableBody>
+              {data.items.map((v) => (
+                <TableRow key={v.number}>
+                  <TableCell>{v.number}{v.live && <> <Status status="live" /></>}</TableCell>
+                  <TableCell>{v.note}</TableCell>
+                  <TableCell>{v.by}</TableCell>
+                  <TableCell>{when(v.at)}</TableCell>
+                  <TableCell align="right">{v.steps}</TableCell>
+                  <TableCell align="right"><Button size="small" color="inherit" onClick={() => setShown(v.number)}>{`Look at ${v.number}`}</Button></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       </Scroll>
       {shown !== null && (
         <DetailDrawer
@@ -104,22 +106,24 @@ export function Insights({ flow, catalog, org }: Shared) {
       <Card title="Step by step">
         {steps.length === 0 ? <Typography variant="body2" color="text.secondary">No step has run in this time.</Typography> : (
           <Scroll>
-            <Table size="small" aria-label="Figures of the steps">
-              <TableHead>
-                <TableRow><TableCell>Step</TableCell><TableCell align="right">Times</TableCell><TableCell align="right">Failed</TableCell><TableCell align="right">Average time</TableCell><TableCell align="right">AI tokens</TableCell></TableRow>
-              </TableHead>
-              <TableBody>
-                {steps.map((n) => (
-                  <TableRow key={n.id}>
-                    <TableCell>{nameOf(catalog, n)}</TableCell>
-                    <TableCell align="right">{count(data.steps[n.id].count)}</TableCell>
-                    <TableCell align="right">{count(data.steps[n.id].failed)}</TableCell>
-                    <TableCell align="right">{`${(data.steps[n.id].ms / 1000).toFixed(1)} s`}</TableCell>
-                    <TableCell align="right">{count(data.steps[n.id].tokens)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScrollBox label="Figures of the steps">
+              <Table size="small" aria-label="Figures of the steps">
+                <TableHead>
+                  <TableRow><TableCell>Step</TableCell><TableCell align="right">Times</TableCell><TableCell align="right">Failed</TableCell><TableCell align="right">Average time</TableCell><TableCell align="right">AI tokens</TableCell></TableRow>
+                </TableHead>
+                <TableBody>
+                  {steps.map((n) => (
+                    <TableRow key={n.id}>
+                      <TableCell>{nameOf(catalog, n)}</TableCell>
+                      <TableCell align="right">{count(data.steps[n.id].count)}</TableCell>
+                      <TableCell align="right">{count(data.steps[n.id].failed)}</TableCell>
+                      <TableCell align="right">{`${(data.steps[n.id].ms / 1000).toFixed(1)} s`}</TableCell>
+                      <TableCell align="right">{count(data.steps[n.id].tokens)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Scroll>
         )}
       </Card>

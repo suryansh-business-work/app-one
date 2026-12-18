@@ -112,7 +112,7 @@ export function UploadLinks({ title }: Readonly<{ title: string }>) {
     { field: 'kinds', header: 'Takes', filterable: false, value: (l) => `${l.kinds.map((k) => KINDS.find((x) => x.value === k)!.many).join(', ')}, up to ${l.maxMb} MB` },
     { field: 'expiresAt', header: 'Works until', type: 'datetime', render: (l) => formatDateTime(l.expiresAt) },
     { field: 'createdBy', header: 'Made by', value: (l) => nameOf(links.data!.people, l.createdBy) },
-    { field: 'stop', header: '', type: 'actions', render: (l) => l.status === 'active' && <Button size="small" color="error" onClick={() => void stop(l)}>Stop</Button> },
+    { field: 'stop', header: 'Actions', type: 'actions', render: (l) => l.status === 'active' && <Button size="small" color="error" onClick={() => void stop(l)}>Stop</Button> },
   ];
   return (
     <Stack spacing={2}>

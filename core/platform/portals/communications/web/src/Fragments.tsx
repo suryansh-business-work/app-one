@@ -12,6 +12,7 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Paper from '@mui/material/Paper';
@@ -190,9 +191,11 @@ export function Fragments({ title }: Readonly<{ title: string }>) {
             ) : (
               <List dense aria-label="Fragments">
                 {all.map((f) => (
-                  <ListItemButton key={f.id} selected={f.id === chosen} onClick={() => setChosen(f.id)}>
-                    <ListItemText primary={`${str(f.values.name)}${f.values.active === false ? ' (off)' : ''}`} secondary={`${str(f.values.key)} · ${usedBy(f.id).length} templates`} />
-                  </ListItemButton>
+                  <ListItem key={f.id} disablePadding>
+                    <ListItemButton selected={f.id === chosen} onClick={() => setChosen(f.id)}>
+                      <ListItemText primary={`${str(f.values.name)}${f.values.active === false ? ' (off)' : ''}`} secondary={`${str(f.values.key)} · ${usedBy(f.id).length} templates`} />
+                    </ListItemButton>
+                  </ListItem>
                 ))}
               </List>
             )}

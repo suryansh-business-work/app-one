@@ -1,7 +1,9 @@
 import Check from '@mui/icons-material/Check';
+import DensitySmall from '@mui/icons-material/DensitySmall';
 import DarkMode from '@mui/icons-material/DarkModeOutlined';
 import LightMode from '@mui/icons-material/LightModeOutlined';
 import SystemMode from '@mui/icons-material/SettingsBrightnessOutlined';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
@@ -20,9 +22,10 @@ const CHOICES: ReadonlyArray<{ value: ColorChoice; label: string; Icon: typeof L
 
 const MODES = { light: msg('light'), dark: msg('dark') } as const;
 
-/** Header button: System, Light or Dark. Shows the mode in use. */
+/** Header button: System, Light or Dark, and Compact for smaller spacing. Shows the mode in use. */
 export function ThemeToggle() {
-  const { choice, mode, setChoice } = useColorMode();
+  const { choice, mode, setChoice, density, setDensity } = useColorMode();
+  const compact = density === 'compact';
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const current = CHOICES.find((c) => c.value === choice)!;
   const Icon = mode === 'dark' ? DarkMode : LightMode;
@@ -48,6 +51,12 @@ export function ThemeToggle() {
             {choice === value && <Check fontSize="small" sx={{ ml: 1.5 }} aria-hidden />}
           </MenuItem>
         ))}
+        <Divider />
+        <MenuItem role="menuitemcheckbox" aria-checked={compact} selected={compact} onClick={() => { setDensity(compact ? 'comfortable' : 'compact'); setAnchor(null); }}>
+          <ListItemIcon><DensitySmall fontSize="small" /></ListItemIcon>
+          <ListItemText>{t('Compact')}</ListItemText>
+          {compact && <Check fontSize="small" sx={{ ml: 1.5 }} aria-hidden />}
+        </MenuItem>
       </Menu>
     </>
   );

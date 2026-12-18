@@ -173,7 +173,7 @@ function BrandingForm({ title, answer }: Readonly<{ title: string; answer: Setti
               <Box sx={{ bgcolor: primary, color: '#fff', p: 2 }}>
                 {logo && <img src={fileUrl(org.slug, logo.id)} alt="" height={28} style={{ display: 'block', marginBottom: 8 }} />}
                 <Typography sx={{ fontFamily: 'inherit', fontWeight: 700 }}>{draft.appName || 'App name'}</Typography>
-                {draft.tagline && <Typography variant="caption" sx={{ fontFamily: 'inherit', opacity: 0.85 }}>{draft.tagline}</Typography>}
+                {draft.tagline && <Typography variant="caption" sx={{ fontFamily: 'inherit', color: 'inherit' }}>{draft.tagline}</Typography>}
               </Box>
               <Box sx={{ p: 2 }}>
                 <Box component="span" sx={{ display: 'inline-block', px: 1.5, py: 0.5, borderRadius: 1, bgcolor: accent, color: '#fff', fontSize: 13 }}>Get started</Box>

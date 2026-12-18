@@ -13,6 +13,7 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
@@ -363,12 +364,14 @@ export function EmailTemplates({ title }: Readonly<{ title: string }>) {
             ) : (
               <List dense aria-label="Email templates">
                 {shown.map((t) => (
-                  <ListItemButton key={t.id} selected={t.id === chosen} onClick={() => setChosen(t.id)}>
-                    <ListItemText
-                      primary={`${str(t.values.name)}${t.values.active === false ? ' (off)' : ''}`}
-                      secondary={`${categoryLabel(str(t.values.category))} · ${usageOf(t)?.total ?? 0} sends recorded`}
-                    />
-                  </ListItemButton>
+                  <ListItem key={t.id} disablePadding>
+                    <ListItemButton selected={t.id === chosen} onClick={() => setChosen(t.id)}>
+                      <ListItemText
+                        primary={`${str(t.values.name)}${t.values.active === false ? ' (off)' : ''}`}
+                        secondary={`${categoryLabel(str(t.values.category))} · ${usageOf(t)?.total ?? 0} sends recorded`}
+                      />
+                    </ListItemButton>
+                  </ListItem>
                 ))}
               </List>
             )}

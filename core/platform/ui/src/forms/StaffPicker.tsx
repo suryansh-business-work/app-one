@@ -72,6 +72,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
   return (
     <Autocomplete<Shown, false, false, false>
       value={shown}
+      sx={{ minWidth: 180 }}
       options={shown && !pool.some((m) => sameEmail(m.email, shown.email)) ? [shown, ...pool] : pool}
       open={open}
       onOpen={() => setOpen(true)}
@@ -89,7 +90,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
         const { key, ...rest } = props as typeof props & { key: string };
         return (
           <Box component="li" key={key} {...rest} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            <Avatar sx={{ width: 24, height: 24, fontSize: '0.6875rem', bgcolor: tokens.violetSoft, color: tokens.violet }}>{initials(label(member))}</Avatar>
+            <Avatar aria-hidden sx={{ width: 30, height: 30, fontSize: '0.8125rem', bgcolor: tokens.violetSoft, color: tokens.violet }}>{initials(label(member))}</Avatar>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="body2" noWrap>{label(member)}{member.removed && ' (removed)'}</Typography>
               {member.name !== member.email && <Typography variant="caption" color="text.secondary" noWrap component="div">{member.email}</Typography>}

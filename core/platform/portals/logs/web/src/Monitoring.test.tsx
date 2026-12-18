@@ -32,7 +32,7 @@ describe('Monitoring', () => {
     const api = mockApi({ [`GET ${PATH}`]: figures });
     renderPage(<Monitoring title="Monitoring" />, { definition });
     expect(await screen.findByText('Up 100% on the period before')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Logs per day' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Logs per day' })).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Errors seen most' })).toHaveTextContent('TypeError');
     expect(screen.getByRole('table', { name: 'Messages per channel' })).toHaveTextContent('WhatsApp');
     expect(screen.getByRole('table', { name: 'Messages per channel' })).toHaveTextContent('75%');

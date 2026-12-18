@@ -16,7 +16,8 @@ const routes = (seats = [head, rep], structures = [team]) => ({
   [`GET ${M('employees')}`]: page([asha]),
 });
 const open = (path?: string) => renderPage(<OrgChart title="Org chart" />, { ...admin, path });
-const item = (name: string) => screen.getByRole('treeitem', { name });
+const item = (name: string) => screen.getByRole('button', { name });
+const card = (name: string) => item(name).closest<HTMLElement>('.MuiPaper-root')!;
 const panel = () => screen.getByLabelText('Seat');
 const dialog = () => screen.getByRole('dialog');
 const valueOf = (term: string) => within(panel()).getByText(term, { selector: 'dt' }).nextElementSibling?.textContent;
@@ -126,14 +127,14 @@ describe('Org chart, more', () => {
     await screen.findByText('Account executive');
     const top = screen.getByText('Drop a card here to move it to the top.').parentElement!;
     const dt = transfer();
-    fireEvent.dragStart(item('Account executive'), { dataTransfer: dt });
+    fireEvent.dragStart(card('Account executive'), { dataTransfer: dt });
     fireEvent.drop(top, { dataTransfer: dt });
     await vi.waitFor(() => expect(api.to(`PUT ${M('team-seats')}/s2`)).toHaveLength(1));
     expect(api.to(`PUT ${M('team-seats')}/s2`)[0]!.body).toMatchObject({ version: 2, values: { parent: null } });
 
     api.set(`PUT ${M('team-seats')}/s2`, { status: 409, body: { error: 'Someone moved this seat' } });
     const again = transfer();
-    fireEvent.dragStart(item('Account executive'), { dataTransfer: again });
+    fireEvent.dragStart(card('Account executive'), { dataTransfer: again });
     fireEvent.drop(top, { dataTransfer: again });
     expect(await screen.findByText('Someone moved this seat')).toBeInTheDocument();
   });

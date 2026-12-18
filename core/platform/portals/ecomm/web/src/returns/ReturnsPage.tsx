@@ -1,5 +1,5 @@
 /** The Returns section: the desk at `/o/:org/returns` and one return at `…/:id`, from the request to the refund. */
-import { ActionButton, Card, DetailHero, DetailPage, formatDateTime, formatMoney, FormDialog, ModuleDataTable, notifySuccess, request, SectionHeader, StatTile, UrlTabs, useApi, useChoices, usePortal, type ColumnFilter } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, formatDateTime, formatMoney, FormDialog, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, UrlTabs, useApi, useChoices, usePortal, type ColumnFilter } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -120,24 +120,26 @@ function ReturnView({ id }: Readonly<{ id: string }>) {
       ]} />
     )}>
       <Card title="What comes back">
-        <Table size="small" aria-label="What comes back">
-          <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Pieces</TableCell><TableCell align="right">Back in stock</TableCell><TableCell align="right">Paid for them</TableCell></TableRow></TableHead>
-          <TableBody>
-            {data.lines.map((l) => (
-              <TableRow key={l.variant}>
-                <TableCell>
-                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                    <Photo id={l.image} />
-                    <Box><Typography variant="body2">{l.title}</Typography><Typography variant="caption" color="text.secondary">{l.sku}</Typography></Box>
-                  </Stack>
-                </TableCell>
-                <TableCell align="right">{l.quantity}</TableCell>
-                <TableCell align="right">{l.restocked}</TableCell>
-                <TableCell align="right">{formatMoney(l.amount)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="What comes back">
+          <Table size="small" aria-label="What comes back">
+            <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">Pieces</TableCell><TableCell align="right">Back in stock</TableCell><TableCell align="right">Paid for them</TableCell></TableRow></TableHead>
+            <TableBody>
+              {data.lines.map((l) => (
+                <TableRow key={l.variant}>
+                  <TableCell>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                      <Photo id={l.image} />
+                      <Box><Typography variant="body2">{l.title}</Typography><Typography variant="caption" color="text.secondary">{l.sku}</Typography></Box>
+                    </Stack>
+                  </TableCell>
+                  <TableCell align="right">{l.quantity}</TableCell>
+                  <TableCell align="right">{l.restocked}</TableCell>
+                  <TableCell align="right">{formatMoney(l.amount)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       </Card>
       <Card title="History"><Timeline events={data.events} /></Card>
       {step && <StepDialog step={step} data={data} onSaved={setChanged} onClose={() => setStep(null)} />}

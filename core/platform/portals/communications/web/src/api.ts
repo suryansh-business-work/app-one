@@ -114,13 +114,11 @@ export const callStatsPath = (org: string, days: number) => `${orgApi(org)}/call
 export const slackSummaryPath = (org: string) => `${orgApi(org)}/slack/summary`;
 
 /** Every record of a module that matches `filters`, in the module's own order (at most 100: these lists are short). */
-export const listPath = (org: string, module: string, filters: Record<string, string> = {}, sort?: string) => {
+export const listPath = (org: string, module: string, filters: Record<string, string>, sort: string) => {
   const params = new URLSearchParams({ pageSize: '100' });
   for (const [k, v] of Object.entries(filters)) params.set(`f.${k}`, v);
-  if (sort) {
-    params.set('sort', sort);
-    params.set('dir', 'asc');
-  }
+  params.set('sort', sort);
+  params.set('dir', 'asc');
   return `${moduleApi(org, module)}?${params.toString()}`;
 };
 export type { RecordPage };

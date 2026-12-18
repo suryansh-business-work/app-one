@@ -1,5 +1,5 @@
 /** Salary-account changes employees asked for: search them, check each against its proof, then approve or decline it; `?request=<id>` opens one, `?status=` filters. */
-import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, recordApi, useApi, useDebounced, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
+import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, OpenRow, recordApi, ScrollBox, useApi, useDebounced, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import OpenInNew from '@mui/icons-material/OpenInNew';
 import Alert from '@mui/material/Alert';
@@ -67,22 +67,24 @@ export function BankRequests({ title }: Readonly<{ title: string }>) {
       </Stack>
       <Loaded state={state}>
         {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status ? 'No bank change matches.' : 'No salary-account changes have been asked for.'}</Typography> : (
-          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead><TableRow>{['Employee', 'New account', 'IFSC', 'Bank', 'Status', 'Asked on'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-              <TableBody>
-                {pendingFirst(page.items).map((r) => (
-                  <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setRequestId(r.id)}>
-                    <TableCell>{text(r, 'employeeName') || text(r, 'employee')}</TableCell>
-                    <TableCell>{masked(text(r, 'accountNumber'))}</TableCell>
-                    <TableCell>{text(r, 'ifsc')}</TableCell>
-                    <TableCell>{text(r, 'bankName')}</TableCell>
-                    <TableCell><StatusChip label={label(BANK_STATUS, r.values.status)} tone={BANK_TONE[text(r, 'status')]} /></TableCell>
-                    <TableCell>{formatDateTime(r.createdAt)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <Paper variant="outlined">
+            <ScrollBox label="Salary-account changes">
+              <Table size="small" aria-label="Salary-account changes">
+                <TableHead><TableRow>{['Employee', 'New account', 'IFSC', 'Bank', 'Status', 'Asked on'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableBody>
+                  {pendingFirst(page.items).map((r) => (
+                    <OpenRow key={r.id} onOpen={() => setRequestId(r.id)}>
+                      <TableCell>{text(r, 'employeeName') || text(r, 'employee')}</TableCell>
+                      <TableCell>{masked(text(r, 'accountNumber'))}</TableCell>
+                      <TableCell>{text(r, 'ifsc')}</TableCell>
+                      <TableCell>{text(r, 'bankName')}</TableCell>
+                      <TableCell><StatusChip label={label(BANK_STATUS, r.values.status)} tone={BANK_TONE[text(r, 'status')]} /></TableCell>
+                      <TableCell>{formatDateTime(r.createdAt)}</TableCell>
+                    </OpenRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
             <Pager total={page.total} page={pageNo} onPage={setPageNo} />
           </Paper>
         )}

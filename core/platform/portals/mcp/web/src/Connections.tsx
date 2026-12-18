@@ -1,6 +1,6 @@
 /** Connected apps: what works with the portals now, whose it is, and a way to stop it. Owners and admins see everybody's. */
 import {
-  Empty, errorMessage, KeyValues, Loading, notifyError, notifySuccess, Problem, SectionHeader, t, useApi, useConfirm, useDebounced, usePortal,
+  Empty, errorMessage, KeyValues, Loading, notifyError, notifySuccess, Problem, ScrollBox, SectionHeader, t, useApi, useConfirm, useDebounced, usePortal,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -80,37 +80,39 @@ export function ConnectionTable({ kind, empty, label }: Props) {
       {list.data && items.length === 0 && <Empty>{search || status !== 'active' ? t('Nothing matches.') : empty}</Empty>}
       {items.length > 0 && (
         <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={label}>
-            <TableHead>
-              <TableRow>
-                <TableCell>{t('Name')}</TableCell>
-                {all && <TableCell>{t('Person')}</TableCell>}
-                <TableCell>{t('Portals')}</TableCell>
-                <TableCell>{t('May')}</TableCell>
-                <TableCell>{t('Last used')}</TableCell>
-                <TableCell>{t('Works until')}</TableCell>
-                <TableCell>{t('Status')}</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell sx={{ fontWeight: 600 }}>{c.name}</TableCell>
-                  {all && <TableCell>{c.person}</TableCell>}
-                  <TableCell>{names(c)}</TableCell>
-                  <TableCell><AccessChip access={c.access} /></TableCell>
-                  <TableCell>{when(c.lastUsedAt)}</TableCell>
-                  <TableCell>{when(c.expiresAt)}</TableCell>
-                  <TableCell><ConnectionStatus status={c.status} /></TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                    <Button size="small" color="inherit" aria-label={t('Details of {{name}}', { name: c.name })} onClick={() => setOpen(c)}>{t('Details')}</Button>
-                    {c.status === 'active' && <Button size="small" color="error" aria-label={t('Stop {{name}}', { name: c.name })} onClick={() => void stop(c)}>{t('Stop')}</Button>}
-                  </TableCell>
+          <ScrollBox label={label}>
+            <Table size="small" aria-label={label}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>{t('Name')}</TableCell>
+                  {all && <TableCell>{t('Person')}</TableCell>}
+                  <TableCell>{t('Portals')}</TableCell>
+                  <TableCell>{t('May')}</TableCell>
+                  <TableCell>{t('Last used')}</TableCell>
+                  <TableCell>{t('Works until')}</TableCell>
+                  <TableCell>{t('Status')}</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell sx={{ fontWeight: 600 }}>{c.name}</TableCell>
+                    {all && <TableCell>{c.person}</TableCell>}
+                    <TableCell>{names(c)}</TableCell>
+                    <TableCell><AccessChip access={c.access} /></TableCell>
+                    <TableCell>{when(c.lastUsedAt)}</TableCell>
+                    <TableCell>{when(c.expiresAt)}</TableCell>
+                    <TableCell><ConnectionStatus status={c.status} /></TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                      <Button size="small" color="inherit" aria-label={t('Details of {{name}}', { name: c.name })} onClick={() => setOpen(c)}>{t('Details')}</Button>
+                      {c.status === 'active' && <Button size="small" color="error" aria-label={t('Stop {{name}}', { name: c.name })} onClick={() => void stop(c)}>{t('Stop')}</Button>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <TablePagination component="div" count={list.data!.total} page={page} rowsPerPage={SIZE} rowsPerPageOptions={[SIZE]} onPageChange={(_, next) => setPage(next)} />
         </Box>
       )}

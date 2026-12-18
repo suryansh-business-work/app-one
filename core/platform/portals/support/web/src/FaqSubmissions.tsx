@@ -2,7 +2,7 @@
  * FAQ submissions: questions people asked from the help pages. A new one is answered and published as an FAQ in one
  * step, or set aside.
  */
-import { Card, check, errorMessage, formatDateTime, FormDialog, SectionHeader, useApi, useChoices, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { Card, check, errorMessage, formatDateTime, FormDialog, ScrollBox, SectionHeader, useApi, useChoices, usePortal, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -54,37 +54,39 @@ export function FaqSubmissions({ title }: Readonly<{ title: string }>) {
         {list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : list.loading && !list.data ? <Loading /> : !list.data?.items.length ? (
           <Empty>No questions here.</Empty>
         ) : (
-          <Table size="small" aria-label="Questions">
-            <TableHead>
-              <TableRow>
-                <TableCell>Question</TableCell>
-                <TableCell>From</TableCell>
-                <TableCell>Page</TableCell>
-                <TableCell>Asked</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {list.data?.items.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell>{str(s.values.question)}</TableCell>
-                  <TableCell>{str(s.values.email) || 'Anonymous'}</TableCell>
-                  <TableCell>{str(s.values.page) || '—'}</TableCell>
-                  <TableCell>{formatDateTime(s.createdAt)}</TableCell>
-                  <TableCell><Chip value={s.values.status} /></TableCell>
-                  <TableCell align="right">
-                    {str(s.values.status) !== 'converted' && (
-                      <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-                        <Button size="small" onClick={() => setConverting(s)}>Answer as FAQ</Button>
-                        {str(s.values.status) === 'new' && <Button size="small" color="inherit" onClick={() => void ignore(s)}>Ignore</Button>}
-                      </Stack>
-                    )}
-                  </TableCell>
+          <ScrollBox label="Questions">
+            <Table size="small" aria-label="Questions">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Question</TableCell>
+                  <TableCell>From</TableCell>
+                  <TableCell>Page</TableCell>
+                  <TableCell>Asked</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {list.data?.items.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell>{str(s.values.question)}</TableCell>
+                    <TableCell>{str(s.values.email) || 'Anonymous'}</TableCell>
+                    <TableCell>{str(s.values.page) || '—'}</TableCell>
+                    <TableCell>{formatDateTime(s.createdAt)}</TableCell>
+                    <TableCell><Chip value={s.values.status} /></TableCell>
+                    <TableCell align="right">
+                      {str(s.values.status) !== 'converted' && (
+                        <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+                          <Button size="small" onClick={() => setConverting(s)}>Answer as FAQ</Button>
+                          {str(s.values.status) === 'new' && <Button size="small" color="inherit" onClick={() => void ignore(s)}>Ignore</Button>}
+                        </Stack>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {converting && (

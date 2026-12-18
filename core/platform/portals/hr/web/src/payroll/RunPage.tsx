@@ -1,5 +1,5 @@
 /** One payroll run: its summary and steps, the salaries with their issues, and the actions its status allows. */
-import { Card, FormDialog, KeyValues, StatusChip, check, dates, errorMessage, formatDate, formatDateTime, formatMoney, useApi } from '@dashapp/platform-ui';
+import { Card, FormDialog, KeyValues, StatusChip, check, dates, errorMessage, formatDate, formatDateTime, formatMoney, OpenRow, ScrollBox, useApi } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -108,27 +108,29 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
         )}
         {lines.length > 0 && shown.length === 0 && <Typography color="text.secondary">No salary matches.</Typography>}
         {shown.length > 0 && (
-          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-              <TableBody>
-                {shown.map((l) => (
-                  <TableRow key={l.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(l.id)}>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(l, 'employeeName')}</Typography>
-                      <Typography variant="caption" color="text.secondary">{text(l, 'employeeCode')}</Typography>
-                    </TableCell>
-                    <TableCell>{text(l, 'department')}</TableCell>
-                    <TableCell>{num(l, 'payableDays') ?? ''}</TableCell>
-                    <TableCell>{num(l, 'lopDays') ?? ''}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'gross'))}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'deductions'))}</TableCell>
-                    <TableCell>{formatMoney(num(l, 'net'))}</TableCell>
-                    <TableCell><IssueChips line={l} /></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <Paper variant="outlined">
+            <ScrollBox label="Salaries">
+              <Table size="small" aria-label="Salaries">
+                <TableHead><TableRow>{['Employee', 'Department', 'Paid days', 'Unpaid days', 'Gross', 'Deductions', 'Net pay', 'Issues'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+                <TableBody>
+                  {shown.map((l) => (
+                    <OpenRow key={l.id} onOpen={() => setOpen(l.id)}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(l, 'employeeName')}</Typography>
+                        <Typography variant="caption" color="text.secondary">{text(l, 'employeeCode')}</Typography>
+                      </TableCell>
+                      <TableCell>{text(l, 'department')}</TableCell>
+                      <TableCell>{num(l, 'payableDays') ?? ''}</TableCell>
+                      <TableCell>{num(l, 'lopDays') ?? ''}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'gross'))}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'deductions'))}</TableCell>
+                      <TableCell>{formatMoney(num(l, 'net'))}</TableCell>
+                      <TableCell><IssueChips line={l} /></TableCell>
+                    </OpenRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Paper>
         )}
       </Card>

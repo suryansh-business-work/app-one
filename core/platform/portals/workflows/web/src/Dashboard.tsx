@@ -62,7 +62,7 @@ export function Dashboard({ title }: Readonly<{ title: string }>) {
             <Stat label="Average time" value={lasted(data.seconds)} />
             <Stat label="Records changed" value={count(data.changes)} />
             <Stat label="AI tokens" value={count(data.tokens)} />
-            <Stat label="Waiting for a person" value={<Button component={RouterLink} to={`/o/${org.slug}/approvals`} size="small" color="inherit" sx={{ p: 0, minWidth: 0, fontSize: 'inherit' }}>{count(data.approvals)}</Button>} />
+            <Stat label="Waiting for a person" value={<Button component={RouterLink} to={`/o/${org.slug}/approvals`} size="small" color="inherit" sx={{ px: 1, ml: -1, minWidth: 44, justifyContent: 'flex-start', fontSize: 'inherit' }}>{count(data.approvals)}</Button>} />
           </Figures>
           <ChartGrid charts={charts(data, days)} />
           <Card title="Latest failures">

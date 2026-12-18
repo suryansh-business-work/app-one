@@ -41,7 +41,7 @@ function Template({ t }: Readonly<{ t: ProviderTemplate }>) {
           {t.variables.length ? `Needs ${t.variables.join(', ')}` : 'Needs no values'} · Changed {formatDateTime(t.updatedAt)}
         </Typography>
         {t.status === 'approved' && (
-          <Button component={RouterLink} to={`${sectionPath(org.slug, 'compose')}?approved=${encodeURIComponent(t.id)}`} variant="outlined" sx={{ alignSelf: 'flex-start' }} aria-label={`Write with ${t.name}`}>
+          <Button component={RouterLink} to={`${sectionPath(org.slug, 'compose')}?approved=${encodeURIComponent(t.id)}`} variant="outlined" sx={{ alignSelf: 'flex-start' }} aria-label={`Write with this: ${t.name}`}>
             Write with this
           </Button>
         )}

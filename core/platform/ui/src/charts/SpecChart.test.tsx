@@ -8,14 +8,14 @@ import { KpiTiles } from './KpiTiles.tsx';
 import { ChartGrid, SpecChart } from './SpecChart.tsx';
 import { axisLabel, SERIES_COLORS, SERIES_COLORS_DARK, seriesColor, summarize } from './chartTheme.ts';
 
-type Drawn = { kind: string; data: { labels: string[]; datasets: Array<Record<string, unknown>> }; options: Record<string, any> };
+type Drawn = { kind: string; data: { labels: string[]; datasets: Array<Record<string, unknown>> }; options: Record<string, any>; 'aria-label'?: string };
 const drawn: Drawn[] = [];
 
 // Chart.js cannot draw in jsdom: record what each chart is given instead.
 vi.mock('react-chartjs-2', () => {
   const stub = (kind: string) => (props: Omit<Drawn, 'kind'>) => {
     drawn.push({ kind, ...props });
-    return <canvas data-kind={kind} />;
+    return <canvas role="img" aria-label={props['aria-label']} data-kind={kind} />;
   };
   return { Line: stub('line'), Bar: stub('bar'), Doughnut: stub('doughnut') };
 });

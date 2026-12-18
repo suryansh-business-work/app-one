@@ -26,8 +26,8 @@ export function UserMenu({ session, org = null }: Readonly<{ session: Session; o
   const language = languages?.languages.find((l) => l.code === languages.locale)?.nativeName;
   return (
     <>
-      <IconButton aria-label={t('Account: {{name}}', { name })} aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>
-        <Avatar sx={{ width: 26, height: 26, fontSize: 11, fontWeight: 700, bgcolor: tokens.button, color: tokens.onButton }}>{initials(name)}</Avatar>
+      <IconButton aria-label={`${initials(name)}, ${t('Account: {{name}}', { name })}`} aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>
+        <Avatar sx={{ width: 32, height: 32, fontSize: 13, fontWeight: 700, bgcolor: tokens.button, color: tokens.onButton }}>{initials(name)}</Avatar>
       </IconButton>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         <Box sx={{ px: 2, py: 0.75, maxWidth: 260 }}>

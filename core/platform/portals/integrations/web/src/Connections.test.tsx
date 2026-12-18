@@ -110,10 +110,10 @@ describe('Connections: groups and slots', () => {
 
     // Vertical group tabs count the slots in use.
     expect(screen.getByRole('tablist', { name: 'Integration groups' })).toHaveAttribute('aria-orientation', 'vertical');
-    expect(groupTab(/^In use, 3 of 7 in use$/)).toHaveAttribute('aria-selected', 'true');
-    expect(groupTab(/^Storage, 1 of 1 in use$/)).toBeInTheDocument();
-    expect(groupTab(/^Communications, 1 of 3 in use$/)).toBeInTheDocument();
-    expect(groupTab(/^AI, 0 of 1 in use$/)).toBeInTheDocument();
+    expect(groupTab(/^In use\s*3 of 7 in use$/)).toHaveAttribute('aria-selected', 'true');
+    expect(groupTab(/^Storage\s*1 of 1 in use$/)).toBeInTheDocument();
+    expect(groupTab(/^Communications\s*1 of 3 in use$/)).toBeInTheDocument();
+    expect(groupTab(/^AI\s*0 of 1 in use$/)).toBeInTheDocument();
 
     // One line per slot: what it uses, or why nothing.
     expect(screen.getByText('3 of 7 set up. Portals use these unless a connection is kept for them; pick a line to change it.')).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe('Connections: groups and slots', () => {
     routes();
     window.history.replaceState(null, '', '/o/acme/connections?group=nope');
     const { unmount } = renderPage(<Connections title="Connections" />);
-    expect(await screen.findByRole('tab', { name: /^In use, / })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: /^In use\s*\d/ })).toHaveAttribute('aria-selected', 'true');
     unmount();
     window.history.replaceState(null, '', '/o/acme/connections?group=communications&slot=nope');
     renderPage(<Connections title="Connections" />);

@@ -1,4 +1,4 @@
-import { Card, ModuleSection, TrendChart, usePortal, type Module } from '@dashapp/platform-ui';
+import { Card, ModuleSection, ScrollBox, TrendChart, usePortal, type Module } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -77,16 +77,18 @@ export function CountList({ title, counts, empty = 'Nothing yet.', label = (k: s
       {counts.length === 0 ? (
         <Typography variant="body2" color="text.secondary">{empty}</Typography>
       ) : (
-        <Table size="small">
-          <TableBody>
-            {counts.map((c) => (
-              <TableRow key={c.key}>
-                <TableCell sx={{ overflowWrap: 'anywhere' }}>{label(c.key) || '—'}</TableCell>
-                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{c.count.toLocaleString()}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label={title}>
+          <Table size="small" aria-label={title}>
+            <TableBody>
+              {counts.map((c) => (
+                <TableRow key={c.key}>
+                  <TableCell sx={{ overflowWrap: 'anywhere' }}>{label(c.key) || '—'}</TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{c.count.toLocaleString()}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
     </Card>
   );
@@ -116,8 +118,8 @@ export function BoardView({ board, compare }: Readonly<{ board: Board; compare?:
       </Box>
       {board.table && board.table.rows.length > 0 && (
         <Card title={board.table.title}>
-          <Box sx={{ overflowX: 'auto' }}>
-            <Table size="small">
+          <ScrollBox label={board.table.title}>
+            <Table size="small" aria-label={board.table.title}>
               <TableHead>
                 <TableRow>
                   <TableCell />
@@ -137,7 +139,7 @@ export function BoardView({ board, compare }: Readonly<{ board: Board; compare?:
                 ))}
               </TableBody>
             </Table>
-          </Box>
+          </ScrollBox>
         </Card>
       )}
     </>

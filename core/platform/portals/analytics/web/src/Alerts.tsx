@@ -1,4 +1,4 @@
-import { canManage, Card, errorMessage, moduleApi, request, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
+import { canManage, Card, errorMessage, moduleApi, request, ScrollBox, StatusChip, usePortal, useApi, type PortalRecord, type RecordPage, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -75,34 +75,36 @@ export function Alerts({ title }: Readonly<{ title: string }>) {
             {(page) => page.items.length === 0 ? (
               <Typography variant="body2" color="text.secondary">No alerts yet. Add one below.</Typography>
             ) : (
-              <Table size="small">
-                <TableHead>
-                  <TableRow><TableCell>Alert</TableCell><TableCell>Watches</TableCell><TableCell>Status</TableCell><TableCell>Last checked</TableCell><TableCell /></TableRow>
-                </TableHead>
-                <TableBody>
-                  {page.items.map((a) => {
-                    const state = states.data?.[a.id];
-                    const status = statusOf(state, a.values.active !== false);
-                    return (
-                      <TableRow key={a.id}>
-                        <TableCell>{String(a.values.name ?? '')}</TableCell>
-                        <TableCell>
-                          {tileLabel(a.values.tile)} {CONDITIONS[String(a.values.condition)] ?? ''} {String(a.values.threshold ?? '')}
-                          <Typography variant="caption" component="div" color="text.secondary">over the last {String(a.values.days ?? 7)} days</Typography>
-                        </TableCell>
-                        <TableCell>
-                          <StatusChip label={status.label} tone={status.tone} />
-                          {state?.status === 'error' && state.error && <Typography variant="caption" component="div" color="text.secondary">{ERRORS[state.error] ?? state.error}</Typography>}
-                        </TableCell>
-                        <TableCell>{when(state?.checkedAt)}</TableCell>
-                        <TableCell align="right">
-                          {manager && <Button size="small" color="inherit" disabled={busy === a.id} onClick={() => void checkNow(a)}>{busy === a.id ? 'Checking…' : 'Check now'}</Button>}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+              <ScrollBox label="Alerts">
+                <Table size="small" aria-label="Alerts">
+                  <TableHead>
+                    <TableRow><TableCell>Alert</TableCell><TableCell>Watches</TableCell><TableCell>Status</TableCell><TableCell>Last checked</TableCell><TableCell /></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {page.items.map((a) => {
+                      const state = states.data?.[a.id];
+                      const status = statusOf(state, a.values.active !== false);
+                      return (
+                        <TableRow key={a.id}>
+                          <TableCell>{String(a.values.name ?? '')}</TableCell>
+                          <TableCell>
+                            {tileLabel(a.values.tile)} {CONDITIONS[String(a.values.condition)] ?? ''} {String(a.values.threshold ?? '')}
+                            <Typography variant="caption" component="div" color="text.secondary">over the last {String(a.values.days ?? 7)} days</Typography>
+                          </TableCell>
+                          <TableCell>
+                            <StatusChip label={status.label} tone={status.tone} />
+                            {state?.status === 'error' && state.error && <Typography variant="caption" component="div" color="text.secondary">{ERRORS[state.error] ?? state.error}</Typography>}
+                          </TableCell>
+                          <TableCell>{when(state?.checkedAt)}</TableCell>
+                          <TableCell align="right">
+                            {manager && <Button size="small" color="inherit" disabled={busy === a.id} onClick={() => void checkNow(a)}>{busy === a.id ? 'Checking…' : 'Check now'}</Button>}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             )}
           </Loaded>
         </Stack>

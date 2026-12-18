@@ -1,4 +1,4 @@
-import { Card, Empty, Loading, Problem, SectionHeader, useApi, usePolling, usePortal } from '@dashapp/platform-ui';
+import { Card, Empty, Loading, Problem, ScrollBox, SectionHeader, useApi, usePolling, usePortal } from '@dashapp/platform-ui';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
@@ -25,38 +25,40 @@ const SIZE = 25;
 export function RunRows({ rows, org, label, withName }: Readonly<{ rows: readonly RunLine[]; org: string; label: string; withName: boolean }>) {
   return (
     <Scroll>
-      <Table size="small" aria-label={label}>
-        <TableHead>
-          <TableRow>
-            <TableCell>{withName ? 'Workflow' : 'Run'}</TableCell>
-            <TableCell>Status</TableCell>
-            <TableCell>Started by</TableCell>
-            <TableCell>When</TableCell>
-            <TableCell align="right">Took</TableCell>
-            <TableCell align="right">Steps</TableCell>
-            <TableCell align="right">AI tokens</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((r) => (
-            <TableRow key={r.id} hover>
-              <TableCell sx={{ maxWidth: 340 }}>
-                <Link component={RouterLink} to={runPage(org, r.id)} underline="hover" color="inherit" sx={{ fontWeight: 600 }}>{withName ? r.name : `Run of ${when(r.createdAt)}`}</Link>
-                {r.error && <Typography variant="caption" color="text.secondary" component="div" noWrap title={r.error}>{r.error}</Typography>}
-              </TableCell>
-              <TableCell><Status status={r.status} /></TableCell>
-              <TableCell>
-                {r.test ? 'Test' : triggerOf(r.trigger)}
-                <Typography variant="caption" color="text.secondary" component="div" noWrap sx={{ maxWidth: 220 }}>{r.startedBy || r.triggerLabel}</Typography>
-              </TableCell>
-              <TableCell>{when(r.createdAt)}</TableCell>
-              <TableCell align="right">{lasted(r.seconds)}</TableCell>
-              <TableCell align="right">{r.steps}</TableCell>
-              <TableCell align="right">{count(r.tokens)}</TableCell>
+      <ScrollBox label={label}>
+        <Table size="small" aria-label={label}>
+          <TableHead>
+            <TableRow>
+              <TableCell>{withName ? 'Workflow' : 'Run'}</TableCell>
+              <TableCell>Status</TableCell>
+              <TableCell>Started by</TableCell>
+              <TableCell>When</TableCell>
+              <TableCell align="right">Took</TableCell>
+              <TableCell align="right">Steps</TableCell>
+              <TableCell align="right">AI tokens</TableCell>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.id} hover>
+                <TableCell sx={{ maxWidth: 340 }}>
+                  <Link component={RouterLink} to={runPage(org, r.id)} underline="hover" color="inherit" sx={{ fontWeight: 600 }}>{withName ? r.name : `Run of ${when(r.createdAt)}`}</Link>
+                  {r.error && <Typography variant="caption" color="text.secondary" component="div" noWrap title={r.error}>{r.error}</Typography>}
+                </TableCell>
+                <TableCell><Status status={r.status} /></TableCell>
+                <TableCell>
+                  {r.test ? 'Test' : triggerOf(r.trigger)}
+                  <Typography variant="caption" color="text.secondary" component="div" noWrap sx={{ maxWidth: 220 }}>{r.startedBy || r.triggerLabel}</Typography>
+                </TableCell>
+                <TableCell>{when(r.createdAt)}</TableCell>
+                <TableCell align="right">{lasted(r.seconds)}</TableCell>
+                <TableCell align="right">{r.steps}</TableCell>
+                <TableCell align="right">{count(r.tokens)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
     </Scroll>
   );
 }

@@ -11,6 +11,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
@@ -248,10 +249,12 @@ export function WhatsappTemplates({ title }: Readonly<{ title: string }>) {
                 {shown.map((t) => {
                   const [label, tone] = STATUS[str(t.values.status)] ?? STATUS.draft!;
                   return (
-                    <ListItemButton key={t.id} selected={t.id === chosen} onClick={() => setChosen(t.id)}>
-                      <ListItemText primary={str(t.values.name)} secondary={categoryLabel(str(t.values.category))} />
-                      <StatusChip label={label} tone={tone} />
-                    </ListItemButton>
+                    <ListItem key={t.id} disablePadding>
+                      <ListItemButton selected={t.id === chosen} onClick={() => setChosen(t.id)}>
+                        <ListItemText primary={str(t.values.name)} secondary={categoryLabel(str(t.values.category))} />
+                        <StatusChip label={label} tone={tone} />
+                      </ListItemButton>
+                    </ListItem>
                   );
                 })}
               </List>

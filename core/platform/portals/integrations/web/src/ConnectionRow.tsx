@@ -80,7 +80,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
   // Not the default, but the portals it is kept for send through it all the same.
   const kept = !c.inUse && c.active && c.status === 'connected' ? c.portals.length : 0;
   return (
-    <Stack direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, opacity: c.active ? 1 : 0.7, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
+    <Stack direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, color: c.active ? undefined : 'text.secondary', '& + &': { borderTop: 1, borderColor: 'divider' } }}>
       <ProviderIcon provider={provider} />
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <Stack direction="row" sx={{ alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
@@ -91,7 +91,7 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             <Chip size="small" label="In use" color="success" sx={{ height: 20 }} />
           ) : (
             c.isDefault && (
-              <Tooltip title={notInUse(c)}>
+              <Tooltip describeChild title={notInUse(c)}>
                 <Chip size="small" label="Default" color="warning" variant="outlined" sx={{ height: 20 }} />
               </Tooltip>
             )

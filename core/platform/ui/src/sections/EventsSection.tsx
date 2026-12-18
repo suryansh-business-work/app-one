@@ -28,6 +28,7 @@ import { formatDateTime, formatRelative } from '../format.ts';
 import { tokens } from '../theme.ts';
 import { PAGE_SIZES, type EventPage, type EventRow } from '../types.ts';
 import { useDebounced } from '../hooks.ts';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { SectionHeader } from './SectionHeader.tsx';
 
 
@@ -54,9 +55,9 @@ function EventItem({ event, sourceName }: Readonly<{ event: EventRow; sourceName
       <TableRow>
         <TableCell colSpan={5} sx={{ py: 0, ...(open ? {} : { borderBottom: 0 }) }}>
           <Collapse in={open} unmountOnExit>
-            <Box component="pre" sx={{ m: 0, mb: 1, p: 1, bgcolor: tokens.raised, borderRadius: 1, fontFamily: tokens.mono, fontSize: 12, overflowX: 'auto', maxHeight: 360 }}>
+            <ScrollBox component="pre" label={t('Details')} sx={{ m: 0, mb: 1, p: 1.5, bgcolor: tokens.raised, borderRadius: 1, fontFamily: tokens.mono, fontSize: '0.8125rem', lineHeight: 1.6, maxHeight: 360 }}>
               {JSON.stringify(event.data, null, 2)}
-            </Box>
+            </ScrollBox>
           </Collapse>
         </TableCell>
       </TableRow>

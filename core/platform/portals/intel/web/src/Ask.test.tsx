@@ -12,7 +12,7 @@ type Extra = Record<string, unknown>;
 const api = (h: Partial<Home> = {}, extra: Extra = {}) => mockApi({
   [`GET ${API}/home`]: home(h), [`GET ${API}/chats`]: [], [`GET ${API}/chats/c1`]: opened([message('m1')]), [RECORD]: knownRecord(), ...extra,
 });
-const show = (path = '/o/acme') => renderPage(<Ask />, { definition, session: sessionAs('intel'), path });
+const show = (path = '/o/acme') => renderPage(<Ask title="Ask" />, { definition, session: sessionAs('intel'), path });
 const box = () => screen.findByRole('textbox', { name: 'Ask Intel' });
 
 /** An EventSource whose events the test sends. */

@@ -3,7 +3,7 @@
  * the channel's cut, the supplier's and the partner's shares, the expenses each side bears, and what each is left
  * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved.
  */
-import { Card, formatMoney, SectionHeader, useApi, usePortal, moneyLabel } from '@dashapp/platform-ui';
+import { Card, formatMoney, SectionHeader, useApi, usePortal, moneyLabel, ScrollBox } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -131,22 +131,24 @@ export function Results({ entries, answer }: Readonly<{ entries: ProfitEntry[]; 
   ];
   return (
     <Card title="Results">
-      <Table size="small" aria-label="Results">
-        <TableHead>
-          <TableRow>
-            <TableCell />
-            {entries.map((e, i) => <TableCell key={i} align="right">{e.label}</TableCell>)}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map(([label, value]) => (
-            <TableRow key={label}>
-              <TableCell>{label}</TableCell>
-              {answer.results.map((r, i) => <TableCell key={i} align="right">{value(r)}</TableCell>)}
+      <ScrollBox label="Results">
+        <Table size="small" aria-label="Results">
+          <TableHead>
+            <TableRow>
+              <TableCell />
+              {entries.map((e, i) => <TableCell key={i} align="right">{e.label}</TableCell>)}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {rows.map(([label, value]) => (
+              <TableRow key={label}>
+                <TableCell>{label}</TableCell>
+                {answer.results.map((r, i) => <TableCell key={i} align="right">{value(r)}</TableCell>)}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </ScrollBox>
       {answer.results.length > 1 && (
         <Typography variant="body2" sx={{ mt: 1.5 }}>
           {`All offerings, ${answer.totals.batches} batches: collected ${formatMoney(answer.totals.collectionTotal)}, the business keeps ${formatMoney(answer.totals.businessNet)}, partners ${formatMoney(answer.totals.partnerNet)}, suppliers ${formatMoney(answer.totals.supplierNet)}.`}

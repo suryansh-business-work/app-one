@@ -11,6 +11,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Paper from '@mui/material/Paper';
@@ -93,9 +94,11 @@ function Editor({ list, onSaved }: Readonly<{ list: LocationList; onSaved: () =>
         <Paper variant="outlined" sx={{ maxHeight: 520, overflowY: 'auto' }}>
           <List dense aria-label="Cities">
             {cities.map((c, i) => (
-              <ListItemButton key={i} selected={i === at} onClick={() => setAt(i)}>
-                <ListItemText primary={c.name || 'New city'} secondary={`${c.areas!.length} areas`} slotProps={{ primary: { color: Object.keys(errors).some((k) => k.startsWith(`cities.${i}.`)) ? 'error' : undefined } }} />
-              </ListItemButton>
+              <ListItem key={i} disablePadding>
+                <ListItemButton selected={i === at} onClick={() => setAt(i)}>
+                  <ListItemText primary={c.name || 'New city'} secondary={`${c.areas!.length} areas`} slotProps={{ primary: { color: Object.keys(errors).some((k) => k.startsWith(`cities.${i}.`)) ? 'error' : undefined } }} />
+                </ListItemButton>
+              </ListItem>
             ))}
           </List>
           <Button startIcon={<Add />} sx={{ m: 1 }} onClick={() => { setCities((all) => [...all, blank()]); setAt(cities.length); }}>Add city</Button>

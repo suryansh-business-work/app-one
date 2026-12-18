@@ -1,4 +1,4 @@
-import { canManage, Card, check, errorMessage, moduleApi, request, usePortal, useApi, z, ApiError, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import { canManage, Card, check, errorMessage, moduleApi, request, usePortal, useApi, z, ApiError, ScrollBox, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -115,22 +115,24 @@ export function Mails({ title }: Readonly<{ title: string }>) {
             {(page) => page.items.length === 0 ? (
               <Typography variant="body2" color="text.secondary">Nobody is subscribed yet. Add a subscriber below.</Typography>
             ) : (
-              <Table size="small">
-                <TableHead>
-                  <TableRow><TableCell>Who</TableCell><TableCell>Dashboards</TableCell><TableCell>How often</TableCell><TableCell>Last sent</TableCell><TableCell /></TableRow>
-                </TableHead>
-                <TableBody>
-                  {page.items.map((s) => (
-                    <TableRow key={s.id}>
-                      <TableCell>{String(s.values.name ?? '')}<Typography variant="caption" component="div" color="text.secondary">{String(s.values.email ?? '')}</Typography></TableCell>
-                      <TableCell>{Array.isArray(s.values.pages) ? s.values.pages.join(', ') : ''}</TableCell>
-                      <TableCell>{s.values.frequency === 'daily' ? 'Daily' : 'Weekly'}, last {String(s.values.days ?? 7)} days{s.values.active === false ? ' (paused)' : ''}</TableCell>
-                      <TableCell>{when(sent.data?.[s.id]?.lastSentAt)}</TableCell>
-                      <TableCell align="right">{manager && <Button size="small" color="inherit" disabled={busy === s.id} onClick={() => void sendNow(s)}>{busy === s.id ? 'Sending…' : 'Send now'}</Button>}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ScrollBox label="Subscribers">
+                <Table size="small" aria-label="Subscribers">
+                  <TableHead>
+                    <TableRow><TableCell>Who</TableCell><TableCell>Dashboards</TableCell><TableCell>How often</TableCell><TableCell>Last sent</TableCell><TableCell /></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {page.items.map((s) => (
+                      <TableRow key={s.id}>
+                        <TableCell>{String(s.values.name ?? '')}<Typography variant="caption" component="div" color="text.secondary">{String(s.values.email ?? '')}</Typography></TableCell>
+                        <TableCell>{Array.isArray(s.values.pages) ? s.values.pages.join(', ') : ''}</TableCell>
+                        <TableCell>{s.values.frequency === 'daily' ? 'Daily' : 'Weekly'}, last {String(s.values.days ?? 7)} days{s.values.active === false ? ' (paused)' : ''}</TableCell>
+                        <TableCell>{when(sent.data?.[s.id]?.lastSentAt)}</TableCell>
+                        <TableCell align="right">{manager && <Button size="small" color="inherit" disabled={busy === s.id} onClick={() => void sendNow(s)}>{busy === s.id ? 'Sending…' : 'Send now'}</Button>}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             )}
           </Loaded>
         </Stack>

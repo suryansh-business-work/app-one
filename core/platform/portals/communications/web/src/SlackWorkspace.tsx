@@ -10,6 +10,7 @@ import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Paper from '@mui/material/Paper';
@@ -20,6 +21,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import { createRecord, listPath, slackSummaryPath, str, type SlackSummary } from './api.ts';
 import { count, Empty, Loading, Problem, statusTone } from './common.tsx';
+import { slackMessagesPath, type LogPage } from './deskApi.ts';
 import { slackChannelSchema, slackMessageSchema } from './schemas.ts';
 
 /** Where a channel's messages go: its Slack ID when known (survives a rename), else #name. */
@@ -52,7 +54,7 @@ function AddChannel({ org, onClose, onAdded }: Readonly<{ org: string; onClose: 
 
 function Conversation({ org, channel }: Readonly<{ org: string; channel: PortalRecord }>) {
   const target = channelTarget(channel);
-  const log = useApi<RecordPage>(listPath(org, 'slack-messages', { channel: target }));
+  const log = useApi<LogPage>(slackMessagesPath(org, target));
   const [text, setText] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
@@ -141,9 +143,11 @@ export function SlackWorkspace({ title }: Readonly<{ title: string }>) {
           <Paper variant="outlined">
             <List dense aria-label="Channels">
               {all.map((c) => (
-                <ListItemButton key={c.id} selected={c.id === selected.id} onClick={() => setChosen(c.id)}>
-                  <ListItemText primary={`#${str(c.values.name)}`} secondary={[c.values.private ? 'Private' : '', str(c.values.purpose)].filter(Boolean).join(' · ') || undefined} />
-                </ListItemButton>
+                <ListItem key={c.id} disablePadding>
+                  <ListItemButton selected={c.id === selected.id} onClick={() => setChosen(c.id)}>
+                    <ListItemText primary={`#${str(c.values.name)}`} secondary={[c.values.private ? 'Private' : '', str(c.values.purpose)].filter(Boolean).join(' · ') || undefined} />
+                  </ListItemButton>
+                </ListItem>
               ))}
             </List>
           </Paper>

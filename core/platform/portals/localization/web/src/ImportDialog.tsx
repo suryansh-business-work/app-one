@@ -1,5 +1,5 @@
 /** Brings translations in from a file: choose it, look at it, save. */
-import { FormDialog, t, tn, usePortal } from '@dashapp/platform-ui';
+import { FormDialog, ScrollBox, t, tn, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -19,10 +19,12 @@ type Props = Readonly<{ language: Language; manages: boolean; onClose: () => voi
 
 function SmallTable({ label, head, rows }: Readonly<{ label: string; head: [string, string]; rows: Array<[string | number, string]> }>) {
   return (
-    <Table size="small" aria-label={label}>
-      <TableHead><TableRow>{head.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{rows.map(([a, b], i) => <TableRow key={i}><TableCell>{a}</TableCell><TableCell dir="auto">{b}</TableCell></TableRow>)}</TableBody>
-    </Table>
+    <ScrollBox label={label}>
+      <Table size="small" aria-label={label}>
+        <TableHead><TableRow>{head.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{rows.map(([a, b], i) => <TableRow key={i}><TableCell>{a}</TableCell><TableCell dir="auto">{b}</TableCell></TableRow>)}</TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

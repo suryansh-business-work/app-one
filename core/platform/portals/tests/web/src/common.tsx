@@ -1,7 +1,6 @@
 /** Pieces every page of Tests shares: the address, the project in view, chips, small tables and the "Raise a bug" form. */
 import {
-  ApiError, Empty, errorMessage, fileUrl, FormDialog, listQuery, Loading, moduleApi, notifyError, notifySuccess, Problem, request, sectionPath, StaffPicker,
-  StatusChip, useApi, useChoices, usePortal, withQuery, type FileValue, type PortalRecord, type RecordPage, type Tone,
+  ApiError, Empty, errorMessage, fileUrl, FormDialog, listQuery, Loading, moduleApi, notifyError, notifySuccess, Problem, request, ScrollBox, sectionPath, StaffPicker, StatusChip, useApi, useChoices, usePortal, withQuery, type FileValue, type PortalRecord, type RecordPage, type Tone,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
@@ -132,10 +131,12 @@ export function WithProject({ children }: Readonly<{ children: (project: PortalR
 export function Rows({ label, heads, children }: Readonly<{ label: string; heads: readonly string[]; children: ReactNode }>) {
   return (
     <TableContainer>
-      <Table size="small" aria-label={label}>
-        <TableHead><TableRow>{heads.map((head) => <TableCell key={head}>{head}</TableCell>)}</TableRow></TableHead>
-        <TableBody>{children}</TableBody>
-      </Table>
+      <ScrollBox label={label}>
+        <Table size="small" aria-label={label}>
+          <TableHead><TableRow>{heads.map((head) => <TableCell key={head}>{head}</TableCell>)}</TableRow></TableHead>
+          <TableBody>{children}</TableBody>
+        </Table>
+      </ScrollBox>
     </TableContainer>
   );
 }

@@ -15,20 +15,21 @@ import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import { t } from '../i18n/texts.ts';
 import { formatValue } from '../format.ts';
 import { useTheme } from '@mui/material/styles';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { paletteOf, tokens } from '../theme.ts';
 import type { ChartSpec } from '../types.ts';
 import { axisLabel, seriesColor, summarize } from './chartTheme.ts';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, LineElement, PointElement, ArcElement, Filler, Tooltip, Legend);
 ChartJS.defaults.font.family = tokens.font;
-ChartJS.defaults.font.size = 11;
+ChartJS.defaults.font.size = 13;
 
 type Props = Readonly<{ spec: ChartSpec; height?: number }>;
 
 const prefersReducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Renders a server chart spec with Chart.js, with a text takeaway and a "Table" alternative. */
-export function SpecChart({ spec, height = 200 }: Props) {
+export function SpecChart({ spec, height = 240 }: Props) {
   const [asTable, setAsTable] = useState(false);
   const theme = useTheme();
   const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
@@ -61,6 +62,7 @@ export function SpecChart({ spec, height = 200 }: Props) {
     scales: type === 'doughnut' ? {} : { x: categoryAxis, y: valueAxis },
   };
   const data = { labels, datasets };
+  const named = { 'aria-label': `${spec.title}. ${summary}` };
 
   return (
     <Card sx={{ height: '100%', minWidth: 0 }}>
@@ -79,14 +81,14 @@ export function SpecChart({ spec, height = 200 }: Props) {
           </Box>
         )}
         {!empty && !asTable && (
-          <Box sx={{ height, position: 'relative' }} role="img" aria-label={`${spec.title}. ${summary}`}>
-            {type === 'line' && <Line data={data} options={options} />}
-            {type === 'bar' && <Bar data={data} options={options} />}
-            {type === 'doughnut' && <Doughnut data={data} options={{ ...options, cutout: '62%' }} />}
+          <Box sx={{ height, position: 'relative' }} >
+            {type === 'line' && <Line {...named} data={data} options={options} />}
+            {type === 'bar' && <Bar {...named} data={data} options={options} />}
+            {type === 'doughnut' && <Doughnut {...named} data={data} options={{ ...options, cutout: '62%' }} />}
           </Box>
         )}
         {!empty && asTable && (
-          <Box sx={{ maxHeight: height, overflow: 'auto' }}>
+          <ScrollBox label={spec.title} sx={{ maxHeight: height, overflow: 'auto' }}>
             <Table stickyHeader>
               <TableHead>
                 <TableRow>
@@ -103,7 +105,7 @@ export function SpecChart({ spec, height = 200 }: Props) {
                 ))}
               </TableBody>
             </Table>
-          </Box>
+          </ScrollBox>
         )}
       </CardContent>
     </Card>
@@ -113,7 +115,7 @@ export function SpecChart({ spec, height = 200 }: Props) {
 /** Charts in a responsive two-column grid. */
 export function ChartGrid({ charts }: Readonly<{ charts: ChartSpec[] }>) {
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }, gap: 2 }}>
       {charts.map((chart) => <SpecChart key={chart.id} spec={chart} />)}
     </Box>
   );

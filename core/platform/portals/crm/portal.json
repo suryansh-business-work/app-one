@@ -1948,7 +1948,7 @@
         }
       ],
       "format": "percent",
-      "hint": "Won Ã· (won + lost)",
+      "hint": "Won ÷ (won + lost)",
       "featured": true
     },
     {

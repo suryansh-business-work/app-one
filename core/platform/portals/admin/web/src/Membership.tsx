@@ -2,7 +2,7 @@
  * Membership: the plans members can join (price, billing, a badge, a colour) and the benefits table that compares
  * them, one row per benefit and one column per plan. A plan's key names its column, so it cannot change later.
  */
-import { Card, check, formatMoney, FormDialog, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, formatMoney, FormDialog, ScrollBox, SectionHeader, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -242,37 +242,39 @@ export function Benefits({ title }: Readonly<{ title: string }>) {
       {!manager && <ReadOnly />}
       <Card>
         {columns.length === 0 ? <Empty>Add a plan first: each plan is a column here.</Empty> : rows.length === 0 ? <Empty>No benefits yet.</Empty> : (
-          <Table size="small" aria-label="Benefits">
-            <TableHead>
-              <TableRow>
-                <TableCell>Benefit</TableCell>
-                {columns.map((p) => <TableCell key={p.id} align="center">{str(p.values.name)}</TableCell>)}
-                {manager && <TableCell />}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map(([group, items]) => [
-                <TableRow key={`g-${group}`}>
-                  <TableCell colSpan={columns.length + (manager ? 2 : 1)} sx={{ fontWeight: 600, bgcolor: 'action.hover' }}>{group}</TableCell>
-                </TableRow>,
-                ...items.map((b) => {
-                  const cells = cellsOf(b);
-                  return (
-                    <TableRow key={b.id} sx={{ opacity: bool(b.values.active) ? 1 : 0.5 }}>
-                      <TableCell>{str(b.values.label)}</TableCell>
-                      {columns.map((p) => <TableCell key={p.id} align="center">{cells[str(p.values.key)] || '—'}</TableCell>)}
-                      {manager && (
-                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                          <Button size="small" color="inherit" onClick={() => setEditing(b)} aria-label={`Edit ${str(b.values.label)}`}>Edit</Button>
-                          <Button size="small" color="error" onClick={() => setDeleting(b)} aria-label={`Delete ${str(b.values.label)}`}>Delete</Button>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  );
-                }),
-              ])}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Benefits">
+            <Table size="small" aria-label="Benefits">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Benefit</TableCell>
+                  {columns.map((p) => <TableCell key={p.id} align="center">{str(p.values.name)}</TableCell>)}
+                  {manager && <TableCell />}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.map(([group, items]) => [
+                  <TableRow key={`g-${group}`}>
+                    <TableCell colSpan={columns.length + (manager ? 2 : 1)} sx={{ fontWeight: 600, bgcolor: 'action.hover' }}>{group}</TableCell>
+                  </TableRow>,
+                  ...items.map((b) => {
+                    const cells = cellsOf(b);
+                    return (
+                      <TableRow key={b.id}>
+                        <TableCell>{str(b.values.label)}{!bool(b.values.active) && <Box component="span" sx={{ ml: 1 }}><StatusChip label="Off" /></Box>}</TableCell>
+                        {columns.map((p) => <TableCell key={p.id} align="center">{cells[str(p.values.key)] || '—'}</TableCell>)}
+                        {manager && (
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                            <Button size="small" color="inherit" onClick={() => setEditing(b)} aria-label={`Edit ${str(b.values.label)}`}>Edit</Button>
+                            <Button size="small" color="error" onClick={() => setDeleting(b)} aria-label={`Delete ${str(b.values.label)}`}>Delete</Button>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    );
+                  }),
+                ])}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {editing && (

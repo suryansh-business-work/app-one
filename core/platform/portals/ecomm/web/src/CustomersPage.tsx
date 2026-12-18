@@ -1,5 +1,5 @@
 /** The Customers section: who buys, at `/o/:org/customers`, and one customer with their orders, returns, reviews and points at `…/:id`. */
-import { ActionButton, Card, DetailHero, DetailPage, Empty, FieldInput, FormDialog, formatDateTime, formatMoney, ModuleDataTable, notifySuccess, request, SectionHeader, StatTile, useApi, useConfirm, usePortal, type Module, type PortalRecord } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, Empty, FieldInput, FormDialog, formatDateTime, formatMoney, ModuleDataTable, notifySuccess, request, ScrollBox, SectionHeader, StatTile, useApi, useConfirm, usePortal, type Module, type PortalRecord } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -61,19 +61,21 @@ function CustomerList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: 
 function Orders({ orders }: Readonly<{ orders: PortalRecord[] }>) {
   if (!orders.length) return <Empty>No orders yet.</Empty>;
   return (
-    <Table size="small" aria-label="Orders">
-      <TableHead><TableRow><TableCell>Order</TableCell><TableCell>Placed</TableCell><TableCell>Status</TableCell><TableCell align="right">Total</TableCell></TableRow></TableHead>
-      <TableBody>
-        {orders.map((o) => (
-          <TableRow key={o.id}>
-            <TableCell><RecordLink section="orders" id={o.id}>{text(o, 'number')}</RecordLink></TableCell>
-            <TableCell>{formatDateTime(o.createdAt)}</TableCell>
-            <TableCell><ChoiceChip module="orders" field="status" value={o.values.status} /></TableCell>
-            <TableCell align="right">{formatMoney(num(o, 'total'))}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ScrollBox label="Orders">
+      <Table size="small" aria-label="Orders">
+        <TableHead><TableRow><TableCell>Order</TableCell><TableCell>Placed</TableCell><TableCell>Status</TableCell><TableCell align="right">Total</TableCell></TableRow></TableHead>
+        <TableBody>
+          {orders.map((o) => (
+            <TableRow key={o.id}>
+              <TableCell><RecordLink section="orders" id={o.id}>{text(o, 'number')}</RecordLink></TableCell>
+              <TableCell>{formatDateTime(o.createdAt)}</TableCell>
+              <TableCell><ChoiceChip module="orders" field="status" value={o.values.status} /></TableCell>
+              <TableCell align="right">{formatMoney(num(o, 'total'))}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 
@@ -112,20 +114,22 @@ function Reviews({ reviews }: Readonly<{ reviews: PortalRecord[] }>) {
 function Points({ points }: Readonly<{ points: PortalRecord[] }>) {
   if (!points.length) return <Empty>No points yet.</Empty>;
   return (
-    <Table size="small" aria-label="Points">
-      <TableHead><TableRow><TableCell>When</TableCell><TableCell>What</TableCell><TableCell>Order</TableCell><TableCell align="right">Points</TableCell><TableCell align="right">Balance</TableCell></TableRow></TableHead>
-      <TableBody>
-        {points.map((p) => (
-          <TableRow key={p.id}>
-            <TableCell>{formatDateTime(p.createdAt)}</TableCell>
-            <TableCell><ChoiceChip module="loyalty-entries" field="kind" value={p.values.kind} />{text(p, 'note') && <Typography variant="caption" component="div">{text(p, 'note')}</Typography>}</TableCell>
-            <TableCell>{text(p, 'orderNumber')}</TableCell>
-            <TableCell align="right">{num(p, 'points')}</TableCell>
-            <TableCell align="right">{num(p, 'balance')}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <ScrollBox label="Points">
+      <Table size="small" aria-label="Points">
+        <TableHead><TableRow><TableCell>When</TableCell><TableCell>What</TableCell><TableCell>Order</TableCell><TableCell align="right">Points</TableCell><TableCell align="right">Balance</TableCell></TableRow></TableHead>
+        <TableBody>
+          {points.map((p) => (
+            <TableRow key={p.id}>
+              <TableCell>{formatDateTime(p.createdAt)}</TableCell>
+              <TableCell><ChoiceChip module="loyalty-entries" field="kind" value={p.values.kind} />{text(p, 'note') && <Typography variant="caption" component="div">{text(p, 'note')}</Typography>}</TableCell>
+              <TableCell>{text(p, 'orderNumber')}</TableCell>
+              <TableCell align="right">{num(p, 'points')}</TableCell>
+              <TableCell align="right">{num(p, 'balance')}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

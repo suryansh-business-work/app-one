@@ -1,5 +1,5 @@
 /** Round-offs: what rounding bills up to the next rupee added to each payment in the period, and in total. */
-import { Card, formatDate, formatMoney, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDate, formatMoney, ScrollBox, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -26,28 +26,30 @@ export function RoundOffs({ title }: Readonly<{ title: string }>) {
           </Box>
           <Card>
             {data.data.rows.length === 0 ? <Empty>No payment was rounded in this period.</Empty> : (
-              <Table size="small" aria-label="Round-offs">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Day</TableCell>
-                    <TableCell>Payment</TableCell>
-                    <TableCell>Customer</TableCell>
-                    <TableCell align="right">Total</TableCell>
-                    <TableCell align="right">Round-off</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {data.data.rows.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell>{formatDate(r.day)}</TableCell>
-                      <TableCell>{r.reference ?? '—'}</TableCell>
-                      <TableCell>{r.customer ?? '—'}</TableCell>
-                      <TableCell align="right">{formatMoney(r.total)}</TableCell>
-                      <TableCell align="right">{formatMoney(r.roundOff)}</TableCell>
+              <ScrollBox label="Round-offs">
+                <Table size="small" aria-label="Round-offs">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Day</TableCell>
+                      <TableCell>Payment</TableCell>
+                      <TableCell>Customer</TableCell>
+                      <TableCell align="right">Total</TableCell>
+                      <TableCell align="right">Round-off</TableCell>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {data.data.rows.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell>{formatDate(r.day)}</TableCell>
+                        <TableCell>{r.reference ?? '—'}</TableCell>
+                        <TableCell>{r.customer ?? '—'}</TableCell>
+                        <TableCell align="right">{formatMoney(r.total)}</TableCell>
+                        <TableCell align="right">{formatMoney(r.roundOff)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollBox>
             )}
           </Card>
         </>

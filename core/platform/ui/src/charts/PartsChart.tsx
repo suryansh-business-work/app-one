@@ -38,7 +38,7 @@ export type PartsChartProps = Readonly<{
 }>;
 
 /** A doughnut or polar-area chart of parts, with a one-line takeaway and a "Table" alternative. */
-export function PartsChart({ title, parts, kind = 'doughnut', height = 220, format = (v) => numberText(v) }: PartsChartProps) {
+export function PartsChart({ title, parts, kind = 'doughnut', height = 260, format = (v) => numberText(v) }: PartsChartProps) {
   const theme = useTheme();
   const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
   const c = paletteOf(theme);
@@ -64,10 +64,10 @@ export function PartsChart({ title, parts, kind = 'doughnut', height = 220, form
       </Stack>
       <Typography variant="body2" sx={{ my: 0.5 }}>{summary}</Typography>
       {!empty && !asTable && (
-        <Box sx={{ height, position: 'relative' }} role="img" aria-label={`${title}. ${summary}`}>
+        <Box sx={{ height, position: 'relative' }}>
           {kind === 'polar'
-            ? <PolarArea data={data} options={{ ...options, scales: { r: { grid: { color: c.border }, ticks: { display: false } } } }} />
-            : <Doughnut data={data} options={{ ...options, cutout: '62%' }} />}
+            ? <PolarArea aria-label={`${title}. ${summary}`} data={data} options={{ ...options, scales: { r: { grid: { color: c.border }, ticks: { display: false } } } }} />
+            : <Doughnut aria-label={`${title}. ${summary}`} data={data} options={{ ...options, cutout: '62%' }} />}
         </Box>
       )}
       {!empty && asTable && (

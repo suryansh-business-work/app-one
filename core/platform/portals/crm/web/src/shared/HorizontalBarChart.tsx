@@ -4,6 +4,7 @@
  * Built here because `@dashapp/platform-ui`'s `TrendChart` has no horizontal option; drawn with plain MUI boxes in
  * the theme's accent, so it follows light and dark mode without a chart library.
  */
+import { ScrollBox } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -50,22 +51,24 @@ export function HorizontalBarChart({ title, description = '', rows, seriesLabel,
         {empty ? (
           <Typography variant="body2" sx={{ color: 'text.secondary', py: 3 }}>{emptyText}</Typography>
         ) : asTable ? (
-          <Table stickyHeader aria-label={title}>
-            <TableHead>
-              <TableRow>
-                <TableCell>{categoryLabel}</TableCell>
-                <TableCell align="right">{seriesLabel}</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.label}>
-                  <TableCell>{row.label}</TableCell>
-                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{row.count}</TableCell>
+          <ScrollBox label={title}>
+            <Table stickyHeader aria-label={title}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>{categoryLabel}</TableCell>
+                  <TableCell align="right">{seriesLabel}</TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {rows.map((row) => (
+                  <TableRow key={row.label}>
+                    <TableCell>{row.label}</TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{row.count}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         ) : (
           <Box role="img" aria-label={summary} data-testid="horizontal-bar-chart" sx={{ mt: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, max-content) minmax(0, 1fr) auto', columnGap: 1.5, rowGap: 1, alignItems: 'center' }}>
             {rows.map((row) => (

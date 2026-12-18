@@ -3,12 +3,12 @@
  * Finance has decided it. A receipt is not required: Finance chases a missing one before deciding.
  */
 import {
-  Card, check, dates, type FileValue, formatDate, formatMoney, FormDialog, moduleApi, recordApi, request, SectionHeader, Stat, UrlTabs, useApi, useChoices, usePortal,
-  moneyLabel, type PortalRecord,
+  Card, check, dates, type FileValue, formatDate, formatMoney, FormDialog, moduleApi, recordApi, request, SectionHeader, Stat, UrlTabs, useApi, useChoices, usePortal, moneyLabel, ScrollBox, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -115,8 +115,8 @@ function ClaimTable({ claims, onEdit, onWithdraw }: Readonly<{ claims: PortalRec
   const categories = useChoices('expense-claims', 'category');
   if (claims.length === 0) return <Empty>No claims here.</Empty>;
   return (
-    <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small">
+    <ScrollBox label="Claims">
+      <Table size="small" aria-label="Claims">
         <TableHead>
           <TableRow>
             <TableCell>Claim</TableCell>
@@ -143,7 +143,7 @@ function ClaimTable({ claims, onEdit, onWithdraw }: Readonly<{ claims: PortalRec
                 </TableCell>
                 <TableCell>{categories.label(v.category)}</TableCell>
                 <TableCell align="right">{formatMoney(num(v.amount))}</TableCell>
-                <TableCell>{str(v.receipt) ? <a href={str(v.receipt)} target="_blank" rel="noreferrer">Open</a> : 'Not attached'}</TableCell>
+                <TableCell>{str(v.receipt) ? <Link href={str(v.receipt)} target="_blank" rel="noreferrer" aria-label={`Open the receipt of ${str(v.description)}`}>Open</Link> : 'Not attached'}</TableCell>
                 <TableCell>
                   <Status value={v.status} rejected="Rejected" />
                   {str(v.reviewNote) && <Typography variant="caption" color="text.secondary" component="div">Finance: {str(v.reviewNote)}</Typography>}
@@ -162,7 +162,7 @@ function ClaimTable({ claims, onEdit, onWithdraw }: Readonly<{ claims: PortalRec
           })}
         </TableBody>
       </Table>
-    </Box>
+    </ScrollBox>
   );
 }
 

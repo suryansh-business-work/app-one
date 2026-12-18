@@ -5,7 +5,7 @@
  * and the result lists an error per row. The template and the export download as Excel; Fill with AI reads pasted
  * text into rows to fix in a grid and create at once.
  */
-import { orgApi, request, SectionHeader, UrlTabs, useApi, usePortal } from '@dashapp/platform-ui';
+import { orgApi, request, ScrollBox, SectionHeader, UrlTabs, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -66,10 +66,12 @@ function Result({ r, onAgain }: Readonly<{ r: ImportResult; onAgain: () => void 
     <Stack spacing={1} aria-label="Import result">
       <Alert severity={r.failed === 0 ? 'success' : r.inserted === 0 ? 'error' : 'warning'}>Imported {r.inserted} leads. {r.failed} rows failed.</Alert>
       {r.errors.length > 0 && (
-        <Table size="small" aria-label="Row errors">
-          <TableHead><TableRow><TableCell>Row</TableCell><TableCell>Problem</TableCell></TableRow></TableHead>
-          <TableBody>{r.errors.map((e) => <TableRow key={`${e.row}-${e.message}`}><TableCell>{e.row}</TableCell><TableCell>{e.message}</TableCell></TableRow>)}</TableBody>
-        </Table>
+        <ScrollBox label="Row errors">
+          <Table size="small" aria-label="Row errors">
+            <TableHead><TableRow><TableCell>Row</TableCell><TableCell>Problem</TableCell></TableRow></TableHead>
+            <TableBody>{r.errors.map((e) => <TableRow key={`${e.row}-${e.message}`}><TableCell>{e.row}</TableCell><TableCell>{e.message}</TableCell></TableRow>)}</TableBody>
+          </Table>
+        </ScrollBox>
       )}
       <Button onClick={onAgain} sx={{ alignSelf: 'flex-start' }}>Import another</Button>
     </Stack>
@@ -135,24 +137,26 @@ export function FileImport({ fields }: Readonly<{ fields: ImportField[] }>) {
       {step === 'map' && sheet && (
         <Stack spacing={1}>
           <Typography>{sheet.rows.length} rows in “{sheet.sheet}”.{sheet.truncated ? ' Only the first rows were read.' : ''}</Typography>
-          <Table size="small" aria-label="Column matches">
-            <TableHead><TableRow><TableCell>Column</TableCell><TableCell>First value</TableCell><TableCell>Fills</TableCell></TableRow></TableHead>
-            <TableBody>
-              {sheet.headers.map((h, i) => (
-                <TableRow key={`${h}-${i}`}>
-                  <TableCell>{h || `Column ${i + 1}`}</TableCell>
-                  <TableCell>{sheet.rows[0]?.[i] ?? ''}</TableCell>
-                  <TableCell>
-                    <TextField select size="small" label={`Field for ${h || `column ${i + 1}`}`} value={map[i] ?? ''} sx={{ minWidth: 200 }}
-                      onChange={(e) => setMap((m) => { const next = { ...m }; if (e.target.value) next[i] = e.target.value; else delete next[i]; return next; })}>
-                      <MenuItem value="">Skip this column</MenuItem>
-                      {fields.map((f) => <MenuItem key={f.key} value={f.key} disabled={Object.entries(map).some(([j, k]) => k === f.key && Number(j) !== i)}>{f.label}{f.required ? ' *' : ''}</MenuItem>)}
-                    </TextField>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Column matches">
+            <Table size="small" aria-label="Column matches">
+              <TableHead><TableRow><TableCell>Column</TableCell><TableCell>First value</TableCell><TableCell>Fills</TableCell></TableRow></TableHead>
+              <TableBody>
+                {sheet.headers.map((h, i) => (
+                  <TableRow key={`${h}-${i}`}>
+                    <TableCell>{h || `Column ${i + 1}`}</TableCell>
+                    <TableCell>{sheet.rows[0]?.[i] ?? ''}</TableCell>
+                    <TableCell>
+                      <TextField select size="small" label={`Field for ${h || `column ${i + 1}`}`} value={map[i] ?? ''} sx={{ minWidth: 200 }}
+                        onChange={(e) => setMap((m) => { const next = { ...m }; if (e.target.value) next[i] = e.target.value; else delete next[i]; return next; })}>
+                        <MenuItem value="">Skip this column</MenuItem>
+                        {fields.map((f) => <MenuItem key={f.key} value={f.key} disabled={Object.entries(map).some(([j, k]) => k === f.key && Number(j) !== i)}>{f.label}{f.required ? ' *' : ''}</MenuItem>)}
+                      </TextField>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           {missing.length > 0 && <Alert severity="warning">Match a column to {missing.join(', ')} first.</Alert>}
           <Stack direction="row" spacing={1}>
             <Button onClick={() => { setStep('file'); setSheet(null); }}>Back</Button>
@@ -206,23 +210,25 @@ export function FillWithAi({ fields }: Readonly<{ fields: ImportField[] }>) {
       {error && <Alert severity="error">{error}</Alert>}
       {rows && rows.length > 0 && !result && (
         <Stack spacing={1}>
-          <Table size="small" aria-label="AI rows">
-            <TableHead><TableRow><TableCell>#</TableCell>{GRID.map((k) => <TableCell key={k}>{label(k)}</TableCell>)}<TableCell /></TableRow></TableHead>
-            <TableBody>
-              {rows.map((r, i) => (
-                <TableRow key={i}>
-                  <TableCell>{i + 1}</TableCell>
-                  {GRID.map((k) => (
-                    <TableCell key={k}>
-                      <TextField size="small" variant="standard" value={r[k] ?? ''} slotProps={{ htmlInput: { 'aria-label': `${label(k)} ${i + 1}` } }}
-                        onChange={(e) => setRows((all) => all!.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} />
-                    </TableCell>
-                  ))}
-                  <TableCell><Button size="small" onClick={() => setRows((all) => all!.filter((_, j) => j !== i))}>Remove</Button></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="AI rows">
+            <Table size="small" aria-label="AI rows">
+              <TableHead><TableRow><TableCell>#</TableCell>{GRID.map((k) => <TableCell key={k}>{label(k)}</TableCell>)}<TableCell /></TableRow></TableHead>
+              <TableBody>
+                {rows.map((r, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell>
+                    {GRID.map((k) => (
+                      <TableCell key={k}>
+                        <TextField size="small" variant="standard" value={r[k] ?? ''} slotProps={{ htmlInput: { 'aria-label': `${label(k)} ${i + 1}` } }}
+                          onChange={(e) => setRows((all) => all!.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} />
+                      </TableCell>
+                    ))}
+                    <TableCell><Button size="small" onClick={() => setRows((all) => all!.filter((_, j) => j !== i))}>Remove</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
           <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void create()}>Create {rows.length} leads</Button>
         </Stack>
       )}

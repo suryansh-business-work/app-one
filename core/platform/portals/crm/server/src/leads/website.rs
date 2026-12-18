@@ -22,8 +22,9 @@ pub const LIMIT_INITIAL: u32 = 20;
 /// Readable text kept per page.
 pub const MAX_CONTENT_CHARS: usize = 50_000;
 pub const TITLE_MAX: usize = 300;
-/// The CRM pages' Content-Security-Policy: the engine's default plus the Google Maps embed on the lead page.
-pub const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+/// The CRM pages' Content-Security-Policy: the engine's default plus the Google Maps embed on the lead page and
+/// pictures from elsewhere: an email template's logo and banner are addresses.
+pub const CSP: &str = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
 connect-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'self'; \
 form-action 'self'; object-src 'none'";
 

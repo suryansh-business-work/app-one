@@ -20,6 +20,10 @@ export function logPath(org: string, module: string, scope: LogScope, query: Tab
   return withQuery(`${orgApi(org)}/logs/${enc(module)}`, params.toString());
 }
 
+/** The newest messages of one Slack channel: its name or ID is a text, which only the logs can match exactly. */
+export const slackMessagesPath = (org: string, channel: string) =>
+  withQuery(`${orgApi(org)}/logs/slack-messages`, new URLSearchParams({ 'eq.channel': channel, sort: 'createdAt', dir: 'desc', pageSize: '100' }).toString());
+
 export type DeleteAnswer = { deleted: number; kept: number; remaining: number };
 export const deleteRows = (org: string, module: string, body: { ids?: string[]; before?: string; channel?: string }) =>
   request<DeleteAnswer>(`${orgApi(org)}/logs/${enc(module)}/delete`, { method: 'POST', body });

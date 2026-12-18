@@ -2,7 +2,7 @@
  * Ask (the portal's first page): questions in plain words, answers from the organization's records with their sources.
  * The open chat is in the address (`?chat=`); `?ask=` puts a question into the box (from Search).
  */
-import { Loading, Problem, sectionPath, useApi, useDebounced, useOrgStream, usePolling, usePortal } from '@dashapp/platform-ui';
+import { Loading, Problem, SectionHeader, sectionPath, useApi, useDebounced, useOrgStream, usePolling, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -122,7 +122,7 @@ function Conversation({ home, onSettled, onAsked }: Readonly<{ home: Home; onSet
   );
 }
 
-export function Ask() {
+export function Ask({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const [chat, setChat] = useParam('chat');
   const [q, setQ] = useState('');
@@ -132,14 +132,17 @@ export function Ask() {
   const chats = useApi<Chat[]>(chatsPath(org.slug, useDebounced(q, 300), archived));
   if (!home.data) return home.error ? <Problem error={home.error} retry={home.reload} /> : <Loading />;
   return (
-    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '240px minmax(0, 1fr)' }, alignItems: 'start' }}>
-      <Box>
-        <Button size="small" color="inherit" sx={{ display: { md: 'none' } }} aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>{listOpen ? 'Hide chats' : 'Show chats'}</Button>
-        <Box sx={{ display: { xs: listOpen ? 'block' : 'none', md: 'block' } }}>
-          <Chats chats={chats} open={chat} onOpen={(id) => { setChat(id); setListOpen(false); }} q={q} onSearch={setQ} archived={archived} onArchived={setArchived} />
+    <Stack spacing={2}>
+      <SectionHeader title={title} description="Ask in your own words. The answer comes from your organization's records and says which ones." />
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '240px minmax(0, 1fr)' }, alignItems: 'start' }}>
+        <Box>
+          <Button size="small" color="inherit" sx={{ display: { md: 'none' } }} aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>{listOpen ? 'Hide chats' : 'Show chats'}</Button>
+          <Box sx={{ display: { xs: listOpen ? 'block' : 'none', md: 'block' } }}>
+            <Chats chats={chats} open={chat} onOpen={(id) => { setChat(id); setListOpen(false); }} q={q} onSearch={setQ} archived={archived} onArchived={setArchived} />
+          </Box>
         </Box>
+        <Conversation home={home.data} onSettled={home.reload} onAsked={chats.reload} />
       </Box>
-      <Conversation home={home.data} onSettled={home.reload} onAsked={chats.reload} />
-    </Box>
+    </Stack>
   );
 }

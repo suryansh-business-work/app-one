@@ -100,6 +100,7 @@ describe('formats', () => {
     speak({ code: 'fr' });
     expect(formatPattern(morning, 'd MMMM yyyy')).toBe('5 août 2026');
     expect(numberText(0.5)).toBe('0,5');
+    expect(numberText(-0)).toBe('0');
     expect(countryName('IN', 'India')).toBe('Inde');
     setUiLanguage(null);
     expect(countryName('IN', 'India')).toBe('India');

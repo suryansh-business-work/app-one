@@ -3,7 +3,7 @@
  * from the amounts; only a rejection is chosen) and refunds received against it. Categories, payment methods and the
  * rest come from the expense settings.
  */
-import { Card, check, dates, formatDate, formatMoney, FormDialog, SectionHeader, Stat, useApi, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, check, dates, formatDate, formatMoney, FormDialog, SectionHeader, Stat, useApi, usePortal, moneyLabel, ScrollBox, type PortalRecord } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -62,37 +62,39 @@ export function Ledger({ title }: Readonly<{ title: string }>) {
       </Box>
       <Card>
         {items.length === 0 ? <Empty>No expense recorded yet.</Empty> : (
-          <Table size="small" aria-label="Ledger">
-            <TableHead>
-              <TableRow>
-                <TableCell>Date</TableCell>
-                <TableCell>Description</TableCell>
-                <TableCell>Category</TableCell>
-                <TableCell>Paid by</TableCell>
-                <TableCell align="right">Amount</TableCell>
-                <TableCell align="right">Net</TableCell>
-                <TableCell>Paid back</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell>{formatDate(str(r.values.date))}</TableCell>
-                  <TableCell>{str(r.values.description)}</TableCell>
-                  <TableCell>{label('category', r.values.category)}</TableCell>
-                  <TableCell>{str(r.values.paidBy) || '—'}</TableCell>
-                  <TableCell align="right">{formatMoney(num(r.values.amount))}</TableCell>
-                  <TableCell align="right">{formatMoney(num(r.values.netAmount) ?? num(r.values.amount))}</TableCell>
-                  <TableCell><Status value={r.values.compensationStatus} /></TableCell>
-                  <TableCell align="right">
-                    <Button size="small" onClick={() => setRefunds(r)}>Refunds</Button>
-                    <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
-                  </TableCell>
+          <ScrollBox label="Ledger">
+            <Table size="small" aria-label="Ledger">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Date</TableCell>
+                  <TableCell>Description</TableCell>
+                  <TableCell>Category</TableCell>
+                  <TableCell>Paid by</TableCell>
+                  <TableCell align="right">Amount</TableCell>
+                  <TableCell align="right">Net</TableCell>
+                  <TableCell>Paid back</TableCell>
+                  <TableCell />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHead>
+              <TableBody>
+                {items.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>{formatDate(str(r.values.date))}</TableCell>
+                    <TableCell>{str(r.values.description)}</TableCell>
+                    <TableCell>{label('category', r.values.category)}</TableCell>
+                    <TableCell>{str(r.values.paidBy) || '—'}</TableCell>
+                    <TableCell align="right">{formatMoney(num(r.values.amount))}</TableCell>
+                    <TableCell align="right">{formatMoney(num(r.values.netAmount) ?? num(r.values.amount))}</TableCell>
+                    <TableCell><Status value={r.values.compensationStatus} /></TableCell>
+                    <TableCell align="right">
+                      <Button size="small" onClick={() => setRefunds(r)}>Refunds</Button>
+                      <Button size="small" onClick={() => setEditing(r)}>Edit</Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Card>
       {editing && <LedgerDialog entry={editing === 'new' ? null : editing} options={options.data} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}

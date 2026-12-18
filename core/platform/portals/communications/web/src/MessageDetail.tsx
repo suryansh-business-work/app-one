@@ -67,7 +67,7 @@ export function EmailBody({ html }: Readonly<{ html: string }>) {
       {view === 'look' ? (
         <HtmlPreview html={html} title="Email preview" height={360} />
       ) : (
-        <Box component="pre" aria-label="HTML" sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12, maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{html}</Box>
+        <Box component="pre" aria-label="HTML" sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: '0.8125rem', maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{html}</Box>
       )}
     </Box>
   );

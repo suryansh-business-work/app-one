@@ -1,5 +1,5 @@
 /** An order as a page to print or keep as PDF: the invoice, or the packing slip without prices. */
-import { formatDate, formatMoney } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, ScrollBox } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -39,26 +39,28 @@ function Party({ label, address, name }: Readonly<{ label: string; address: Addr
 function Lines({ lines, prices }: Readonly<{ lines: OrderLine[]; prices: boolean }>) {
   const codes = prices && lines.some((l) => l.taxCode);
   return (
-    <Table size="small" aria-label="Products">
-      <TableHead>
-        <TableRow>
-          <TableCell>Product</TableCell>
-          {codes && <TableCell>Tax code</TableCell>}
-          <TableCell align="right">Pieces</TableCell>
-          {prices && <><TableCell align="right">Price</TableCell><TableCell align="right">Tax</TableCell><TableCell align="right">Amount</TableCell></>}
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {lines.map((l) => (
-          <TableRow key={l.variant}>
-            <TableCell>{l.title}<Typography variant="caption" color="text.secondary" component="div">{l.sku}</Typography></TableCell>
-            {codes && <TableCell>{l.taxCode}</TableCell>}
-            <TableCell align="right">{l.quantity}</TableCell>
-            {prices && <><TableCell align="right">{formatMoney(l.price)}</TableCell><TableCell align="right">{l.taxRate}%</TableCell><TableCell align="right">{formatMoney(l.gross)}</TableCell></>}
+    <ScrollBox label="Products">
+      <Table size="small" aria-label="Products">
+        <TableHead>
+          <TableRow>
+            <TableCell>Product</TableCell>
+            {codes && <TableCell>Tax code</TableCell>}
+            <TableCell align="right">Pieces</TableCell>
+            {prices && <><TableCell align="right">Price</TableCell><TableCell align="right">Tax</TableCell><TableCell align="right">Amount</TableCell></>}
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {lines.map((l) => (
+            <TableRow key={l.variant}>
+              <TableCell>{l.title}<Typography variant="caption" color="text.secondary" component="div">{l.sku}</Typography></TableCell>
+              {codes && <TableCell>{l.taxCode}</TableCell>}
+              <TableCell align="right">{l.quantity}</TableCell>
+              {prices && <><TableCell align="right">{formatMoney(l.price)}</TableCell><TableCell align="right">{l.taxRate}%</TableCell><TableCell align="right">{formatMoney(l.gross)}</TableCell></>}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </ScrollBox>
   );
 }
 

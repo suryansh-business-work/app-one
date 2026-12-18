@@ -1,5 +1,5 @@
 /** A document on screen: an invoice, receipt or payment statement, the same words and amounts as its PDF. */
-import { formatDate, formatMoney } from '@dashapp/platform-ui';
+import { formatDate, formatMoney, ScrollBox } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -50,7 +50,7 @@ export function PaperView({ paper: p, logo }: Readonly<{ paper: PaperData; logo?
         </Stack>
       )}
       <Stack direction="row" useFlexGap spacing={2} sx={{ flexWrap: 'wrap' }}><Who label="From" party={p.from} /><Who label="To" party={p.to} /></Stack>
-      <Box sx={{ overflowX: 'auto' }}>
+      <ScrollBox label="Lines">
         <Table size="small" aria-label="Lines">
           <TableHead><TableRow><TableCell>Item</TableCell><TableCell align="right">Quantity</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Amount</TableCell></TableRow></TableHead>
           <TableBody>
@@ -64,7 +64,7 @@ export function PaperView({ paper: p, logo }: Readonly<{ paper: PaperData; logo?
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <Box component="dl" aria-label="Totals" sx={{ m: 0, ml: 'auto !important', minWidth: 240 }}>
         {sums.map(([label, value]) => (
           <Stack key={label} direction="row" sx={{ justifyContent: 'space-between', gap: 3, fontWeight: label === 'Total' || label === 'Balance due' ? 700 : 400 }}>

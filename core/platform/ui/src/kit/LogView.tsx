@@ -19,7 +19,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { t } from '../i18n/texts.ts';
 import { listQuery, moduleApi, useApi, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
@@ -29,6 +29,8 @@ import { useDebounced } from '../hooks.ts';
 import { FieldValue } from '../records/FieldValue.tsx';
 import { PAGE_SIZES, type Field, type Module, type PortalRecord, type RecordPage } from '../types.ts';
 import { KeyValues, StatusChip, type Tone } from './display.tsx';
+import { OpenRow } from './OpenRow.tsx';
+import { ScrollBox } from './ScrollBox.tsx';
 
 /** Pretty-prints JSON text for a code block; text that is not JSON shows as it is. */
 export function prettyJson(text: string | null | undefined): string {
@@ -42,12 +44,13 @@ export function prettyJson(text: string | null | undefined): string {
 
 /** A labelled monospaced block (a stack trace, a request body), JSON pretty-printed. */
 export function CodeBlock({ label, text }: Readonly<{ label: string; text: string }>) {
+  const id = useId();
   return (
-    <Box>
-      <Typography variant="caption" color="text.secondary" component="div" sx={{ fontWeight: 600, mb: 0.5 }}>{label}</Typography>
-      <Box component="pre" aria-label={label} sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12, overflowX: 'auto', maxHeight: 360, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+    <Box component="figure" aria-labelledby={id} sx={{ m: 0 }}>
+      <Typography id={id} variant="caption" color="text.secondary" component="figcaption" sx={{ fontWeight: 600, mb: 0.5 }}>{label}</Typography>
+      <ScrollBox component="pre" label={label} sx={{ m: 0, p: 1.25, borderRadius: 1, bgcolor: 'action.hover', fontSize: '0.8125rem', lineHeight: 1.6, maxHeight: 360, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {prettyJson(text)}
-      </Box>
+      </ScrollBox>
     </Box>
   );
 }
@@ -170,19 +173,19 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
       {list.error && <Alert severity="error" action={<Button color="inherit" onClick={list.reload}>{t('Retry')}</Button>}>{list.error.message}</Alert>}
       {!list.loading && !list.error && items.length === 0 && <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>{empty}</Typography>}
       {data && items.length > 0 && (
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={module.name}>
+        <Box>
+          <ScrollBox label={module.name}><Table size="small" aria-label={module.name}>
             <TableHead>
               <TableRow>{fields.map((f) => <TableCell key={f.key}>{f.label}</TableCell>)}</TableRow>
             </TableHead>
             <TableBody>
               {items.map((r) => (
-                <TableRow key={r.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => (onOpen ? onOpen(r) : setOpen(r))} onKeyDown={(e) => { if (e.key === 'Enter') (onOpen ? onOpen(r) : setOpen(r)); }}>
+                <OpenRow key={r.id} onOpen={() => (onOpen ? onOpen(r) : setOpen(r))}>
                   {fields.map((f) => <TableCell key={f.key} sx={{ maxWidth: 360 }}>{cell(f, r)}</TableCell>)}
-                </TableRow>
+                </OpenRow>
               ))}
             </TableBody>
-          </Table>
+          </Table></ScrollBox>
           <TablePagination
             component="div" count={data.total} page={paging.page - 1} rowsPerPage={paging.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
             onPageChange={(_, page) => setPaging((p) => ({ ...p, page: page + 1 }))}

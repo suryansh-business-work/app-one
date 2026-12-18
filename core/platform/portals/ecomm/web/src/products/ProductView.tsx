@@ -1,5 +1,5 @@
 /** The page of one product: how it sells, its variants and their stock, what it still needs, and its latest stock movements. */
-import { ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatMoney, ModuleDataTable, plainTextOf, request, StatTile, useApi, useChoices, useConfirm, usePortal, type ColumnFilter } from '@dashapp/platform-ui';
+import { ActionButton, Card, DetailHero, DetailPage, Empty, fileUrl, formatMoney, ModuleDataTable, plainTextOf, request, ScrollBox, StatTile, useApi, useChoices, useConfirm, usePortal, type ColumnFilter } from '@dashapp/platform-ui';
 import CheckCircle from '@mui/icons-material/CheckCircleOutlined';
 import ErrorOutline from '@mui/icons-material/ErrorOutlineOutlined';
 import Box from '@mui/material/Box';
@@ -18,12 +18,12 @@ import { act, ChoiceChip, Facts, Photo, useSection, useShop } from '../common.ts
 function Variants({ product }: Readonly<{ product: Product }>) {
   const tracked = yes(product.record, 'trackStock');
   return (
-    <Box sx={{ overflowX: 'auto' }}>
+    <ScrollBox label="Variants">
       <Table size="small" aria-label="Variants">
         <TableHead><TableRow><TableCell>Variant</TableCell><TableCell>SKU</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Cost</TableCell><TableCell align="right">In stock</TableCell></TableRow></TableHead>
         <TableBody>
           {product.variants.map((v) => (
-            <TableRow key={v.id} sx={v.active ? undefined : { opacity: 0.55 }}>
+            <TableRow key={v.id} sx={v.active ? undefined : { '& td': { color: 'text.secondary' } }}>
               <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Photo id={v.image} size={28} /><span>{v.label || text(product.record, 'name')}{!v.active && ' (not on sale)'}</span></Stack></TableCell>
               <TableCell>{v.sku}{v.barcode && <Typography variant="caption" color="text.secondary" component="div">{v.barcode}</Typography>}</TableCell>
               <TableCell align="right">{formatMoney(v.price)}{v.compareAtPrice !== null && <Typography variant="caption" color="text.secondary" component="s" sx={{ ml: 0.75 }}>{formatMoney(v.compareAtPrice)}</Typography>}</TableCell>
@@ -33,7 +33,7 @@ function Variants({ product }: Readonly<{ product: Product }>) {
           ))}
         </TableBody>
       </Table>
-    </Box>
+    </ScrollBox>
   );
 }
 

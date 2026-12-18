@@ -22,7 +22,7 @@ export function initials(name: string): string {
 /** A number on the hero ("Followers 12k", "Next follow-up 15 Dec"), with a hint under it. */
 export function StatTile({ label, value, hint, icon }: Readonly<{ label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode }>) {
   return (
-    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1.25, py: 0.75, minWidth: 0, bgcolor: tokens.raised }}>
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1, minWidth: 0, bgcolor: tokens.raised }}>
       <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', color: 'text.secondary' }}>
         {icon}
         <Typography variant="caption" color="text.secondary">{label}</Typography>
@@ -54,9 +54,9 @@ export type DetailHeroProps = Readonly<{
 /** The top card of a detail page: avatar, the name as the page's h1, chips, tags, actions and stat tiles. */
 export function DetailHero({ title, subtitle, avatar, chips, tags, actions, aside, stats }: DetailHeroProps) {
   return (
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0 }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'flex-start' } }}>
-        <Stack direction="row" spacing={1.5} sx={{ flexGrow: 1, minWidth: 0, alignItems: 'flex-start' }}>
+    <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, flexWrap: { md: 'wrap' }, alignItems: { md: 'flex-start' } }}>
+        <Stack direction="row" spacing={1.5} sx={{ flex: { md: '1 1 360px' }, minWidth: 0, alignItems: 'flex-start' }}>
           <Avatar src={avatar ?? undefined} alt="" sx={{ width: 56, height: 56, bgcolor: tokens.violetSoft, color: tokens.violet, fontWeight: 700 }}>{initials(title)}</Avatar>
           <Box sx={{ minWidth: 0, flexGrow: 1 }}>
             <Typography variant="h1" component="h1" sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>
@@ -68,14 +68,14 @@ export function DetailHero({ title, subtitle, avatar, chips, tags, actions, asid
           </Box>
         </Stack>
         {(actions || aside) && (
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0, flexWrap: 'wrap', gap: 1 }}>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0, flexWrap: 'wrap', gap: 1 }}>
             {actions && <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>{actions}</Stack>}
             {aside}
           </Stack>
         )}
       </Stack>
       {stats && (
-        <Box sx={{ mt: 1.5, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1 }}>{stats}</Box>
+        <Box sx={{ mt: 2, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1 }}>{stats}</Box>
       )}
     </Paper>
   );
@@ -142,12 +142,12 @@ export function DetailPage({ backTo, backLabel = t('Back'), hero, tabs, tabsLabe
       {!loading && !error && (
         <>
           {hero}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: side ? 'minmax(0, 1fr) 320px' : 'minmax(0, 1fr)' }, gap: 1.5, alignItems: 'start' }}>
-            <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: side ? 'minmax(0, 1fr) 320px' : 'minmax(0, 1fr)' }, gap: 2, alignItems: 'start' }}>
+            <Stack spacing={2} sx={{ minWidth: 0 }}>
               {tabs && tabs.length > 0 && <UrlTabs items={tabs} label={tabsLabel} fallback={defaultTab}>{renderTab}</UrlTabs>}
               {children}
             </Stack>
-            {side && <Stack component="aside" aria-label={t('Details')} spacing={1.5} sx={{ minWidth: 0 }}>{side}</Stack>}
+            {side && <Stack component="aside" aria-label={t('Details')} spacing={2} sx={{ minWidth: 0 }}>{side}</Stack>}
           </Box>
         </>
       )}

@@ -1,5 +1,5 @@
 /** People: everyone on record, searchable by name and filtered by status; `?employee=<id>` opens a profile, `?hire=1` the hire (`&email=` fills in the work email). */
-import { SectionHeader, StatusChip, formatDate, useApi, useChoices, useDebounced, type RecordPage } from '@dashapp/platform-ui';
+import { SectionHeader, StatusChip, formatDate, OpenRow, ScrollBox, useApi, useChoices, useDebounced, type RecordPage } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -49,27 +49,29 @@ function EmployeeList({ title, org, onOpen, onHire }: Readonly<{ title: string; 
         {(page) => page.items.length === 0 ? (
           <Typography color="text.secondary">{search || status ? 'No employee matches.' : 'No employees yet. Add the first one.'}</Typography>
         ) : (
-          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>{['Employee', 'Job title', 'Department', 'Type', 'Joined', 'Status'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
-              </TableHead>
-              <TableBody>
-                {page.items.map((e) => (
-                  <TableRow key={e.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(e.id)}>
-                    <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(e, 'name')}</Typography>
-                      <Typography variant="caption" color="text.secondary">{[text(e, 'employeeCode'), text(e, 'email')].filter(Boolean).join(' · ')}</Typography>
-                    </TableCell>
-                    <TableCell>{text(e, 'jobTitle')}</TableCell>
-                    <TableCell>{text(e, 'department')}</TableCell>
-                    <TableCell>{employment.label(e.values.employmentType)}</TableCell>
-                    <TableCell>{text(e, 'joinDate') && formatDate(text(e, 'joinDate'))}</TableCell>
-                    <TableCell><StatusChip label={label(STATUS, e.values.status)} tone={STATUS_TONE[text(e, 'status')]} /></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <Paper variant="outlined">
+            <ScrollBox label="Employees">
+              <Table size="small" aria-label="Employees">
+                <TableHead>
+                  <TableRow>{['Employee', 'Job title', 'Department', 'Type', 'Joined', 'Status'].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
+                </TableHead>
+                <TableBody>
+                  {page.items.map((e) => (
+                    <OpenRow key={e.id} onOpen={() => onOpen(e.id)}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{text(e, 'name')}</Typography>
+                        <Typography variant="caption" color="text.secondary">{[text(e, 'employeeCode'), text(e, 'email')].filter(Boolean).join(' · ')}</Typography>
+                      </TableCell>
+                      <TableCell>{text(e, 'jobTitle')}</TableCell>
+                      <TableCell>{text(e, 'department')}</TableCell>
+                      <TableCell>{employment.label(e.values.employmentType)}</TableCell>
+                      <TableCell>{text(e, 'joinDate') && formatDate(text(e, 'joinDate'))}</TableCell>
+                      <TableCell><StatusChip label={label(STATUS, e.values.status)} tone={STATUS_TONE[text(e, 'status')]} /></TableCell>
+                    </OpenRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollBox>
           </Paper>
         )}
       </Loaded>

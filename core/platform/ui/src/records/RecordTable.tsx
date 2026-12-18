@@ -12,9 +12,11 @@ import TableSortLabel from '@mui/material/TableSortLabel';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { t } from '../i18n/texts.ts';
-import { isListField, isNumericField } from '../fields.ts';
+import { isListField, isNumericField, recordTitle } from '../fields.ts';
 import { formatDateTime, formatRelative } from '../format.ts';
 import { PAGE_SIZES, type Field, type Module, type PortalRecord, type RecordPage, type SessionApp, type Sort } from '../types.ts';
+import { OpenRow } from '../kit/OpenRow.tsx';
+import { ScrollBox } from '../kit/ScrollBox.tsx';
 import { FieldValue } from './FieldValue.tsx';
 import { SourceChip } from './SourceChip.tsx';
 
@@ -54,7 +56,7 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
 
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', minWidth: 0 }}>
-      <Box sx={{ overflowX: 'auto', position: 'relative' }}>
+      <ScrollBox label={module.name} sx={{ position: 'relative' }}>
         <Table aria-label={module.name}>
           <TableHead>
             <TableRow>
@@ -74,7 +76,7 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
               </TableRow>
             )}
             {page.items.map((record) => (
-              <TableRow key={record.id} hover sx={{ cursor: deleted ? 'default' : 'pointer' }} onClick={() => !deleted && onOpen(record)}>
+              <OpenRow key={record.id} onOpen={deleted ? undefined : () => onOpen(record)} aria-label={deleted ? undefined : t('Open {{name}}', { name: recordTitle(module.titleField, record, module.singular) })}>
                 {columns.map((field) => (
                   <TableCell key={field.key} align={isNumericField(field) ? 'right' : 'left'} sx={{ maxWidth: 260, fontWeight: field.key === module.titleField ? 600 : undefined }}>
                     <FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} />
@@ -91,11 +93,11 @@ export function RecordTable({ module, page, apps, sort, onSort, onPage, onOpen, 
                     ? onRestore && <Tooltip title={t('Restore')}><IconButton aria-label={t('Restore {{record}}', { record: module.singular.toLowerCase() })} onClick={() => onRestore(record)}><RestoreFromTrash fontSize="small" /></IconButton></Tooltip>
                     : onDelete && <Tooltip title={t('Delete')}><IconButton aria-label={t('Delete {{record}}', { record: module.singular.toLowerCase() })} onClick={() => onDelete(record)}><DeleteOutline fontSize="small" /></IconButton></Tooltip>}
                 </TableCell>
-              </TableRow>
+              </OpenRow>
             ))}
           </TableBody>
         </Table>
-      </Box>
+      </ScrollBox>
       <TablePagination
         component="div" count={page.total} page={Math.max(0, page.page - 1)} rowsPerPage={page.pageSize} rowsPerPageOptions={[...PAGE_SIZES]}
         onPageChange={(_, next) => onPage(next + 1, page.pageSize)} onRowsPerPageChange={(event) => onPage(1, Number(event.target.value))}
