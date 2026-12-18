@@ -77,7 +77,7 @@ export function Roles({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description="What each role may do in every portal. Members get roles in the super-admin; the levels here decide what those roles open."
+        description="What each role may do in every portal. Give someone a role on their page under Members; the levels here decide what those roles open."
         actions={manager && <Button variant="contained" color="inherit" onClick={() => setEditing('new')}>New role</Button>}
       />
       {!manager && <ReadOnly />}

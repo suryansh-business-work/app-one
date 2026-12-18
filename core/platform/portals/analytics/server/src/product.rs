@@ -4,6 +4,7 @@
 
 use crate::ingest::{APP_BACKGROUND, ELEMENT_CLICK, SCREEN_VIEW};
 use crate::period::{Window, bucket_of_day, day_key, monday_of, rate};
+use crate::visit::Visit;
 use portal_engine::calendar::add_days;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -67,6 +68,9 @@ pub struct Sess {
     pub entry: String,
     #[serde(rename = "exitScreen")]
     pub exit: String,
+    /// Where the visit came from and what it was made with.
+    #[serde(flatten)]
+    pub visit: Visit,
 }
 
 impl Sess {
@@ -1169,6 +1173,7 @@ mod tests {
             to: 0,
             prev_from: 0,
             prev_to: 0,
+            year_before: false,
             granularity,
             offset: 0,
             buckets: buckets.iter().map(|b| (*b).to_owned()).collect(),

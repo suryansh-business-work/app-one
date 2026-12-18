@@ -7,18 +7,27 @@ mod alerts;
 mod boards;
 mod business;
 mod ingest;
+mod intake;
+mod live;
 mod mails;
+mod mcp;
 mod period;
 mod product;
 mod routes;
+mod settings;
 mod store;
 #[cfg(test)]
 mod tests;
+mod traffic;
+mod visit;
+mod zones;
 
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::http::AppState;
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::{self, Schedule};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +47,23 @@ impl Analytics {
     pub fn new(origin: String, scheduler: bool) -> Self {
         Self { origin, scheduler }
     }
+}
+
+/// How often old events are looked for.
+const SWEEP: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Deletes what each organization no longer keeps. One that fails does not stop the others.
+async fn sweep(records: &Records) -> Result<(), String> {
+    for org in schedule::orgs(records).await? {
+        match settings::sweep(&records.db, &org, store::now()).await {
+            Ok((0, 0)) => {}
+            Ok((events, sessions)) => {
+                tracing::info!(org, events, sessions, "old tracking data deleted");
+            }
+            Err(e) => tracing::error!(error = %e, org, "deleting old tracking data failed"),
+        }
+    }
+    Ok(())
 }
 
 /// One pass of the scheduler: every due alert, then every due mail.
@@ -89,6 +115,19 @@ impl Extension for Analytics {
             }
             Ok(())
         })
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        vec![
+            Schedule::every("analytics.sweep", SWEEP, |records| async move {
+                sweep(&records).await
+            })
+            .lease(Duration::from_secs(30 * 60)),
+        ]
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        mcp::tools()
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<AppState> {

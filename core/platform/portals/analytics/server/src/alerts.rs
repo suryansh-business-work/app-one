@@ -8,6 +8,7 @@
 use crate::boards;
 use crate::business::{Board, Tile, change_pct};
 use crate::period::last_days;
+use crate::settings;
 use crate::store::{self, ALERT_STATE};
 use futures::TryStreamExt;
 use mongodb::Database;
@@ -319,7 +320,8 @@ pub async fn check(
     let condition = boards::text(v, "condition");
     let threshold = boards::num(v, "threshold").unwrap_or(0.0);
     let days = boards::text(v, "days").parse::<i64>().unwrap_or(7);
-    let w = last_days(days, now);
+    let offset = settings::offset_for(db, org).await.unwrap_or(0);
+    let w = last_days(days, offset, now);
     let board = match boards::load(db, org, boards::area_of(&tile_key), &w, now).await {
         Ok(b) => b,
         Err(e) => {

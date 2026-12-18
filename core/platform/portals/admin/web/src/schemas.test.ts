@@ -1,6 +1,6 @@
 import { check } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
-import { badgeSchema, brandingSchema, isEmail, isHttpUrl, keyOf } from './schemas.ts';
+import { accessSchema, badgeSchema, brandingSchema, isEmail, isHttpUrl, keyOf, profileSchema } from './schemas.ts';
 
 const badge = { title: 'Helper', description: '', condition: 'manual', threshold: null, role: null, category: null, active: true };
 const branding = {
@@ -9,6 +9,19 @@ const branding = {
 };
 
 describe('Admin form rules', () => {
+  it('asks for portals only for a plain member, and for a reason always', () => {
+    const ask = { email: ' Asha@Acme.com ', name: '', role: 'member', portals: [] as string[], reason: 'ok' };
+    expect(check(accessSchema, ask).errors).toEqual({ reason: 'Say why, in a few words', portals: 'Choose at least one portal' });
+    expect(check(accessSchema, { ...ask, role: 'admin', reason: 'Leads the team' }).value).toMatchObject({ email: 'asha@acme.com' });
+    expect(check(accessSchema, { ...ask, role: 'boss' }).ok).toBe(false);
+  });
+
+  it('checks the details someone types', () => {
+    const form = { name: 'Asha', phone: '', whatsapp: '+91 98765 43210', city: '', bio: '' };
+    expect(check(profileSchema, form).ok).toBe(true);
+    expect(Object.keys(check(profileSchema, { ...form, phone: '12', name: 'x'.repeat(121) }).errors)).toEqual(['name', 'phone']);
+  });
+
   it('accepts only web addresses with a host', () => {
     expect(isHttpUrl('https://acme.com')).toBe(true);
     expect(isHttpUrl('http://acme.com/terms')).toBe(true);

@@ -122,28 +122,37 @@ pub fn run_of(v: &Map<String, Value>) -> Run {
     }
 }
 
-/// Both periods' calendar days, as a `values.<field>` range on a date field.
-fn date_range(field: &str, w: &Window) -> Document {
-    let mut f = Document::new();
-    f.insert(
-        format!("values.{field}"),
-        doc! { "$gte": day_key(w.prev_from, w.offset), "$lte": day_key(w.to - 1, w.offset) },
-    );
-    f
+/// Both periods' calendar days, as ranges on date fields: a record is read when any of `fields` is in either period
+/// (a year may lie between the two).
+fn date_ranges(fields: &[&str], w: &Window) -> Document {
+    let spans = [(w.from, w.to), (w.prev_from, w.prev_to)].map(|(from, to)| {
+        let (first, last) = business::day_span(from, to, w.offset);
+        doc! { "$gte": first, "$lte": last }
+    });
+    let mut or = Vec::new();
+    for field in fields {
+        for span in &spans {
+            let mut one = Document::new();
+            one.insert(format!("values.{field}"), span.clone());
+            or.push(one);
+        }
+    }
+    doc! { "$or": or }
+}
+
+/// Both periods, as ranges on an instant.
+fn instant_ranges(w: &Window) -> Vec<Document> {
+    [(w.from, w.to), (w.prev_from, w.prev_to)]
+        .map(|(from, to)| {
+            doc! { "occurredAt": { "$gte": DateTime::from_millis(from), "$lt": DateTime::from_millis(to) } }
+        })
+        .to_vec()
 }
 
 pub async fn revenue(db: &Database, org: &str, w: &Window) -> Result<Board, mongodb::error::Error> {
     // A refund in the period may belong to a payment made long before it, so payments are read by either day.
-    let mut f = Document::new();
-    let span = doc! { "$gte": day_key(w.prev_from, w.offset), "$lte": day_key(w.to - 1, w.offset) };
-    f.insert(
-        "$or",
-        vec![
-            doc! { "values.paidOn": span.clone() },
-            doc! { "values.refundedOn": span },
-        ],
-    );
-    let payments: Vec<Payment> = values_of(db, org, "revenue", f)
+    let either = date_ranges(&["paidOn", "refundedOn"], w);
+    let payments: Vec<Payment> = values_of(db, org, "revenue", either)
         .await?
         .iter()
         .map(payment_of)
@@ -152,7 +161,7 @@ pub async fn revenue(db: &Database, org: &str, w: &Window) -> Result<Board, mong
 }
 
 pub async fn costs(db: &Database, org: &str, w: &Window) -> Result<Board, mongodb::error::Error> {
-    let costs: Vec<Cost> = values_of(db, org, "costs", date_range("date", w))
+    let costs: Vec<Cost> = values_of(db, org, "costs", date_ranges(&["date"], w))
         .await?
         .iter()
         .map(cost_of)
@@ -167,11 +176,10 @@ pub async fn testing(
     suite: Option<&str>,
 ) -> Result<Board, mongodb::error::Error> {
     // Datetimes are stored as RFC 3339 text, which sorts as time does; a day either side covers any written offset.
-    let mut f = Document::new();
-    f.insert(
-        "values.startedAt",
-        doc! { "$gte": crate::period::iso(w.prev_from - DAY_MS), "$lte": crate::period::iso(w.to + DAY_MS) },
-    );
+    let near = [(w.from, w.to), (w.prev_from, w.prev_to)].map(|(from, to)| {
+        doc! { "values.startedAt": { "$gte": crate::period::iso(from - DAY_MS), "$lte": crate::period::iso(to + DAY_MS) } }
+    });
+    let f = doc! { "$or": near.to_vec() };
     let runs: Vec<Run> = values_of(db, org, "test-runs", f)
         .await?
         .iter()
@@ -189,8 +197,7 @@ pub async fn members(
     let c = store::coll(db, EVENTS);
     let signups: Vec<Document> = c
         .aggregate([
-            doc! { "$match": { "orgId": org, "eventName": SIGN_UP, "userId": { "$ne": Bson::Null },
-                "occurredAt": { "$gte": DateTime::from_millis(w.prev_from), "$lt": DateTime::from_millis(w.to) } } },
+            doc! { "$match": { "orgId": org, "eventName": SIGN_UP, "userId": { "$ne": Bson::Null }, "$or": instant_ranges(w) } },
             doc! { "$group": { "_id": "$userId", "at": { "$min": "$occurredAt" } } },
         ])
         .await?
@@ -353,14 +360,15 @@ pub async fn product_figures(
 > {
     let (evs, truncated) =
         store::events_between(db, org, from, to, narrow, Document::new()).await?;
-    let sessions = store::sessions_between(db, org, from, to, narrow, Document::new()).await?;
+    let (sessions, capped) =
+        store::sessions_between(db, org, from, to, narrow, Document::new()).await?;
     let owners = store::owners_for(db, org, &evs).await?;
     Ok((
         product::figures(&evs, &sessions, &owners),
         evs,
         sessions,
         owners,
-        truncated,
+        truncated || capped,
     ))
 }
 

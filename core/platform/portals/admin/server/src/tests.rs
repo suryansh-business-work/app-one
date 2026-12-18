@@ -13,6 +13,8 @@ use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+mod people;
+
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
 
@@ -269,43 +271,25 @@ async fn settings_records_are_created_then_kept() {
     w.h.drop().await;
 }
 
+/// The Uploads portal owns the upload limits now: what was saved here can still be read, but never changed.
 #[tokio::test]
-async fn upload_settings_are_clamped_per_surface() {
+async fn old_upload_settings_are_only_read() {
     let w = world().await;
-    let (s, v) = w
-        .call(&w.member, Method::GET, "/settings/uploads", None)
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(v["items"].as_array().unwrap().len(), 3);
-    assert_eq!(v["items"][0]["settings"]["maxImageMb"], 15);
-
+    let old = json!({ "name": "Portals", "surface": "portals", "maxImageMb": 40 });
+    let (id, version) = w.seed("upload-settings", "owner@acme.com", old).await;
+    let one = format!("/api/o/{ORG}/m/upload-settings/{id}");
+    let (s, v) = w.h.call(Method::GET, &one, None, Some(&w.owner)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["values"]["maxImageMb"], 40);
+    let body = json!({ "values": { "name": "Portals", "surface": "portals" }, "version": version });
+    let (s, _) =
+        w.h.call(Method::PUT, &one, Some(body), Some(&w.owner))
+            .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, _) = w
-        .call(&w.member, Method::GET, "/settings/uploads/tv", None)
+        .call(&w.owner, Method::GET, "/settings/uploads", None)
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-
-    let body = json!({ "values": { "maxImageMb": 500, "imageQuality": 72.6 } });
-    let (s, v) = w
-        .call(
-            &w.owner,
-            Method::PUT,
-            "/settings/uploads/mobile",
-            Some(body),
-        )
-        .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["settings"]["maxImageMb"], 100);
-    assert_eq!(v["settings"]["imageQuality"], 73);
-
-    let bad = json!({ "values": { "defaultCrop": "PANORAMA" }, "version": v["version"] });
-    let (s, e) = w
-        .call(&w.owner, Method::PUT, "/settings/uploads/mobile", Some(bad))
-        .await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
-    let (_, v) = w
-        .call(&w.member, Method::GET, "/settings/uploads/mobile", None)
-        .await;
-    assert_eq!(v["settings"]["maxImageMb"], 100, "stored");
     w.h.drop().await;
 }
 

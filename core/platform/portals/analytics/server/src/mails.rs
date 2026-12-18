@@ -8,6 +8,7 @@ use crate::alerts::{SYSTEM, format_value};
 use crate::boards;
 use crate::business::{Board, change_pct};
 use crate::period::{DAY_MS, day_key, last_days};
+use crate::settings;
 use crate::store::{self, MAIL_SETTINGS, MAIL_STATE};
 use futures::TryStreamExt;
 use mongodb::Database;
@@ -104,12 +105,12 @@ pub fn compose(
     name: &str,
     days: i64,
     pages: &[(String, Option<Board>)],
-    now: i64,
+    (now, offset): (i64, i64),
     link: &str,
     currency: &str,
 ) -> (String, String) {
-    let to = day_key(now - 1, 0);
-    let from = day_key(now - days * DAY_MS, 0);
+    let to = day_key(now - 1, offset);
+    let from = day_key(now - days * DAY_MS, offset);
     let subject = format!("Analytics report: the last {days} days");
     let mut body = format!(
         "Hello {},\n\nHere is how the last {days} days ({from} to {to}) compare with the {days} days before.\n",
@@ -217,7 +218,8 @@ pub async fn send(
         .parse::<i64>()
         .unwrap_or(7)
         .clamp(7, 365);
-    let w = last_days(days, now);
+    let offset = settings::offset_for(&records.db, org).await?;
+    let w = last_days(days, offset, now);
     let mut pages = Vec::new();
     for area in pages_of(v) {
         let board = match boards::load(&records.db, org, &area, &w, now).await {
@@ -233,7 +235,7 @@ pub async fn send(
         &boards::text(v, "name"),
         days,
         &pages,
-        now,
+        (now, offset),
         link,
         &records.currency(org),
     );
@@ -475,7 +477,7 @@ mod tests {
             "Asha",
             7,
             &[("revenue".into(), Some(board)), ("costs".into(), None)],
-            t("2026-03-15T12:00:00Z"),
+            (t("2026-03-15T12:00:00Z"), 0),
             "https://analytics.example.test/",
             "INR",
         );

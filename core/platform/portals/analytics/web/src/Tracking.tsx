@@ -15,6 +15,7 @@ import { useState } from 'react';
 import { analyticsApi, type IngestKey } from './api.ts';
 import { when } from './format.ts';
 import { Loaded, Records } from './Shared.tsx';
+import { TrackingSettings } from './TrackingSettings.tsx';
 
 export const keySchema = z.object({ sourceId: z.string().min(1, 'Choose a source') });
 
@@ -27,6 +28,11 @@ export function sample(origin: string, key: string): string {
   -d '{"deviceId":"device-123","events":[{"eventName":"screen_view","clientEventId":"8f0c…","sessionId":"s-1","occurredAt":"2026-12-12T10:00:00Z","platform":"web","screenName":"Home"}]}'`;
 }
 
+/** The tag a website puts on every page. */
+export const tag = (origin: string, key: string) => `<script defer src="${origin}/tracker.js" data-key="${key}"></script>`;
+
+const code = { m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 } as const;
+
 function NewKey({ sources, onDone, onClose }: Readonly<{ sources: RecordPage['items']; onDone: (key: IngestKey) => void; onClose: () => void }>) {
   const { org } = usePortal();
   const [sourceId, setSourceId] = useState('');
@@ -38,7 +44,7 @@ function NewKey({ sources, onDone, onClose }: Readonly<{ sources: RecordPage['it
     onDone(await request<IngestKey>(analyticsApi(org.slug, 'keys'), { method: 'POST', body: parsed.value }));
   };
   return (
-    <FormDialog title="New ingestion key" description="The key is shown once. Keep it on your server or in your app's build settings." submitLabel="Create key" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
+    <FormDialog title="New ingestion key" description="The key is shown once. A website's key works only from the domain written on its source." submitLabel="Create key" onSubmit={submit} onFieldErrors={setErrors} onClose={onClose}>
       <TextField select label="Source" value={sourceId} onChange={(e) => setSourceId(e.target.value)} error={!!errors.sourceId} helperText={errors.sourceId}>
         {sources.map((s) => <MenuItem key={s.id} value={s.id}>{String(s.values.name ?? s.id)}</MenuItem>)}
       </TextField>
@@ -70,8 +76,11 @@ function Keys() {
         {made?.key && (
           <Alert severity="success" onClose={() => setMade(null)}>
             <Typography variant="body2">Copy this key now: it will not be shown again.</Typography>
-            <Box component="pre" sx={{ m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }} aria-label="New key">{made.key}</Box>
-            <Box component="pre" sx={{ m: 0, mt: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }} aria-label="Example request">{sample(window.location.origin, made.key)}</Box>
+            <Box component="pre" sx={code} aria-label="New key">{made.key}</Box>
+            <Typography variant="body2" sx={{ mt: 1 }}>For a website, put this tag on every page:</Typography>
+            <Box component="pre" sx={code} aria-label="Website tag">{tag(window.location.origin, made.key)}</Box>
+            <Typography variant="body2" sx={{ mt: 1 }}>From an app or a server, send events yourself:</Typography>
+            <Box component="pre" sx={code} aria-label="Example request">{sample(window.location.origin, made.key)}</Box>
           </Alert>
         )}
         {problem && <Alert severity="error">{problem}</Alert>}
@@ -123,17 +132,25 @@ export function Tracking({ title }: Readonly<{ title: string }>) {
     <Stack spacing={2}>
       <Card title={title}>
         <Stack spacing={1}>
+          <Typography variant="body2" component="div">
+            <strong>Websites:</strong> add a source with the site’s domain, make a key, and put one tag on every page. It counts visits, pages, clicks and errors by itself, also in single-page apps.
+            <Box component="pre" sx={code} aria-label="Website tag example">{tag(window.location.origin, 'your key')}</Box>
+          </Typography>
           <Typography variant="body2">
-            Your apps and servers send events to <code>POST /api/analytics/ingest</code> with an ingestion key in the <code>x-analytics-key</code> header and <code>x-portal-request: 1</code>.
+            Call <code>{"dashapp.track('purchase', { value: 499 })"}</code> for events of your own and <code>{"dashapp.identify('customer-17')"}</code> once a person signs in.
+            Add <code>data-consent=&quot;required&quot;</code> to the tag to wait for <code>dashapp.consent(true)</code>. Browsers that ask not to be tracked never are, and no cookie or address is kept.
+          </Typography>
+          <Typography variant="body2">
+            <strong>Apps and servers</strong> send events to <code>POST /api/analytics/ingest</code> with an ingestion key in the <code>x-analytics-key</code> header and <code>x-portal-request: 1</code>.
             Send up to 50 events at a time; each needs <code>eventName</code> (snake_case), <code>clientEventId</code> (unique per device, so a retry is stored once), <code>sessionId</code> and <code>occurredAt</code>.
           </Typography>
           <Typography variant="body2">
             Send <code>screen_view</code> with <code>screenName</code> when a screen opens, <code>element_click</code> with <code>elementId</code> or <code>elementName</code> on a click,
             <code> sign_up</code> when someone signs up and <code>purchase</code> when they buy. Add <code>userId</code> once a person signs in. Personal data in properties (emails, phone numbers, card numbers, passwords) is dropped before it is stored.
           </Typography>
-          <Typography variant="body2" color="text.secondary">Keys are for servers and mobile apps; a browser on another site cannot send to this address.</Typography>
         </Stack>
       </Card>
+      <TrackingSettings />
       {manager ? <Keys /> : <Alert severity="info">Only owners and admins can see and create ingestion keys.</Alert>}
       <Records id="sources" title="Sources" />
     </Stack>

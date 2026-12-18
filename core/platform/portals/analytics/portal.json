@@ -1702,6 +1702,18 @@
       "group": "Product"
     },
     {
+      "id": "visitors",
+      "label": "Visitors",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
+      "id": "live",
+      "label": "Live",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
       "id": "events",
       "label": "Events",
       "kind": "custom",

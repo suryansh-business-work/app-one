@@ -1322,6 +1322,7 @@ mod tests {
             to: tt,
             prev_from: f - (tt - f),
             prev_to: f,
+            year_before: false,
             granularity: Granularity::Day,
             offset: 0,
             buckets: portal_engine::calendar::each_day(from, to),

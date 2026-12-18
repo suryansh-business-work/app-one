@@ -1,5 +1,5 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { details } from './api.ts';
@@ -7,7 +7,7 @@ import { Approvals } from './Approvals.tsx';
 import { definition, ADMIN, M, member, owner } from './fixtures.ts';
 
 const laptop = record(
-  { title: 'New laptop', type: 'purchase', status: 'pending', requestedBy: 'ravi@acme.com', sourcePortal: 'finance', details: 'Amount: ₹82,000\nVendor: Dell' },
+  { title: 'New laptop', type: 'purchase', status: 'pending', requestedBy: 'ravi@acme.com', sourcePortal: 'finance', details: 'Amount: ₹82,000\nVendor: Dell', portals: ['finance', 'legacy'] },
   { id: 'a1', version: 2 },
 );
 const mine = record({ title: 'Access to HR', type: 'access', status: 'pending', requestedBy: 'owner@acme.com' }, { id: 'a2' });
@@ -41,25 +41,26 @@ describe('Approvals', () => {
   it('needs a reason to deny, then sends the decision', async () => {
     const api = mockApi({ [`GET ${M}/approvals`]: pageOf([laptop]), [`POST ${ADMIN}/approvals/a1/decide`]: laptop });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'New laptop' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open New laptop' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('₹82,000')).toBeInTheDocument();
+    expect(within(dialog).getByText('Finance, legacy')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Deny' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Deny request' }));
     expect(await within(dialog).findByText('Say why the request is denied')).toBeInTheDocument();
     expect(api.to(`POST ${ADMIN}/approvals/a1/decide`)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Reason'), '  Over budget ');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Deny request' }));
-    await screen.findByText('New laptop');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${ADMIN}/approvals/a1/decide`)[0]?.body).toEqual({ decision: 'deny', notes: 'Over budget', version: 2 });
   });
 
   it('approves without notes', async () => {
     const api = mockApi({ [`GET ${M}/approvals`]: pageOf([laptop]), [`POST ${ADMIN}/approvals/a1/decide`]: laptop });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'New laptop' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open New laptop' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve request' }));
-    await screen.findByText('New laptop');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${ADMIN}/approvals/a1/decide`)[0]?.body).toEqual({ decision: 'approve', notes: null, version: 2 });
   });
 
@@ -69,7 +70,7 @@ describe('Approvals', () => {
       [`POST ${ADMIN}/approvals/a1/decide`]: { status: 409, body: { error: 'This request has already been reviewed' } },
     });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'New laptop' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open New laptop' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve request' }));
     expect(await screen.findByText('This request has already been reviewed')).toBeInTheDocument();
   });
@@ -77,7 +78,7 @@ describe('Approvals', () => {
   it('does not let anyone decide their own request', async () => {
     mockApi({ [`GET ${M}/approvals`]: pageOf([mine]) });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'Access to HR' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open Access to HR' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('You cannot approve your own request. Another admin has to review it.')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument();
@@ -86,9 +87,9 @@ describe('Approvals', () => {
   it('lets members read but not decide', async () => {
     mockApi({ [`GET ${M}/approvals`]: pageOf([laptop]) });
     page(member);
-    await userEvent.click(await screen.findByRole('button', { name: 'New laptop' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open New laptop' }));
     expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument();
-    expect(screen.getByText('Only organization owners and admins can change this. You can look but not edit.')).toBeInTheDocument();
+    expect(screen.getByText('You see the requests you made. An owner or admin answers them.')).toBeInTheDocument();
   });
 });
 
@@ -113,11 +114,10 @@ describe('Approvals, more cases', () => {
   it('shows everything about a reviewed request, and closes it', async () => {
     mockApi({ [`GET ${M}/approvals`]: pageOf([reviewed]) });
     page();
-    const row = (await screen.findByRole('button', { name: 'Conference trip' })).closest('tr')!;
+    const row = await screen.findByRole('row', { name: 'Open Conference trip' });
     expect(within(row).getByText('Expense')).toBeInTheDocument();
     expect(within(row).getByText('Approved')).toBeInTheDocument();
-    expect(within(row).queryByText('—')).not.toBeInTheDocument();
-    await userEvent.click(within(row).getByRole('button', { name: 'Conference trip' }));
+    await userEvent.click(row);
     const dialog = screen.getByRole('dialog');
     for (const t of ['Ravi · ravi@acme.com', 'Two days in Pune', 'Taj', 'bring receipts', 'Note', 'Enjoy', 'owner@acme.com', 'Reviewed on', 'Due']) {
       expect(within(dialog).getByText(t)).toBeInTheDocument();
@@ -130,28 +130,28 @@ describe('Approvals, more cases', () => {
   it('shows a denial note as a warning', async () => {
     mockApi({ [`GET ${M}/approvals`]: pageOf([denied, record({ title: 'Quiet denial', status: 'denied' }, { id: 'a7' })]) });
     page();
-    await userEvent.click(await screen.findByRole('button', { name: 'Old request' }));
+    await userEvent.click(await screen.findByRole('row', { name: 'Open Old request' }));
     expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Over budget');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Quiet denial' }));
+    await userEvent.click(screen.getByRole('row', { name: 'Open Quiet denial' }));
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('shows unknown types and statuses as they are, and who made the record', async () => {
     mockApi({ [`GET ${M}/approvals`]: pageOf([odd, blank]) });
     page();
-    const row = (await screen.findByRole('button', { name: 'Odd one' })).closest('tr')!;
+    const row = await screen.findByRole('row', { name: 'Open Odd one' });
     expect(within(row).getByText('travel')).toBeInTheDocument();
     expect(within(row).getByText('parked')).toBeInTheDocument();
     expect(within(row).getByText('system@acme.com')).toBeInTheDocument();
-    const blankRow = screen.getByRole('button', { name: 'No status' }).closest('tr')!;
+    const blankRow = screen.getByRole('row', { name: 'Open No status' });
     expect(within(blankRow).getByText('Pending')).toBeInTheDocument();
-    await userEvent.click(within(row).getByRole('button', { name: 'Odd one' }));
+    await userEvent.click(row);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('travel')).toBeInTheDocument();
     expect(within(dialog).getByText('system@acme.com')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-    await userEvent.click(screen.getByRole('button', { name: 'No status' }));
+    await userEvent.click(screen.getByRole('row', { name: 'Open No status' }));
     expect(within(screen.getByRole('dialog')).getByText('x@acme.com')).toBeInTheDocument();
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve request' })).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));

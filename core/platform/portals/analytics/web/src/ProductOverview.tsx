@@ -17,7 +17,7 @@ export function ProductOverview({ title }: Readonly<{ title: string }>) {
   const state = useApi<ProductAnswer>(`${analyticsApi(org.slug, 'product')}?${query}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Your own apps and websites, from the events they send." actions={<PeriodBar value={period} onChange={setPeriod} platforms />} />
+      <SectionHeader title={title} description="Your own apps and websites, from the events they send." actions={<PeriodBar value={period} onChange={setPeriod} platforms compares />} />
       <Loaded state={state}>
         {(d) => d.overview.now.events === 0 && d.overview.before.events === 0 ? (
           <Alert severity="info">
@@ -27,7 +27,7 @@ export function ProductOverview({ title }: Readonly<{ title: string }>) {
         ) : (
           <Stack spacing={2}>
             <Truncated truncated={d.truncated} />
-            <TileGrid tiles={d.tiles} />
+            <TileGrid tiles={d.tiles} compare={d.window.compare} />
             <Box sx={halves}>
               <TrendChart
                 title="Active users"

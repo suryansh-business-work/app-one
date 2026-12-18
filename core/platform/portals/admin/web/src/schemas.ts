@@ -47,6 +47,29 @@ export const decisionSchema = z
   .object({ decision: z.enum(['approve', 'deny']), notes: z.string().trim().max(NOTES_MAX, 'Keep the notes under 2000 characters') })
   .refine((v) => v.decision === 'approve' || v.notes.length > 0, { message: 'Say why the request is denied', path: ['notes'] });
 
+// ---- People ----
+
+export const reason = z.string().trim().min(3, 'Say why, in a few words').max(500, tooLong(500));
+export const reasonSchema = z.object({ reason });
+const someone = z.string().trim().toLowerCase().refine(isEmail, 'Enter an email address like name@example.com');
+
+/** Inviting someone, or giving a member other access: a plain member needs at least one portal. */
+export const accessSchema = z
+  .object({ email: someone, name: z.string().trim().max(120, tooLong(120)), role: z.enum(['owner', 'admin', 'member']), portals: z.array(z.string()), reason })
+  .refine((v) => v.role !== 'member' || v.portals.length > 0, { message: 'Choose at least one portal', path: ['portals'] });
+export const askPortalsSchema = z.object({ portals: z.array(z.string()).min(1, 'Choose at least one portal'), reason });
+
+const phone = z.string().trim().refine((v) => !v || /^\+?\d[\d ()-]{6,19}$/.test(v), 'Enter a phone number like +91 98765 43210');
+/** The details form; the job title is only in it for owners and admins. */
+export const profileSchema = z.object({
+  name: z.string().trim().max(120, tooLong(120)),
+  phone,
+  whatsapp: phone,
+  city: z.string().trim().max(120, tooLong(120)),
+  bio: z.string().trim().max(1000, tooLong(1000)),
+  jobTitle: z.string().trim().max(120, tooLong(120)).optional(),
+});
+
 // ---- Categories ----
 
 export const categorySchema = z.object({
@@ -151,24 +174,6 @@ export const appSettingsSchema = z.object({
   chatPortals: z.array(z.string()),
   appsPortals: z.array(z.string()),
 });
-
-export const uploadSchema = z
-  .object({
-    maxImageMb: whole(1, 100, 'Use 1 to 100 MB'),
-    maxVideoMb: whole(1, 500, 'Use 1 to 500 MB'),
-    imageFormats: z.array(z.string()).min(1, 'Allow at least one image format'),
-    videoFormats: z.array(z.string()).min(1, 'Allow at least one video format'),
-    imageCompression: z.boolean(),
-    imageQuality: whole(1, 100, 'Use 1 to 100'),
-    imageMaxDimension: whole(320, 8192, 'Use 320 to 8192 pixels'),
-    videoCompression: z.boolean(),
-    videoCrf: whole(18, 40, 'Use 18 to 40'),
-    videoMaxHeight: whole(240, 4320, 'Use 240 to 4320 pixels'),
-    imageReview: z.boolean(),
-    defaultCrop: z.string(),
-    cropPresets: z.array(z.object({ key: z.string(), label: z.string(), width: z.number(), height: z.number(), enabled: z.boolean() })),
-  })
-  .refine((v) => v.cropPresets.some((p) => p.key === v.defaultCrop), { message: 'The default crop must match a crop preset', path: ['defaultCrop'] });
 
 // ---- Email ----
 

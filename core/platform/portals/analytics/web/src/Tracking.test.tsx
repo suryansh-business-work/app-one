@@ -1,11 +1,13 @@
-import { mockApi, record } from '@dashapp/platform-ui/testing';
+import { mockApi as fake, record } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { IngestKey } from './api.ts';
 import { API, M, emptyPage, member, show } from './fixtures.ts';
-import { sample, Tracking } from './Tracking.tsx';
+import { sample, tag, Tracking } from './Tracking.tsx';
 
+const settings = { collecting: true, samplePercent: 100, excludedEvents: [], excludedPaths: [], goalEvents: ['sign_up'], utcOffsetMinutes: null, retentionDays: null };
+const mockApi = (routes: Parameters<typeof fake>[0]) => fake({ [`GET ${API}/settings`]: settings, ...routes });
 const web = record({ name: 'Web app', kind: 'web-app', status: 'active' }, { id: 'src1' });
 const key: IngestKey = { id: 'k1', sourceId: 'src1', prefix: 'pak_1234abcd', createdBy: 'asha@acme.com', createdAt: '2026-12-01T10:00:00Z', lastUsedAt: null, revokedAt: null };
 
@@ -54,6 +56,7 @@ describe('Tracking', () => {
 
   it('writes an example request with the key', () => {
     expect(sample('https://analytics.example.test', 'pak_x')).toContain("x-analytics-key: pak_x");
+    expect(tag('https://analytics.example.test', 'pak_x')).toBe('<script defer src="https://analytics.example.test/tracker.js" data-key="pak_x"></script>');
   });
 
   it('asks for a source before any key can be made', async () => {
@@ -110,6 +113,7 @@ describe('Tracking', () => {
     await userEvent.click(screen.getByRole('option', { name: 'Web app' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     expect(await screen.findByLabelText('Example request')).toHaveTextContent('pak_secret');
+    expect(screen.getByLabelText('Website tag')).toHaveTextContent('data-key="pak_secret"');
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByLabelText('New key')).not.toBeInTheDocument();
   });

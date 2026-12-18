@@ -1,5 +1,5 @@
 /** The Admin portal's own API (`/api/o/:org/admin/...`), the module API it also uses, and the shapes they answer with. */
-import { moduleApi, orgApi, recordApi, request, withQuery, type FileValue, type PortalRecord, type RecordPage, type RecordValues } from '@dashapp/platform-ui';
+import { moduleApi, orgApi, recordApi, request, withQuery, type FileValue, type PortalRecord, type RecordPage, type RecordValues, type RefLink } from '@dashapp/platform-ui';
 
 export const adminApi = (org: string) => `${orgApi(org)}/admin`;
 
@@ -88,6 +88,44 @@ export function details(raw: unknown): Array<[string, string]> {
     });
 }
 
+// ---- People ----
+
+export type Role = 'owner' | 'admin' | 'member';
+export type PersonStatus = 'active' | 'invited' | 'suspended' | 'left';
+export type ChangeAction = 'invite' | 'access' | 'remove' | 'suspend' | 'restore';
+/** A change of someone's access: asked here, applied by DashApp. */
+export type Change = {
+  id: string; version: number; createdAt: string; email: string; action: ChangeAction; status: string; role?: string | null; portals?: string[] | null;
+  oldRole?: string | null; oldPortals?: string[] | null; reason: string; requestedBy: string; response?: string | null;
+};
+/** One line of the members list. The optional part is only sent to owners and admins (and about yourself). */
+export type Person = {
+  email: string; name: string; role: string; status: PersonStatus; jobTitle: string | null; photo: FileValue | null;
+  department: RefLink | null; location: RefLink | null;
+  portals?: string[]; phone?: string | null; roles?: string[]; joinedOn?: string | null; lastSeen?: string | null; issues?: string[]; waiting?: Change | null;
+};
+export type PersonDetail = Person & {
+  full: boolean; profile?: PortalRecord | null; access?: Record<string, Level>; changes?: Change[];
+  can?: { contact: boolean; work: boolean; access: boolean; why: string | null };
+};
+/** What moved: the values before and after, or only that a private field changed. */
+export type Move = { field: string; before?: string | null; after?: string | null; private?: boolean };
+export type HistoryLine = { id: string; at: string; action: string; step: string; by: string; reason: string | null; changes: Move[] };
+export type AccessAsk = { action: ChangeAction; email: string; name?: string; role?: string; portals?: string[]; reason: string };
+
+export const membersPath = (org: string) => `${adminApi(org)}/members`;
+export const memberPath = (org: string, email: string) => `${membersPath(org)}/${encodeURIComponent(email)}`;
+export const memberHistoryPath = (org: string, email: string) => `${memberPath(org, email)}/history`;
+export const saveProfile = (org: string, email: string, values: RecordValues, version: number | undefined, reason: string) =>
+  request<PortalRecord>(`${memberPath(org, email)}/profile`, { method: 'PUT', body: { values, version, reason } });
+export const saveMemberRoles = (org: string, email: string, roles: string[], reason: string) =>
+  request<PortalRecord>(`${memberPath(org, email)}/roles`, { method: 'PUT', body: { roles, reason } });
+export const askChange = (org: string, ask: AccessAsk) => request<PortalRecord>(`${adminApi(org)}/member-changes`, { method: 'POST', body: ask });
+export const cancelChange = (org: string, id: string, reason: string) =>
+  request<PortalRecord>(`${adminApi(org)}/member-changes/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { reason } });
+export const askPortals = (org: string, portals: string[], reason: string) =>
+  request<PortalRecord>(`${adminApi(org)}/access-requests`, { method: 'POST', body: { portals, reason } });
+
 // ---- Settings ----
 
 export type SettingsAnswer = { record: PortalRecord | null; presets?: { date: string[]; time: string[] }; defaults?: { minSignupAge: number } };
@@ -95,29 +133,6 @@ export const brandingPath = (org: string) => `${adminApi(org)}/settings/branding
 export const appSettingsPath = (org: string) => `${adminApi(org)}/settings/app`;
 export const saveSettings = (path: string, values: RecordValues, version: number | null) =>
   request<SettingsAnswer>(path, { method: 'PUT', body: { values, version } });
-
-export type CropPreset = { key: string; label: string; width: number; height: number; enabled: boolean };
-export type UploadSettings = {
-  name: string;
-  surface: string;
-  maxImageMb: number;
-  maxVideoMb: number;
-  imageFormats: string[];
-  videoFormats: string[];
-  imageCompression: boolean;
-  imageQuality: number;
-  imageMaxDimension: number;
-  videoCompression: boolean;
-  videoCrf: number;
-  videoMaxHeight: number;
-  imageReview: boolean;
-  defaultCrop: string;
-  cropPresets: CropPreset[];
-};
-export type UploadsAnswer = { surface: string; settings: UploadSettings; version: number | null; id: string | null; updatedAt: string | null };
-export const uploadsPath = (org: string) => `${adminApi(org)}/settings/uploads`;
-export const saveUploads = (org: string, surface: string, values: Partial<UploadSettings>, version: number | null) =>
-  request<UploadsAnswer>(`${uploadsPath(org)}/${encodeURIComponent(surface)}`, { method: 'PUT', body: { values, version } });
 
 // ---- Categories ----
 

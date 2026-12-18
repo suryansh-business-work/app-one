@@ -3,6 +3,7 @@ import { Alerts } from './Alerts.tsx';
 import { Costs, Growth, Revenue, Testing } from './Dashboards.tsx';
 import { Events } from './Events.tsx';
 import { Funnels } from './Funnels.tsx';
+import { Live } from './Live.tsx';
 import { Mails } from './Mails.tsx';
 import { ProductOverview } from './ProductOverview.tsx';
 import { Retention } from './Retention.tsx';
@@ -11,10 +12,13 @@ import { Sessions } from './Sessions.tsx';
 import { TimeSpent } from './TimeSpent.tsx';
 import { Tracking } from './Tracking.tsx';
 import { Users } from './Users.tsx';
+import { Visitors } from './Visitors.tsx';
 
 /** Pages for the `custom` sections in portal.json. */
 export const custom: CustomSections = {
   product: ProductOverview,
+  visitors: Visitors,
+  live: Live,
   events: Events,
   sessions: Sessions,
   screens: Screens,

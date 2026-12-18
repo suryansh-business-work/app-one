@@ -1,0 +1,194 @@
+// @ts-expect-error jsdom ships no types
+import { JSDOM } from 'jsdom';
+// @ts-expect-error this web app has no Node types
+import { readFileSync } from 'node:fs';
+
+/** The script websites embed (public/tracker.js), run in a browser window of its own. */
+const code = readFileSync('public/tracker.js', 'utf8');
+const KEY = 'pak_test';
+
+type Sent = { url: string; key: string; credentials: string; body: { deviceId: string; userId?: string; context: Record<string, string>; events: Array<Record<string, unknown>> } };
+type Options = { url?: string; referrer?: string; attrs?: Record<string, string>; storage?: Record<string, string>; navigator?: Record<string, unknown>; status?: number[]; blocked?: boolean };
+
+function visit({ url = 'https://shop.test/offers', referrer, attrs = {}, storage = {}, navigator: nav = {}, status = [], blocked = false }: Options = {}) {
+  const sent: Sent[] = [];
+  const dom = new JSDOM('<title>Offers</title><a id="go" href="https://shop.test/buy?token=1">Buy  now</a><button data-track="cta">Go</button><div data-private><button id="secret">My balance 500</button></div><p id="text">Words</p>', {
+    url, referrer, runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  const w = dom.window;
+  for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(`dashapp.${k}`, v);
+  for (const [k, v] of Object.entries(nav)) Object.defineProperty(w.navigator, k, { value: v, configurable: true });
+  if (blocked) Object.defineProperty(w, 'localStorage', { get: () => { throw new Error('blocked'); } });
+  w.fetch = async (to: string, init: { headers: Record<string, string>; credentials: string; body: string }) => {
+    sent.push({ url: to, key: init.headers['x-analytics-key']!, credentials: init.credentials, body: JSON.parse(init.body) as Sent['body'] });
+    const next = status.shift() ?? 202;
+    if (next === 0) throw new Error('offline');
+    return { status: next };
+  };
+  let hidden = false;
+  Object.defineProperty(w.document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+  const own: Record<string, string> = { 'data-key': KEY, ...attrs };
+  Object.defineProperty(w.document, 'currentScript', { get: () => ({ src: 'https://analytics.test/tracker.js', getAttribute: (k: string) => own[k] ?? null }) });
+  w.eval(code);
+  const settle = async (ms = 5100) => { await new Promise((r) => { w.setTimeout(r, ms); }); };
+  return {
+    w, sent, settle,
+    stored: (k: string) => w.localStorage.getItem(`dashapp.${k}`) as string | null,
+    events: () => sent.flatMap((s) => s.body.events),
+    names: () => sent.flatMap((s) => s.body.events.map((e) => e.eventName)),
+    show: (next: boolean) => { hidden = !next; w.document.dispatchEvent(new w.Event('visibilitychange')); },
+  };
+}
+
+/** Sends what is waiting at once, as leaving the page does. */
+const leave = async (v: ReturnType<typeof visit>) => {
+  v.w.dispatchEvent(new v.w.Event('pagehide'));
+  await new Promise((r) => { setTimeout(r, 0); });
+};
+
+describe('tracker.js', () => {
+  it('sends the first page with where the visit came from', async () => {
+    const v = visit({ url: 'https://shop.test/offers?utm_source=insta&utm_campaign=Diwali&email=a@b.co', referrer: 'https://l.instagram.com/' });
+    await leave(v);
+    expect(v.sent).toHaveLength(1);
+    const { url, key, credentials, body } = v.sent[0]!;
+    expect([url, key, credentials]).toEqual(['https://analytics.test/api/analytics/ingest', KEY, 'omit']);
+    expect(body.context).toMatchObject({ utmSource: 'insta', utmCampaign: 'Diwali', referrer: 'https://l.instagram.com/', landingPath: '/offers', language: 'en-US' });
+    expect(body.events[0]).toMatchObject({ eventName: 'screen_view', screenName: '/offers', path: '/offers', title: 'Offers', platform: 'web', sessionId: expect.any(String) });
+    expect(JSON.stringify(body)).not.toContain('a@b.co');
+    expect(v.w.document.cookie).toBe('');
+  });
+
+  it('knows an ad by its click id and ignores its own site as a referrer', async () => {
+    const ad = visit({ url: 'https://shop.test/?gclid=1' });
+    await leave(ad);
+    expect(ad.sent[0]!.body.context).toMatchObject({ utmSource: 'google', utmMedium: 'cpc' });
+    const bing = visit({ url: 'https://shop.test/?msclkid=1', referrer: 'https://shop.test/a' });
+    await leave(bing);
+    expect(bing.sent[0]!.body.context).toMatchObject({ utmSource: 'bing', utmMedium: 'cpc' });
+    expect(bing.sent[0]!.body.context.referrer).toBeUndefined();
+  });
+
+  it('keeps one visit for half an hour and starts another for a new campaign', async () => {
+    const session = (minutes: number, context = {}) => JSON.stringify({ id: 's-old', at: Date.now() - minutes * 60_000, context });
+    const ids = async (o: Options) => { const v = visit(o); await leave(v); return { session: v.events()[0]!.sessionId, device: v.sent[0]!.body.deviceId }; };
+    expect(await ids({ storage: { visitor: 'v-1', session: session(20) } })).toEqual({ session: 's-old', device: 'v-1' });
+    const late = await ids({ storage: { visitor: 'v-1', session: session(31) } });
+    expect(late.device).toBe('v-1');
+    expect(late.session).not.toBe('s-old');
+    expect((await ids({ url: 'https://shop.test/?utm_source=mail', storage: { session: session(5) } })).session).not.toBe('s-old');
+    expect((await ids({ url: 'https://shop.test/?utm_source=mail', storage: { session: session(5, { utmSource: 'mail' }) } })).session).toBe('s-old');
+    expect((await ids({ storage: { session: 'not json' } })).session).toEqual(expect.any(String));
+  });
+
+  it('follows a single-page app and times each page', async () => {
+    const v = visit();
+    await v.settle(30);
+    v.w.history.pushState({}, '', '/cart?step=1');
+    v.w.history.replaceState({}, '', '/cart?step=2');
+    await v.settle(30);
+    v.show(false);
+    v.show(true);
+    await leave(v);
+    const views = v.events().filter((e) => e.eventName === 'screen_view');
+    expect(views.map((e) => e.screenName)).toEqual(['/offers', '/cart']);
+    expect(views[1]).toMatchObject({ previousScreen: '/offers', durationMs: expect.any(Number) });
+    expect(views[1]!.durationMs as number).toBeGreaterThan(20);
+    expect(v.events().find((e) => e.eventName === 'app_background')).toMatchObject({ screenName: '/cart', durationMs: expect.any(Number) });
+  });
+
+  it('sends clicks, rage clicks and errors, and nothing private', async () => {
+    const v = visit();
+    const click = (id: string) => v.w.document.querySelector(id).dispatchEvent(new v.w.MouseEvent('click', { bubbles: true }));
+    click('#go');
+    click('#text');
+    click('#secret');
+    for (let i = 0; i < 4; i += 1) click('[data-track]');
+    v.w.dispatchEvent(new v.w.ErrorEvent('error', { error: new TypeError('card 4111'), filename: 'https://shop.test/app.js?v=1', lineno: 7 }));
+    v.w.dispatchEvent(new v.w.Event('error'));
+    await leave(v);
+    expect(v.events()[1]).toMatchObject({ eventName: 'element_click', elementId: 'go', elementName: 'Buy now', elementType: 'a', targetHref: 'https://shop.test/buy' });
+    expect(v.names().filter((n) => n === 'element_click')).toHaveLength(5);
+    expect(v.names().filter((n) => n === 'rage_click')).toHaveLength(1);
+    expect(v.events().filter((e) => e.eventName === 'render_error')).toEqual([expect.objectContaining({ properties: { error_name: 'TypeError', where: 'app.js:7' } })]);
+    expect(JSON.stringify(v.sent)).not.toMatch(/balance|4111/);
+  });
+
+  it('names people and takes events of the website\'s own', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const v = visit();
+    v.w.console.warn = warn;
+    v.w.dashapp.identify('u-1');
+    v.w.dashapp.track('purchase', { value: 499 });
+    v.w.dashapp.track('Bad Name');
+    await leave(v);
+    await leave(v);
+    // Before and after signing in are two batches: the first names nobody.
+    expect(v.sent.map((s) => [s.body.userId, s.body.events.length])).toEqual([[undefined, 1], ['u-1', 1]]);
+    expect(v.sent[1]!.body.events[0]).toMatchObject({ eventName: 'purchase', properties: { value: 499 } });
+    expect(warn).toHaveBeenCalledOnce();
+    const before = v.stored('visitor');
+    v.w.dashapp.reset();
+    expect([v.stored('user'), v.stored('visitor')]).toEqual([null, null]);
+    v.w.dashapp.track('search_performed');
+    expect(v.stored('visitor')).not.toBe(before);
+  });
+
+  it('never tracks someone who asked not to be', async () => {
+    for (const navigator of [{ doNotTrack: '1' }, { globalPrivacyControl: true }]) {
+      const v = visit({ navigator });
+      v.w.dashapp.identify('u-1');
+      v.w.dashapp.consent(true);
+      await leave(v);
+      expect(v.sent).toEqual([]);
+      expect([v.stored('visitor'), v.stored('user')]).toEqual([null, null]);
+    }
+  });
+
+  it('waits for consent, and forgets when it is taken back', async () => {
+    const v = visit({ attrs: { 'data-consent': 'required' } });
+    await leave(v);
+    expect([v.sent.length, v.stored('visitor')]).toEqual([0, null]);
+    v.w.dashapp.consent(true);
+    await leave(v);
+    expect(v.names()).toEqual(['screen_view']);
+    expect(v.stored('visitor')).not.toBeNull();
+    v.w.dashapp.consent(false);
+    v.w.dashapp.track('purchase');
+    await leave(v);
+    expect([v.sent.length, v.stored('visitor')]).toEqual([1, null]);
+    const asked = visit({ storage: { consent: 'no' } });
+    await leave(asked);
+    expect(asked.sent).toEqual([]);
+  });
+
+  it('keeps events through a failure and drops them when they are refused', async () => {
+    const v = visit({ status: [0, 503, 422] });
+    await leave(v);
+    await leave(v);
+    await leave(v);
+    expect(v.events().map((e) => e.clientEventId)).toEqual(Array(3).fill(v.events()[0]!.clientEventId));
+    await leave(v);
+    expect(v.sent).toHaveLength(3);
+  });
+
+  it('sends by itself after a few seconds and in batches', async () => {
+    const v = visit({ attrs: { 'data-endpoint': 'https://own.test/in' } });
+    for (let i = 0; i < 25; i += 1) v.w.dashapp.track('scroll');
+    await v.settle();
+    expect(v.sent.map((s) => s.body.events.length)).toEqual([20, 6]);
+    expect(v.sent[0]!.url).toBe('https://own.test/in');
+  }, 10_000);
+
+  it('works in a browser that stores nothing, and does nothing without a key or twice', async () => {
+    const v = visit({ blocked: true, navigator: { userAgent: 'Mozilla/5.0 (iPhone) Mobi' } });
+    v.w.dashapp.track('purchase');
+    await leave(v);
+    expect(v.names()).toEqual(['screen_view', 'purchase']);
+    expect(v.events()[0]).toMatchObject({ platform: 'mweb', sessionId: v.events()[1]!.sessionId });
+    const api = v.w.dashapp;
+    v.w.eval(code);
+    expect(v.w.dashapp).toBe(api);
+    expect(visit({ attrs: { 'data-key': '' } }).w.dashapp).toBeUndefined();
+  });
+});

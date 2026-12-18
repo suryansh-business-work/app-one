@@ -10,19 +10,19 @@ import { BoardView, Loaded, Records } from './Shared.tsx';
 
 type Props = Readonly<{ title: string; area: string; description: string; extra?: string; empty: string }>;
 
-/** A business dashboard over a period, compared with the period before. */
+/** A business dashboard over a period, compared with the one before or last year's. */
 function Dashboard({ title, area, description, extra = '', empty }: Props) {
   const { org } = usePortal();
   const { period, setPeriod, query } = usePeriod();
   const state = useApi<BoardAnswer>(`${analyticsApi(org.slug, `board/${area}`)}?${query}${extra}`);
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description={description} actions={<PeriodBar value={period} onChange={setPeriod} />} />
+      <SectionHeader title={title} description={description} actions={<PeriodBar value={period} onChange={setPeriod} compares />} />
       <Loaded state={state}>
         {(d) => (
           <Stack spacing={2}>
             {d.board.tiles.every((t) => !t.value && !t.previous) && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
-            <BoardView board={d.board} />
+            <BoardView board={d.board} compare={d.window.compare} />
           </Stack>
         )}
       </Loaded>

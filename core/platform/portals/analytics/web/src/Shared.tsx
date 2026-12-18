@@ -11,7 +11,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
-import type { Board, Count, FigureFormat, Tile, Trend } from './api.ts';
+import type { Board, Compare, Count, FigureFormat, Tile, Trend } from './api.ts';
 import { changeLine, formatFigure } from './format.ts';
 
 /** What `useApi` answers. */
@@ -38,9 +38,9 @@ export function Truncated({ truncated }: Readonly<{ truncated: boolean }>) {
 export const grid = { display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } } as const;
 export const halves = { display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' } } as const;
 
-/** A tile: its figure, and how it moved against the period before. */
-export function TileCard({ tile }: Readonly<{ tile: Tile }>) {
-  const change = changeLine(tile);
+/** A tile: its figure, and how it moved against the compared period. */
+export function TileCard({ tile, compare }: Readonly<{ tile: Tile; compare?: Compare }>) {
+  const change = changeLine(tile, compare);
   const color = { good: 'success.main', bad: 'error.main', neutral: 'text.secondary' }[change.tone];
   return (
     <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }} aria-label={tile.label}>
@@ -52,8 +52,8 @@ export function TileCard({ tile }: Readonly<{ tile: Tile }>) {
   );
 }
 
-export function TileGrid({ tiles }: Readonly<{ tiles: Tile[] }>) {
-  return <Box sx={grid}>{tiles.map((t) => <TileCard key={t.key} tile={t} />)}</Box>;
+export function TileGrid({ tiles, compare }: Readonly<{ tiles: Tile[]; compare?: Compare }>) {
+  return <Box sx={grid}>{tiles.map((t) => <TileCard key={t.key} tile={t} compare={compare} />)}</Box>;
 }
 
 /** Chart values: percentages become fractions, durations minutes, as the shared chart expects. */
@@ -93,10 +93,10 @@ export function CountList({ title, counts, empty = 'Nothing yet.', label = (k: s
 }
 
 /** A dashboard from the server: tiles, trends, breakdowns and a ranked table. */
-export function BoardView({ board }: Readonly<{ board: Board }>) {
+export function BoardView({ board, compare }: Readonly<{ board: Board; compare?: Compare }>) {
   return (
     <>
-      <TileGrid tiles={board.tiles} />
+      <TileGrid tiles={board.tiles} compare={compare} />
       <Box sx={halves}>
         {board.trends.map((t) => <TrendCard key={t.key} trend={t} />)}
         {board.breakdowns.map((b) => {

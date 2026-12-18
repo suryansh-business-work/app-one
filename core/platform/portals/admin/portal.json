@@ -56,6 +56,75 @@
   ],
   "modules": [
     {
+      "id": "member-profiles",
+      "name": "Member profiles",
+      "singular": "Member profile",
+      "description": "What the organization knows about each member: contact details, work, custom roles and the access they had.",
+      "titleField": "email", "writes": "extension", "owner": "email",
+      "unique": [["email"]],
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "list": true, "search": true },
+        { "key": "phone", "label": "Phone", "type": "phone", "list": true, "search": true },
+        { "key": "whatsapp", "label": "WhatsApp", "type": "phone" },
+        { "key": "dateOfBirth", "label": "Date of birth", "type": "date", "private": true },
+        { "key": "city", "label": "City", "type": "text", "search": true },
+        { "key": "address", "label": "Address", "type": "longtext", "private": true },
+        { "key": "bio", "label": "About", "type": "longtext" },
+        { "key": "photo", "label": "Photo", "type": "file", "accept": ["image/*"], "maxSizeMb": 5 },
+        { "key": "jobTitle", "label": "Job title", "type": "text", "list": true, "search": true },
+        { "key": "department", "label": "Department", "type": "ref", "module": "departments", "list": true, "filter": true },
+        { "key": "location", "label": "Location", "type": "ref", "module": "locations", "filter": true },
+        { "key": "manager", "label": "Manager", "type": "email" },
+        { "key": "joinedOn", "label": "Joined on", "type": "date" },
+        { "key": "roles", "label": "Custom roles", "type": "tags", "help": "Keys of the roles they hold, set on their page." },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "active", "list": true, "filter": true, "options": [{ "value": "active", "label": "Active" }, { "value": "suspended", "label": "Suspended" }, { "value": "left", "label": "Left" }] },
+        { "key": "heldRole", "label": "Access role", "type": "text", "help": "The role they have, or had before they were suspended or left." },
+        { "key": "heldPortals", "label": "Portals", "type": "tags", "help": "The portals they open, or opened before." }
+      ]
+    },
+    {
+      "id": "member-changes",
+      "name": "Access changes",
+      "singular": "Access change",
+      "description": "Invitations, new access, suspensions and removals that owners and admins asked for, until DashApp applied them.",
+      "titleField": "email", "writes": "extension", "owner": "requestedBy",
+      "boardField": "status",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "email", "label": "Person", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "name", "label": "Name", "type": "text", "search": true },
+        { "key": "action", "label": "Change", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "invite", "label": "Invite" }, { "value": "access", "label": "New access" }, { "value": "remove", "label": "Remove" }, { "value": "suspend", "label": "Suspend" }, { "value": "restore", "label": "Restore" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "waiting", "list": true, "filter": true, "options": [{ "value": "waiting", "label": "Waiting" }, { "value": "done", "label": "Done" }, { "value": "refused", "label": "Refused" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "role", "label": "Role", "type": "select", "filter": true, "help": "Empty when the person stops being a member.", "options": [{ "value": "owner", "label": "Owner" }, { "value": "admin", "label": "Admin" }, { "value": "member", "label": "Member" }] },
+        { "key": "portals", "label": "Portals", "type": "tags" },
+        { "key": "oldRole", "label": "Role before", "type": "text" },
+        { "key": "oldPortals", "label": "Portals before", "type": "tags" },
+        { "key": "roles", "label": "Custom roles", "type": "tags", "help": "Roles someone invited gets when they join." },
+        { "key": "reason", "label": "Reason", "type": "longtext", "required": true, "list": true },
+        { "key": "requestedBy", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "response", "label": "Answer", "type": "longtext" },
+        { "key": "settledAt", "label": "Settled at", "type": "datetime" }
+      ]
+    },
+    {
+      "id": "member-history",
+      "name": "Member history",
+      "singular": "History line",
+      "description": "Every change of a member's details, roles and access: what it was, what it became, who did it and why.",
+      "titleField": "email", "writes": "extension", "owner": "changedBy",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "email", "label": "Person", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "action", "label": "Change", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "profile", "label": "Details" }, { "value": "roles", "label": "Custom roles" }, { "value": "invite", "label": "Invite" }, { "value": "access", "label": "Access" }, { "value": "remove", "label": "Remove" }, { "value": "suspend", "label": "Suspend" }, { "value": "restore", "label": "Restore" }] },
+        { "key": "step", "label": "Step", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "saved", "label": "Saved" }, { "value": "asked", "label": "Asked" }, { "value": "done", "label": "Done" }, { "value": "refused", "label": "Refused" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "changes", "label": "Changes", "type": "longtext", "list": true, "help": "The old and new values, as the Member history page shows them." },
+        { "key": "reason", "label": "Reason", "type": "longtext", "list": true, "search": true },
+        { "key": "changedBy", "label": "By", "type": "email", "required": true, "list": true, "search": true }
+      ]
+    },
+    {
       "id": "roles",
       "name": "Roles",
       "singular": "Role",
@@ -79,7 +148,7 @@
       "name": "Approvals",
       "singular": "Approval request",
       "description": "Requests raised across the organization for an admin to approve or deny.",
-      "titleField": "title", "writes": "extension",
+      "titleField": "title", "writes": "extension", "owner": "requestedBy",
       "boardField": "status",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
@@ -91,7 +160,8 @@
         { "key": "details", "label": "Details", "type": "longtext", "help": "One line per detail, as Label: value." },
         { "key": "subjectName", "label": "About (name)", "type": "text", "list": true, "search": true },
         { "key": "subjectEmail", "label": "About (email)", "type": "email", "search": true },
-        { "key": "requestedBy", "label": "Requested by", "type": "email", "list": true, "search": true },
+        { "key": "requestedBy", "label": "Requested by", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "portals", "label": "Portals asked for", "type": "tags", "help": "Approving the request also asks for this access." },
         { "key": "dueDate", "label": "Decide by", "type": "date" },
         { "key": "attachment", "label": "Attachment", "type": "file", "multiple": true },
         { "key": "reviewedBy", "label": "Reviewed by", "type": "email" },
@@ -152,7 +222,7 @@
       "id": "upload-settings",
       "name": "Upload settings",
       "singular": "Upload settings",
-      "description": "Size limits, file formats, compression and crop presets for uploads, per kind of app.",
+      "description": "The upload limits and crops saved here before the Uploads portal took them over. Nothing uses them any more.",
       "titleField": "name", "writes": "extension",
       "unique": [["surface"]],
       "defaultSort": { "field": "name", "dir": "asc" },
@@ -171,7 +241,7 @@
         { "key": "videoMaxHeight", "label": "Tallest video (px)", "type": "number", "defaultValue": 1080 },
         { "key": "imageReview", "label": "Review images automatically", "type": "boolean", "defaultValue": true },
         { "key": "defaultCrop", "label": "Default crop", "type": "text", "defaultValue": "NO_CROP" },
-        { "key": "cropPresets", "label": "Crop presets", "type": "longtext", "help": "Set on the Upload settings page." }
+        { "key": "cropPresets", "label": "Crop presets", "type": "longtext", "help": "As the old Upload settings page saved them." }
       ]
     },
     {
@@ -395,6 +465,7 @@
     }
   ],
   "kpis": [
+    { "id": "access-waiting", "label": "Access changes waiting", "module": "member-changes", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "waiting" }], "format": "number", "hint": "Invitations and changes not applied yet" },
     { "id": "pending-approvals", "label": "Pending approvals", "module": "approvals", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "pending" }], "format": "number", "hint": "Requests waiting for a decision", "featured": true },
     { "id": "approval-rate", "label": "Approval rate", "module": "approvals", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "approved" }], "of": [{ "field": "status", "op": "in", "value": ["approved", "denied"] }], "format": "percent", "hint": "Decided requests that were approved" },
     { "id": "roles", "label": "Roles", "module": "roles", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "active" }], "format": "number", "hint": "Active roles", "featured": true },
@@ -418,7 +489,9 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
-    { "id": "members", "label": "Members", "kind": "members", "group": "People" },
+    { "id": "members", "label": "Members", "kind": "custom", "module": "member-profiles", "group": "People" },
+    { "id": "access-changes", "label": "Access changes", "kind": "custom", "module": "member-changes", "group": "People" },
+    { "id": "member-history", "label": "Member history", "kind": "custom", "module": "member-history", "group": "People" },
     { "id": "users-dashboard", "label": "Members dashboard", "kind": "custom", "group": "People" },
     { "id": "roles", "label": "Roles and permissions", "kind": "custom", "module": "roles", "group": "People" },
     { "id": "approvals", "label": "Approvals", "kind": "custom", "module": "approvals", "group": "People" },

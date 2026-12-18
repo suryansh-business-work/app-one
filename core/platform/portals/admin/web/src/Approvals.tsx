@@ -2,22 +2,21 @@
  * Approvals: requests from every portal waiting for an owner or admin. Open one to read its details and approve or
  * deny it; a denial needs a reason. Nobody decides their own request, and a request is decided once.
  */
-import { Card, check, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, listQuery, moduleApi, SectionHeader, StatusChip, useApi, useChoices, usePortal, withQuery, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import {
+  check, fileUrl, formatDate, formatDateTime, FormDialog, KeyValues, ModuleDataTable, SectionHeader, StatusChip, useChoices, usePortal,
+  type ColumnFilter, type DataColumn, type PortalRecord, type Tone,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
-import { decideApproval, details, files, str, type Decision, type Page } from './api.ts';
-import { Empty, Loading, Problem, ReadOnly, text, useManager } from './common.tsx';
+import { useMemo, useRef, useState } from 'react';
+import { decideApproval, details, files, list, str, type Decision } from './api.ts';
+import { text, useManager } from './common.tsx';
+import { useModule, usePortalNames } from './people.tsx';
 import { decisionSchema } from './schemas.ts';
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -26,64 +25,51 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   denied: { label: 'Denied', tone: 'bad' },
 };
 
+const askedBy = (r: PortalRecord) => str(r.values.requestedBy) || r.createdBy;
+
 function Status({ value }: Readonly<{ value: unknown }>) {
   const s = STATUS[str(value) || 'pending'];
   return s ? <StatusChip label={s.label} tone={s.tone} /> : <StatusChip label={str(value)} />;
 }
 
+/** The table's own cells: the status is filtered by the buttons above, and a request always has someone who asked. */
+const CELLS: Record<string, Partial<DataColumn<PortalRecord>>> = {
+  status: { filterable: false, render: (r) => <Status value={r.values.status} /> },
+  requestedBy: { render: (r) => askedBy(r) },
+};
+const columnsOf = (all: DataColumn<PortalRecord>[]): DataColumn<PortalRecord>[] => [
+  ...all.filter((c) => c.field !== 'updatedAt').map((c) => ({ ...c, ...CELLS[c.field] })),
+  { field: 'createdAt', header: 'Asked', type: 'datetime', filterable: false },
+];
+
 export function Approvals({ title }: Readonly<{ title: string }>) {
-  const { org } = usePortal();
   const manager = useManager();
-  const types = useChoices('approvals', 'type');
   const [status, setStatus] = useState('pending');
-  const query = listQuery({ filters: status === 'all' ? {} : { status }, sort: { field: 'createdAt', dir: 'desc' }, page: 1, pageSize: 100 });
-  const list = useApi<Page>(withQuery(moduleApi(org.slug, 'approvals'), query));
+  const filters = useMemo<ColumnFilter[]>(() => (status === 'all' ? [] : [{ field: 'status', op: 'eq', value: status }]), [status]);
+  const reload = useRef<(() => void) | null>(null);
   const [open, setOpen] = useState<PortalRecord | null>(null);
-  const items = list.data?.items ?? [];
 
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="Requests from every portal that need an owner or admin to say yes or no." />
-      {!manager && <ReadOnly />}
+      {!manager && <Alert severity="info">You see the requests you made. An owner or admin answers them.</Alert>}
       <ToggleButtonGroup exclusive size="small" value={status} onChange={(_, v: string | null) => v && setStatus(v)} aria-label="Show">
         <ToggleButton value="pending">Pending</ToggleButton>
         <ToggleButton value="approved">Approved</ToggleButton>
         <ToggleButton value="denied">Denied</ToggleButton>
         <ToggleButton value="all">All</ToggleButton>
       </ToggleButtonGroup>
-      <Card>
-        {list.loading && !list.data ? <Loading /> : list.error && !list.data ? <Problem error={list.error} retry={list.reload} /> : items.length === 0 ? (
-          <Empty>{status === 'pending' ? 'Nothing is waiting for a decision.' : 'No requests here.'}</Empty>
-        ) : (
-          <Table size="small" aria-label="Requests">
-            <TableHead>
-              <TableRow>
-                <TableCell>Request</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>From</TableCell>
-                <TableCell>Asked</TableCell>
-                <TableCell>Due</TableCell>
-                <TableCell>Status</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(r)}>
-                  <TableCell>
-                    <Link component="button" type="button" underline="hover" onClick={() => setOpen(r)}>{str(r.values.title)}</Link>
-                    {str(r.values.sourcePortal) && <Typography variant="caption" color="text.secondary" component="div">{str(r.values.sourcePortal)}</Typography>}
-                  </TableCell>
-                  <TableCell>{types.label(r.values.type)}</TableCell>
-                  <TableCell>{str(r.values.requestedBy) || r.createdBy}</TableCell>
-                  <TableCell>{formatDate(r.createdAt.slice(0, 10))}</TableCell>
-                  <TableCell>{str(r.values.dueDate) ? formatDate(str(r.values.dueDate)) : '—'}</TableCell>
-                  <TableCell><Status value={r.values.status} /></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+      <ModuleDataTable
+        module={useModule('approvals')}
+        tableId="admin-approvals"
+        ariaLabel="Requests"
+        columns={columnsOf}
+        externalFilters={filters}
+        refetchRef={reload}
+        onRowClick={setOpen}
+        searchPlaceholder="Search requests"
+        emptyText={status === 'pending' ? 'Nothing is waiting for a decision.' : 'No requests here.'}
+      />
       {open && (
         <ReviewDialog
           approval={open}
@@ -91,7 +77,7 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
           onClose={() => setOpen(null)}
           onDone={() => {
             setOpen(null);
-            list.reload();
+            reload.current!();
           }}
         />
       )}
@@ -102,6 +88,7 @@ export function Approvals({ title }: Readonly<{ title: string }>) {
 export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<{ approval: PortalRecord; canDecide: boolean; onClose: () => void; onDone: () => void }>) {
   const { org, session } = usePortal();
   const types = useChoices('approvals', 'type');
+  const portalNames = usePortalNames();
   const [decision, setDecision] = useState<Decision>('approve');
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -113,11 +100,12 @@ export function ReviewDialog({ approval, canDecide, onClose, onDone }: Readonly<
 
   const facts: Array<[string, string]> = [
     ['Type', types.label(v.type)],
-    ['Asked by', str(v.requestedBy) || approval.createdBy],
+    ['Asked by', askedBy(approval)],
     ['Asked on', formatDateTime(approval.createdAt)],
   ];
   if (str(v.sourcePortal)) facts.push(['From portal', str(v.sourcePortal)]);
   if (str(v.subjectName) || str(v.subjectEmail)) facts.push(['About', [str(v.subjectName), str(v.subjectEmail)].filter(Boolean).join(' · ')]);
+  if (list(v.portals).length > 0) facts.push(['Portals asked for', portalNames(list(v.portals))]);
   if (str(v.dueDate)) facts.push(['Due', formatDate(str(v.dueDate))]);
   if (!pending) {
     facts.push(['Reviewed by', str(v.reviewedBy)]);

@@ -3,9 +3,9 @@
 //! out on schedule, once.
 
 use crate::Analytics;
+use crate::intake::KEY_HEADER;
 use crate::mails;
 use crate::period::iso;
-use crate::routes::KEY_HEADER;
 use crate::store;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -17,6 +17,8 @@ use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
+
+mod visitors;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";

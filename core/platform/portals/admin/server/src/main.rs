@@ -1,18 +1,23 @@
 //! The Admin portal (admin.dashapp.cloud). The definition (`../portal.json`) holds the records; this crate adds what
-//! a module page cannot do on its own: the roles' permission matrix, deciding approval requests, the settings records
-//! (branding, app settings, upload settings) with their rules, the category tree's levels and cascade delete, and
-//! email validation (DNS and SMTP checks, kept as a log).
+//! a module page cannot do on its own: the people of the organization with their profiles, access and history, the
+//! roles' permission matrix, deciding approval requests, the settings records (branding, app settings) with their
+//! rules, the category tree's levels and cascade delete, and email validation (DNS and SMTP checks, kept as a log).
 
+mod access;
 mod approvals;
 mod categories;
 mod email;
+mod people;
+mod people_routes;
 mod rbac;
 mod routes;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
 use portal_engine::setup;
 use std::process::ExitCode;
@@ -42,8 +47,12 @@ impl Extension for Admin {
             if ev.kind == setup::SNAPSHOT_REQUEST {
                 setup::send_settings(records).await?;
             }
-            Ok(())
+            people::on_event(records, ev).await
         })
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        tools::tools(&self)
     }
 }
 

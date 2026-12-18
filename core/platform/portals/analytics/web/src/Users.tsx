@@ -19,7 +19,7 @@ import { PeriodBar, usePeriod, viewerOffset } from './Period.tsx';
 import { describeEvent } from './Sessions.tsx';
 import { Loaded, Truncated } from './Shared.tsx';
 
-function Profile({ actor, onClose }: Readonly<{ actor: string; onClose: () => void }>) {
+export function Profile({ actor, onClose }: Readonly<{ actor: string; onClose: () => void }>) {
   const { org } = usePortal();
   const state = useApi<ProfileAnswer>(`${analyticsApi(org.slug, `users/${encodeURIComponent(actor)}`)}?offset=${viewerOffset()}`);
   return (

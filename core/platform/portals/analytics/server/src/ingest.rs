@@ -7,6 +7,7 @@
 //! hand-made request cannot store an email, a phone number, an OTP or a password.
 
 use crate::period::parse_instant;
+use crate::visit::{Context, clean_path};
 use portal_engine::values::FieldErrors;
 use serde_json::{Map, Value};
 
@@ -61,6 +62,8 @@ pub struct EventIn {
 pub struct Batch {
     pub user_id: Option<String>,
     pub device_id: Option<String>,
+    /// Where the visit came from, as the website tracker sends it.
+    pub context: Option<Context>,
     pub events: Vec<EventIn>,
 }
 
@@ -213,7 +216,34 @@ fn event_of(obj: &Map<String, Value>, at: String, errors: &mut FieldErrors) -> E
     }
 }
 
-/// A batch body, checked: `{ userId?, deviceId?, events: [1..50] }`. Errors are keyed like `events.2.eventName`.
+fn context_of(body: &Map<String, Value>, errors: &mut FieldErrors) -> Option<Context> {
+    let obj = match body.get("context") {
+        None | Some(Value::Null) => return None,
+        Some(Value::Object(o)) => o,
+        Some(_) => {
+            errors.insert("context".into(), "Must be an object".into());
+            return None;
+        }
+    };
+    let mut r = Reader {
+        obj,
+        at: "context.".into(),
+        errors,
+    };
+    Some(Context {
+        referrer: r.text("referrer", 2048),
+        source: r.text("utmSource", 120),
+        medium: r.text("utmMedium", 120),
+        campaign: r.text("utmCampaign", 180),
+        term: r.text("utmTerm", 180),
+        content: r.text("utmContent", 180),
+        landing: r.text("landingPath", 600),
+        language: r.text("language", 35),
+        time_zone: r.text("timeZone", 64),
+    })
+}
+
+/// A batch body, checked: `{ userId?, deviceId?, context?, events: [1..50] }`. Errors are keyed like `events.2.eventName`.
 pub fn parse_batch(body: &Value) -> Result<Batch, FieldErrors> {
     let mut errors = FieldErrors::new();
     let Some(obj) = body.as_object() else {
@@ -227,6 +257,7 @@ pub fn parse_batch(body: &Value) -> Result<Batch, FieldErrors> {
     };
     let user_id = top.optional_id("userId");
     let device_id = top.optional_id("deviceId");
+    let context = context_of(obj, &mut errors);
     let list = obj.get("events").and_then(Value::as_array);
     let events = match list {
         None => {
@@ -256,6 +287,7 @@ pub fn parse_batch(body: &Value) -> Result<Batch, FieldErrors> {
         Ok(Batch {
             user_id,
             device_id,
+            context,
             events,
         })
     } else {
@@ -377,6 +409,15 @@ pub fn duration_of(ms: Option<i64>) -> Option<i64> {
     ms.filter(|m| (0..=MAX_DURATION_MS).contains(m))
 }
 
+/// A link as it is kept: a web address without its query, where links carry tokens and what a person searched.
+fn clean_href(href: &str) -> String {
+    if href.starts_with("http") {
+        href.split(['?', '#']).next().unwrap_or_default().to_owned()
+    } else {
+        href.to_owned()
+    }
+}
+
 /// One event as stored: redacted, clamped and stamped with its person and device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredEvent {
@@ -430,13 +471,13 @@ pub fn documents(batch: &Batch, now: i64) -> Vec<StoredEvent> {
                 device_type: e.device_type.clone(),
                 screen_name: e.screen_name.clone(),
                 previous_screen: e.previous_screen.clone(),
-                path: e.path.clone(),
+                path: clean_path(&e.path),
                 title: redact_text(&e.title, 180),
                 element_id: e.element_id.clone(),
                 element_type: e.element_type.clone(),
                 element_name: redact_text(&e.element_name, 180),
                 element_text: redact_text(&e.element_text, 240),
-                target_href: e.target_href.clone(),
+                target_href: clean_href(&e.target_href),
                 duration_ms: duration_of(e.duration_ms),
                 properties: safe_properties(&e.properties),
                 occurred_at: at,
@@ -653,6 +694,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_context_of_a_visit() {
+        let b = parse_batch(&json!({ "context": { "referrer": "https://google.com/", "utmCampaign": " sale ", "timeZone": "Asia/Kolkata" }, "events": [ev(json!({}))] })).unwrap();
+        let c = b.context.unwrap();
+        assert_eq!(
+            (c.referrer.as_str(), c.campaign.as_str(), c.source.as_str()),
+            ("https://google.com/", "sale", "")
+        );
+        let none = parse_batch(&json!({ "context": null, "events": [ev(json!({}))] })).unwrap();
+        assert_eq!(none.context, None);
+        let bad = |context: Value| {
+            parse_batch(&json!({ "context": context, "events": [ev(json!({}))] })).unwrap_err()
+        };
+        assert_eq!(bad(json!("x"))["context"], "Must be an object");
+        assert_eq!(
+            bad(json!({ "utmSource": 4 }))["context.utmSource"],
+            "Must be text"
+        );
+        assert_eq!(
+            bad(json!({ "language": "x".repeat(36) }))["context.language"],
+            "Use at most 35 characters"
+        );
+    }
+
+    #[test]
     fn masks_emails_and_long_digit_runs() {
         assert_eq!(
             redact_text("reach me at a@b.co or 9876543210, OTP 4821, 3 pods", 240),
@@ -712,7 +777,7 @@ mod tests {
     #[test]
     fn stamps_people_and_devices_and_redacts() {
         let b = parse_batch(&json!({ "userId": "u1", "events": [
-            ev(json!({ "elementText": "Pay 1499", "elementName": "Pay", "durationMs": 4000 })),
+            ev(json!({ "elementText": "Pay 1499", "elementName": "Pay", "durationMs": 4000, "path": "/reset?token=1", "targetHref": "https://a.example/b?c=1" })),
             ev(json!({ "clientEventId": "c2", "deviceId": "phone-9", "userId": null })),
             ev(json!({ "clientEventId": "c3", "occurredAt": "2026-10-01T00:00:00Z" })),
         ] }))
@@ -730,6 +795,10 @@ mod tests {
                 docs[0].duration_ms
             ),
             ("Pay #", "Pay", Some(4000))
+        );
+        assert_eq!(
+            (docs[0].path.as_str(), docs[0].target_href.as_str()),
+            ("/reset", "https://a.example/b")
         );
         assert_eq!(docs[1].device_id, "phone-9");
         let anonymous = Batch {

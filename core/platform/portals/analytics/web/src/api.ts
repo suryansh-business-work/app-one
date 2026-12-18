@@ -3,7 +3,10 @@ import { orgApi } from '@dashapp/platform-ui';
 /** How a figure is written: the server's tile formats. Percentages are 0–100, durations milliseconds. */
 export type FigureFormat = 'number' | 'currency' | 'percent' | 'duration' | 'seconds' | 'days';
 
-export type Window = { from: string; to: string; days: number; granularity: 'day' | 'week' | 'month'; buckets: string[]; offset: number };
+/** What a period is compared with: the one before it, or the same days a year earlier. */
+export type Compare = 'previous' | 'year';
+
+export type Window = { from: string; to: string; days: number; granularity: 'day' | 'week' | 'month'; buckets: string[]; offset: number; compare: Compare };
 
 export type Tile = {
   key: string;
@@ -76,6 +79,9 @@ export type EventItem = {
 };
 export type EventsAnswer = { window: Window; events: EventRow[]; series: CountSeries | null; recent: EventItem[]; truncated: boolean };
 
+/** Where a visit came from and what it was made with; "" is not known. */
+export type Origin = Record<'channel' | 'source' | 'medium' | 'campaign' | 'term' | 'content' | 'referrer' | 'landing' | 'browser' | 'os' | 'country' | 'language', string>;
+
 export type SessionItem = {
   sessionId: string;
   userId: string | null;
@@ -95,7 +101,7 @@ export type SessionItem = {
   frustrations: number;
   entryScreen: string;
   exitScreen: string;
-};
+} & Origin;
 export type SessionsAnswer = { window: Window; total: number; sessions: SessionItem[] };
 export type SessionAnswer = { session: SessionItem; events: EventItem[] };
 
@@ -213,6 +219,51 @@ export type IngestKey = {
   lastUsedAt: string | null;
   revokedAt: string | null;
   key?: string;
+};
+
+export type Dimension = keyof Origin | 'device';
+export type Group = {
+  key: string;
+  visitors: number;
+  sessions: number;
+  share: number;
+  bounceRate: number | null;
+  avgTimeMs: number | null;
+  goals: number;
+  goalRate: number | null;
+  value: number;
+};
+export type TrafficAnswer = {
+  window: Window;
+  tiles: Tile[];
+  series: CountSeries;
+  groups: Record<Dimension, Group[]>;
+  goalEvents: string[];
+  truncated: boolean;
+};
+
+export type LiveAnswer = {
+  at: string;
+  activeNow: number;
+  signedIn: number;
+  sessions: number;
+  perMinute: number[];
+  screens: Count[];
+  channels: Count[];
+  countries: Count[];
+  devices: Count[];
+  feed: EventItem[];
+  truncated: boolean;
+};
+
+export type TrackingSettings = {
+  collecting: boolean;
+  samplePercent: number;
+  excludedEvents: string[];
+  excludedPaths: string[];
+  goalEvents: string[];
+  utcOffsetMinutes: number | null;
+  retentionDays: number | null;
 };
 
 export type AlertState = {

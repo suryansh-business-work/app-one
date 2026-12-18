@@ -7,16 +7,21 @@
 use crate::alerts;
 use crate::boards;
 use crate::ingest::{self, PLATFORMS};
+use crate::intake;
+use crate::live;
 use crate::mails::{self, Schedule};
 use crate::period::{self, PeriodQuery, Window, day_key, iso};
 use crate::product::{self, Ev};
+use crate::settings::{self, Settings};
 use crate::store::{self, EVENTS, KEYS, Narrow, SESSIONS};
+use crate::traffic;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::TryStreamExt;
+use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::auth::User;
 use portal_engine::error::{ApiError, ApiResult};
@@ -28,24 +33,24 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
-/// The header an ingestion key travels in.
-pub const KEY_HEADER: &str = "x-analytics-key";
-const KEY_PREFIX: &str = "pak_";
+pub const KEY_PREFIX: &str = "pak_";
 
 /// Ingestion, called by browsers and apps on the organization's own sites: exempt from the write guard, with CORS
 /// (the engine's `Extension::public_routes`), because the key in `x-analytics-key` is what authenticates it.
 pub fn public_router() -> Router<AppState> {
-    Router::new().route("/analytics/ingest", post(ingest_batch))
+    Router::new().route("/analytics/ingest", post(intake::ingest_batch))
 }
-
-/// Ingestion limits per client address and per organization (per minute).
-const INGEST_LIMIT: portal_engine::ratelimit::Limit =
-    portal_engine::ratelimit::Limit::per_minute(120, 3000);
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/o/{org}/analytics/keys", get(keys).post(create_key))
         .route("/o/{org}/analytics/keys/{id}/revoke", post(revoke_key))
+        .route(
+            "/o/{org}/analytics/settings",
+            get(tracking_settings).put(save_tracking_settings),
+        )
+        .route("/o/{org}/analytics/traffic", get(traffic_report))
+        .route("/o/{org}/analytics/live", get(live_view))
         .route("/o/{org}/analytics/product", get(product_overview))
         .route("/o/{org}/analytics/events", get(events))
         .route("/o/{org}/analytics/sessions", get(sessions))
@@ -99,12 +104,20 @@ pub fn new_key() -> String {
 }
 
 fn window_json(w: &Window) -> Value {
-    json!({ "from": iso(w.from), "to": iso(w.to), "days": w.days, "granularity": w.granularity.name(), "buckets": w.buckets, "offset": w.offset })
+    json!({ "from": iso(w.from), "to": iso(w.to), "days": w.days, "granularity": w.granularity.name(), "buckets": w.buckets, "offset": w.offset, "compare": if w.year_before { "year" } else { "previous" } })
 }
 
-/// The period and narrowing a page asked for.
-fn scope(q: &PeriodQuery) -> ApiResult<(Window, Narrow)> {
-    let w = period::resolve(q, store::now()).map_err(ApiError::bad_request)?;
+/// The period and narrowing a page asked for, its days cut in the organization's time zone when it chose one.
+pub async fn scope(db: &Database, org: &str, q: &PeriodQuery) -> ApiResult<(Window, Narrow)> {
+    let mut q = q.clone();
+    if let Some(own) = settings::load(db, org).await?.utc_offset_minutes {
+        q.offset = Some(own);
+    }
+    scope_at(&q, store::now())
+}
+
+fn scope_at(q: &PeriodQuery, now: i64) -> ApiResult<(Window, Narrow)> {
+    let w = period::resolve(q, now).map_err(ApiError::bad_request)?;
     let platform = q.platform.clone().filter(|p| !p.is_empty() && p != "all");
     if let Some(p) = &platform
         && !PLATFORMS.contains(&p.as_str())
@@ -123,81 +136,7 @@ fn scope(q: &PeriodQuery) -> ApiResult<(Window, Narrow)> {
     ))
 }
 
-// ---- Ingestion ----
-
-async fn ingest_batch(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> ApiResult<Response> {
-    let db = &state.records.db;
-    let key = headers
-        .get(KEY_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .trim();
-    if !key.starts_with(KEY_PREFIX) {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "Send an ingestion key in the x-analytics-key header.",
-        ));
-    }
-    let found = store::coll(db, KEYS)
-        .find_one(doc! { "hash": hash_key(key), "revokedAt": Bson::Null })
-        .await?;
-    let Some(found) = found else {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "This ingestion key is not valid, or was revoked.",
-        ));
-    };
-    let (Ok(org), Ok(source)) = (found.get_str("orgId"), found.get_str("sourceId")) else {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "This ingestion key is not valid, or was revoked.",
-        ));
-    };
-    let live = state
-        .records
-        .get(org, "sources", source)
-        .await?
-        .filter(|s| s.deleted_at.is_none());
-    match live {
-        None => return Err(ApiError::forbidden("The source of this key was deleted.")),
-        Some(s) if s.values.get("status").and_then(Value::as_str) == Some("paused") => {
-            return Err(ApiError::forbidden(
-                "This source is paused: its events are not taken.",
-            ));
-        }
-        Some(_) => {}
-    }
-    state.limiter.check(
-        "analytics-ingest",
-        portal_engine::ratelimit::client_ip(&headers).as_deref(),
-        org,
-        INGEST_LIMIT,
-    )?;
-    let batch = ingest::parse_batch(&body).map_err(ApiError::invalid)?;
-    let now = store::now();
-    let docs = ingest::documents(&batch, now);
-    let fresh = store::store_events(db, org, source, &docs).await?;
-    store::roll_up(db, org, source, &ingest::session_deltas(&fresh)).await?;
-    store::coll(db, KEYS)
-        .update_one(
-            doc! { "_id": found.get_str("_id").unwrap_or_default() },
-            doc! { "$set": { "lastUsedAt": DateTime::now() } },
-        )
-        .await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "accepted": fresh.len(),
-            "duplicates": docs.len() - fresh.len(),
-            "dropped": batch.events.len() - docs.len(),
-        })),
-    )
-        .into_response())
-}
+// ---- Keys ----
 
 fn key_json(d: &Document) -> Value {
     let at = |k: &str| {
@@ -294,6 +233,98 @@ async fn revoke_key(
     Ok(Json(json!({ "revoked": true })))
 }
 
+// ---- Tracking settings ----
+
+async fn tracking_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> ApiResult<Json<Settings>> {
+    state.org(&headers, &org).await?;
+    Ok(Json(settings::load(&state.records.db, &org).await?))
+}
+
+async fn save_tracking_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<Settings>,
+) -> ApiResult<Json<Settings>> {
+    let user = manager(&state, &headers, &org, "change how visits are tracked").await?;
+    let db = &state.records.db;
+    Ok(Json(settings::save(db, &org, &user.email, body).await?))
+}
+
+// ---- Visitors ----
+
+/// The traffic report's own choices; every other name in the query is a filter (`country=IN`).
+pub async fn traffic_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    credit: &str,
+    filters: &traffic::Filters,
+) -> ApiResult<Value> {
+    let first_touch = match credit {
+        "" | "last" => false,
+        "first" => true,
+        _ => {
+            return Err(ApiError::bad_request(
+                "Credit goals to the first or last visit.",
+            ));
+        }
+    };
+    traffic::check_filters(filters)?;
+    let (w, narrow) = scope(db, org, q).await?;
+    let goal_events = settings::load(db, org).await?.goal_events;
+    let ask = traffic::Ask {
+        narrow: &narrow,
+        filters,
+        goal_events: &goal_events,
+        first_touch,
+    };
+    let mut out = traffic::report(db, org, &w, &ask).await?;
+    out["window"] = window_json(&w);
+    Ok(out)
+}
+
+#[derive(Deserialize, Default)]
+struct CreditQuery {
+    #[serde(default)]
+    credit: String,
+}
+
+async fn traffic_report(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<PeriodQuery>,
+    Query(c): Query<CreditQuery>,
+    Query(all): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    state.org(&headers, &org).await?;
+    let filters = all
+        .into_iter()
+        .filter(|(k, _)| traffic::DIMENSIONS.iter().any(|(d, _)| d == k))
+        .collect();
+    let db = &state.records.db;
+    Ok(Json(traffic_of(db, &org, &q, &c.credit, &filters).await?))
+}
+
+async fn live_view(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<PeriodQuery>,
+) -> ApiResult<Json<Value>> {
+    state.org(&headers, &org).await?;
+    let db = &state.records.db;
+    let (_, narrow) = scope(db, &org, &q).await?;
+    Ok(Json(
+        live::now_active(db, &org, &narrow, store::now()).await?,
+    ))
+}
+
 // ---- Product ----
 
 async fn product_overview(
@@ -303,11 +334,16 @@ async fn product_overview(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(
+        product_overview_of(&state.records.db, &org, &q).await?,
+    ))
+}
+
+pub async fn product_overview_of(db: &Database, org: &str, q: &PeriodQuery) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let (_, evs, sessions, owners, truncated) =
-        boards::product_figures(db, &org, w.from, w.to, &narrow).await?;
-    let (before, ..) = boards::product_figures(db, &org, w.prev_from, w.prev_to, &narrow).await?;
+        boards::product_figures(db, org, w.from, w.to, &narrow).await?;
+    let (before, ..) = boards::product_figures(db, org, w.prev_from, w.prev_to, &narrow).await?;
     let overview = product::overview(&evs, &sessions, before.clone(), &owners, &w);
     let people: Vec<String> = evs
         .iter()
@@ -315,15 +351,15 @@ async fn product_overview(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let returning = store::seen_before(db, &org, &people, w.from).await?.len();
-    Ok(Json(json!({
+    let returning = store::seen_before(db, org, &people, w.from).await?.len();
+    Ok(json!({
         "window": window_json(&w),
         "overview": overview,
         "tiles": boards::product_tiles(&overview.now, &before),
         "newUsers": people.len() - returning,
         "returningUsers": returning,
         "truncated": truncated,
-    })))
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -340,11 +376,19 @@ async fn events(
     Query(n): Query<NameQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(events_of(&state.records.db, &org, &q, n.name).await?))
+}
+
+pub async fn events_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    name: Option<String>,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
+        store::events_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let owners = store::owners_for(db, org, &evs).await?;
     let mut rows: HashMap<&str, (i64, HashSet<String>, i64)> = HashMap::new();
     for e in &evs {
         let r = rows.entry(e.name.as_str()).or_default();
@@ -362,7 +406,7 @@ async fn events(
             .cmp(&a["count"].as_i64())
             .then(a["name"].as_str().cmp(&b["name"].as_str()))
     });
-    let selected = n.name.filter(|s| !s.is_empty());
+    let selected = name.filter(|s| !s.is_empty());
     let series = selected
         .as_ref()
         .map(|name| product::count_series(evs.iter().filter(|e| &e.name == name), &owners, &w));
@@ -377,12 +421,12 @@ async fn events(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Json(
+    Ok(
         json!({ "window": window_json(&w), "events": list, "series": series, "recent": recent, "truncated": truncated }),
-    ))
+    )
 }
 
-fn ev_json(e: &Ev, owners: &HashMap<String, String>) -> Value {
+pub fn ev_json(e: &Ev, owners: &HashMap<String, String>) -> Value {
     json!({
         "name": e.name, "at": iso(e.at), "actor": product::actor(e, owners), "userId": e.user, "deviceId": e.device,
         "sessionId": e.session, "platform": e.platform, "appVersion": e.app_version, "screenName": e.screen,
@@ -400,29 +444,86 @@ fn sess_json(s: &product::Sess, owners: &HashMap<String, String>) -> Value {
     v
 }
 
+/// Which sessions the list shows, a page at a time.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionQuery {
+    /// errors, frustration or any: only the visits with that problem.
+    pub problem: Option<String>,
+    /// A person's id, or a visitor (`d:<device>`).
+    pub person: Option<String>,
+    pub page: Option<u64>,
+    pub page_size: Option<i64>,
+}
+
 async fn sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(q): Query<PeriodQuery>,
+    Query(s): Query<SessionQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
-    let list = store::sessions_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let devices: Vec<String> = list
-        .iter()
-        .filter(|s| s.user.is_none())
-        .map(|s| s.device.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let owners = store::device_owners(db, &org, &devices).await?;
-    Ok(Json(json!({
+    Ok(Json(sessions_of(&state.records.db, &org, &q, &s).await?))
+}
+
+/// The visits of one person: theirs, or a signed-out device's own.
+fn person_filter(actor: &str) -> Document {
+    if product::is_visitor(actor) {
+        doc! { "deviceId": &actor[2..], "userId": Bson::Null }
+    } else {
+        doc! { "userId": actor }
+    }
+}
+
+pub async fn sessions_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    s: &SessionQuery,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
+    let mut f = doc! { "orgId": org, "startedAt": { "$gte": DateTime::from_millis(w.from), "$lt": DateTime::from_millis(w.to) } };
+    narrow.apply(&mut f);
+    if let Some(who) = s.person.as_deref().filter(|p| !p.is_empty()) {
+        f.extend(person_filter(who));
+    }
+    let (errors, frustrated) = (
+        doc! { "errorCount": { "$gt": 0 } },
+        doc! { "frustrationCount": { "$gt": 0 } },
+    );
+    match s.problem.as_deref().unwrap_or_default() {
+        "" => {}
+        "errors" => f.extend(errors),
+        "frustration" => f.extend(frustrated),
+        "any" => {
+            f.insert("$or", vec![errors, frustrated]);
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "Choose a problem: errors, frustration or any.",
+            ));
+        }
+    }
+    let page = s.page.unwrap_or(1).clamp(1, 100_000);
+    let size = s.page_size.unwrap_or(25).clamp(1, 100);
+    let c = store::coll(db, SESSIONS);
+    let total = c.count_documents(f.clone()).await?;
+    let rows: Vec<Document> = c
+        .find(f)
+        .sort(doc! { "startedAt": -1, "_id": -1 })
+        .skip((page - 1) * size.unsigned_abs())
+        .limit(size)
+        .await?
+        .try_collect()
+        .await?;
+    let list: Vec<product::Sess> = rows.iter().map(store::sess_of).collect();
+    let owners = store::session_owners(db, org, &list).await?;
+    Ok(json!({
         "window": window_json(&w),
-        "total": list.len(),
-        "sessions": list.iter().take(200).map(|s| sess_json(s, &owners)).collect::<Vec<_>>(),
-    })))
+        "total": total,
+        "sessions": list.iter().map(|s| sess_json(s, &owners)).collect::<Vec<_>>(),
+    }))
 }
 
 async fn session(
@@ -439,19 +540,18 @@ async fn session(
         return Err(ApiError::not_found("No such session."));
     };
     let s = store::sess_of(&found);
-    let (evs, _) = store::events_between(
-        db,
-        &org,
-        0,
-        store::now() + 3_600_000,
-        &Narrow::default(),
-        doc! { "sessionId": &id },
-    )
-    .await?;
+    let rows: Vec<Document> = store::coll(db, EVENTS)
+        .find(doc! { "orgId": &org, "sessionId": &id })
+        .sort(doc! { "occurredAt": 1 })
+        .limit(500)
+        .await?
+        .try_collect()
+        .await?;
+    let evs: Vec<Ev> = rows.iter().map(store::ev_of).collect();
     let owners = store::owners_for(db, &org, &evs).await?;
     Ok(Json(json!({
         "session": sess_json(&s, &owners),
-        "events": evs.iter().take(500).map(|e| ev_json(e, &owners)).collect::<Vec<_>>(),
+        "events": evs.iter().map(|e| ev_json(e, &owners)).collect::<Vec<_>>(),
     })))
 }
 
@@ -463,23 +563,31 @@ async fn screens(
     Query(n): Query<NameQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(screens_of(&state.records.db, &org, &q, n.name).await?))
+}
+
+pub async fn screens_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    name: Option<String>,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let sessions =
-        store::sessions_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
-    let detail = n
-        .name
+        store::events_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let (sessions, capped) =
+        store::sessions_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let truncated = truncated || capped;
+    let owners = store::owners_for(db, org, &evs).await?;
+    let detail = name
         .filter(|s| !s.is_empty())
         .map(|name| product::screen_detail(&name, &evs, &owners, &w));
-    Ok(Json(json!({
+    Ok(json!({
         "window": window_json(&w),
         "screens": product::screen_rows(&evs, &sessions, &owners),
         "detail": detail,
         "truncated": truncated,
-    })))
+    }))
 }
 
 async fn elements(
@@ -489,27 +597,30 @@ async fn elements(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(elements_of(&state.records.db, &org, &q).await?))
+}
+
+pub async fn elements_of(db: &Database, org: &str, q: &PeriodQuery) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
+        store::events_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let owners = store::owners_for(db, org, &evs).await?;
     let clicks = evs.iter().filter(|e| e.name == ingest::ELEMENT_CLICK);
-    Ok(Json(json!({
+    Ok(json!({
         "window": window_json(&w),
         "elements": product::element_rows(&evs, &owners),
         "series": product::count_series(clicks, &owners, &w),
         "truncated": truncated,
-    })))
+    }))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FunnelBody {
+pub struct FunnelBody {
     #[serde(default)]
-    steps: String,
+    pub steps: String,
     #[serde(default)]
-    window_days: Option<f64>,
+    pub window_days: Option<f64>,
 }
 
 async fn funnel(
@@ -520,7 +631,16 @@ async fn funnel(
     Json(body): Json<FunnelBody>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
+    Ok(Json(funnel_of(&state.records.db, &org, &q, &body).await?))
+}
+
+pub async fn funnel_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    body: &FunnelBody,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let steps = product::parse_steps(&body.steps);
     if let Err(message) = product::check_steps(&steps) {
         let mut e = FieldErrors::new();
@@ -534,25 +654,24 @@ async fn funnel(
         return Err(ApiError::invalid(e));
     }
     let window_ms = (days * period::DAY_MS as f64) as i64;
-    let db = &state.records.db;
     // A journey begun in the period may finish after it.
     let until = (w.to + window_ms).min(store::now());
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, until, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
+        store::events_between(db, org, w.from, until, &narrow, Document::new()).await?;
+    let owners = store::owners_for(db, org, &evs).await?;
     let people = product::times_by_person(&evs, &steps, &owners);
     let result = product::compute_funnel(people.values(), steps.len(), w.from, w.to, window_ms);
-    Ok(Json(
+    Ok(
         json!({ "window": window_json(&w), "steps": steps, "result": result, "truncated": truncated }),
-    ))
+    )
 }
 
 #[derive(Deserialize, Default)]
-struct RetentionQuery {
+pub struct RetentionQuery {
     #[serde(default)]
-    basis: Option<String>,
+    pub basis: Option<String>,
     #[serde(default)]
-    weekly: Option<bool>,
+    pub weekly: Option<bool>,
 }
 
 async fn retention(
@@ -563,15 +682,23 @@ async fn retention(
     Query(r): Query<RetentionQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(retention_of(&state.records.db, &org, &q, &r).await?))
+}
+
+pub async fn retention_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    r: &RetentionQuery,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let now = store::now();
     let weekly = r.weekly.unwrap_or(false);
     let signed_up = r.basis.as_deref() == Some("signed-up");
     // Cohorts start in the period; their return is read up to today.
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, now + 1, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
+        store::events_between(db, org, w.from, now + 1, &narrow, Document::new()).await?;
+    let owners = store::owners_for(db, org, &evs).await?;
     let activity = product::actor_days(&evs, &owners, w.offset);
     let (first, last) = (day_key(w.from, w.offset), day_key(w.to - 1, w.offset));
     let starts: HashMap<String, String> = if signed_up {
@@ -589,15 +716,13 @@ async fn retention(
     } else {
         let seen = product::first_seen(&activity, &first, &last);
         let actors: Vec<String> = seen.keys().cloned().collect();
-        let earlier = store::seen_before(db, &org, &actors, w.from).await?;
+        let earlier = store::seen_before(db, org, &actors, w.from).await?;
         seen.into_iter()
             .filter(|(a, _)| !earlier.contains(a))
             .collect()
     };
     let table = product::compute_retention(&starts, &activity, weekly, &day_key(now, w.offset));
-    Ok(Json(
-        json!({ "window": window_json(&w), "retention": table, "truncated": truncated }),
-    ))
+    Ok(json!({ "window": window_json(&w), "retention": table, "truncated": truncated }))
 }
 
 async fn time_spent(
@@ -607,27 +732,23 @@ async fn time_spent(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
-    let sessions =
-        store::sessions_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let devices: Vec<String> = sessions
-        .iter()
-        .filter(|s| s.user.is_none())
-        .map(|s| s.device.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let owners = store::device_owners(db, &org, &devices).await?;
-    Ok(Json(
+    Ok(Json(time_spent_of(&state.records.db, &org, &q).await?))
+}
+
+pub async fn time_spent_of(db: &Database, org: &str, q: &PeriodQuery) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
+    let (sessions, _) =
+        store::sessions_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let owners = store::session_owners(db, org, &sessions).await?;
+    Ok(
         json!({ "window": window_json(&w), "timeSpent": product::time_spent(&sessions, &owners, &w) }),
-    ))
+    )
 }
 
 #[derive(Deserialize, Default)]
-struct SearchQuery {
+pub struct SearchQuery {
     #[serde(default)]
-    q: Option<String>,
+    pub q: Option<String>,
 }
 
 async fn users(
@@ -638,11 +759,19 @@ async fn users(
     Query(s): Query<SearchQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let (w, narrow) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(users_of(&state.records.db, &org, &q, s).await?))
+}
+
+pub async fn users_of(
+    db: &Database,
+    org: &str,
+    q: &PeriodQuery,
+    s: SearchQuery,
+) -> ApiResult<Value> {
+    let (w, narrow) = scope(db, org, q).await?;
     let (evs, truncated) =
-        store::events_between(db, &org, w.from, w.to, &narrow, Document::new()).await?;
-    let owners = store::owners_for(db, &org, &evs).await?;
+        store::events_between(db, org, w.from, w.to, &narrow, Document::new()).await?;
+    let owners = store::owners_for(db, org, &evs).await?;
     let needle = s.q.unwrap_or_default().trim().to_lowercase();
     let mut people: HashMap<String, (i64, HashSet<&str>, i64, i64, &str)> = HashMap::new();
     for e in &evs {
@@ -671,9 +800,7 @@ async fn users(
     list.sort_by(|a, b| b["lastSeenAt"].as_str().cmp(&a["lastSeenAt"].as_str()));
     let total = list.len();
     list.truncate(200);
-    Ok(Json(
-        json!({ "window": window_json(&w), "total": total, "users": list, "truncated": truncated }),
-    ))
+    Ok(json!({ "window": window_json(&w), "total": total, "users": list, "truncated": truncated }))
 }
 
 async fn user_profile(
@@ -683,17 +810,14 @@ async fn user_profile(
     Query(q): Query<PeriodQuery>,
 ) -> ApiResult<Json<Value>> {
     state.org(&headers, &org).await?;
-    let offset = period::offset_of(&q);
     let db = &state.records.db;
+    let (w, _) = scope(db, &org, &q).await?;
+    let offset = w.offset;
     let now = store::now();
-    let who = if product::is_visitor(&actor) {
-        doc! { "deviceId": &actor[2..], "userId": Bson::Null }
-    } else {
-        doc! { "userId": &actor }
-    };
+    let who = person_filter(&actor);
     // The calendar the profile reads: a year of months, and every day of the last month.
     let from = now - 400 * period::DAY_MS;
-    let list =
+    let (list, _) =
         store::sessions_between(db, &org, from, now + 1, &Narrow::default(), who.clone()).await?;
     let rows = product::day_rows(&list, offset);
     let app_time = product::member_app_time(&rows, &day_key(now, offset));
@@ -744,10 +868,22 @@ async fn board(
             "Test runs are for dashapp's platform team.",
         ));
     }
-    let (w, _) = scope(&q)?;
-    let db = &state.records.db;
+    Ok(Json(
+        board_of(&state.records.db, &org, &area, &q, s.suite).await?,
+    ))
+}
+
+/// One dashboard; who may read `testing` is the caller's to check.
+pub async fn board_of(
+    db: &Database,
+    org: &str,
+    area: &str,
+    q: &PeriodQuery,
+    suite: Option<String>,
+) -> ApiResult<Value> {
+    let (w, _) = scope(db, org, q).await?;
     let now = store::now();
-    let suite = s.suite.filter(|x| !x.is_empty() && x != "all");
+    let suite = suite.filter(|x| !x.is_empty() && x != "all");
     if let Some(x) = &suite
         && !["unit", "e2e", "stress"].contains(&x.as_str())
     {
@@ -755,13 +891,13 @@ async fn board(
             "Choose a suite: unit, e2e or stress.",
         ));
     }
-    let b = match area.as_str() {
-        "testing" => boards::testing(db, &org, &w, suite.as_deref()).await?,
-        other => boards::load(db, &org, other, &w, now)
+    let b = match area {
+        "testing" => boards::testing(db, org, &w, suite.as_deref()).await?,
+        other => boards::load(db, org, other, &w, now)
             .await?
             .ok_or_else(|| ApiError::not_found("No such dashboard."))?,
     };
-    Ok(Json(json!({ "window": window_json(&w), "board": b })))
+    Ok(json!({ "window": window_json(&w), "board": b }))
 }
 
 // ---- Alerts ----
@@ -902,17 +1038,17 @@ mod tests {
             platform: Some("ios".into()),
             ..PeriodQuery::default()
         };
-        let (w, n) = scope(&q).unwrap();
+        let (w, n) = scope_at(&q, store::now()).unwrap();
         assert_eq!((w.days, n.platform.as_deref()), (7, Some("ios")));
         let all = PeriodQuery {
             platform: Some("all".into()),
             ..PeriodQuery::default()
         };
-        assert_eq!(scope(&all).unwrap().1.platform, None);
+        assert_eq!(scope_at(&all, store::now()).unwrap().1.platform, None);
         let bad = PeriodQuery {
             platform: Some("tv".into()),
             ..PeriodQuery::default()
         };
-        assert!(scope(&bad).is_err());
+        assert!(scope_at(&bad, store::now()).is_err());
     }
 }

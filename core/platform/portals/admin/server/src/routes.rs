@@ -5,8 +5,10 @@ use crate::Admin;
 use crate::approvals::{self, Decision, Refusal};
 use crate::categories;
 use crate::email;
+use crate::people::{self, Caller};
+use crate::people_routes;
 use crate::rbac;
-use crate::settings::{self, Uploads};
+use crate::settings;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
@@ -43,11 +45,6 @@ pub fn router(ext: Arc<Admin>) -> Router<AppState> {
             get(get_branding).put(put_branding),
         )
         .route("/o/{org}/admin/settings/app", get(get_app).put(put_app))
-        .route("/o/{org}/admin/settings/uploads", get(all_uploads))
-        .route(
-            "/o/{org}/admin/settings/uploads/{surface}",
-            get(get_uploads).put(put_uploads),
-        )
         .route("/o/{org}/admin/categories", post(create_category))
         .route(
             "/o/{org}/admin/categories/{id}",
@@ -59,6 +56,7 @@ pub fn router(ext: Arc<Admin>) -> Router<AppState> {
             "/o/{org}/admin/email-validations/{id}/revalidate",
             post(revalidate_email),
         )
+        .merge(people_routes::router())
         .layer(Extension(ext))
 }
 
@@ -97,18 +95,20 @@ async fn member(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<S
 async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     let (user, access) = state.org(headers, org).await?;
     if limited(&user, &access) {
-        return Err(ApiError::forbidden(
-            "Only organization owners and admins can do this.",
-        ));
+        return Err(manager_only());
     }
     Ok(user.email)
 }
 
-fn invalid(fields: FieldErrors) -> ApiError {
+pub fn manager_only() -> ApiError {
+    ApiError::forbidden("Only organization owners and admins can do this.")
+}
+
+pub fn invalid(fields: FieldErrors) -> ApiError {
     ApiError::invalid(fields)
 }
 
-fn one(key: &str, message: &str) -> ApiError {
+pub fn one(key: &str, message: &str) -> ApiError {
     let mut e = FieldErrors::new();
     e.insert(key.into(), message.into());
     invalid(e)
@@ -118,7 +118,7 @@ fn conflict_of(current: &RecordView) -> ApiError {
     ApiError::conflict(current.json())
 }
 
-async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
+pub async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiResult<RecordView> {
     records
         .get(org, module, id)
         .await?
@@ -127,7 +127,7 @@ async fn live(records: &Records, org: &str, module: &str, id: &str) -> ApiResult
 }
 
 /// Writes `set` over the current values at `version`.
-async fn save(
+pub async fn save(
     records: &Records,
     org: &str,
     module: &str,
@@ -155,7 +155,12 @@ async fn save(
     }
 }
 
-async fn answer(records: &Records, org: &str, module: &str, view: RecordView) -> ApiResult<Value> {
+pub async fn answer(
+    records: &Records,
+    org: &str,
+    module: &str,
+    view: RecordView,
+) -> ApiResult<Value> {
     let m = records.module(module)?;
     let mut views = [view];
     records.with_refs(org, m, &mut views).await?;
@@ -170,9 +175,9 @@ struct Versioned {
 // ---- Roles ----
 
 #[derive(Deserialize)]
-struct RecordInput {
-    values: Map<String, Value>,
-    version: Option<i64>,
+pub struct RecordInput {
+    pub values: Map<String, Value>,
+    pub version: Option<i64>,
 }
 
 /// The values a person may give a role (its permissions change only through `save_permissions`).
@@ -183,7 +188,22 @@ fn role_values(input: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-/// `POST roles`: a new custom role, with no access until its permissions are saved.
+/// A new custom role, with no access until its permissions are saved.
+pub async fn add_role(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &Map<String, Value>,
+) -> ApiResult<RecordView> {
+    let mut values = role_values(input);
+    values.insert("system".into(), json!(false));
+    values.insert("permissions".into(), json!("{}"));
+    values.insert("permissionCount".into(), json!(0));
+    records
+        .create(org, "roles", &values, None, &Actor::person(by))
+        .await
+}
+
 async fn create_role(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -191,21 +211,32 @@ async fn create_role(
     Json(input): Json<RecordInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = manager(&state, &headers, &org).await?;
-    let mut values = role_values(&input.values);
-    values.insert("system".into(), json!(false));
-    values.insert("permissions".into(), json!("{}"));
-    values.insert("permissionCount".into(), json!(0));
-    let view = state
-        .records
-        .create(&org, "roles", &values, None, &Actor::person(&email))
-        .await?;
+    let view = add_role(&state.records, &org, &email, &input.values).await?;
     Ok((
         StatusCode::CREATED,
         Json(answer(&state.records, &org, "roles", view).await?),
     ))
 }
 
-/// `PUT roles/{id}`: name, description and status. The key never changes; a system role keeps its name.
+/// A role's name, description and status. The key never changes; a system role keeps its name.
+pub async fn edit_role(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    input: &Map<String, Value>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let current = live(records, org, "roles", id).await?;
+    let mut set = role_values(input);
+    set.remove("key");
+    if current.values.get("system").and_then(Value::as_bool) == Some(true) {
+        set.remove("name");
+    }
+    let version = version.unwrap_or(current.version);
+    save(records, org, "roles", &current, set, version, by).await
+}
+
 async fn update_role(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -213,32 +244,40 @@ async fn update_role(
     Json(input): Json<RecordInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let version = input
-        .version
-        .ok_or_else(|| ApiError::bad_request("version is required."))?;
-    let current = live(&state.records, &org, "roles", &id).await?;
-    let mut set = role_values(&input.values);
-    set.remove("key");
-    if current.values.get("system").and_then(Value::as_bool) == Some(true) {
-        set.remove("name");
+    if input.version.is_none() {
+        return Err(ApiError::bad_request("version is required."));
     }
-    let view = save(
-        &state.records,
-        &org,
-        "roles",
-        &current,
-        set,
-        version,
-        &email,
-    )
-    .await?;
-    Ok(Json(answer(&state.records, &org, "roles", view).await?))
+    let records = &state.records;
+    let view = edit_role(records, &org, &email, &id, &input.values, input.version).await?;
+    Ok(Json(answer(records, &org, "roles", view).await?))
 }
 
 #[derive(Deserialize)]
 struct PermissionsInput {
     permissions: Map<String, Value>,
     version: i64,
+}
+
+/// What a role may do in each portal, instead of what it could before.
+pub async fn set_permissions(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    permissions: &Map<String, Value>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let matrix = rbac::normalize(permissions, &catalog().ids()).map_err(invalid)?;
+    let current = live(records, org, "roles", id).await?;
+    let set = Map::from_iter([
+        (
+            "permissions".to_owned(),
+            json!(serde_json::to_string(&matrix).unwrap_or_default()),
+        ),
+        ("permissionCount".to_owned(), json!(matrix.len())),
+    ]);
+    let version = version.unwrap_or(current.version);
+    save(records, org, "roles", &current, set, version, by).await
 }
 
 async fn save_permissions(
@@ -248,25 +287,31 @@ async fn save_permissions(
     Json(input): Json<PermissionsInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let matrix = rbac::normalize(&input.permissions, &catalog().ids()).map_err(invalid)?;
-    let current = live(&state.records, &org, "roles", &id).await?;
-    let mut set = Map::new();
-    set.insert(
-        "permissions".into(),
-        Value::String(serde_json::to_string(&matrix).unwrap_or_default()),
-    );
-    set.insert("permissionCount".into(), json!(matrix.len()));
-    let view = save(
-        &state.records,
-        &org,
-        "roles",
-        &current,
-        set,
-        input.version,
-        &email,
-    )
-    .await?;
-    Ok(Json(answer(&state.records, &org, "roles", view).await?))
+    let records = &state.records;
+    let version = Some(input.version);
+    let view = set_permissions(records, &org, &email, &id, &input.permissions, version).await?;
+    Ok(Json(answer(records, &org, "roles", view).await?))
+}
+
+pub async fn remove_role(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    version: Option<i64>,
+) -> ApiResult<()> {
+    let current = live(records, org, "roles", id).await?;
+    if current.values.get("system").and_then(Value::as_bool) == Some(true) {
+        return Err(ApiError::forbidden("A system role cannot be deleted."));
+    }
+    match records
+        .set_deleted(org, "roles", id, true, version, &Actor::person(by))
+        .await?
+    {
+        Outcome::Done(_) => Ok(()),
+        Outcome::Conflict(c) => Err(conflict_of(&c)),
+        Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
+    }
 }
 
 async fn delete_role(
@@ -276,19 +321,8 @@ async fn delete_role(
     Query(q): Query<Versioned>,
 ) -> ApiResult<StatusCode> {
     let email = manager(&state, &headers, &org).await?;
-    let current = live(&state.records, &org, "roles", &id).await?;
-    if current.values.get("system").and_then(Value::as_bool) == Some(true) {
-        return Err(ApiError::forbidden("A system role cannot be deleted."));
-    }
-    match state
-        .records
-        .set_deleted(&org, "roles", &id, true, q.version, &Actor::person(&email))
-        .await?
-    {
-        Outcome::Done(_) => Ok(StatusCode::NO_CONTENT),
-        Outcome::Conflict(c) => Err(conflict_of(&c)),
-        Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
-    }
+    remove_role(&state.records, &org, &email, &id, q.version).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -338,14 +372,14 @@ async fn access(
 
 // ---- Approvals ----
 
-/// `POST approvals`: any member raises a request. It starts pending, asked by them, and undecided, whatever is sent.
-async fn raise_approval(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<RecordInput>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let email = member(&state, &headers, &org).await?;
+/// A new request. It starts pending, asked by `by`, and undecided, whatever is sent. Asking for access goes through
+/// [`people::ask_portals`], which knows what the person has.
+pub async fn raise(
+    records: &Records,
+    org: &str,
+    by: &str,
+    input: &Map<String, Value>,
+) -> ApiResult<RecordView> {
     let mut values: Map<String, Value> = [
         "title",
         "type",
@@ -358,14 +392,23 @@ async fn raise_approval(
         "attachment",
     ]
     .iter()
-    .filter_map(|k| input.values.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+    .filter_map(|k| input.get(*k).map(|v| ((*k).to_owned(), v.clone())))
     .collect();
     values.insert("status".into(), json!("pending"));
-    values.insert("requestedBy".into(), json!(email));
-    let view = state
-        .records
-        .create(&org, "approvals", &values, None, &Actor::person(&email))
-        .await?;
+    values.insert("requestedBy".into(), json!(people::address(by)));
+    records
+        .create(org, "approvals", &values, None, &Actor::person(by))
+        .await
+}
+
+async fn raise_approval(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<RecordInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let email = member(&state, &headers, &org).await?;
+    let view = raise(&state.records, &org, &email, &input.values).await?;
     Ok((
         StatusCode::CREATED,
         Json(answer(&state.records, &org, "approvals", view).await?),
@@ -379,45 +422,78 @@ struct DecideInput {
     version: i64,
 }
 
+/// Approves or denies a request. Approving a request for portals also asks for that change of access, under the
+/// reviewer's name and the same rules as on the Members page; when those refuse it, nothing is decided.
+pub async fn settle(
+    records: &Records,
+    org: &str,
+    who: &Caller,
+    id: &str,
+    decision: &str,
+    notes: Option<&str>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    who.must_manage()?;
+    let decision = Decision::parse(decision)
+        .ok_or_else(|| ApiError::bad_request("Decide approve or deny."))?;
+    let current = live(records, org, "approvals", id).await?;
+    let version = version.unwrap_or(current.version);
+    let reviewer = people::address(&who.email);
+    let mut set = approvals::decide(&current.values, &reviewer, decision, notes, &now_rfc3339())
+        .map_err(|r| match r {
+            Refusal::AlreadyReviewed => ApiError::new(StatusCode::CONFLICT, r.message()),
+            Refusal::OwnRequest => ApiError::forbidden(r.message()),
+            Refusal::NotesTooLong => one("reviewNotes", r.message()),
+        })?;
+    if current.version != version {
+        return Err(conflict_of(&current));
+    }
+    if str_of(&current.values, "requestedBy").is_empty() {
+        set.insert(
+            "requestedBy".into(),
+            json!(people::address(&current.created_by)),
+        );
+    }
+    if decision == Decision::Approve {
+        people::grant_portals(records, org, who, &current).await?;
+    }
+    save(
+        records,
+        org,
+        "approvals",
+        &current,
+        set,
+        version,
+        &who.email,
+    )
+    .await
+}
+
 async fn decide(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
     Json(input): Json<DecideInput>,
 ) -> ApiResult<Json<Value>> {
-    let email = manager(&state, &headers, &org).await?;
-    let decision = Decision::parse(&input.decision)
-        .ok_or_else(|| ApiError::bad_request("Decide approve or deny."))?;
-    let current = live(&state.records, &org, "approvals", &id).await?;
-    let set = approvals::decide(
-        &current.values,
-        &email,
-        decision,
-        input.notes.as_deref(),
-        &now_rfc3339(),
-    )
-    .map_err(|r| match r {
-        Refusal::AlreadyReviewed => ApiError::new(StatusCode::CONFLICT, r.message()),
-        Refusal::OwnRequest => ApiError::forbidden(r.message()),
-        Refusal::NotesTooLong => one("reviewNotes", r.message()),
-    })?;
-    let view = save(
-        &state.records,
+    let who = Caller::signed_in(&state, &headers, &org).await?;
+    let records = &state.records;
+    let view = settle(
+        records,
         &org,
-        "approvals",
-        &current,
-        set,
-        input.version,
-        &email,
+        &who,
+        &id,
+        &input.decision,
+        input.notes.as_deref(),
+        Some(input.version),
     )
     .await?;
-    Ok(Json(answer(&state.records, &org, "approvals", view).await?))
+    Ok(Json(answer(records, &org, "approvals", view).await?))
 }
 
 // ---- Settings ----
 
 /// The record of `module` whose `field` is `value` (the settings record of its kind).
-async fn settings_record(
+pub async fn settings_record(
     records: &Records,
     org: &str,
     module: &str,
@@ -434,6 +510,43 @@ struct SettingsInput {
     values: Map<String, Value>,
     /// The version the page edited; absent when it created the record.
     version: Option<i64>,
+}
+
+/// Saves the organization's brand; values left out stay as they are.
+pub async fn save_branding(
+    records: &Records,
+    org: &str,
+    by: &str,
+    mut values: Map<String, Value>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let errors = settings::check_branding(&values);
+    if !errors.is_empty() {
+        return Err(invalid(errors));
+    }
+    values.insert("key".into(), json!("default"));
+    let existing = settings_record(records, org, "branding", "key", "default").await?;
+    upsert(records, org, "branding", existing, values, version, by).await
+}
+
+/// Saves the app settings; values left out stay as they are.
+pub async fn save_app(
+    records: &Records,
+    org: &str,
+    by: &str,
+    mut values: Map<String, Value>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let errors = settings::check_app(&values);
+    if !errors.is_empty() {
+        return Err(invalid(errors));
+    }
+    values.insert("key".into(), json!("default"));
+    values
+        .entry("name")
+        .or_insert_with(|| json!("App settings"));
+    let existing = settings_record(records, org, "app-settings", "key", "default").await?;
+    upsert(records, org, "app-settings", existing, values, version, by).await
 }
 
 /// Creates the settings record, or writes over it (at the page's version).
@@ -480,23 +593,7 @@ async fn put_branding(
     Json(input): Json<SettingsInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let errors = settings::check_branding(&input.values);
-    if !errors.is_empty() {
-        return Err(invalid(errors));
-    }
-    let mut values = input.values;
-    values.insert("key".into(), json!("default"));
-    let existing = settings_record(&state.records, &org, "branding", "key", "default").await?;
-    let view = upsert(
-        &state.records,
-        &org,
-        "branding",
-        existing,
-        values,
-        input.version,
-        &email,
-    )
-    .await?;
+    let view = save_branding(&state.records, &org, &email, input.values, input.version).await?;
     Ok(Json(settings_answer(Some(&view))))
 }
 
@@ -520,103 +617,8 @@ async fn put_app(
     Json(input): Json<SettingsInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let errors = settings::check_app(&input.values);
-    if !errors.is_empty() {
-        return Err(invalid(errors));
-    }
-    let mut values = input.values;
-    values.insert("key".into(), json!("default"));
-    values
-        .entry("name")
-        .or_insert_with(|| json!("App settings"));
-    let existing = settings_record(&state.records, &org, "app-settings", "key", "default").await?;
-    let view = upsert(
-        &state.records,
-        &org,
-        "app-settings",
-        existing,
-        values,
-        input.version,
-        &email,
-    )
-    .await?;
+    let view = save_app(&state.records, &org, &email, input.values, input.version).await?;
     Ok(Json(settings_answer(Some(&view))))
-}
-
-fn surface_of(raw: &str) -> ApiResult<&'static str> {
-    settings::SURFACES
-        .iter()
-        .map(|(s, _)| *s)
-        .find(|s| *s == raw)
-        .ok_or_else(|| ApiError::not_found("Unknown upload surface."))
-}
-
-fn uploads_answer(surface: &str, record: Option<&RecordView>) -> Value {
-    let u = record.map_or_else(
-        || Uploads::defaults(surface),
-        |r| Uploads::from_values(surface, &r.values),
-    );
-    json!({
-        "surface": surface,
-        "settings": u.to_json(),
-        "version": record.map(|r| r.version),
-        "id": record.map(|r| r.id.clone()),
-        "updatedAt": record.map(|r| r.updated_at.clone()),
-    })
-}
-
-async fn all_uploads(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
-    let mut items = Vec::new();
-    for (surface, _) in settings::SURFACES {
-        let r =
-            settings_record(&state.records, &org, "upload-settings", "surface", surface).await?;
-        items.push(uploads_answer(surface, r.as_ref()));
-    }
-    Ok(Json(json!({ "items": items })))
-}
-
-async fn get_uploads(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, surface)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
-    let surface = surface_of(&surface)?;
-    let r = settings_record(&state.records, &org, "upload-settings", "surface", surface).await?;
-    Ok(Json(uploads_answer(surface, r.as_ref())))
-}
-
-async fn put_uploads(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, surface)): Path<(String, String)>,
-    Json(input): Json<SettingsInput>,
-) -> ApiResult<Json<Value>> {
-    let email = manager(&state, &headers, &org).await?;
-    let surface = surface_of(&surface)?;
-    let existing =
-        settings_record(&state.records, &org, "upload-settings", "surface", surface).await?;
-    let mut u = existing.as_ref().map_or_else(
-        || Uploads::defaults(surface),
-        |r| Uploads::from_values(surface, &r.values),
-    );
-    u.apply(&input.values).map_err(invalid)?;
-    let view = upsert(
-        &state.records,
-        &org,
-        "upload-settings",
-        existing,
-        u.to_values(),
-        input.version,
-        &email,
-    )
-    .await?;
-    Ok(Json(uploads_answer(surface, Some(&view))))
 }
 
 // ---- Categories ----
@@ -627,7 +629,7 @@ struct CategoryInput {
     version: Option<i64>,
 }
 
-fn str_of<'a>(v: &'a Map<String, Value>, k: &str) -> &'a str {
+pub fn str_of<'a>(v: &'a Map<String, Value>, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("").trim()
 }
 
@@ -665,25 +667,19 @@ async fn check_category(
     Ok(slug)
 }
 
-async fn create_category(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<CategoryInput>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let email = manager(&state, &headers, &org).await?;
-    let mut values = input.values;
+/// A new category; the level decides what may be its parent.
+pub async fn add_category(
+    records: &Records,
+    org: &str,
+    by: &str,
+    mut values: Map<String, Value>,
+) -> ApiResult<RecordView> {
     let level = str_of(&values, "level").to_owned();
-    let parent_id = values
-        .get("parent")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let parent_id = Some(str_of(&values, "parent").to_owned()).filter(|s| !s.is_empty());
     let parent_level = match &parent_id {
         Some(id) => {
-            let p = state
-                .records
-                .get(&org, "categories", id)
+            let p = records
+                .get(org, "categories", id)
                 .await?
                 .filter(|r| r.deleted_at.is_none())
                 .ok_or_else(|| one("parent", "Choose an existing category."))?;
@@ -692,20 +688,47 @@ async fn create_category(
         None => None,
     };
     categories::check_parent(&level, parent_level.as_deref()).map_err(|m| one("parent", &m))?;
-    let slug = check_category(&state.records, &org, &values, parent_id.as_deref(), None).await?;
+    let slug = check_category(records, org, &values, parent_id.as_deref(), None).await?;
     values.insert("slug".into(), json!(slug));
-    values.insert(
-        "parent".into(),
-        parent_id.map_or(Value::Null, Value::String),
-    );
-    let view = state
-        .records
-        .create(&org, "categories", &values, None, &Actor::person(&email))
-        .await?;
+    values.insert("parent".into(), json!(parent_id));
+    records
+        .create(org, "categories", &values, None, &Actor::person(by))
+        .await
+}
+
+async fn create_category(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<CategoryInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let email = manager(&state, &headers, &org).await?;
+    let view = add_category(&state.records, &org, &email, input.values).await?;
     Ok((
         StatusCode::CREATED,
         Json(answer(&state.records, &org, "categories", view).await?),
     ))
+}
+
+/// Changes a category. The level and the parent stay as created: moving a branch would break the levels under it.
+pub async fn edit_category(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    mut set: Map<String, Value>,
+    version: Option<i64>,
+) -> ApiResult<RecordView> {
+    let current = live(records, org, "categories", id).await?;
+    set.remove("level");
+    set.remove("parent");
+    let mut merged = current.values.clone();
+    merged.extend(set.clone());
+    let parent = Some(str_of(&current.values, "parent")).filter(|p| !p.is_empty());
+    let slug = check_category(records, org, &merged, parent, Some(id)).await?;
+    set.insert("slug".into(), json!(slug));
+    let version = version.unwrap_or(current.version);
+    save(records, org, "categories", &current, set, version, by).await
 }
 
 async fn update_category(
@@ -715,51 +738,24 @@ async fn update_category(
     Json(input): Json<CategoryInput>,
 ) -> ApiResult<Json<Value>> {
     let email = manager(&state, &headers, &org).await?;
-    let current = live(&state.records, &org, "categories", &id).await?;
-    // The level and the parent stay as created: moving a branch would break the levels under it.
-    let mut set = input.values;
-    set.remove("level");
-    set.remove("parent");
-    let mut merged = current.values.clone();
-    merged.extend(set.clone());
-    let parent = current
-        .values
-        .get("parent")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let slug = check_category(&state.records, &org, &merged, parent.as_deref(), Some(&id)).await?;
-    set.insert("slug".into(), json!(slug));
-    let version = input.version.unwrap_or(current.version);
-    let view = save(
-        &state.records,
-        &org,
-        "categories",
-        &current,
-        set,
-        version,
-        &email,
-    )
-    .await?;
-    Ok(Json(
-        answer(&state.records, &org, "categories", view).await?,
-    ))
+    let records = &state.records;
+    let view = edit_category(records, &org, &email, &id, input.values, input.version).await?;
+    Ok(Json(answer(records, &org, "categories", view).await?))
 }
 
-/// Deletes a category and everything under it (soft: each can be restored).
-async fn delete_category(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Query(q): Query<Versioned>,
-) -> ApiResult<Json<Value>> {
-    let email = manager(&state, &headers, &org).await?;
-    let root = live(&state.records, &org, "categories", &id).await?;
-    if let Some(v) = q.version
-        && v != root.version
-    {
+/// Deletes a category and everything under it (soft: each can be restored). Answers how many went.
+pub async fn remove_category(
+    records: &Records,
+    org: &str,
+    by: &str,
+    id: &str,
+    version: Option<i64>,
+) -> ApiResult<usize> {
+    let root = live(records, org, "categories", id).await?;
+    if version.is_some_and(|v| v != root.version) {
         return Err(conflict_of(&root));
     }
-    let all = state.records.all(&org, "categories", &Map::new()).await?;
+    let all = records.all(org, "categories", &Map::new()).await?;
     let nodes: Vec<(String, Option<String>)> = all
         .iter()
         .map(|c| {
@@ -772,23 +768,32 @@ async fn delete_category(
             )
         })
         .collect();
-    let under = categories::descendants(&nodes, &id);
-    let actor = Actor::person(&email);
+    let under = categories::descendants(&nodes, id);
+    let actor = Actor::person(by);
     for child in &under {
-        state
-            .records
-            .set_deleted(&org, "categories", child, true, None, &actor)
+        records
+            .set_deleted(org, "categories", child, true, None, &actor)
             .await?;
     }
-    match state
-        .records
-        .set_deleted(&org, "categories", &id, true, Some(root.version), &actor)
+    match records
+        .set_deleted(org, "categories", id, true, Some(root.version), &actor)
         .await?
     {
-        Outcome::Done(_) => Ok(Json(json!({ "deleted": under.len() + 1 }))),
+        Outcome::Done(_) => Ok(under.len() + 1),
         Outcome::Conflict(c) => Err(conflict_of(&c)),
         Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
     }
+}
+
+async fn delete_category(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Query(q): Query<Versioned>,
+) -> ApiResult<Json<Value>> {
+    let email = manager(&state, &headers, &org).await?;
+    let deleted = remove_category(&state.records, &org, &email, &id, q.version).await?;
+    Ok(Json(json!({ "deleted": deleted })))
 }
 
 // ---- Email validations ----
@@ -818,11 +823,39 @@ async fn run_check(
     from: Option<&str>,
 ) -> ApiResult<Value> {
     let (address, flags) = email::check(ext.verifier.as_ref(), raw).await;
-    let values = email::record_values(&address, &flags, portal, by, from);
+    let values = email::record_values(&address, &flags, portal, &people::address(by), from);
     let view = records
         .create(org, "email-validations", &values, None, &Actor::person(by))
         .await?;
     Ok(validation_answer(&view))
+}
+
+/// Checks an address and keeps the result; `portal` is where it was asked.
+pub async fn new_check(
+    ext: &Admin,
+    records: &Records,
+    org: &str,
+    by: &str,
+    address: &str,
+    portal: Option<&str>,
+) -> ApiResult<Value> {
+    let address = address.trim();
+    if address.is_empty() {
+        return Err(one("email", "Enter an email address"));
+    }
+    if !email::is_email_address(&address.to_lowercase()) {
+        return Err(one("email", "Enter a valid email address"));
+    }
+    let portal = portal
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("admin");
+    if !catalog().ids().iter().any(|p| p == portal) {
+        return Err(ApiError::forbidden(
+            "You cannot validate emails from this console",
+        ));
+    }
+    run_check(ext, records, org, address, portal, by, None).await
 }
 
 async fn check_email(
@@ -833,25 +866,8 @@ async fn check_email(
     Json(input): Json<CheckInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let email = manager(&state, &headers, &org).await?;
-    let address = input.email.trim();
-    if address.is_empty() {
-        return Err(one("email", "Enter an email address"));
-    }
-    if !email::is_email_address(&address.to_lowercase()) {
-        return Err(one("email", "Enter a valid email address"));
-    }
-    let portal = input
-        .portal
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .unwrap_or("admin");
-    if !catalog().ids().iter().any(|p| p == portal) {
-        return Err(ApiError::forbidden(
-            "You cannot validate emails from this console",
-        ));
-    }
-    let out = run_check(&ext, &state.records, &org, address, portal, &email, None).await?;
+    let portal = input.portal.as_deref();
+    let out = new_check(&ext, &state.records, &org, &email, &input.email, portal).await?;
     Ok((StatusCode::CREATED, Json(out)))
 }
 
