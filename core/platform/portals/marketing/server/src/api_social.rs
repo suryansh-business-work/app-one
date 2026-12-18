@@ -60,7 +60,7 @@ async fn calendar(
         if in_range(&day, &q.from, &q.to) {
             items.push(json!({
                 "id": p.id, "module": "posts", "title": text(&p.values, "title"), "at": instant(ms), "day": day,
-                "status": status, "network": text(&p.values, "network"), "movable": rules::movable(&status),
+                "labels": crate::util::list(&p.values, "labels"), "status": status, "network": text(&p.values, "network"), "movable": rules::movable(&status),
             }));
         }
     }
@@ -174,12 +174,28 @@ async fn submit(
     let who = viewer(&state, &headers, &org).await?;
     let records = &state.records;
     let post = live(records, &org, "posts", &id).await?;
+    let (post, approval) =
+        ask_approval(records, &org, post, input.reviewer, input.note, &who.email).await?;
+    Ok(Json(
+        json!({ "post": post.json(), "approval": approval.json() }),
+    ))
+}
+
+/// Puts a draft post in the approval queue.
+pub async fn ask_approval(
+    records: &Records,
+    org: &str,
+    post: RecordView,
+    reviewer: Option<String>,
+    note: Option<String>,
+    by: &str,
+) -> ApiResult<(RecordView, RecordView)> {
     if text(&post.values, "status").as_deref() != Some("draft") {
         return Err(conflict("Only a draft can be sent for approval."));
     }
     let mut set = Map::new();
     set.insert("status".into(), json!("pending-approval"));
-    let post = save(records, &org, "posts", &post, set, &who.email).await?;
+    let post = save(records, org, "posts", &post, set, by).await?;
     let mut a = Map::new();
     a.insert(
         "title".into(),
@@ -190,20 +206,18 @@ async fn submit(
     );
     a.insert("kind".into(), json!("post"));
     a.insert("status".into(), json!("pending"));
-    a.insert("requestedBy".into(), json!(who.email));
+    a.insert("requestedBy".into(), crate::common::address(by));
     a.insert("post".into(), json!(post.id));
-    if let Some(r) = input.reviewer.filter(|r| !r.trim().is_empty()) {
+    if let Some(r) = reviewer.filter(|r| !r.trim().is_empty()) {
         a.insert("reviewer".into(), json!(r.trim()));
     }
-    if let Some(n) = input.note.filter(|n| !n.trim().is_empty()) {
+    if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
         a.insert("details".into(), json!(n.trim()));
     }
     let approval = records
-        .create(&org, "approvals", &a, None, &Actor::person(&who.email))
+        .create(org, "approvals", &a, None, &Actor::person(by))
         .await?;
-    Ok(Json(
-        json!({ "post": post.json(), "approval": approval.json() }),
-    ))
+    Ok((post, approval))
 }
 
 #[derive(Deserialize)]
@@ -272,10 +286,13 @@ pub async fn settle(
             .and_then(parse_instant)
             .is_some_and(|t| t > now_ms());
         let mut set = Map::new();
-        set.insert(
-            "status".into(),
-            json!(rules::post_after_decision(next, has_time)),
-        );
+        let mut goes = rules::post_after_decision(next, has_time);
+        if goes == "queued" && crate::api_planner::publishing(records, org).await?.paused {
+            // It goes out when publishing is on again.
+            goes = "scheduled";
+            set.insert("scheduledAt".into(), json!(instant(now_ms())));
+        }
+        set.insert("status".into(), json!(goes));
         post_json = save(records, org, "posts", &post, set, by).await?.json();
     }
     Ok(json!({ "approval": a.json(), "post": post_json, "campaign": campaign }))

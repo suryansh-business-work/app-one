@@ -7,7 +7,7 @@
 use crate::api_audiences::{clock, marks, resolve};
 use crate::api_public::signing_key;
 use crate::campaigns::{self, ByHand, CAPPED, Person, Settings, Wrap};
-use crate::common::{RunStep, SETTINGS, every, live, log_run, refuse, save};
+use crate::common::{RunStep, every, live, log_run, refuse, save};
 use crate::util::{DAY_MS, MINUTE_MS, instant, int, now_ms, parse_instant, text};
 use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc};
@@ -51,14 +51,7 @@ const LOCKED: [(&str, &str); 10] = [
 ];
 
 pub async fn settings(records: &Records, org: &str) -> ApiResult<Settings> {
-    let d = records
-        .db
-        .collection::<Document>(SETTINGS)
-        .find_one(doc! { "_id": format!("campaigns:{org}") })
-        .await?;
-    Ok(d.and_then(|d| d.get_document("settings").ok().cloned())
-        .and_then(|s| mongodb::bson::from_document(s).ok())
-        .unwrap_or_default())
+    crate::common::settings(records, org, "campaigns").await
 }
 
 /// Saves the limits; None when someone else saved first (`s.version` is the one the caller read).
@@ -72,16 +65,7 @@ pub async fn save_settings(
         return Ok(None);
     }
     s.version += 1;
-    let body = mongodb::bson::to_bson(&s).map_err(|e| ApiError::internal(&e))?;
-    records
-        .db
-        .collection::<Document>(SETTINGS)
-        .update_one(
-            doc! { "_id": format!("campaigns:{org}") },
-            doc! { "$set": { "orgId": org, "settings": body, "updatedBy": by, "updatedAt": now_ms() } },
-        )
-        .upsert(true)
-        .await?;
+    crate::common::keep_settings(records, org, "campaigns", &s, by).await?;
     Ok(Some(s))
 }
 

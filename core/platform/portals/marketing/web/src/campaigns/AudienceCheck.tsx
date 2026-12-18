@@ -1,5 +1,5 @@
 /** Who a campaign reaches and who not, with the reason; single people are added or taken out by hand. */
-import { errorMessage, notifyError, Stat, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { errorMessage, notifyError, ScrollBox, Stat, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -62,21 +62,23 @@ export function AudienceCheck({ campaign, editable }: Readonly<{ campaign: strin
         <TextField label="Search people" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} size="small" sx={{ flexGrow: 1 }} />
       </Stack>
       {c.items.length === 0 ? <Empty>Nobody here.</Empty> : (
-        <Table size="small" aria-label="People of this campaign">
-          <TableHead><TableRow><TableCell>Person</TableCell><TableCell>Address</TableCell><TableCell>Note</TableCell><TableCell /></TableRow></TableHead>
-          <TableBody>
-            {c.items.map((p) => (
-              <TableRow key={p.id}>
-                <TableCell>{p.name ?? '—'}{p.company && <Typography variant="caption" color="text.secondary" component="div">{p.company}</Typography>}</TableCell>
-                <TableCell>{p.email ?? p.phone ?? '—'}</TableCell>
-                <TableCell>{p.reason}{p.added && <StatusChip label="Added by hand" tone="info" />}</TableCell>
-                <TableCell align="right">
-                  {editable && (!p.reason || FORCEABLE.includes(p.reason)) && <Button size="small" disabled={busy} onClick={() => void move(p)}>{p.reason ? 'Send it anyway' : 'Leave out'}</Button>}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="People of this campaign">
+          <Table size="small" aria-label="People of this campaign">
+            <TableHead><TableRow><TableCell>Person</TableCell><TableCell>Address</TableCell><TableCell>Note</TableCell><TableCell /></TableRow></TableHead>
+            <TableBody>
+              {c.items.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell>{p.name ?? '—'}{p.company && <Typography variant="caption" color="text.secondary" component="div">{p.company}</Typography>}</TableCell>
+                  <TableCell>{p.email ?? p.phone ?? '—'}</TableCell>
+                  <TableCell>{p.reason}{p.added && <StatusChip label="Added by hand" tone="info" />}</TableCell>
+                  <TableCell align="right">
+                    {editable && (!p.reason || FORCEABLE.includes(p.reason)) && <Button size="small" disabled={busy} onClick={() => void move(p)}>{p.reason ? 'Send it anyway' : 'Leave out'}</Button>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       <Pager page={c.page} pageSize={c.pageSize} total={c.total} onPage={setPage} />
     </Stack>

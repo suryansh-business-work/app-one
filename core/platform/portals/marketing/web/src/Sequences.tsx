@@ -18,7 +18,7 @@ import {
   completeTask, createRecord, enroll, num, sequencesPath, str, switchSequence, tzOffset, updateRecord,
   type EnrollInput, type EnrollResult, type Page, type SequenceOverview, type Step,
 } from './api.ts';
-import { Empty, Loading, Problem, Status } from './common.tsx';
+import { Empty, Loading, Problem, RecordSelect, Status } from './common.tsx';
 import { MAX_STEPS, noteSchema, sequenceSchema } from './schemas.ts';
 
 const STEP_KINDS: Array<[Step['kind'], string]> = [['email', 'Email'], ['whatsapp', 'WhatsApp'], ['task', 'DM by hand'], ['wait', 'Wait']];
@@ -216,12 +216,13 @@ export function SequenceDialog({ sequence, onClose, onDone }: Readonly<{ sequenc
 
 export function EnrollDialog({ sequence, onClose, onDone }: Readonly<{ sequence: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
+  const [audience, setAudience] = useState('');
   const [stage, setStage] = useState('new');
   const [city, setCity] = useState('');
   const [preview, setPreview] = useState<number | null>(null);
   const [result, setResult] = useState<EnrollResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const body = (): EnrollInput => ({ stage, ...(city.trim() ? { city: city.trim() } : {}) });
+  const body = (): EnrollInput => (audience ? { audience } : { stage, ...(city.trim() ? { city: city.trim() } : {}) });
 
   return (
     <FormDialog
@@ -239,10 +240,11 @@ export function EnrollDialog({ sequence, onClose, onDone }: Readonly<{ sequence:
         onDone();
       }}
     >
-      <TextField select label="Stage" value={stage} onChange={(e) => { setStage(e.target.value); setPreview(null); }} size="small" fullWidth>
+      <RecordSelect module="audiences" label="Audience" none="No audience: pick by stage and city" value={audience} onChange={(id) => { setAudience(id); setPreview(null); }} helperText="Everyone on the list now." />
+      {!audience && <TextField select label="Stage" value={stage} onChange={(e) => { setStage(e.target.value); setPreview(null); }} size="small" fullWidth>
         {STAGES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
-      </TextField>
-      <TextField label="City (optional)" value={city} onChange={(e) => { setCity(e.target.value); setPreview(null); }} size="small" fullWidth />
+      </TextField>}
+      {!audience && <TextField label="City (optional)" value={city} onChange={(e) => { setCity(e.target.value); setPreview(null); }} size="small" fullWidth />}
       <div>
         <Button size="small" onClick={() => enroll(org.slug, sequence.id, { ...body(), dryRun: true }).then((r) => setPreview(r.enrolled), (e: Error) => setProblem(e.message))}>Count them</Button>
       </div>

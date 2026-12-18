@@ -58,6 +58,7 @@ export type NewLink = {
 };
 export const linksPath = (org: string) => `${orgApi(org)}/links`;
 export const createLink = (org: string, body: NewLink) => request<{ link: PortalRecord; shortUrl: string }>(`${linksPath(org)}/new`, { method: 'POST', body });
+export const updateLink = (org: string, id: string, body: NewLink) => request<{ link: PortalRecord }>(`${linksPath(org)}/${enc(id)}`, { method: 'PUT', body });
 export const linkStatsPath = (org: string, id: string, days: number) => `${linksPath(org)}/${enc(id)}/stats?days=${days}`;
 export const eraseClicks = (org: string, id: string) => request<{ erased: number }>(`${linksPath(org)}/${enc(id)}/erase`, { method: 'POST', body: {} });
 export const policyPath = (org: string) => `${linksPath(org)}/policy`;
@@ -116,7 +117,7 @@ export const quoteCoupon = (org: string, code: string, amount: number) =>
 export const couponUsagePath = (org: string, id: string) => `${couponsPath(org)}/${enc(id)}/usage`;
 
 // ---- Social ----
-export type CalendarItem = { id: string; module: 'posts' | 'content' | 'campaigns' | 'notifications'; title: string | null; at?: string; day: string; endDay?: string; status: string | null; network?: string | null; movable: boolean };
+export type CalendarItem = { id: string; module: 'posts' | 'content' | 'campaigns' | 'notifications'; title: string | null; at?: string; day: string; endDay?: string; status: string | null; network?: string | null; labels?: string[]; movable: boolean };
 export type CalendarAnswer = { items: CalendarItem[]; connectedAccounts: number };
 export const calendarPath = (org: string, from: string, to: string) => `${orgApi(org)}/calendar?from=${from}&to=${to}&tz=${tzOffset()}`;
 export type MoveInput = { to?: string; day?: string; amount?: number; unit?: string };

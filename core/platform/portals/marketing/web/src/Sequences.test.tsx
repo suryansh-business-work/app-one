@@ -249,6 +249,21 @@ describe('Sequences, more', () => {
     expect(api.to(`POST ${API}/sequences/s1/enroll`).at(-1)?.body).toEqual({ stage: 'replied', tz: expect.any(Number) });
   });
 
+  it('enrolls everyone of a saved audience', async () => {
+    const api = mockApi({
+      [`GET ${API}/m/sequences`]: page([welcome]), [`GET ${API}/sequences/overview`]: overview, [`GET ${API}/m/audiences`]: page([record({ name: 'Regulars' }, { id: 'u1' })]),
+      [`POST ${API}/sequences/s1/enroll`]: { enrolled: 3, already: 0, skipped: 0, dryRun: true },
+    });
+    renderPage(<Sequences title="Sequences" />, { definition, session: owner });
+    await userEvent.click(await screen.findByRole('button', { name: 'Enroll contacts' }));
+    const dialog = screen.getByRole('dialog');
+    await choose(dialog, 'Audience', 'Regulars');
+    expect(within(dialog).queryByLabelText('Stage')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Count them' }));
+    expect(await within(dialog).findByText('3 contacts would be enrolled now.')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/sequences/s1/enroll`)[0]?.body).toEqual({ audience: 'u1', dryRun: true, tz: expect.any(Number) });
+  });
+
   it('shows a DM without a profile link and closes the done dialog', async () => {
     const dm = record({ title: 'Ravi · step 2', kind: 'dm', status: 'open', body: 'Say hi' }, { id: 't2' });
     mockApi({ [`GET ${API}/m/sequences`]: page([]), [`GET ${API}/sequences/overview`]: { items: [] }, [`GET ${API}/m/tasks`]: page([dm]) });

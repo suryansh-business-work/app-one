@@ -1,11 +1,14 @@
 /** Short and external links: the list, a new link, a link's click statistics, and the click privacy settings. */
 import {
-  canManage, check, formatDateTime, FormDialog, listQuery, moduleApi, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, withQuery,
-  type PortalRecord,
+  canManage, check, errorMessage, formatDateTime, FormDialog, listQuery, moduleApi, OpenRow, ScrollBox, SectionHeader, Stat, TrendChart, useApi, useDebounced, usePortal, useConfirm, withQuery, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
@@ -22,10 +25,11 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
 import {
-  createLink, eraseClicks, linkStatsPath, num, policyPath, rotateSalt, savePolicy, str, sweepNow, updateRecord,
+  createLink, deleteRecord, eraseClicks, linkStatsPath, num, policyPath, rotateSalt, savePolicy, str, sweepNow, updateLink, updateRecord,
   type LinkDetail, type LinkPolicy, type Page,
 } from './api.ts';
-import { Empty, Loading, Problem, Status } from './common.tsx';
+import { Empty, Loading, Problem, RecordSelect, Status } from './common.tsx';
+import { qrSvg } from './qr.ts';
 import { linkSchema, MEDIUMS, policySchema, SOURCES } from './schemas.ts';
 
 const label = (options: Array<[string, string]>, v: unknown) => options.find(([k]) => k === v)?.[1] ?? str(v);
@@ -70,44 +74,46 @@ function LinkList({ kind, onOpen }: Readonly<{ kind: 'short' | 'external'; onOpe
       )}
       {links.data && links.data.items.length > 0 && (
         <Paper variant="outlined">
-          <Table size="small" aria-label="Links">
-            <TableHead>
-              <TableRow>
-                <TableCell>Link</TableCell>
-                <TableCell>Where it lands</TableCell>
-                <TableCell>Created for</TableCell>
-                <TableCell>Medium</TableCell>
-                <TableCell>Campaign</TableCell>
-                <TableCell align="right">Clicks</TableCell>
-                <TableCell>Last click</TableCell>
-                <TableCell>Status</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {links.data.items.map((l) => {
-                const v = l.values;
-                return (
-                  <TableRow key={l.id} hover onClick={() => onOpen(l.id)} sx={{ cursor: 'pointer' }}>
-                    <TableCell>
-                      <Typography variant="body2">{str(v.label)}</Typography>
-                      <Typography variant="caption" color="text.secondary">/{str(v.code)}</Typography>
-                    </TableCell>
-                    <TableCell sx={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{str(v.destination)}</TableCell>
-                    <TableCell>{v.channel === 'other' ? str(v.channelOther) : label(SOURCES, v.channel)}</TableCell>
-                    <TableCell>{v.medium === 'other' ? str(v.mediumOther) : label(MEDIUMS, v.medium)}</TableCell>
-                    <TableCell>{str(v.utmCampaign) || '—'}</TableCell>
-                    <TableCell align="right">{num(v.clicks) ?? 0}</TableCell>
-                    <TableCell>{str(v.lastClickAt) ? formatDateTime(str(v.lastClickAt)) : '—'}</TableCell>
-                    <TableCell><Status value={v.active === false ? 'retired' : 'active'} /></TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Links">
+            <Table size="small" aria-label="Links">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Link</TableCell>
+                  <TableCell>Where it lands</TableCell>
+                  <TableCell>Created for</TableCell>
+                  <TableCell>Medium</TableCell>
+                  <TableCell>Campaign</TableCell>
+                  <TableCell align="right">Clicks</TableCell>
+                  <TableCell>Last click</TableCell>
+                  <TableCell>Status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {links.data.items.map((l) => {
+                  const v = l.values;
+                  return (
+                    <OpenRow key={l.id} onOpen={() => onOpen(l.id)}>
+                      <TableCell>
+                        <Typography variant="body2">{str(v.label)}</Typography>
+                        <Typography variant="caption" color="text.secondary">/{str(v.code)}</Typography>
+                      </TableCell>
+                      <TableCell sx={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{str(v.destination)}</TableCell>
+                      <TableCell>{v.channel === 'other' ? str(v.channelOther) : label(SOURCES, v.channel)}</TableCell>
+                      <TableCell>{v.medium === 'other' ? str(v.mediumOther) : label(MEDIUMS, v.medium)}</TableCell>
+                      <TableCell>{str(v.utmCampaign) || '—'}</TableCell>
+                      <TableCell align="right">{num(v.clicks) ?? 0}</TableCell>
+                      <TableCell>{str(v.lastClickAt) ? formatDateTime(str(v.lastClickAt)) : '—'}</TableCell>
+                      <TableCell><Status value={v.active === false ? 'retired' : 'active'} /></TableCell>
+                    </OpenRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Paper>
       )}
       {creating && (
-        <NewLinkDialog
+        <LinkDialog
           onClose={() => setCreating(false)}
           onDone={(url) => {
             setCreating(false);
@@ -120,19 +126,23 @@ function LinkList({ kind, onOpen }: Readonly<{ kind: 'short' | 'external'; onOpe
   );
 }
 
-export function NewLinkDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (shortUrl: string) => void }>) {
+/** A new link, or another destination and name for one in use: its short address never changes. */
+export function LinkDialog({ link, onClose, onDone }: Readonly<{ link?: PortalRecord; onClose: () => void; onDone: (shortUrl: string) => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState({ label: '', destination: '', channel: '', channelOther: '', medium: '', mediumOther: '', code: '' });
+  const old = (k: string) => str(link?.values[k]);
+  const [form, setForm] = useState({
+    label: old('label'), destination: old('destination'), channel: old('channel'), channelOther: old('channelOther'), medium: old('medium'), mediumOther: old('mediumOther'), campaign: old('campaign'), code: '',
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const field = (k: keyof typeof form) => ({ value: form[k], onChange: set(k), error: Boolean(errors[k]), helperText: errors[k], size: 'small' as const, fullWidth: true });
 
   return (
     <FormDialog
-      title="New short link"
-      description="One link per channel, so every click says where it came from."
-      submitLabel="Create link"
-      busyLabel="Creating…"
+      title={link ? 'Change link' : 'New short link'}
+      description={link ? 'What was shared or printed keeps working: only where it leads changes.' : 'One link per channel, so every click says where it came from.'}
+      submitLabel={link ? 'Save link' : 'Create link'}
+      busyLabel={link ? 'Saving…' : 'Creating…'}
       onClose={onClose}
       onFieldErrors={setErrors}
       onSubmit={async () => {
@@ -145,7 +155,13 @@ export function NewLinkDialog({ onClose, onDone }: Readonly<{ onClose: () => voi
           ...(v.channelOther ? { channelOther: v.channelOther } : {}),
           ...(v.mediumOther ? { mediumOther: v.mediumOther } : {}),
           ...(v.code ? { code: v.code } : {}),
+          ...(form.campaign ? { campaign: form.campaign } : {}),
         };
+        if (link) {
+          await updateLink(org.slug, link.id, body);
+          onDone('');
+          return;
+        }
         const made = await createLink(org.slug, body);
         onDone(made.shortUrl);
       }}
@@ -160,7 +176,8 @@ export function NewLinkDialog({ onClose, onDone }: Readonly<{ onClose: () => voi
         {MEDIUMS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
       </TextField>
       {form.medium === 'other' && <TextField label="Which medium" {...field('mediumOther')} />}
-      <TextField label="Custom path (optional)" {...field('code')} helperText={errors.code ?? 'Leave empty for a random 8-character path.'} />
+      <RecordSelect module="campaigns" label="Campaign" none="No campaign" value={form.campaign} onChange={(campaign) => setForm({ ...form, campaign })} error={errors.campaign} helperText="Adds its name to the address as utm_campaign." />
+      {!link && <TextField label="Custom path (optional)" {...field('code')} helperText={errors.code ?? 'Leave empty for a random 8-character path.'} />}
     </FormDialog>
   );
 }
@@ -173,7 +190,8 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
   const { org, session } = usePortal();
   const [days, setDays] = useState(0);
   const detail = useApi<LinkDetail>(linkStatsPath(org.slug, id, days));
-  const [erasing, setErasing] = useState(false);
+  const [dialog, setDialog] = useState<'erase' | 'edit' | 'qr' | null>(null);
+  const confirm = useConfirm();
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const manager = canManage(session, org);
@@ -184,25 +202,42 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
   const { link, stats } = detail.data;
   const v = link.values;
   const active = v.active !== false;
-  const toggle = async (r: PortalRecord) => {
+  const { shortUrl } = detail.data;
+  const run = async (what: () => Promise<void>) => {
     try {
-      await updateRecord(org.slug, 'links', r, { active: !active });
-      detail.reload();
+      await what();
     } catch (e) {
-      setProblem((e as Error).message);
+      setProblem(errorMessage(e));
     }
   };
+  const toggle = () => run(async () => {
+    await updateRecord(org.slug, 'links', link, { active: !active });
+    detail.reload();
+  });
+  const copy = () => run(async () => {
+    await navigator.clipboard.writeText(shortUrl);
+    setNote('Link copied');
+  });
+  const remove = () => run(async () => {
+    if (!(await confirm({ title: 'Delete this link?', message: 'Whoever opens it lands nowhere. To keep its figures, retire it instead.', confirmLabel: 'Delete', destructive: true }))) return;
+    await deleteRecord(org.slug, 'links', link);
+    onBack();
+  });
 
   return (
     <Stack spacing={2}>
       <SectionHeader
         title={str(v.label)}
-        description={detail.data.shortUrl}
+        description={shortUrl}
         actions={
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             <Button onClick={onBack}>Back to links</Button>
-            <Button onClick={() => toggle(link)}>{active ? 'Retire' : 'Reactivate'}</Button>
-            {manager && <Button color="error" onClick={() => setErasing(true)}>Erase click data</Button>}
+            <Button onClick={() => void copy()}>Copy link</Button>
+            <Button onClick={() => setDialog('qr')}>QR code</Button>
+            <Button onClick={() => setDialog('edit')}>Edit</Button>
+            <Button onClick={() => void toggle()}>{active ? 'Retire' : 'Reactivate'}</Button>
+            {manager && <Button color="error" onClick={() => setDialog('erase')}>Erase click data</Button>}
+            <Button color="error" onClick={() => void remove()}>Delete link</Button>
           </Stack>
         }
       />
@@ -234,13 +269,15 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
                 <Paper key={key} variant="outlined" sx={{ p: 2 }}>
                   <Typography variant="h3" component="h3" gutterBottom>{name}</Typography>
                   {rows.length === 0 ? <Empty>Not recorded.</Empty> : (
-                    <Table size="small" aria-label={name}>
-                      <TableBody>
-                        {rows.map(([k, n]) => (
-                          <TableRow key={k}><TableCell>{k}</TableCell><TableCell align="right">{n}</TableCell></TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                    <ScrollBox label={name}>
+                      <Table size="small" aria-label={name}>
+                        <TableBody>
+                          {rows.map(([k, n]) => (
+                            <TableRow key={k}><TableCell>{k}</TableCell><TableCell align="right">{n}</TableCell></TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </ScrollBox>
                   )}
                 </Paper>
               );
@@ -248,17 +285,29 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
           </Box>
         </>
       )}
-      {erasing && (
+      {dialog === 'qr' && <QrDialog address={shortUrl} name={str(v.code)} onClose={() => setDialog(null)} />}
+      {dialog === 'edit' && (
+        <LinkDialog
+          link={link}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            setNote('Link saved');
+            detail.reload();
+          }}
+        />
+      )}
+      {dialog === 'erase' && (
         <FormDialog
           title="Erase every click on this link?"
           description="The click history of this link is deleted for good. The link itself keeps working."
           submitLabel="Erase clicks"
           busyLabel="Erasing…"
           danger
-          onClose={() => setErasing(false)}
+          onClose={() => setDialog(null)}
           onSubmit={async () => {
             const r = await eraseClicks(org.slug, id);
-            setErasing(false);
+            setDialog(null);
             setNote(`${r.erased} clicks erased`);
             detail.reload();
           }}
@@ -267,6 +316,24 @@ function LinkDetailView({ id, onBack }: Readonly<{ id: string; onBack: () => voi
         </FormDialog>
       )}
     </Stack>
+  );
+}
+
+/** The link as a QR code for print: made here in the browser and downloaded as a drawing that stays sharp at any size. */
+function QrDialog({ address, name, onClose }: Readonly<{ address: string; name: string; onClose: () => void }>) {
+  const picture = `data:image/svg+xml;utf8,${encodeURIComponent(qrSvg(address))}`;
+  return (
+    <Dialog open onClose={onClose} aria-labelledby="qr-title">
+      <DialogTitle id="qr-title">QR code</DialogTitle>
+      <DialogContent>
+        <Box component="img" src={picture} alt={`QR code for ${address}`} sx={{ display: 'block', width: 260, maxWidth: '100%', mx: 'auto' }} />
+        <Typography variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>{address}</Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button component="a" href={picture} download={`${name}.svg`}>Download</Button>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 

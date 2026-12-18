@@ -15,13 +15,13 @@ use serde_json::{Map, Value, json};
 const ORIGIN: &str = "https://m.example";
 
 impl World {
-    async fn ok(&self, who: &str, method: Method, path: &str, body: Option<Value>) -> Value {
+    pub async fn ok(&self, who: &str, method: Method, path: &str, body: Option<Value>) -> Value {
         let (s, v) = self.call(who, method, path, body).await;
         assert_eq!(s, StatusCode::OK, "{path}: {v}");
         v
     }
 
-    async fn refused(
+    pub async fn refused(
         &self,
         who: &str,
         method: Method,
@@ -35,13 +35,13 @@ impl World {
     }
 
     /// One pass of the clock.
-    async fn pass(&self, now: i64) {
+    pub async fn pass(&self, now: i64) {
         engine::run(&self.h.records, ORG, ORIGIN, now)
             .await
             .unwrap_or_else(|e| panic!("{} {:?}", e.message, e.extra));
     }
 
-    async fn status(&self, campaign: &str) -> String {
+    pub async fn status(&self, campaign: &str) -> String {
         self.values("campaigns", campaign).await["status"]
             .as_str()
             .unwrap()
@@ -49,7 +49,7 @@ impl World {
     }
 
     /// The recipient record of a contact.
-    async fn got(&self, campaign: &str, contact: &str) -> (String, Map<String, Value>) {
+    pub async fn got(&self, campaign: &str, contact: &str) -> (String, Map<String, Value>) {
         let mut m = Map::new();
         m.insert("campaign".into(), json!(campaign));
         m.insert("contact".into(), json!(contact));
@@ -59,7 +59,7 @@ impl World {
     }
 
     /// Communications' word on the message of a recipient.
-    async fn say(&self, task: &str, kind: &str, values: Value) {
+    pub async fn say(&self, task: &str, kind: &str, values: Value) {
         let data = json!({ "id": "m1", "title": "x", "values": values, "changed": ["status"], "source": format!("marketing.tasks:{task}") });
         self.h
             .send(Envelope::new(
@@ -74,7 +74,7 @@ impl World {
     }
 
     /// Four contacts (one opted out, one without an email) in a live list of everybody.
-    async fn audience(&self) -> (String, Vec<String>) {
+    pub async fn audience(&self) -> (String, Vec<String>) {
         let list = self
             .seed(
                 "audiences",
@@ -93,7 +93,7 @@ impl World {
         (list, ids)
     }
 
-    async fn email(&self, list: &str) -> String {
+    pub async fn email(&self, list: &str) -> String {
         self.seed("campaigns", json!({
             "name": "Spring sale", "channel": "email", "audience": list, "subject": "Hi {{first_name|there}}", "preheader": "For {{city|you}}",
             "body": "Hello {{name}}\n\nSee https://shop.example.com/sale?x=1 or https://shop.example.com/new",
@@ -101,7 +101,7 @@ impl World {
         .await
     }
 
-    async fn no_quiet(&self, more: Value) -> Value {
+    pub async fn no_quiet(&self, more: Value) -> Value {
         let mut s = self
             .ok(&self.member, Method::GET, "/campaigns/settings", None)
             .await;

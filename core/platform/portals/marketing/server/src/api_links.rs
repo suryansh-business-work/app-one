@@ -1,12 +1,12 @@
 //! Links: creating a short link (code, tags, own site or external), its click statistics, erasing clicks, and the
 //! organization's link privacy settings (retention, privacy signals, blocked and own domains).
 
-use crate::common::{CLICKS, POLICY, every, fields, live, manager, opt, refuse, s, viewer};
+use crate::common::{CLICKS, POLICY, every, fields, live, manager, opt, refuse, s, save, viewer};
 use crate::links::{self, Click, Utm};
 use crate::util::{DAY_MS, now_ms, text};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::{Json, Router, routing::get, routing::post};
+use axum::{Json, Router, routing::get, routing::post, routing::put};
 use futures::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use portal_engine::error::ApiResult;
@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/links/policy/rotate", post(rotate))
         .route("/o/{org}/links/{id}/stats", get(stats))
         .route("/o/{org}/links/{id}/erase", post(erase))
+        .route("/o/{org}/links/{id}", put(edit))
 }
 
 #[derive(Debug, Clone)]
@@ -163,20 +164,19 @@ pub fn check_input(input: &Value) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-/// Creates a link: checks the form, classifies the destination, freezes the utm tags and picks the path.
-async fn create(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    let who = viewer(&state, &headers, &org).await?;
-    let records = &state.records;
-    let mut problems: Vec<(&str, String)> = check_input(&input)
+/// Checks the form, classifies the destination and makes the utm tags: every value of a link but its path.
+/// `code_problem` is what is wrong with the path, when one was asked for.
+async fn shape(
+    records: &Records,
+    org: &str,
+    input: &Value,
+    code_problem: Option<&'static str>,
+) -> ApiResult<Map<String, Value>> {
+    let mut problems: Vec<(&str, String)> = check_input(input)
         .into_iter()
         .map(|(k, m)| (k, m.to_owned()))
         .collect();
-    let pol = policy(records, &org).await?;
+    let pol = policy(records, org).await?;
     let destination = s(&input["destination"]);
     let external = if destination.is_empty() {
         false
@@ -189,16 +189,13 @@ async fn create(
             }
         }
     };
-    let wanted = s(&input["code"]).to_lowercase();
-    if !wanted.is_empty()
-        && let Some(p) = code_problem(records, &org, &wanted).await?
-    {
+    if let Some(p) = code_problem {
         problems.push(("code", p.to_owned()));
     }
     let campaign = opt(&input["campaign"]);
     let campaign_name = match &campaign {
         Some(id) => match records
-            .get(&org, "campaigns", id)
+            .get(org, "campaigns", id)
             .await?
             .filter(|c| c.deleted_at.is_none())
         {
@@ -249,15 +246,30 @@ async fn create(
         "previewImage",
         "campaign",
     ] {
-        if let Some(v) = opt(&input[k]) {
-            values.insert(k.into(), json!(v));
-        }
+        values.insert(k.into(), json!(opt(&input[k])));
     }
     values.insert("utmSource".into(), json!(utm.source));
     values.insert("utmMedium".into(), json!(utm.medium));
-    if let Some(c) = &utm.campaign {
-        values.insert("utmCampaign".into(), json!(c));
-    }
+    values.insert("utmCampaign".into(), json!(utm.campaign));
+    Ok(values)
+}
+
+/// Creates a link under the path asked for, or a short random one.
+async fn create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let who = viewer(&state, &headers, &org).await?;
+    let records = &state.records;
+    let wanted = s(&input["code"]).to_lowercase();
+    let problem = if wanted.is_empty() {
+        None
+    } else {
+        code_problem(records, &org, &wanted).await?
+    };
+    let mut values = shape(records, &org, &input, problem).await?;
     values.insert("active".into(), json!(true));
     values.insert("clicks".into(), json!(0));
     let custom = !wanted.is_empty();
@@ -287,6 +299,24 @@ async fn create(
         };
     }
     Err(refuse("Could not allocate a short code, please try again"))
+}
+
+/// Changes a link that is in use: the path stays, so what was printed or sent keeps working.
+async fn edit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+    Json(input): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let who = viewer(&state, &headers, &org).await?;
+    let records = &state.records;
+    let link = live(records, &org, "links", &id).await?;
+    let mut values = shape(records, &org, &input, None).await?;
+    if let Some(on) = input["active"].as_bool() {
+        values.insert("active".into(), json!(on));
+    }
+    let link = save(records, &org, "links", &link, values, &who.email).await?;
+    Ok(Json(json!({ "link": link.json() })))
 }
 
 #[derive(Deserialize)]

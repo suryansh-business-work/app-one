@@ -8,8 +8,11 @@ import { Calendar } from './Calendar.tsx';
 import { Campaigns } from './campaigns/Campaigns.tsx';
 import { Coupons } from './Coupons.tsx';
 import { CustomerInbox } from './CustomerInbox.tsx';
+import { Enrollments } from './Enrollments.tsx';
 import { Inbox } from './Inbox.tsx';
 import { Links } from './Links.tsx';
+import { Notifications } from './Notifications.tsx';
+import { Posts } from './planner/Posts.tsx';
 import { Preferences } from './Preferences.tsx';
 import { PushDevices } from './PushDevices.tsx';
 import { Sequences } from './Sequences.tsx';
@@ -22,9 +25,12 @@ export const custom: CustomSections = {
   audiences: Audiences,
   preferences: Preferences,
   sequences: Sequences,
+  enrollments: Enrollments,
   links: Links,
   coupons: Coupons,
+  posts: Posts,
   inbox: Inbox,
+  notifications: Notifications,
   'customer-notifications': CustomerInbox,
   'push-devices': PushDevices,
   banners: Banners,

@@ -1,5 +1,5 @@
 /** Campaign mail preferences: who opted out of what, who came back, where the change was made, and the full log. */
-import { canManage, check, formatDateTime, FormDialog, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
+import { canManage, check, formatDateTime, FormDialog, ScrollBox, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -61,43 +61,49 @@ export function Preferences({ title }: Readonly<{ title: string }>) {
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="h3" component="h2" gutterBottom>By kind of mail</Typography>
           {s.byCategory.length === 0 ? <Empty>No changes in this range.</Empty> : (
-            <Table size="small" aria-label="By kind of mail">
-              <TableHead><TableRow><TableCell>Kind</TableCell><TableCell align="right">Opt-outs</TableCell><TableCell align="right">Opt-ins</TableCell></TableRow></TableHead>
-              <TableBody>{s.byCategory.map((c) => <TableRow key={c.category}><TableCell>{c.label}</TableCell><TableCell align="right">{c.optOuts}</TableCell><TableCell align="right">{c.optIns}</TableCell></TableRow>)}</TableBody>
-            </Table>
+            <ScrollBox label="By kind of mail">
+              <Table size="small" aria-label="By kind of mail">
+                <TableHead><TableRow><TableCell>Kind</TableCell><TableCell align="right">Opt-outs</TableCell><TableCell align="right">Opt-ins</TableCell></TableRow></TableHead>
+                <TableBody>{s.byCategory.map((c) => <TableRow key={c.category}><TableCell>{c.label}</TableCell><TableCell align="right">{c.optOuts}</TableCell><TableCell align="right">{c.optIns}</TableCell></TableRow>)}</TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </Paper>
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="h3" component="h2" gutterBottom>Where it was changed</Typography>
           {s.bySource.length === 0 ? <Empty>No changes in this range.</Empty> : (
-            <Table size="small" aria-label="Where it was changed">
-              <TableHead><TableRow><TableCell>Made from</TableCell><TableCell align="right">Opt-outs</TableCell><TableCell align="right">Opt-ins</TableCell></TableRow></TableHead>
-              <TableBody>{s.bySource.map((c) => <TableRow key={c.source}><TableCell>{SOURCES[c.source] ?? c.source}</TableCell><TableCell align="right">{c.optOuts}</TableCell><TableCell align="right">{c.optIns}</TableCell></TableRow>)}</TableBody>
-            </Table>
+            <ScrollBox label="Where it was changed">
+              <Table size="small" aria-label="Where it was changed">
+                <TableHead><TableRow><TableCell>Made from</TableCell><TableCell align="right">Opt-outs</TableCell><TableCell align="right">Opt-ins</TableCell></TableRow></TableHead>
+                <TableBody>{s.bySource.map((c) => <TableRow key={c.source}><TableCell>{SOURCES[c.source] ?? c.source}</TableCell><TableCell align="right">{c.optOuts}</TableCell><TableCell align="right">{c.optIns}</TableCell></TableRow>)}</TableBody>
+              </Table>
+            </ScrollBox>
           )}
         </Paper>
       </Box>
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Typography variant="h3" component="h2" gutterBottom>Log</Typography>
         {s.log.length === 0 ? <Empty>Nobody has changed their mail preferences yet.</Empty> : (
-          <Table size="small" aria-label="Preference log">
-            <TableHead>
-              <TableRow><TableCell>When</TableCell><TableCell>Person</TableCell><TableCell>Category</TableCell><TableCell>Action</TableCell><TableCell>Made from</TableCell><TableCell>How</TableCell><TableCell>Why</TableCell></TableRow>
-            </TableHead>
-            <TableBody>
-              {s.log.map((e) => (
-                <TableRow key={`${e.at}-${e.email}-${e.category}`}>
-                  <TableCell>{formatDateTime(e.at)}</TableCell>
-                  <TableCell>{e.name ? `${e.name} (${e.email})` : e.email}</TableCell>
-                  <TableCell>{CATEGORIES.find(([k]) => k === e.category)?.[1] ?? e.category}</TableCell>
-                  <TableCell>{e.action === 'opt-out' ? 'Opt-out' : 'Opt-in'}</TableCell>
-                  <TableCell>{SOURCES[e.via] ?? e.via}</TableCell>
-                  <TableCell>{e.via === 'link' ? 'Email link' : e.by}</TableCell>
-                  <TableCell>{e.reason ?? '—'}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Preference log">
+            <Table size="small" aria-label="Preference log">
+              <TableHead>
+                <TableRow><TableCell>When</TableCell><TableCell>Person</TableCell><TableCell>Category</TableCell><TableCell>Action</TableCell><TableCell>Made from</TableCell><TableCell>How</TableCell><TableCell>Why</TableCell></TableRow>
+              </TableHead>
+              <TableBody>
+                {s.log.map((e) => (
+                  <TableRow key={`${e.at}-${e.email}-${e.category}`}>
+                    <TableCell>{formatDateTime(e.at)}</TableCell>
+                    <TableCell>{e.name ? `${e.name} (${e.email})` : e.email}</TableCell>
+                    <TableCell>{CATEGORIES.find(([k]) => k === e.category)?.[1] ?? e.category}</TableCell>
+                    <TableCell>{e.action === 'opt-out' ? 'Opt-out' : 'Opt-in'}</TableCell>
+                    <TableCell>{SOURCES[e.via] ?? e.via}</TableCell>
+                    <TableCell>{e.via === 'link' ? 'Email link' : e.by}</TableCell>
+                    <TableCell>{e.reason ?? '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Paper>
       {changing && (

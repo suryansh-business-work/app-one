@@ -7,6 +7,7 @@ import { useModule } from '../common.tsx';
 import { CampaignPage } from './CampaignPage.tsx';
 import { CampaignSettings } from './CampaignSettings.tsx';
 import { CampaignWizard } from './CampaignWizard.tsx';
+import { Compare } from './Compare.tsx';
 import { Dashboard } from './Dashboard.tsx';
 import { ByPerson } from './PersonHistory.tsx';
 
@@ -31,6 +32,7 @@ export function Campaigns({ title }: Readonly<{ title: string }>) {
         items={[
           { value: 'overview', label: 'Overview', content: <Dashboard onOpen={open} /> },
           { value: 'all', label: 'All campaigns', content: <ModuleDataTable module={module} tableId="marketing-campaigns" onRowClick={(r: PortalRecord) => open(r.id)} emptyText="No campaigns yet." /> },
+          { value: 'compare', label: 'Compare', content: <Compare onOpen={open} /> },
           { value: 'person', label: 'By person', content: <ByPerson onOpen={open} /> },
           { value: 'plans', label: 'Budgets and other channels', content: <ModuleSection module={module} title="Budgets and other channels" /> },
           { value: 'rules', label: 'Sending rules', content: <CampaignSettings /> },

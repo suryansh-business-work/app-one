@@ -16,7 +16,7 @@ in development).
 | `campaigns`, `content` | Campaigns (email and WhatsApp are sent from here; other channels are plans and results kept by hand) and content pieces. |
 | `campaign-recipients` | Who got which campaign: one record per person, written by the server. Other portals can bind to its events (below). |
 | `channels` | Social accounts (network, handle, followers). |
-| `posts` | Social posts. Published through the Integrations portal; deliveries come back by reaction. |
+| `posts` | Social posts: one record per network, written and planned in the post planner (below). Published through the Integrations portal; deliveries come back by reaction. |
 | `audiences` | Lists: fixed hand-picked lists, and segments of contacts built from filter groups, live or fixed. |
 | `contacts` | Marketing contacts with mail preferences (`optOuts`). Leads from the CRM and website subscribers arrive by reaction. |
 | `coupons` | Percentage discount codes with dates, a minimum order, a total and a per-person limit. |
@@ -47,6 +47,7 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | --- | --- |
 | `GET /r/:org/:code` | Short link redirect (303). Counts the click for people, not bots (bots get the preview card). Stores a salted hash of the IP, the country header, platform and referrer; Global Privacy Control and Do Not Track keep only the count when the policy says so. |
 | `POST /o/:org/links/new`, `GET links/check` | Create a link (custom or generated code, UTM tags, preview card); check a code. |
+| `PUT links/:id` | Change a link in use (name, destination, campaign, on or off); its short address stays. The page also makes its QR code, in the browser. |
 | `GET links/:id/stats?days`, `POST links/:id/erase` | Clicks by day, platform, country, referrer; erase a link's clicks. |
 | `GET/PUT links/policy`, `POST links/policy/sweep`, `POST links/policy/rotate` | Retention, consent, own and blocked domains; delete old clicks now; rotate the IP salt. |
 | `POST audiences/preview`, `GET/POST audiences/:id/members`, `GET audiences/:id/candidates`, `POST audiences/:id/refresh`, `POST audiences/:id/duplicate` | Audience rules preview, members (add and remove on fixed lists), refresh and copy. |
@@ -56,10 +57,18 @@ portal's own origin. Public routes (`/r/...`, `/p/...`) need no session.
 | `GET campaigns/:id/detail`, `GET/PUT campaigns/:id/people`, `GET campaigns/:id/preview?contact` | Results of one campaign; who it reaches and who not, with the reason, and the choices by hand; the message as one person gets it. |
 | `POST campaigns/:id/{test,submit,duplicate,audience}` | Send a test; ask for approval; copy; keep a group of its people as an audience. |
 | `POST campaigns/:id/do/{launch,pause,resume,cancel,retry,withdraw}` | Steer a campaign (managers; anyone may withdraw a request for approval). |
+| `GET/POST campaigns/:id/followups`, `POST campaigns/:id/followups/:step/remove` | Steps that run by themselves after a campaign (adding and removing: managers). |
+| `GET campaign-compare?ids` | Two to five campaigns side by side, with the best at each figure. |
 | `GET campaigns/:id/recipients`, `GET campaigns/:id/recipients.csv`, `GET campaign-people/:id/events`, `GET contacts/:id/campaigns` | People by what they did, as a file, one person's story, every campaign of one contact. |
 | `GET /p/:org/o/:recipient/:sig`, `GET /p/:org/c/:recipient/:link/:sig` | Signed open picture and click links. A click goes only to a link of that campaign. |
 | `GET engagement/summary`, `POST engagement/notify`, `POST engagement/devices/:id/remove`, `GET/POST engagement/app-key` | Figures; notify up to 100 customers; forget a device; the app key (managers; POST makes a new one). |
 | `POST /p/:org/devices`, `POST /p/:org/devices/remove`, `GET /p/:org/inbox`, `POST /p/:org/inbox/read`, `POST /p/:org/inbox/:id/act` | For the organization's own apps and sites (CORS, 60 a minute per address), see "Customers' notifications". |
+| `POST engagement/reach`, `POST notifications/:id/test` | How many people and devices a push would reach; send one to up to 10 people now, marked as a test. |
+| `GET/PUT planner`, `GET planner/times`, `POST planner/guard` | The post planner: settings, goals, best and next free times; stop or start all publishing (managers change). |
+| `GET/POST planner/posts`, `GET/PUT planner/posts/:id`, `POST planner/bulk` | Every post with its quality score; write one for several networks; one post in full; change one; change up to 100. |
+| `POST planner/posts/:id/do/{publish,draft,approval,copy,delete}`, `.../by-hand`, `.../posted` | Publish now or again, take back, send for approval, copy, delete; ask somebody to publish it by hand; note that it is out, with its link. |
+| `POST planner/captions`, `planner/ideas`, `planner/check`, `planner/posts/:id/analysis` | AI: captions per network, content ideas, a quality check, why a post did well or not. |
+| `POST media/:id/address`, `GET /p/:org/media/:id/:sig/:name` | A signed public address of a picture in the media library, so a network can read it. |
 | `POST coupons/check`, `POST coupons/quote`, `POST coupons/redeem`, `GET coupons/:id/usage` | Check and price a code, redeem it once within its limits, usage. |
 | `GET calendar?from&to&tz`, `POST calendar/posts/:id/move` | The publishing calendar (posts, content, campaigns, app messages); move a post to a day or by an amount. |
 | `POST posts/:id/submit`, `GET approvals/summary`, `POST approvals/:id/decide` | Send a post for approval; decide (approve, ask for changes, reject; managers). |
@@ -86,6 +95,19 @@ and an audience 5,000 contacts.
 `openedAt`, `clickedAt`, `unsubscribedAt`, `opens` and `clicks`. The first open and the first click send an event; later ones only
 raise the counters.
 
+After a campaign, up to 10 steps run once each, when their hours are over and every message is out: the people it reached, who
+opened it, did not open it, clicked, or were not reached are put in a sequence, kept as an audience or sent an app
+notification. Each run is written to the activity log.
+
+## Post planner
+
+A post written for several networks becomes one `posts` record per network, with that network's own text when it has one. The
+server holds every way of writing a post (composer, forms, board, workflows, MCP) to the same rules: text length and media
+per network, approval when the organization asks for it (members then cannot schedule or publish), and the stop switch:
+while publishing is stopped nothing is queued, and scheduled posts wait. Settings per organization: approval, the AI's
+voice and quality list with its lowest good score, weekly posting times, labels, hashtag groups and goals per network.
+Quality checks and analyses are kept with the post's content mark, so a page can say that a post changed since.
+
 ## Customers' notifications
 
 `marketing.customer-notifications.created` has `data.values`: `title`, `person` (email), `contact`, `body`, `link`, `actions` (JSON
@@ -97,17 +119,23 @@ of `person:<email in lower case>` with the app key. A device may be saved withou
 needed. `marketing.push-devices.created`, `.updated` and `.deleted` carry the token for a push sender; this portal does not
 call Apple, Google or browser push services itself.
 
+`integrations.push-tokens.expired` drops devices whose token no longer works. On `platform.snapshot.requested` from
+Integrations, every device is told again as `marketing.push-devices.updated`.
+
 ## MCP tools
 
 Next to the generic tools of every module: `check_campaign_audience`, `preview_campaign_message`, `get_campaign_results`,
 `list_campaign_people`, `get_contact_campaigns`, `get_campaign_dashboard`, `get_campaign_settings`, `get_audience_size` and
-`get_engagement_summary` read; `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign` and
+`get_engagement_summary`, `get_post_planner`, `find_posting_times`, `get_post_detail`, `estimate_push_reach`, `compare_campaigns` and
+`list_campaign_followups` read; `write_captions`, `suggest_content_ideas`, `check_post_quality`, `analyse_post_results`,
+`ask_to_publish_by_hand`, `mark_post_published`, `get_media_address`, `remove_campaign_followup`, `set_campaign_people`, `submit_campaign_for_approval`, `duplicate_campaign` and
 `save_campaign_audience` write with a reason; `send_campaign_test`, `launch_campaign`, `change_campaign_run`,
-`update_campaign_settings`, `decide_approval` and `send_customer_notification` also ask for a confirmation.
+`update_campaign_settings`, `decide_approval`, `send_customer_notification`, `compose_social_post`, `change_social_posts`,
+`stop_publishing`, `update_post_planner`, `send_push_test` and `add_campaign_followup` also ask for a confirmation.
 
 ## Background jobs
 
-Every 30 seconds campaigns go on; every minute due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing; app messages start and end;
+Every 30 seconds campaigns go on; every minute due push notifications are written to customers' inboxes. Every five minutes, for every organization: due posts move from scheduled to publishing (not while publishing is stopped); steps after campaigns run; app messages start and end;
 sequences send what is due (each sequence's own quiet hours, on its clock, and daily limit, skipping people who opted
 out of marketing); follower counts are snapshotted. Every hour, live audience lists are refreshed. Every day,
 clicks past the retention period are deleted. Each run is written to the activity log.
@@ -125,5 +153,5 @@ open task and wait for it to be finished.
 
 - Rust: unit tests next to each calculation (`links.rs`, `coupons.rs`, `sequences.rs`, `audiences.rs`,
   `analytics.rs`, `rules.rs`, `util.rs`, `api_public.rs`, `api_social.rs`, `api_preferences.rs`) and integration
-  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs` and `tests_engagement.rs`.
+  tests over the engine with the extension in `server/src/tests.rs`, `tests_campaigns.rs`, `tests_engagement.rs` and `tests_planner.rs`.
 - Web: a vitest file next to every custom page (`npx vitest run --root portals/marketing/web` from `core/platform`).

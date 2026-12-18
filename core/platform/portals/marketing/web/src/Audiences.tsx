@@ -1,7 +1,6 @@
 /** Audience lists: segments by filters, contacts from the CRM and hand-picked lists; making one, and its people. */
 import {
-  check, formatDate, FormDialog, listQuery, moduleApi, SectionHeader, StatusChip, useApi, useChoices, useDebounced, usePortal, withQuery, Wizard,
-  type PortalRecord,
+  check, formatDate, FormDialog, listQuery, moduleApi, OpenRow, ScrollBox, SectionHeader, StatusChip, useApi, useChoices, useDebounced, usePortal, withQuery, Wizard, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -63,31 +62,33 @@ function AudienceList({ title, onNew, onOpen }: Readonly<{ title: string; onNew:
       {lists.data && lists.data.items.length === 0 && <Empty>No audience lists yet. Create one to get started.</Empty>}
       {lists.data && lists.data.items.length > 0 && (
         <Paper variant="outlined">
-          <Table size="small" aria-label="Audience lists">
-            <TableHead>
-              <TableRow><TableCell>List</TableCell><TableCell>Owner</TableCell><TableCell align="right">People</TableCell><TableCell>Updates</TableCell><TableCell>Criteria</TableCell><TableCell>Created</TableCell><TableCell /></TableRow>
-            </TableHead>
-            <TableBody>
-              {lists.data.items.map((l) => {
-                const v = l.values;
-                const n = filterCount(parseGroups(v.rules));
-                return (
-                  <TableRow key={l.id} hover>
-                    <TableCell onClick={() => onOpen(l.id)} sx={{ cursor: 'pointer' }}>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(v.name)}</Typography>
-                      {str(v.description) && <Typography variant="caption" color="text.secondary">{str(v.description)}</Typography>}
-                    </TableCell>
-                    <TableCell>{str(v.owner) || '—'}</TableCell>
-                    <TableCell align="right">{num(v.memberCount) ?? '—'}</TableCell>
-                    <TableCell>{modeLabel(v.mode)}</TableCell>
-                    <TableCell>{v.kind === 'list' ? 'Hand-picked' : n === 0 ? 'Everyone' : plural(n, 'filter', 'filters')}</TableCell>
-                    <TableCell>{formatDate(l.createdAt.slice(0, 10))}</TableCell>
-                    <TableCell align="right"><IconButton aria-label={`Delete ${str(v.name)}`} onClick={() => setRemoving(l)}><DeleteOutline fontSize="small" /></IconButton></TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Audience lists">
+            <Table size="small" aria-label="Audience lists">
+              <TableHead>
+                <TableRow><TableCell>List</TableCell><TableCell>Owner</TableCell><TableCell align="right">People</TableCell><TableCell>Updates</TableCell><TableCell>Criteria</TableCell><TableCell>Created</TableCell><TableCell /></TableRow>
+              </TableHead>
+              <TableBody>
+                {lists.data.items.map((l) => {
+                  const v = l.values;
+                  const n = filterCount(parseGroups(v.rules));
+                  return (
+                    <OpenRow key={l.id} onOpen={() => onOpen(l.id)}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(v.name)}</Typography>
+                        {str(v.description) && <Typography variant="caption" color="text.secondary">{str(v.description)}</Typography>}
+                      </TableCell>
+                      <TableCell>{str(v.owner) || '—'}</TableCell>
+                      <TableCell align="right">{num(v.memberCount) ?? '—'}</TableCell>
+                      <TableCell>{modeLabel(v.mode)}</TableCell>
+                      <TableCell>{v.kind === 'list' ? 'Hand-picked' : n === 0 ? 'Everyone' : plural(n, 'filter', 'filters')}</TableCell>
+                      <TableCell>{formatDate(l.createdAt.slice(0, 10))}</TableCell>
+                      <TableCell align="right" onClick={(e) => e.stopPropagation()}><IconButton aria-label={`Delete ${str(v.name)}`} onClick={() => setRemoving(l)}><DeleteOutline fontSize="small" /></IconButton></TableCell>
+                    </OpenRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Paper>
       )}
       {removing && (
@@ -329,21 +330,23 @@ function AudienceDetail({ id, onBack, onOpen }: Readonly<{ id: string; onBack: (
       <TextField label="Search people" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} size="small" />
       {m.items.length === 0 ? <Empty>{q ? 'No one matches that search.' : 'Nobody is in this list yet.'}</Empty> : (
         <Paper variant="outlined">
-          <Table size="small" aria-label="People">
-            <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Email</TableCell><TableCell>Phone</TableCell><TableCell>City</TableCell><TableCell>Stage</TableCell><TableCell /></TableRow></TableHead>
-            <TableBody>
-              {m.items.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>{str(c.values.name)}{c.mark === 'manual' ? ' (added)' : ''}</TableCell>
-                  <TableCell>{str(c.values.email) || '—'}</TableCell>
-                  <TableCell>{str(c.values.phone) || '—'}</TableCell>
-                  <TableCell>{str(c.values.city) || '—'}</TableCell>
-                  <TableCell>{str(c.values.stage) || '—'}</TableCell>
-                  <TableCell align="right">{!fixed && <Button size="small" color="inherit" onClick={() => setRemoving(c)}>Remove</Button>}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="People">
+            <Table size="small" aria-label="People">
+              <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Email</TableCell><TableCell>Phone</TableCell><TableCell>City</TableCell><TableCell>Stage</TableCell><TableCell /></TableRow></TableHead>
+              <TableBody>
+                {m.items.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell>{str(c.values.name)}{c.mark === 'manual' ? ' (added)' : ''}</TableCell>
+                    <TableCell>{str(c.values.email) || '—'}</TableCell>
+                    <TableCell>{str(c.values.phone) || '—'}</TableCell>
+                    <TableCell>{str(c.values.city) || '—'}</TableCell>
+                    <TableCell>{str(c.values.stage) || '—'}</TableCell>
+                    <TableCell align="right">{!fixed && <Button size="small" color="inherit" onClick={() => setRemoving(c)}>Remove</Button>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Paper>
       )}
       {pages > 1 && (

@@ -1,11 +1,14 @@
 /** Pieces every Marketing page shares: loading and error states, empty text, labels and status chips. */
-import { StatusChip, usePortal, type Module, type Tone } from '@dashapp/platform-ui';
+import { errorMessage, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type Module, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import type { Page } from './api.ts';
 
 export function Loading() {
   return (
@@ -62,6 +65,9 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   completed: { label: 'Completed', tone: 'good' },
   partial: { label: 'Partly done', tone: 'warn' },
   running: { label: 'Running', tone: 'info' },
+  waiting: { label: 'Waiting', tone: 'info' },
+  sent: { label: 'Sent', tone: 'good' },
+  idea: { label: 'Idea', tone: 'neutral' },
   live: { label: 'Live', tone: 'good' },
   ended: { label: 'Ended', tone: 'neutral' },
   ready: { label: 'Ready', tone: 'good' },
@@ -95,4 +101,47 @@ export function addDays(day: string, n: number): string {
 export function localInput(iso: string): string {
   const at = new Date(iso).getTime();
   return Number.isNaN(at) ? '' : new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** A pick list of a module's records: a campaign, an audience, a sequence. */
+export function RecordSelect({ module, value, onChange, label, none, error, helperText }: Readonly<{
+  module: string;
+  value: string;
+  onChange: (id: string) => void;
+  label: string;
+  /** The choice that stands for nothing ("No campaign"); without it something has to be picked. */
+  none?: string;
+  error?: string;
+  helperText?: string;
+}>) {
+  const { org } = usePortal();
+  const { titleField } = useModule(module);
+  const all = useApi<Page>(withQuery(moduleApi(org.slug, module), listQuery({ pageSize: 100 })));
+  const items = all.data?.items ?? [];
+  const problem = error ?? all.error?.message;
+  return (
+    <TextField select label={label} value={items.some((i) => i.id === value) ? value : ''} onChange={(e) => onChange(e.target.value)} error={Boolean(problem)} helperText={problem ?? helperText} fullWidth>
+      {none && <MenuItem value="">{none}</MenuItem>}
+      {items.map((i) => <MenuItem key={i.id} value={i.id}>{String(i.values[titleField])}</MenuItem>)}
+    </TextField>
+  );
+}
+
+/** Runs one piece of work at a time: says it worked, or why not, and answers whether it did. */
+export function useRun(): [boolean, (work: () => Promise<unknown>, done?: string) => Promise<boolean>] {
+  const [busy, setBusy] = useState(false);
+  const run = async (work: () => Promise<unknown>, done?: string) => {
+    setBusy(true);
+    try {
+      await work();
+      if (done) notifySuccess(done);
+      return true;
+    } catch (e) {
+      notifyError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return [busy, run];
 }

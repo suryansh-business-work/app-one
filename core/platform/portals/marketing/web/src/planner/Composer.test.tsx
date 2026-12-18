@@ -1,0 +1,161 @@
+import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { API, definition, owner } from '../fixtures.ts';
+import type { Planner } from './api.ts';
+import { Composer, Shown, type Start } from './Composer.tsx';
+import { choose, planner, post } from './fixtures.ts';
+
+const page = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 100 });
+const base = {
+  [`GET ${API}/m/campaigns`]: page([record({ name: 'Spring' }, { id: 'c1' })]),
+  [`GET ${API}/planner/times`]: { times: ['2999-01-04T04:00:00.000Z'] },
+  [`POST ${API}/planner/posts`]: { posts: [] },
+};
+const open = (start: Start = {}, p: Planner = planner) => {
+  const done = vi.fn();
+  const close = vi.fn();
+  renderPage(<Composer planner={p} start={start} onClose={close} onDone={done} />, { definition, session: owner });
+  return { done, close };
+};
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+describe('Composer', () => {
+  it('writes one post for two networks, with own words, hashtags, labels and a planned time', async () => {
+    const api = mockApi(base);
+    const { done } = open({ title: 'Opening' });
+    expect(screen.getByLabelText('Title')).toHaveValue('Opening');
+    expect(screen.queryByRole('heading', { name: 'X' })).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'LinkedIn' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Instagram: Acme shop' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'LinkedIn' }));
+    expect(screen.getAllByText('Nothing written yet.')).toHaveLength(2);
+    await userEvent.type(screen.getByLabelText('Text'), 'We are open from today on');
+    expect(screen.getByText('Before it can go out: 5 characters too many.')).toBeInTheDocument();
+    await userEvent.click(button('Brand'));
+    expect(screen.getByLabelText('Text')).toHaveValue('We are open from today on\n\n#acme #new');
+    await userEvent.type(screen.getByLabelText('Own text for X'), 'Open now');
+    expect(screen.getByText('8 of 20')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Link'), 'https://acme.example');
+    await userEvent.type(screen.getByLabelText('Image or video address'), 'https://cdn.example/a.jpg');
+    expect(screen.getAllByRole('link', { name: 'Open the picture or video' })).toHaveLength(2);
+    await choose('Campaign', 'Spring');
+    await userEvent.type(screen.getByLabelText('Labels'), 'launch{Enter}');
+    await choose('What happens next', 'Schedule it');
+    await userEvent.click(await screen.findByRole('button', { name: /4 Jan 2999/ }));
+    await userEvent.click(button('Create post'));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(api.to(`POST ${API}/planner/posts`)[0]?.body).toEqual({
+      title: 'Opening', text: 'We are open from today on\n\n#acme #new', captions: { x: 'Open now' }, targets: [{ network: 'instagram', account: 'a1' }, { network: 'x', account: '' }],
+      media_url: 'https://cdn.example/a.jpg', link: 'https://acme.example', campaign: 'c1', labels: ['launch'], action: 'schedule', at: '2999-01-04T04:00:00.000Z',
+    });
+  });
+
+  it('shows what the server found, under its field', async () => {
+    const fields = { title: 'Give it a title', targets: 'Pick one or more networks', labels: 'Too many', at: 'Pick a time', action: 'Pick one', 'x.mediaUrl': 'X needs a picture' };
+    mockApi({ ...base, [`POST ${API}/planner/posts`]: { status: 422, body: { error: 'Check the fields', fields } } });
+    open({}, { ...planner, settings: { ...planner.settings, times: [], hashtagGroups: [] }, best: [] });
+    expect(screen.queryByRole('group', { name: 'Times to pick' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Hashtag groups' })).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(button('Create post'));
+    for (const text of Object.values(fields)) expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('sends a member\'s post for approval, and has no time for one that goes out now', async () => {
+    mockApi(base);
+    open({}, { ...planner, manager: false, settings: { ...planner.settings, approvalRequired: true } });
+    expect(screen.getByText('Posts need approval here.')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('What happens next'));
+    expect(await screen.findByRole('option', { name: 'Send it for approval' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Publish it now' })).toBeNull();
+  });
+
+  it('publishes now without a time', async () => {
+    const api = mockApi({ ...base, [`GET ${API}/m/campaigns`]: { status: 500, body: { error: 'No campaigns now' } } });
+    const { done } = open({ text: 'Hi' });
+    expect(await screen.findByText('No campaigns now')).toBeInTheDocument();
+    await choose('What happens next', 'Publish it now');
+    expect(screen.queryByLabelText('Day and time')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Times to pick' })).toBeNull();
+    await userEvent.click(button('Create post'));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(api.to(`POST ${API}/planner/posts`)[0]?.body).toMatchObject({ action: 'now', at: '' });
+  });
+
+  it('changes one post: one network, and its status stays', async () => {
+    const api = mockApi({ ...base, [`PUT ${API}/planner/posts/p1`]: { post: {} } });
+    const { done } = open({ post: post('p1', { title: 'Launch', text: 'Open', network: 'instagram', account: 'gone', status: 'scheduled', scheduledAt: '2999-01-04T04:00:00Z' }), text: 'Better words' });
+    expect(screen.getByLabelText('Text')).toHaveValue('Better words');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Instagram: unnamed account' }));
+    expect(screen.getByRole('checkbox', { name: 'Instagram: Acme shop' })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Day and time'), { target: { value: '' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Tuesday 18:00' }));
+    expect((screen.getByLabelText('Day and time') as HTMLInputElement).value).not.toBe('');
+    fireEvent.change(screen.getByLabelText('Day and time'), { target: { value: '2999-02-01T10:00' } });
+    await userEvent.click(button('Save post'));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(api.to(`PUT ${API}/planner/posts/p1`)[0]?.body).toMatchObject({ title: 'Launch', targets: [{ network: 'instagram', account: 'a2' }], action: '', at: new Date('2999-02-01T10:00').toISOString() });
+  });
+
+  it('opens a post with nothing in it', () => {
+    mockApi(base);
+    open({ post: post('p1', { network: null }) });
+    expect(screen.getByLabelText('Title')).toHaveValue('');
+    expect(screen.getAllByRole('checkbox').every((c) => !(c as HTMLInputElement).checked)).toBe(true);
+  });
+
+  it('writes captions with the AI, and says when it cannot', async () => {
+    let answer: unknown = { status: 409, body: { error: 'AI is off' } };
+    const api = mockApi({ ...base, [`POST ${API}/planner/captions`]: () => answer });
+    open({ brief: 'We open' });
+    expect(button('Write captions with AI')).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(button('Write captions with AI'));
+    expect(await screen.findByText('AI is off')).toBeInTheDocument();
+    answer = { captions: [{ network: 'x', text: 'Open today', hashtags: ['new'] }] };
+    await userEvent.type(screen.getByLabelText('What is the post about?'), ' today');
+    await userEvent.click(button('Write captions with AI'));
+    await waitFor(() => expect(screen.getByLabelText('Own text for X')).toHaveValue('Open today\n\n#new'));
+    expect(screen.getByLabelText('Text')).toHaveValue('Open today\n\n#new');
+    await userEvent.type(screen.getByLabelText('Text'), '!');
+    await userEvent.click(button('Write captions with AI'));
+    await waitFor(() => expect(api.to(`POST ${API}/planner/captions`)).toHaveLength(3));
+    expect(screen.getByLabelText('Text')).toHaveValue('Open today\n\n#new!');
+    expect(api.to(`POST ${API}/planner/captions`)[1]?.body).toEqual({ brief: 'We open today', networks: ['x'] });
+  });
+
+  it('takes a picture from the library and takes it off again', async () => {
+    const url = `${window.location.origin}/api/p/acme/media/m1/sig/shop.png`;
+    mockApi({
+      ...base,
+      [`GET ${API}/m/media`]: page([
+        record({ name: 'Shop', file: { id: 'f1', mime: 'image/png' } as never }, { id: 'm1' }), record({ name: 'Terms', file: { id: 'f2', mime: 'application/pdf' } as never }, { id: 'm2' }), record({ name: 'Empty', file: null }, { id: 'm3' }),
+      ]),
+      [`POST ${API}/media/m1/address`]: { url },
+    });
+    open();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'X' }));
+    await userEvent.click(button('Pick from the media library'));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Media library' })).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Media library' })).toBeNull());
+    await userEvent.click(button('Pick from the media library'));
+    expect(await screen.findByText('Shop')).toBeInTheDocument();
+    expect(screen.queryByText('Terms')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Use' }));
+    await waitFor(() => expect(screen.getByLabelText('Image or video address')).toHaveValue(url));
+    expect(await screen.findByRole('img', { name: 'The post\'s picture' })).toHaveAttribute('src', url);
+    await userEvent.click(button('Take it off'));
+    expect(screen.getByLabelText('Image or video address')).toHaveValue('');
+    await userEvent.click(button('Pick from the media library'));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Media library' })).toBeNull());
+  });
+
+  it('shows nothing for a post without a picture', () => {
+    const { container } = renderPage(<Shown address="" />);
+    expect(container.querySelector('img, a')).toBeNull();
+  });
+});

@@ -3,12 +3,12 @@
 //! portal and any push sender whom to tell what. An organization's own app reaches the same things over the public
 //! routes; it proves who its signed-in customer is with a signature made on its server with the app key.
 
-use crate::api_audiences::{clock, members_of};
 use crate::api_public::client_ip;
 use crate::campaign_engine::set;
 use crate::common::{
     RunStep, SETTINGS, every, fields, live, log_run, manager, refuse, save, viewer,
 };
+use crate::push::{Reached, reached};
 use crate::util::{DAY_MS, email_key, instant, now_ms, parse_instant, text};
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -29,7 +29,7 @@ pub const DEVICES: &str = "push-devices";
 pub const INBOX: &str = "customer-notifications";
 /// Push notifications being written to the notification centre, one document each while it lasts.
 const PUSHES: &str = "_push_runs";
-const ACTOR: &str = "engagement@dashapp.cloud";
+pub const ACTOR: &str = "engagement@dashapp.cloud";
 const CHUNK: usize = 500;
 /// The most people one hand-written notification goes to; an audience gets a push notification instead.
 const MAX_PEOPLE: usize = 100;
@@ -301,7 +301,7 @@ struct ForgetInput {
     token: String,
 }
 
-async fn remove(records: &Records, org: &str, d: &RecordView, by: &str) -> ApiResult<()> {
+pub async fn remove(records: &Records, org: &str, d: &RecordView, by: &str) -> ApiResult<()> {
     records
         .set_deleted(org, DEVICES, &d.id, true, None, &Actor::person(by))
         .await?;
@@ -371,7 +371,7 @@ async fn write(
 }
 
 /// Does the customer still take notifications?
-fn takes(c: &RecordView) -> bool {
+pub fn takes(c: &RecordView) -> bool {
     crate::rules::allows(&crate::util::list(&c.values, "optedOut"), "notification")
 }
 
@@ -669,45 +669,17 @@ pub async fn run(records: &Records, org: &str, now: i64) -> ApiResult<()> {
 /// Writes the next notifications of a push; true when everybody has theirs.
 async fn deliver(records: &Records, org: &str, n: &RecordView, now: i64) -> ApiResult<bool> {
     let v = &n.values;
-    let people = match text(v, "audience") {
-        None => every(records, org, "contacts").await?,
-        Some(a) => match live(records, org, "audiences", &a).await {
-            Ok(list) => members_of(records, org, &list, clock(None)).await?,
-            Err(_) => Vec::new(),
-        },
-    };
-    let platform = text(v, "platform").filter(|p| p != "all");
-    let on_platform: HashSet<String> = match &platform {
-        None => HashSet::new(),
-        Some(p) => records
-            .all(org, DEVICES, &set(vec![("platform", json!(p))]))
-            .await?
-            .iter()
-            .filter_map(|d| text(&d.values, "person"))
-            .collect(),
-    };
-    let mut seen: HashSet<String> = records
+    let Reached { people, left_out } = reached(records, org, v).await?;
+    let seen: HashSet<String> = records
         .all(org, INBOX, &set(vec![("notification", json!(n.id))]))
         .await?
         .iter()
         .filter_map(|x| text(&x.values, "person"))
         .collect();
-    let had = seen.len();
-    let mut waiting: Vec<(String, String)> = Vec::new();
-    let mut left_out = 0_usize;
-    for c in &people {
-        let email = text(&c.values, "email")
-            .map(|e| email_key(&e))
-            .filter(|e| takes(c) && (platform.is_none() || on_platform.contains(e)));
-        match email {
-            None => left_out += 1,
-            Some(e) => {
-                if seen.insert(e.clone()) {
-                    waiting.push((e, c.id.clone()));
-                }
-            }
-        }
-    }
+    let waiting: Vec<(String, String)> = people
+        .into_iter()
+        .filter(|(e, _)| !seen.contains(e))
+        .collect();
     let note = Note {
         title: text(v, "title").unwrap_or_default(),
         body: text(v, "body").unwrap_or_default(),
@@ -729,7 +701,7 @@ async fn deliver(records: &Records, org: &str, n: &RecordView, now: i64) -> ApiR
     if waiting.len() > CHUNK {
         return Ok(false);
     }
-    let total = had + waiting.len();
+    let total = seen.len() + waiting.len();
     let change = set(vec![("delivered", json!(total))]);
     save(records, org, "notifications", n, change, ACTOR).await?;
     let mut steps = vec![RunStep {

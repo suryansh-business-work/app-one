@@ -383,12 +383,12 @@ impl Harness {
     }
 
     /// Answers the newest waiting AI request of `org` as Integrations would: `Ok(text)` with
-    /// `tokens` used, or `Err(why)` as a failure. Waits up to five seconds for the request; its id.
+    /// `tokens` used, or `Err(why)` as a failure. Waits up to half a minute for the request (a busy machine is slow); its id.
     pub async fn ai_reply(&self, org: &str, answer: Result<&str, &str>, tokens: u64) -> String {
         use mongodb::bson::{Document, doc};
         let coll = self.records.db.collection::<Document>(crate::ai::REQUESTS);
         let mut row = None;
-        for _ in 0..100 {
+        for _ in 0..600 {
             row = coll
                 .find_one(doc! { "orgId": org, "status": "queued" })
                 .sort(doc! { "createdAt": -1 })

@@ -657,7 +657,7 @@ fn person_row(r: &RecordView) -> Value {
     })
 }
 
-async fn group_of(
+pub async fn group_of(
     records: &Records,
     org: &str,
     id: &str,
@@ -850,7 +850,7 @@ async fn timeline(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
 
 /// Campaign figures of the people reached in a window: the same people's opens and clicks, whenever they came.
 #[derive(Default, Clone, Copy)]
-struct Figures {
+pub struct Figures {
     reached: i64,
     opened: i64,
     clicked: i64,
@@ -859,7 +859,7 @@ struct Figures {
 }
 
 impl Figures {
-    fn add(&mut self, v: &Map<String, Value>) {
+    pub fn add(&mut self, v: &Map<String, Value>) {
         for (n, g) in [
             (&mut self.reached, "reached"),
             (&mut self.opened, "opened"),
@@ -871,7 +871,7 @@ impl Figures {
         }
     }
 
-    fn json(self) -> Value {
+    pub fn json(self) -> Value {
         json!({
             "reached": self.reached, "opened": self.opened, "clicked": self.clicked, "unsubscribed": self.unsubscribed, "failed": self.failed,
             "openRate": percent(self.opened, self.reached), "clickRate": percent(self.clicked, self.reached),

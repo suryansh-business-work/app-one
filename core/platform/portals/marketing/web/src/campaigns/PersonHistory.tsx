@@ -1,6 +1,7 @@
 /** Every campaign one contact was part of, and finding the contact first. */
 import { Card, formatDateTime, listQuery, moduleApi, StatusChip, useApi, useDebounced, usePortal, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
@@ -25,10 +26,12 @@ export function PersonHistory({ contact, onOpen }: Open & Readonly<{ contact: st
       {items.length === 0 && <Empty>No campaign was sent to this person.</Empty>}
       <List dense disablePadding>
         {items.map((i) => (
-          <ListItemButton key={i.id} onClick={() => onOpen(i.campaign)}>
-            <ListItemText primary={i.campaignName} secondary={[channelName(i.channel), formatDateTime(i.sentAt ?? i.at), i.reason].filter(Boolean).join(' · ')} />
-            <StatusChip {...personState(i)} />
-          </ListItemButton>
+          <ListItem key={i.id} disablePadding>
+            <ListItemButton onClick={() => onOpen(i.campaign)}>
+              <ListItemText primary={i.campaignName} secondary={[channelName(i.channel), formatDateTime(i.sentAt ?? i.at), i.reason].filter(Boolean).join(' · ')} />
+              <StatusChip {...personState(i)} />
+            </ListItemButton>
+          </ListItem>
         ))}
       </List>
     </Card>
@@ -50,9 +53,11 @@ export function ByPerson({ onOpen }: Open) {
       {!contact && (
         <List dense disablePadding aria-label="Contacts found">
           {people?.map((c) => (
-            <ListItemButton key={c.id} onClick={() => setContact(c)}>
-              <ListItemText primary={str(c.values.name)} secondary={str(c.values.email) || str(c.values.phone)} />
-            </ListItemButton>
+            <ListItem key={c.id} disablePadding>
+              <ListItemButton onClick={() => setContact(c)}>
+                <ListItemText primary={str(c.values.name)} secondary={str(c.values.email) || str(c.values.phone)} />
+              </ListItemButton>
+            </ListItem>
           ))}
         </List>
       )}

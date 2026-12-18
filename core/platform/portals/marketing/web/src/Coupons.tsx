@@ -1,7 +1,6 @@
 /** Coupons: the list, adding and changing a coupon, its usage, and trying a code on an order. */
 import {
-  check, formatDate, formatDateTime, formatMoney, FormDialog, listQuery, moduleApi, SectionHeader, Stat, useApi, useDebounced, usePortal, withQuery, moneyLabel,
-  type PortalRecord,
+  check, formatDate, formatDateTime, formatMoney, FormDialog, listQuery, moduleApi, OpenRow, SectionHeader, Stat, useApi, useDebounced, usePortal, withQuery, moneyLabel, ScrollBox, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -50,38 +49,40 @@ export function Coupons({ title }: Readonly<{ title: string }>) {
       {coupons.data && coupons.data.items.length === 0 && <Empty>No coupons yet.</Empty>}
       {coupons.data && coupons.data.items.length > 0 && (
         <Paper variant="outlined">
-          <Table size="small" aria-label="Coupons">
-            <TableHead>
-              <TableRow>
-                <TableCell>Code</TableCell>
-                <TableCell align="right">Discount</TableCell>
-                <TableCell>Validity</TableCell>
-                <TableCell align="right">Used</TableCell>
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {coupons.data.items.map((c) => {
-                const v = c.values;
-                const max = num(v.maxUses);
-                return (
-                  <TableRow key={c.id} hover selected={open?.id === c.id}>
-                    <TableCell onClick={() => setOpen(c)} sx={{ cursor: 'pointer' }}>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(v.code)}{v.active === false ? ' (off)' : ''}</Typography>
-                      {str(v.description) && <Typography variant="caption" color="text.secondary">{str(v.description)}</Typography>}
-                    </TableCell>
-                    <TableCell align="right">{num(v.discountPct) ?? 0}%</TableCell>
-                    <TableCell>{validity(v)}</TableCell>
-                    <TableCell align="right">{num(v.usedCount) ?? 0} / {max ?? '∞'}</TableCell>
-                    <TableCell align="right">
-                      <Button size="small" onClick={() => setEditing(c)}>Edit</Button>
-                      <Button size="small" color="error" onClick={() => setRemoving(c)}>Delete</Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Coupons">
+            <Table size="small" aria-label="Coupons">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Code</TableCell>
+                  <TableCell align="right">Discount</TableCell>
+                  <TableCell>Validity</TableCell>
+                  <TableCell align="right">Used</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {coupons.data.items.map((c) => {
+                  const v = c.values;
+                  const max = num(v.maxUses);
+                  return (
+                    <OpenRow key={c.id} selected={open?.id === c.id} onOpen={() => setOpen(c)}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{str(v.code)}{v.active === false ? ' (off)' : ''}</Typography>
+                        {str(v.description) && <Typography variant="caption" color="text.secondary">{str(v.description)}</Typography>}
+                      </TableCell>
+                      <TableCell align="right">{num(v.discountPct) ?? 0}%</TableCell>
+                      <TableCell>{validity(v)}</TableCell>
+                      <TableCell align="right">{num(v.usedCount) ?? 0} / {max ?? '∞'}</TableCell>
+                      <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+                        <Button size="small" onClick={() => setEditing(c)}>Edit</Button>
+                        <Button size="small" color="error" onClick={() => setRemoving(c)}>Delete</Button>
+                      </TableCell>
+                    </OpenRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         </Paper>
       )}
       {open && <Usage coupon={open} />}
@@ -193,19 +194,21 @@ function Usage({ coupon }: Readonly<{ coupon: PortalRecord }>) {
           <Stat label="Discount given" value={formatMoney(u.discountGiven)} />
         </Box>
         {u.redemptions.length === 0 ? <Empty>Nobody has used this coupon yet.</Empty> : (
-          <Table size="small" aria-label="Redemptions">
-            <TableHead>
-              <TableRow><TableCell>When</TableCell><TableCell>Who</TableCell><TableCell>Order</TableCell><TableCell align="right">Order value</TableCell><TableCell align="right">Discount</TableCell></TableRow>
-            </TableHead>
-            <TableBody>
-              {u.redemptions.map((r) => (
-                <TableRow key={`${r.at}-${r.reference}`}>
-                  <TableCell>{formatDateTime(r.at)}</TableCell><TableCell>{r.email || '—'}</TableCell><TableCell>{r.reference || '—'}</TableCell>
-                  <TableCell align="right">{formatMoney(r.original)}</TableCell><TableCell align="right">{formatMoney(r.discount)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ScrollBox label="Redemptions">
+            <Table size="small" aria-label="Redemptions">
+              <TableHead>
+                <TableRow><TableCell>When</TableCell><TableCell>Who</TableCell><TableCell>Order</TableCell><TableCell align="right">Order value</TableCell><TableCell align="right">Discount</TableCell></TableRow>
+              </TableHead>
+              <TableBody>
+                {u.redemptions.map((r) => (
+                  <TableRow key={`${r.at}-${r.reference}`}>
+                    <TableCell>{formatDateTime(r.at)}</TableCell><TableCell>{r.email || '—'}</TableCell><TableCell>{r.reference || '—'}</TableCell>
+                    <TableCell align="right">{formatMoney(r.original)}</TableCell><TableCell align="right">{formatMoney(r.discount)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollBox>
         )}
       </Stack>
     </Paper>

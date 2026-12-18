@@ -3,6 +3,7 @@
 //! coupons, sending campaigns, the publishing calendar and approvals, the social inbox, mail preferences, app pop-ups, analytics and the
 //! scheduled jobs behind them.
 
+mod ai_studio;
 mod analytics;
 mod api_audiences;
 mod api_campaigns;
@@ -10,6 +11,7 @@ mod api_coupons;
 mod api_insights;
 mod api_links;
 mod api_outreach;
+mod api_planner;
 mod api_preferences;
 mod api_public;
 mod api_social;
@@ -19,9 +21,13 @@ mod campaigns;
 mod common;
 mod coupons;
 mod engagement;
+mod followups;
 mod jobs;
 mod links;
 mod mcp;
+mod mcp_planner;
+mod planner;
+mod push;
 mod rules;
 mod sequences;
 #[cfg(test)]
@@ -30,6 +36,8 @@ mod tests;
 mod tests_campaigns;
 #[cfg(test)]
 mod tests_engagement;
+#[cfg(test)]
+mod tests_planner;
 mod util;
 
 use common::{
@@ -37,6 +45,7 @@ use common::{
 };
 use mongodb::IndexModel;
 use mongodb::bson::{Document, doc};
+use portal_engine::ai::PromptDef;
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Draft, Extension};
@@ -55,7 +64,7 @@ pub struct Marketing {
 
 pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error::Error> {
     let index = |keys: Document| IndexModel::builder().keys(keys).build();
-    let plan: [(&str, Vec<Document>); 13] = [
+    let plan: [(&str, Vec<Document>); 16] = [
         (
             CLICKS,
             vec![
@@ -95,6 +104,15 @@ pub async fn ensure_indexes(db: &mongodb::Database) -> Result<(), mongodb::error
                 doc! { "orgId": 1, "values.queuedAt": 1 },
             ],
         ),
+        (
+            followups::FOLLOWUPS,
+            vec![
+                doc! { "orgId": 1, "status": 1 },
+                doc! { "orgId": 1, "campaign": 1 },
+            ],
+        ),
+        (ai_studio::CHECKS, vec![doc! { "orgId": 1, "post": 1 }]),
+        (ai_studio::ANALYSES, vec![doc! { "orgId": 1, "post": 1 }]),
         (
             engagement::DEVICES,
             vec![doc! { "orgId": 1, "values.key": 1 }],
@@ -179,19 +197,30 @@ impl Extension for Marketing {
             "marketing.contacts.#".into(),
             "communications.messages.created".into(),
             "communications.messages.updated".into(),
+            push::EXPIRED.into(),
+            push::SNAPSHOT.into(),
         ]
     }
 
     fn before_write<'a>(
         &'a self,
-        _records: &'a Records,
+        records: &'a Records,
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
-        Box::pin(async move { campaign_engine::guard(draft) })
+        Box::pin(async move {
+            campaign_engine::guard(draft)?;
+            api_planner::check_write(records, draft).await
+        })
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        ai_studio::prompts()
     }
 
     fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
-        mcp::tools()
+        let mut tools = mcp::tools();
+        tools.extend(mcp_planner::tools());
+        tools
     }
 
     /// Campaigns move every half minute (their rate is per minute), push notifications every minute.
@@ -231,6 +260,12 @@ impl Extension for Marketing {
         ev: &'a Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if ev.kind == push::EXPIRED {
+                return push::on_expired(records, ev).await.map_err(|e| e.message);
+            }
+            if ev.kind == push::SNAPSHOT {
+                return push::on_snapshot(records, ev).await.map_err(|e| e.message);
+            }
             if ev.kind.starts_with("communications.messages.") {
                 campaign_engine::on_message(records, ev)
                     .await
@@ -251,6 +286,10 @@ impl Extension for Marketing {
             .merge(api_audiences::router())
             .merge(api_campaigns::router())
             .merge(engagement::router())
+            .merge(push::router())
+            .merge(followups::router())
+            .merge(api_planner::router())
+            .merge(ai_studio::router())
             .merge(api_outreach::router())
             .merge(api_coupons::router())
             .merge(api_social::router())

@@ -17,6 +17,7 @@ import { Loading, plural, Problem, Status } from '../common.tsx';
 import { act, detailPath, duplicate, peoplePath, previewPath, sends, type Action, type AudienceCheck as Check, type Detail, type Preview, type Reason } from './api.ts';
 import { AudienceCheck } from './AudienceCheck.tsx';
 import { SubmitDialog, TestDialog } from './dialogs.tsx';
+import { FollowUps } from './FollowUps.tsx';
 import { Recipients } from './Recipients.tsx';
 
 type Props = Readonly<{ id: string; onBack: () => void; onEdit: () => void; onOpen: (id: string) => void }>;
@@ -123,6 +124,7 @@ export function CampaignPage({ id, onBack, onEdit, onOpen }: Props) {
             ] : []),
             { value: 'message', label: 'Message', content: <Message id={id} email={v.channel === 'email'} /> },
             ...(launched ? [] : [{ value: 'audience', label: 'Who gets it', content: <AudienceCheck campaign={id} editable={draft} /> }]),
+            { value: 'next', label: 'What happens next', content: <FollowUps campaign={id} /> },
           ]}
         />
       ) : <Facts detail={detail.data} />}

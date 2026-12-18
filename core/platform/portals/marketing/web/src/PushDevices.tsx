@@ -34,7 +34,7 @@ export function PushDevices({ title }: Readonly<{ title: string }>) {
     };
     return [
       ...all.filter((c) => !['token', 'key'].includes(c.field)),
-      { field: 'forget', header: '', type: 'actions', render: (d) => <Button size="small" onClick={() => void forget(d)}>Forget</Button> },
+      { field: 'forget', header: 'Actions', type: 'actions', render: (d) => <Button size="small" onClick={() => void forget(d)}>Forget</Button> },
     ];
   }, [confirm, org.slug, reload]);
 

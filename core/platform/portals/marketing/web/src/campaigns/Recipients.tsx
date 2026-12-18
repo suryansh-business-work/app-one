@@ -1,5 +1,5 @@
 /** The people of a launched campaign by what they did, one person's story, the CSV, and keeping a group as an audience. */
-import { DetailDrawer, formatDateTime, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
+import { DetailDrawer, formatDateTime, ScrollBox, StatusChip, useApi, useDebounced, usePortal } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -51,23 +51,25 @@ export function Recipients({ campaign, name, counts, onOpen }: Props) {
         <Button onClick={() => setKeeping(true)} disabled={total === 0}>Keep as audience</Button>
       </Stack>
       {items.length === 0 ? <Empty>Nobody here.</Empty> : (
-        <Table size="small" aria-label="People of this campaign">
-          <TableHead>
-            <TableRow><TableCell>Person</TableCell><TableCell>State</TableCell><TableCell>Sent</TableCell><TableCell align="right">Opens</TableCell><TableCell align="right">Clicks</TableCell><TableCell /></TableRow>
-          </TableHead>
-          <TableBody>
-            {items.map((p) => (
-              <TableRow key={p.id} hover>
-                <TableCell>{p.name}<Typography variant="caption" color="text.secondary" component="div">{p.email ?? p.phone}</Typography></TableCell>
-                <TableCell><StatusChip {...personState(p)} />{p.reason && <Typography variant="caption" color="text.secondary" component="div">{p.reason}</Typography>}</TableCell>
-                <TableCell>{p.sentAt ? formatDateTime(p.sentAt) : '—'}</TableCell>
-                <TableCell align="right">{p.opens}</TableCell>
-                <TableCell align="right">{p.clicks}</TableCell>
-                <TableCell align="right"><Button size="small" onClick={() => setPerson(p)}>Story</Button></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ScrollBox label="People of this campaign">
+          <Table size="small" aria-label="People of this campaign">
+            <TableHead>
+              <TableRow><TableCell>Person</TableCell><TableCell>State</TableCell><TableCell>Sent</TableCell><TableCell align="right">Opens</TableCell><TableCell align="right">Clicks</TableCell><TableCell /></TableRow>
+            </TableHead>
+            <TableBody>
+              {items.map((p) => (
+                <TableRow key={p.id} hover>
+                  <TableCell>{p.name}<Typography variant="caption" color="text.secondary" component="div">{p.email ?? p.phone}</Typography></TableCell>
+                  <TableCell><StatusChip {...personState(p)} />{p.reason && <Typography variant="caption" color="text.secondary" component="div">{p.reason}</Typography>}</TableCell>
+                  <TableCell>{p.sentAt ? formatDateTime(p.sentAt) : '—'}</TableCell>
+                  <TableCell align="right">{p.opens}</TableCell>
+                  <TableCell align="right">{p.clicks}</TableCell>
+                  <TableCell align="right"><Button size="small" onClick={() => setPerson(p)}>Story</Button></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollBox>
       )}
       <Pager page={at} pageSize={pageSize} total={total} onPage={setPage} />
       {person && <Story person={person} onClose={() => setPerson(null)} onOpen={onOpen} />}

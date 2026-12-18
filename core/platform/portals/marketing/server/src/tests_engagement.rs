@@ -13,7 +13,7 @@ const TOKEN: &str = "fcm-token-0123456789-abcdef";
 
 impl World {
     /// A call from a customer's browser on another site: no session, no portal header.
-    async fn app(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn app(&self, path: &str, body: Value) -> (StatusCode, Value) {
         let req = Request::builder()
             .method(Method::POST)
             .uri(format!("/api/p/{path}"))
@@ -41,7 +41,7 @@ impl World {
         (s, serde_json::from_str(&b).unwrap_or(Value::Null))
     }
 
-    async fn rows(&self, module: &str) -> Vec<Map<String, Value>> {
+    pub async fn rows(&self, module: &str) -> Vec<Map<String, Value>> {
         self.h
             .records
             .all(ORG, module, &Map::new())
@@ -52,7 +52,7 @@ impl World {
             .collect()
     }
 
-    async fn key(&self) -> String {
+    pub async fn key(&self) -> String {
         let (s, v) = self
             .call(&self.owner, Method::GET, "/engagement/app-key", None)
             .await;

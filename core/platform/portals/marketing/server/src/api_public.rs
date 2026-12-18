@@ -402,21 +402,32 @@ async fn popup_image(
     if kind == "push" {
         return Err(missing());
     }
-    let file_id = n
-        .values
-        .get("image")
+    serve_file(&state.records.db, &org, n.values.get("image"))
+        .await?
+        .ok_or_else(missing)
+}
+
+/// The bytes of a record's picture, when it is stored here.
+pub async fn serve_file(
+    db: &Database,
+    org: &str,
+    file: Option<&Value>,
+) -> ApiResult<Option<Response>> {
+    let Some(file_id) = file
         .and_then(|i| i.get("id"))
         .and_then(Value::as_str)
-        .ok_or_else(missing)?
-        .to_owned();
-    let meta = files::lookup(&state.records.db, &org, std::slice::from_ref(&file_id))
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let Some(meta) = files::lookup(db, org, std::slice::from_ref(&file_id))
         .await?
         .remove(&file_id)
-        .ok_or_else(missing)?;
-    if !meta.mime.starts_with("image/") {
-        return Err(missing());
-    }
-    let mut reader = files::bucket(&state.records.db)
+        .filter(|m| m.mime.starts_with("image/"))
+    else {
+        return Ok(None);
+    };
+    let mut reader = files::bucket(db)
         .open_download_stream(Bson::String(file_id))
         .await?;
     let mut bytes = Vec::new();
@@ -435,7 +446,7 @@ async fn popup_image(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    Ok(res)
+    Ok(Some(res))
 }
 
 #[cfg(test)]

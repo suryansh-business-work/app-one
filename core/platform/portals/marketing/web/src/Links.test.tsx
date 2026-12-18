@@ -259,3 +259,64 @@ describe('Links, more', () => {
     expect(api.to(`PUT ${API}/links/policy`)).toHaveLength(0);
   });
 });
+
+describe('Links that are in use', () => {
+  const L = `${API}/links/l1`;
+  const routes = { [`GET ${API}/m/links`]: page([link]), [`GET ${L}/stats`]: detail, [`GET ${API}/m/campaigns`]: page([record({ name: 'Spring' }, { id: 'c1' })]) };
+  const open = async () => {
+    renderPage(<Links title="Links" />, { definition, session: owner });
+    await userEvent.click(await screen.findByText('Spring sale'));
+    await screen.findByRole('button', { name: 'Copy link' });
+  };
+  const press = (name: string, scope: HTMLElement = document.body) => userEvent.click(within(scope).getByRole('button', { name }));
+
+  it('changes where a link leads, with its campaign', async () => {
+    const api = mockApi({ ...routes, [`PUT ${L}`]: { link } });
+    await open();
+    await press('Edit');
+    await press('Cancel', screen.getByRole('dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await press('Edit');
+    const dialog = screen.getByRole('dialog', { name: 'Change link' });
+    expect(within(dialog).queryByLabelText('Custom path (optional)')).toBeNull();
+    await userEvent.clear(within(dialog).getByLabelText('Destination'));
+    await userEvent.type(within(dialog).getByLabelText('Destination'), 'https://shop.example.com/new');
+    await choose(dialog, 'Campaign', 'Spring');
+    await press('Save link', dialog);
+    expect(await screen.findByText('Link saved')).toBeInTheDocument();
+    expect(api.to(`PUT ${L}`)[0]?.body).toEqual({ label: 'Spring sale', destination: 'https://shop.example.com/new', channel: 'instagram', medium: 'organic-social', campaign: 'c1' });
+  });
+
+  it('copies the address and shows it as a QR code', async () => {
+    mockApi(routes);
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByText('Link copied')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(detail.shortUrl);
+    await press('QR code');
+    const dialog = screen.getByRole('dialog', { name: 'QR code' });
+    expect(within(dialog).getByRole('img', { name: `QR code for ${detail.shortUrl}` })).toHaveAttribute('src', expect.stringContaining('data:image/svg+xml'));
+    expect(within(dialog).getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'spring-sale.svg');
+    await press('Close', dialog);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('deletes a link after asking', async () => {
+    const api = mockApi({ ...routes, [`DELETE ${API}/m/links/l1`]: { status: 403, body: { error: 'Ask an admin' } } });
+    await open();
+    await press('Delete link');
+    await press('Cancel', await screen.findByRole('dialog'));
+    expect(api.to(`DELETE ${API}/m/links/l1`)).toHaveLength(0);
+    const yes = async () => {
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await press('Delete link');
+      await press('Delete', await screen.findByRole('dialog'));
+    };
+    await yes();
+    expect(await screen.findByText('Ask an admin')).toBeInTheDocument();
+    api.set(`DELETE ${API}/m/links/l1`, {});
+    await yes();
+    expect(await screen.findByRole('button', { name: 'New short link' })).toBeInTheDocument();
+  });
+});

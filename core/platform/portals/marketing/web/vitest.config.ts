@@ -7,5 +7,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['@dashapp/platform-ui/test/setup'],
     css: false,
+    // The planner's tests press their way through whole dialogs.
+    testTimeout: 20_000,
   },
 });

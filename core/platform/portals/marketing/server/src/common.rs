@@ -7,6 +7,8 @@ use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
 use portal_engine::values::FieldErrors;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 /// Clicks on short links (one document per click).
@@ -115,6 +117,42 @@ pub async fn save(
         )),
         Outcome::NotFound => Err(ApiError::not_found("That record no longer exists.")),
     }
+}
+
+/// The organization's saved settings of one `kind`, or the defaults.
+pub async fn settings<T: DeserializeOwned + Default>(
+    records: &Records,
+    org: &str,
+    kind: &str,
+) -> ApiResult<T> {
+    let d = records
+        .db
+        .collection::<Document>(SETTINGS)
+        .find_one(doc! { "_id": format!("{kind}:{org}") })
+        .await?;
+    Ok(d.and_then(|d| d.get_document("settings").ok().cloned())
+        .and_then(|s| mongodb::bson::from_document(s).ok())
+        .unwrap_or_default())
+}
+
+pub async fn keep_settings<T: Serialize>(
+    records: &Records,
+    org: &str,
+    kind: &str,
+    settings: &T,
+    by: &str,
+) -> ApiResult<()> {
+    let body = mongodb::bson::to_bson(settings).map_err(|e| ApiError::internal(&e))?;
+    records
+        .db
+        .collection::<Document>(SETTINGS)
+        .update_one(
+            doc! { "_id": format!("{kind}:{org}") },
+            doc! { "$set": { "orgId": org, "settings": body, "updatedBy": by, "updatedAt": crate::util::now_ms() } },
+        )
+        .upsert(true)
+        .await?;
+    Ok(())
 }
 
 /// One step of a run.

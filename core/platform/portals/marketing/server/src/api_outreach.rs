@@ -103,15 +103,15 @@ fn history_add(current: Option<String>, at: i64, kind: &str, step: usize, text: 
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct EnrollInput {
+pub struct EnrollInput {
     #[serde(default)]
-    contacts: Vec<String>,
-    audience: Option<String>,
-    stage: Option<String>,
-    city: Option<String>,
+    pub contacts: Vec<String>,
+    pub audience: Option<String>,
+    pub stage: Option<String>,
+    pub city: Option<String>,
     #[serde(default)]
-    dry_run: bool,
-    tz: Option<i64>,
+    pub dry_run: bool,
+    pub tz: Option<i64>,
 }
 
 async fn enroll(
@@ -121,8 +121,21 @@ async fn enroll(
     Json(input): Json<EnrollInput>,
 ) -> ApiResult<Json<Value>> {
     let who = manager(&state, &headers, &org).await?;
-    let records = &state.records;
-    let seq = live(records, &org, "sequences", &id).await?;
+    Ok(Json(
+        enroll_into(&state.records, &org, &id, &input, &who.email).await?,
+    ))
+}
+
+/// Puts contacts in a sequence: the picked ones, or those of an audience (the sequence's own when none is named),
+/// stage or city. Somebody who is in it already, or whose stage is final, is not added.
+pub async fn enroll_into(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &EnrollInput,
+    by: &str,
+) -> ApiResult<Value> {
+    let seq = live(records, org, "sequences", id).await?;
     let steps = checked(&seq).map_err(refuse)?;
     let picked = !input.contacts.is_empty();
     let audience = input
@@ -135,12 +148,12 @@ async fn enroll(
     if input.contacts.len() > sequences::MAX_ENROLL {
         return Err(refuse("Enroll at most 1000 contacts at a time."));
     }
-    let contacts = every(records, &org, "contacts").await?;
+    let contacts = every(records, org, "contacts").await?;
     let in_audience: Option<HashSet<String>> = match &audience {
         Some(a) if !picked => {
-            let list = live(records, &org, "audiences", a).await?;
+            let list = live(records, org, "audiences", a).await?;
             Some(
-                members_of(records, &org, &list, clock(input.tz))
+                members_of(records, org, &list, clock(input.tz))
                     .await?
                     .into_iter()
                     .map(|c| c.id)
@@ -180,7 +193,7 @@ async fn enroll(
     let mut m = Map::new();
     m.insert("sequence".into(), json!(id));
     let enrolled: HashSet<String> = records
-        .all(&org, "enrollments", &m)
+        .all(org, "enrollments", &m)
         .await?
         .into_iter()
         .filter_map(|e| text(&e.values, "contact"))
@@ -220,13 +233,13 @@ async fn enroll(
             json!(history_add(None, now, "enrolled", step, "Enrolled")),
         );
         records
-            .create(&org, "enrollments", &v, None, &Actor::person(&who.email))
+            .create(org, "enrollments", &v, None, &Actor::person(by))
             .await?;
         added += 1;
     }
-    Ok(Json(
+    Ok(
         json!({ "enrolled": added, "already": already, "skipped": skipped, "dryRun": input.dry_run }),
-    ))
+    )
 }
 
 async fn cancel_open_tasks(

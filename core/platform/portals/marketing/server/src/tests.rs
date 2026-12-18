@@ -81,10 +81,15 @@ impl World {
 }
 
 pub async fn world() -> World {
+    world_of(false).await
+}
+
+/// `events`: whether the portal tells other portals things (AI requests go out only then).
+pub async fn world_of(events: bool) -> World {
     let h = Harness::with_ext(
         DEFINITION,
         true,
-        false,
+        events,
         Some(Arc::new(Marketing { origin: None })),
     )
     .await;

@@ -2,6 +2,7 @@
 import { Card, Empty, formatDateTime, Stat, TrendChart, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
@@ -64,9 +65,11 @@ export function Dashboard({ onOpen }: Readonly<{ onOpen: (id: string) => void }>
                 <Card title="Best campaigns">
                   <List dense disablePadding>
                     {d.best.map((b) => (
-                      <ListItemButton key={b.id} onClick={() => onOpen(b.id)}>
-                        <ListItemText primary={b.name} secondary={`${channelName(b.channel)} · ${b.reached} reached · ${percent(b.openRate)} opened · ${percent(b.clickRate)} clicked`} />
-                      </ListItemButton>
+                      <ListItem key={b.id} disablePadding>
+                        <ListItemButton onClick={() => onOpen(b.id)}>
+                          <ListItemText primary={b.name} secondary={`${channelName(b.channel)} · ${b.reached} reached · ${percent(b.openRate)} opened · ${percent(b.clickRate)} clicked`} />
+                        </ListItemButton>
+                      </ListItem>
                     ))}
                   </List>
                 </Card>
@@ -91,10 +94,12 @@ function Cards({ title, items, empty, onOpen }: Readonly<{ title: string; items:
       {items.length === 0 && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
       <List dense disablePadding>
         {items.map((c) => (
-          <ListItemButton key={c.id} onClick={() => onOpen(c.id)}>
-            <ListItemText primary={c.name} secondary={c.error ?? (c.scheduledAt ? `${channelName(c.channel)} · ${formatDateTime(c.scheduledAt)}` : channelName(c.channel))} />
-            <Status value={c.status} />
-          </ListItemButton>
+          <ListItem key={c.id} disablePadding>
+            <ListItemButton onClick={() => onOpen(c.id)}>
+              <ListItemText primary={c.name} secondary={c.error ?? (c.scheduledAt ? `${channelName(c.channel)} · ${formatDateTime(c.scheduledAt)}` : channelName(c.channel))} />
+              <Status value={c.status} />
+            </ListItemButton>
+          </ListItem>
         ))}
       </List>
     </Card>
@@ -111,7 +116,7 @@ function Heat({ rows }: Readonly<{ rows: number[][] }>) {
     <Card title="When people open and click">
       <Typography variant="body2" sx={{ mb: 1 }}>Busiest: {WEEKDAYS[day]} at {hour}:00.</Typography>
       <Box sx={{ overflowX: 'auto' }}>
-        <Box component="table" aria-label="Opens and clicks by weekday and hour" sx={{ borderSpacing: 2, minWidth: 560, width: '100%', '& th': { fontSize: 11, fontWeight: 400, textAlign: 'left' } }}>
+        <Box component="table" aria-label="Opens and clicks by weekday and hour" sx={{ borderSpacing: 2, minWidth: 560, width: '100%', '& th': { fontSize: 13, fontWeight: 400, textAlign: 'left' } }}>
           <thead>
             <tr><th /><>{rows[0]!.map((_, h) => <th key={h} scope="col">{h % 6 === 0 ? `${h}:00` : ''}</th>)}</></tr>
           </thead>

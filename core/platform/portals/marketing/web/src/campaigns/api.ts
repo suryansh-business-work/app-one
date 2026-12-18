@@ -110,3 +110,14 @@ export const saveSettings = (org: string, body: Settings) => request<Settings>(s
 
 /** "a@x.com, b@x.com" or one a line, as a list. */
 export const addresses = (s: string): string[] => s.split(/[\s,;]+/).filter(Boolean);
+
+// ---- Follow-up steps and comparing ----
+export type StepInput = { group: string; hours: number; action: string; sequence: string; name: string; title: string; body: string; link: string };
+export type FollowUp = StepInput & { id: string; status: string; result: string | null; doneAt: string | null };
+export const followupsPath = (org: string, id: string) => `${one(org, id)}/followups`;
+export const addFollowup = (org: string, id: string, step: StepInput) => post<{ items: FollowUp[] }>(followupsPath(org, id), step);
+export const removeFollowup = (org: string, id: string, step: string) => post<{ items: FollowUp[] }>(`${followupsPath(org, id)}/${enc(step)}/remove`, {});
+
+export type Compared = Figures & { id: string; name: string; channel: string; status: string; sentAt: string | null; delivered: number; deliveredRate: number; unsubscribeRate: number; failedRate: number };
+export type Comparison = { items: Compared[]; best: Record<string, string> };
+export const comparePath = (org: string, ids: string[]) => `${orgApi(org)}/campaign-compare?ids=${ids.map(enc).join(',')}`;
