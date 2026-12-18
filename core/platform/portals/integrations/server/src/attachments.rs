@@ -5,7 +5,8 @@ use crate::http::Ctx;
 use futures::StreamExt;
 use portal_engine::catalog::catalog;
 use portal_engine::config::portal_url;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use portal_engine::net::public_ip;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 pub const MAX_FILES: usize = 10;
@@ -28,37 +29,6 @@ impl std::fmt::Debug for File {
             self.mime,
             self.bytes.len()
         )
-    }
-}
-
-fn public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_documentation()
-        || a == 0
-        // Carrier networks, protocol assignments, benchmarks, multicast and reserved ranges.
-        || (a == 100 && (64..128).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (b == 18 || b == 19))
-        || a >= 224)
-}
-
-/// Is this an address on the open internet?
-pub fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => public_v4(v),
-        IpAddr::V6(v) => {
-            if let Some(v4) = v.to_ipv4_mapped() {
-                return public_v4(v4);
-            }
-            let s = v.segments();
-            // Only global unicast, without the ranges that carry an IPv4 address inside or are for examples.
-            (s[0] & 0xE000) == 0x2000
-                && s[0] != 0x2002
-                && !(s[0] == 0x2001 && (s[1] == 0 || s[1] == 0x0DB8))
-        }
     }
 }
 

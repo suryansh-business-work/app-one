@@ -436,8 +436,8 @@ fn status_of(id: &str, status: &str, at: i64) -> String {
     .to_string()
 }
 
-#[tokio::test]
-async fn a_report_reaches_the_portal_that_asked() {
+/// Organization demo with a number that takes messages and reports: the portal, the connection and where Meta posts.
+async fn receiving() -> (Harness, String, String) {
     let (ctx, _) = mock(vec![
         number_reply(),
         (
@@ -452,7 +452,14 @@ async fn a_report_reaches_the_portal_that_asked() {
         .post(&format!("/api/o/demo/connections/{id}/inbound"), json!({}))
         .await;
     let url = a["url"].as_str().unwrap();
-    let path = &url[url.find("/api/").unwrap()..];
+    let path = url[url.find("/api/").unwrap()..].to_owned();
+    (h, id, path)
+}
+
+#[tokio::test]
+async fn a_report_reaches_the_portal_that_asked() {
+    let (h, id, path) = receiving().await;
+    let path = path.as_str();
     let post = async |body: String| {
         let (s, e) = outside(&h, Method::POST, path, &body, Some(&sign(&body))).await;
         assert_eq!(s, StatusCode::OK, "{e}");
@@ -530,21 +537,8 @@ async fn a_report_reaches_the_portal_that_asked() {
 
 #[tokio::test]
 async fn the_log_keeps_a_post_to_handle_it_again() {
-    let (ctx, _) = mock(vec![
-        number_reply(),
-        (
-            "/v27.0/77/messages",
-            ok(json!({ "messages": [{ "id": "wamid.1" }] })),
-        ),
-    ])
-    .await;
-    let h = harness(ctx).await;
-    let id = connect(&h, "Main").await;
-    let (_, a) = h
-        .post(&format!("/api/o/demo/connections/{id}/inbound"), json!({}))
-        .await;
-    let url = a["url"].as_str().unwrap();
-    let path = &url[url.find("/api/").unwrap()..];
+    let (h, id, path) = receiving().await;
+    let path = path.as_str();
     h.send(ask("m1")).await;
     let body = status_of("wamid.1", "read", 1_760_000_020);
     let (s, _) = outside(&h, Method::POST, path, &body, Some("sha256=00")).await;

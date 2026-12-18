@@ -1,15 +1,14 @@
 //! Portals' lookups: each provider's request and answer, and a question's whole way from the asking portal's event to
 //! the answer event, against MongoDB and a local mock provider.
 
-use crate::Integrations;
+use crate::ai_tests::acme;
 use crate::dispatch;
 use crate::lookups::{Fault, run, test};
 use crate::mock_tests::{Reply, Seen, conn, mock, ok};
-use crate::vault::Vault;
 use axum::http::{Method, StatusCode};
 use mongodb::bson::{DateTime, Document, doc};
 use portal_engine::events::{Envelope, OUTBOX};
-use portal_engine::testing::{Harness, org_event, sso};
+use portal_engine::testing::{Harness, sso};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -346,15 +345,7 @@ async fn world() -> World {
         ),
     ])
     .await;
-    let ext = Integrations {
-        vault: Vault::from_base64(portal_engine::seal::DEV_KEY).unwrap(),
-        ctx,
-        asking: Arc::new(tokio::sync::Semaphore::new(1)),
-        pushing: Arc::new(tokio::sync::Semaphore::new(1)),
-        origin: "https://integrations.example".into(),
-    };
-    let h = Harness::with_ext(crate::DEFINITION, true, true, Some(Arc::new(ext))).await;
-    h.send(org_event(ORG, 1, "Acme")).await;
+    let h = acme(ctx).await;
     World { h, seen }
 }
 

@@ -171,9 +171,8 @@ struct World {
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
-/// Integrations with organization acme, whose questions go to the mock.
-async fn world(reply: Reply) -> World {
-    let (ctx, seen) = mock(vec![("/v1/messages", reply)]).await;
+/// Integrations with organization acme.
+pub async fn acme(ctx: crate::http::Ctx) -> Harness {
     let ext = Integrations {
         vault: Vault::from_base64(portal_engine::seal::DEV_KEY).unwrap(),
         ctx,
@@ -183,6 +182,13 @@ async fn world(reply: Reply) -> World {
     };
     let h = Harness::with_ext(crate::DEFINITION, true, true, Some(Arc::new(ext))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
+    h
+}
+
+/// Integrations with organization acme, whose questions go to the mock.
+async fn world(reply: Reply) -> World {
+    let (ctx, seen) = mock(vec![("/v1/messages", reply)]).await;
+    let h = acme(ctx).await;
     World { h, seen }
 }
 

@@ -27,6 +27,7 @@ pub mod mcp;
 pub mod mcp_access;
 pub mod media;
 pub mod money;
+pub mod net;
 pub mod ratelimit;
 pub mod reactions;
 mod record_actions;

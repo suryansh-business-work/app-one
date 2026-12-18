@@ -9,9 +9,10 @@ use crate::store::{self, PART};
 use crate::upload::{self, NewUpload, Session};
 use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::net::public_ip;
 use portal_engine::records::Records;
 use reqwest::{Client, Response, redirect};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -23,37 +24,6 @@ const UA: &str = "DashApp-Uploads/1.0";
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Importer {
     pub local: bool,
-}
-
-fn public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_documentation()
-        || a == 0
-        // Carrier networks, protocol assignments, benchmarks, multicast and reserved ranges.
-        || (a == 100 && (64..128).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (b == 18 || b == 19))
-        || a >= 224)
-}
-
-/// Is this an address on the open internet?
-fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => public_v4(v),
-        IpAddr::V6(v) => {
-            if let Some(v4) = v.to_ipv4_mapped() {
-                return public_v4(v4);
-            }
-            let s = v.segments();
-            // Only global unicast, without the ranges that carry an IPv4 address inside or are for examples.
-            (s[0] & 0xE000) == 0x2000
-                && s[0] != 0x2002
-                && !(s[0] == 0x2001 && (s[1] == 0 || s[1] == 0x0DB8))
-        }
-    }
 }
 
 fn refused() -> ApiError {

@@ -45,7 +45,7 @@ test('Rust coverage counts a crate by its own files, without its tests', () => {
   assert.deepEqual(u, { 'rust/crm': { covered: 8, total: 10 }, 'rust/tests': { covered: 3, total: 4 } });
   assert.equal(belowFloor(u, { crm: 80 }).length, 0);
   assert.equal(belowFloor(u, { crm: 80.5 })[0].percent, 80);
-  const log = '     Running unittests src/main.rs (target/llvm-cov-target/debug/build/portal-crm/0123456789abcdef/out/portal_crm-0123456789abcdef)\ntest result: ok. 56 passed; 0 failed;\n';
+  const log = '\u001b[1m\u001b[92m     Running\u001b[0m unittests src/main.rs (target/llvm-cov-target/debug/build/portal-crm/0123456789abcdef/out/portal_crm-0123456789abcdef)\ntest result: \u001b[32mok\u001b[0m. 56 passed; 0 failed;\n';
   assert.deepEqual(testsPassed(log), { crm: 56 });
 });
 

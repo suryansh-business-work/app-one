@@ -24,7 +24,8 @@ export function rustUnits(report, units) {
 export function testsPassed(log) {
   const out = {};
   let crate = null;
-  for (const line of log.split('\n')) {
+  // cargo writes colours in CI.
+  for (const line of log.replace(/\u001b\[[0-9;]*m/g, '').split('\n')) {
     const bin = /Running .*[\\/]portal_(\w+?)-[0-9a-f]{16}/.exec(line);
     if (bin) crate = bin[1];
     const passed = /^test result: \w+\. (\d+) passed/.exec(line);

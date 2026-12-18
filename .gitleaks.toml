@@ -14,9 +14,11 @@ regexes = [
   '''AKIAABCDEFGHIJKLMNOP''',
   '''YOUR_(API_KEY|MCP_TOKEN)''',
   '''admin:admin''',
+  '''whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''',
 ]
 
-[[allowlists]]
-description = "The guessing rule finds made-up passwords in tests; keys of a known shape are still found there"
-targetRules = ["generic-api-key"]
+# The guessing rule finds made-up passwords in tests; keys of a known shape are still found there.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
 paths = ['''\.test\.tsx?$''', '''/tests?(\.rs$|/)''', '''_tests\.rs$''']
