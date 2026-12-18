@@ -37,8 +37,9 @@ export type ProviderField = {
   pattern?: string;
 };
 
-/** What a provider can do besides sending: take incoming messages, report deliveries, list templates, tell its credit or calls, check codes. */
-export type Ability = 'messages' | 'reports' | 'templates' | 'balance' | 'records' | 'code';
+/** What a provider can do besides sending: take incoming messages, report deliveries, list templates, tell its credit or calls, check codes, show its
+ * Slack workspace, WhatsApp number or models, price messages, and say what became of one when asked. */
+export type Ability = 'messages' | 'reports' | 'templates' | 'balance' | 'records' | 'code' | 'slack' | 'number' | 'costs' | 'status' | 'models';
 
 export type Provider = {
   id: string;
@@ -162,6 +163,25 @@ export type CallRecord = {
   currency: string;
   at: string;
 };
+
+/** What the Slack bot may do and the channels it sees. */
+export type SlackWorkspace = {
+  team: string;
+  bot: string;
+  permissions: { scope: string; what: string; needed: boolean; granted: boolean }[];
+  channels: { id: string; name: string; private: boolean; joined: boolean; people: number | null }[];
+  more: boolean;
+  defaultChannel: string;
+};
+
+/** A model a key can use. Prices are dollars for a million tokens, where the provider tells them. */
+export type AiModel = { id: string; name: string; reads: number | null; input: number | null; output: number | null; ends: string | null; warning: string };
+
+export type MessageCost = { category: string; price: number; count: number; total: number; currency: string; rate: string };
+
+/** What a portal sends through in one slot; `kept`: chosen for it, not just the default. */
+export type SlotUse = { slot: string; connection: string | null; name: string; kept: boolean; problem: string | null };
+export type PortalUse = { id: string; name: string; slots: SlotUse[] };
 
 export type MapConfig =
   | { kind: 'google'; key: string; mapId: string }

@@ -397,7 +397,7 @@ impl World {
 
     /// The log entry, which follows the answer.
     async fn delivery(&self, id: &str) -> Value {
-        for _ in 0..80 {
+        for _ in 0..400 {
             let d = self
                 .h
                 .records

@@ -406,6 +406,18 @@ pub async fn on_snapshot(records: &Records, ev: &Envelope) -> Result<(), String>
     Ok(())
 }
 
+/// What is known of a template, by its name or the provider's id.
+pub async fn named(records: &Records, conn: &Conn, name: &str) -> ApiResult<Option<Value>> {
+    let all = kept(records, &conn.org, &conn.id).await?;
+    Ok(all
+        .into_iter()
+        .find(|r| {
+            let is = |k: &str| r.values.get(k).is_some_and(|v| value_str(v) == name);
+            is("name") || is("templateId")
+        })
+        .map(|r| Value::Object(r.values)))
+}
+
 /// Completes a message that names a template with what is known of it, and refuses what WhatsApp would refuse.
 /// A template that is not in the list goes out as it is: the list may be older than the template.
 pub async fn resolve(records: &Records, conn: &Conn, out: &mut Outbound) -> Result<(), String> {

@@ -83,7 +83,13 @@ async fn record(
         .cloned();
     match reply {
         Some((_, (status, body, headers))) => {
-            let mut res = (StatusCode::from_u16(status).unwrap(), axum::Json(body)).into_response();
+            let status = StatusCode::from_u16(status).unwrap();
+            // With a content type of its own, a text goes out as it is instead of as JSON.
+            let raw = headers.iter().any(|(k, _)| *k == "content-type");
+            let mut res = match body {
+                Value::String(text) if raw => (status, text).into_response(),
+                body => (status, axum::Json(body)).into_response(),
+            };
             for (k, v) in headers {
                 res.headers_mut().insert(k, v.parse().unwrap());
             }
@@ -116,7 +122,7 @@ pub async fn mock_live(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let mut ctx = Ctx::new();
+    let mut ctx = Ctx::local();
     ctx.base = Some(format!("http://{addr}"));
     (ctx, seen, live)
 }
@@ -136,19 +142,61 @@ pub fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
     }
 }
 
-fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
+pub fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
     Outbound::Message {
         to: to.into(),
         subject: "Hello".into(),
         body: "Hi there".into(),
         template: template.map(str::to_owned),
         params: params.iter().map(|p| (*p).to_owned()).collect(),
-        options: adapters::Options::default(),
+        options: Box::default(),
     }
 }
 
 pub fn ok(body: Value) -> Reply {
     (200, body, vec![])
+}
+
+/// An answer that is not JSON.
+pub fn text(status: u16, body: &str, kind: &'static str) -> Reply {
+    (status, json!(body), vec![("content-type", kind)])
+}
+
+/// The Authorization header of a name and a password.
+pub fn basic(user: &str, password: &str) -> String {
+    use base64::Engine;
+    let both = format!("{user}:{password}");
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(both)
+    )
+}
+
+/// Tests a connection against a provider that answers like this: what the person reads, what was asked and the
+/// connection after it.
+pub async fn tested(
+    provider: &str,
+    config: Value,
+    secrets: Value,
+    replies: Vec<(&'static str, Reply)>,
+) -> (Result<String, String>, Vec<Seen>, Conn) {
+    let (ctx, seen) = mock(replies).await;
+    let mut c = conn(provider, config, secrets);
+    let said = adapters::test(&ctx, &mut c).await;
+    let seen = seen.lock().unwrap().clone();
+    (said, seen, c)
+}
+
+/// Sends through a connection whose provider answers like this: what became of it and what was asked.
+pub async fn sent_through(
+    c: &mut Conn,
+    out: &Outbound,
+    replies: Vec<(&'static str, Reply)>,
+) -> (Result<adapters::Sent, String>, Vec<Seen>) {
+    let (ctx, seen) = mock(replies).await;
+    let sent = adapters::send(&ctx, c, out).await;
+    let seen = seen.lock().unwrap().clone();
+    (sent, seen)
 }
 
 #[tokio::test]
@@ -380,7 +428,7 @@ async fn slack_posts_to_the_channel_and_links_to_the_message() {
     let s = seen.lock().unwrap().clone();
     assert_eq!(s[0].auth, "Bearer xoxb-1");
     assert!(
-        s[0].body.contains("channel=%23support") && s[0].body.contains("text=Hi+there"),
+        s[0].body.contains("channel=%23support") && s[0].body.contains("text=Hello%0AHi+there"),
         "{}",
         s[0].body
     );
@@ -504,7 +552,7 @@ async fn an_html_body_is_sent_as_html() {
         body: "<p>Hi Asha</p>".into(),
         template: None,
         params: vec![],
-        options: adapters::Options::default(),
+        options: Box::default(),
     };
     adapters::send(&ctx, &mut c, &html).await.unwrap();
     adapters::send(&ctx, &mut c, &message("asha@example.com", None, &[]))

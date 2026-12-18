@@ -106,7 +106,7 @@ async fn reads_the_calls_of_each_carrier() {
         )
     };
     let twilio = c("twilio-voice", json!({ "account_sid": "AC1" }));
-    let (rows, more) = records(&ctx, &twilio, 2, "98765 43210").await.unwrap();
+    let (rows, more) = records(&ctx, &twilio, 2, "98765 43210", "").await.unwrap();
     let r = &rows[0];
     assert_eq!(
         (r.id.as_str(), r.seconds, r.cost, r.currency.as_str(), more),
@@ -118,22 +118,26 @@ async fn reads_the_calls_of_each_carrier() {
         "{q}"
     );
     let plivo = c("plivo-voice", json!({ "auth_id": "A" }));
-    let (rows, _) = records(&ctx, &plivo, 1, "").await.unwrap();
+    let (rows, _) = records(&ctx, &plivo, 1, "", "").await.unwrap();
     assert_eq!(
         (rows[0].id.as_str(), rows[0].status.as_str()),
         ("u1", "Normal Hangup")
     );
     assert!(seen.lock().unwrap()[1].query.contains("offset=20"));
     let vobiz = c("vobiz", json!({ "auth_id": "A" }));
-    let (rows, _) = records(&ctx, &vobiz, 0, "").await.unwrap();
+    let (rows, _) = records(&ctx, &vobiz, 0, "", "").await.unwrap();
     assert_eq!(
         (rows[0].from.as_str(), rows[0].seconds, rows[0].cost),
         ("1", 9.0, Some(0.4))
     );
     let exotel = c("exotel", json!({ "account_sid": "AC1", "api_key": "k" }));
-    let (rows, _) = records(&ctx, &exotel, 0, "").await.unwrap();
+    let (rows, _) = records(&ctx, &exotel, 0, "", "").await.unwrap();
     assert_eq!((rows[0].status.as_str(), rows[0].cost), ("no-answer", None));
-    assert!(records(&ctx, &c("vonage", json!({})), 0, "").await.is_err());
+    assert!(
+        records(&ctx, &c("vonage", json!({})), 0, "", "")
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

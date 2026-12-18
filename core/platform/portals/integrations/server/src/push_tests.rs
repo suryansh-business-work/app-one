@@ -86,7 +86,7 @@ fn note(id: &str, person: &str) -> Envelope {
 
 async fn delivery(h: &Harness, id: &str, until: &str) -> Value {
     let source = format!("marketing.customer-notifications:{id}");
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let d = h
             .records
             .find_by_source("demo", "deliveries", &source)

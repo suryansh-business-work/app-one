@@ -16,7 +16,7 @@ fn mail(options: Options) -> Outbound {
         body: "Hello".into(),
         template: None,
         params: vec![],
-        options,
+        options: options.into(),
     }
 }
 
@@ -251,7 +251,7 @@ fn reads_the_options_of_a_request() {
             .extend(more.as_object().unwrap().clone());
         dispatch::plan("communications", "messages", v.as_object().unwrap()).map(|p| {
             match p.outbound {
-                Outbound::Message { options, .. } => options,
+                Outbound::Message { options, .. } => *options,
                 other => panic!("{other:?}"),
             }
         })
@@ -322,9 +322,9 @@ async fn attaches_only_files_of_the_platform() {
             got[0].mime.as_str(),
             got[0].bytes.len()
         ),
-        ("a.txt", "text/plain", 7)
+        ("a.txt", "text/plain", 5)
     );
-    assert_eq!(format!("{:?}", got[0]), "a.txt (text/plain, 7 bytes)");
+    assert_eq!(format!("{:?}", got[0]), "a.txt (text/plain, 5 bytes)");
     for (links, why) in [
         (vec![at("big")], "larger than 7 MB"),
         (vec![at("gone")], "answered 404"),

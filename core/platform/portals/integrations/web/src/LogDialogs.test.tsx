@@ -179,10 +179,31 @@ describe('Call records', () => {
     await vi.waitFor(() => expect(api.to(RECORDS).at(-1)?.query.get('page')).toBe('0'));
 
     api.set(RECORDS, { records: [], page: 0, more: false });
-    await userEvent.type(screen.getByLabelText('Only this number'), ' +91999 ');
+    await userEvent.type(screen.getByLabelText('Calls to'), ' +91999 ');
+    await userEvent.type(screen.getByLabelText('Calls from'), '+9111 ');
     await userEvent.click(screen.getByRole('button', { name: 'Find' }));
     expect(await screen.findByText('The carrier has no calls here.')).toBeInTheDocument();
     expect(api.to(RECORDS).at(-1)?.query.get('number')).toBe('+91999');
+    expect(api.to(RECORDS).at(-1)?.query.get('from')).toBe('+9111');
     expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled();
+  });
+
+  it('opens everything the carrier keeps about one call', async () => {
+    const api = mockApi({
+      [RECORDS]: { records: [record({ id: 'u/1' }), record({ id: 'u2', to: '+913' })], page: 0, more: false },
+      [`${RECORDS}/u%2F1`]: { facts: [{ label: 'Total cost', value: '0.95' }] },
+      [`${RECORDS}/u2`]: { status: 400, body: { error: 'The provider told nothing about this call.' } },
+    });
+    renderPage(<CallRecordsDialog {...props} />);
+    const first = await screen.findByRole('button', { name: 'Details of the call to +912' });
+    await userEvent.click(first);
+    expect(await screen.findByText('Total cost')).toBeInTheDocument();
+    expect(screen.getByText('0.95')).toBeInTheDocument();
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(first);
+    expect(screen.queryByText('Total cost')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details of the call to +913' }));
+    expect(await screen.findByText('The provider told nothing about this call.')).toBeInTheDocument();
+    expect(api.to(`${RECORDS}/u2`)).toHaveLength(1);
   });
 });

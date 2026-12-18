@@ -50,13 +50,15 @@ Nobody has to report calls by hand. The portal listens to:
 | --- | --- |
 | `integrations.deliveries.created` | Every AI call the Integrations portal made for a portal becomes a `usage` record: priced, counted against the allowances, and its feature is added to `features` when it is new. |
 | `*.ai-requests.created`, `integrations.ai-answers.created` | The prompt and the answer, kept only while `limit-settings.keepTexts` is on. |
+| `platform.snapshot.requested` from Integrations | That portal started: the switches, allowances and limit settings of every organization are said again (`ai.rules.snapshot`), so that it knows rules made before it existed. |
 | `*.mcp-calls.created` | Tool calls of the AI apps people bring themselves: counted, never limited, no cost here. |
 
 Calls are deleted after `limit-settings.keepCallsDays` (180 by default, 35 to 730), prompt events after 400 days: the
 daily schedule `ai.tidy-calls`.
 
-The switch of a feature and the allowances stop a call only in apps that ask `limits/check` first. A call that did not
-ask is still logged and counted afterwards.
+The switch of a feature and the allowances stop every call that goes through the Integrations portal, and calls of apps that
+ask `limits/check` first. A stopped call is logged as skipped, at no cost. A call that did not ask is still logged and
+counted afterwards.
 
 No AI provider is called by this portal, and no provider key lives here: a prompt review goes through the Integrations
 portal (`records.ai()`). Test runs of flows walk the graph without sending anything: AI steps write a

@@ -25,6 +25,10 @@ pub fn routes(ext: Arc<Integrations>) -> Router<AppState> {
     Router::new()
         .route("/o/{org}/connections/{id}/balance", get(balance_route))
         .route("/o/{org}/connections/{id}/call-records", get(records_route))
+        .route(
+            "/o/{org}/connections/{id}/call-records/{call}",
+            get(call_route),
+        )
         .route("/o/{org}/connections/{id}/code", post(code_route))
         .layer(Extension(ext))
 }
@@ -49,6 +53,8 @@ pub fn has_balance(provider: &str) -> bool {
             | "vobiz"
             | "vonage"
             | "fast2sms"
+            | "gupshup"
+            | "aisensy"
     )
 }
 
@@ -142,6 +148,32 @@ pub async fn balance(ctx: &Ctx, c: &Conn) -> Result<Balance, String> {
             .await?;
             of(&v["wallet"], "INR".into())
         }
+        "gupshup" => {
+            let v = send_json(
+                ctx.http
+                    .get(ctx.url(&format!(
+                        "https://api.gupshup.io/wa/app/{}/wallet/balance",
+                        c.cfg("app_id")
+                    )))
+                    .header("apikey", c.secret("api_key")),
+            )
+            .await?;
+            let w = &v["walletResponse"];
+            of(&w["currentBalance"], value_str(&w["currency"]))
+        }
+        "aisensy" => {
+            let v = crate::whatsapp::aisensy_project(ctx, c).await?;
+            let left = number(&v["credit"]).map(|n| n / crate::whatsapp::AISENSY_CREDIT);
+            let currency = value_str(&v["billing_currency"]);
+            of(
+                &json!(left),
+                if currency.is_empty() {
+                    "INR".into()
+                } else {
+                    currency
+                },
+            )
+        }
         _ => Err(format!("{} does not tell its balance.", c.provider.name)),
     }
 }
@@ -183,24 +215,29 @@ pub struct CallRecord {
 
 const PAGE: usize = 20;
 
-/// One page of the calls the carrier has, newest first, of one number when given.
+/// One page of the calls the carrier has, newest first: to one number, or from one, when given.
 pub async fn records(
     ctx: &Ctx,
     c: &Conn,
     page: usize,
     who: &str,
+    caller: &str,
 ) -> Result<(Vec<CallRecord>, bool), String> {
-    let who = if who.trim().is_empty() {
-        None
-    } else {
-        Some(intl_digits(who)?)
+    let digits = |n: &str| {
+        if n.trim().is_empty() {
+            Ok(None)
+        } else {
+            intl_digits(n).map(Some)
+        }
     };
+    let (who, caller) = (digits(who)?, digits(caller)?);
     let mut query: Vec<(&str, String)> = Vec::new();
     let (url, list) = match c.provider.id.as_str() {
         "twilio-voice" => {
             query.push(("PageSize", PAGE.to_string()));
             query.push(("Page", page.to_string()));
             query.extend(who.map(|w| ("To", format!("+{w}"))));
+            query.extend(caller.map(|w| ("From", format!("+{w}"))));
             (
                 format!(
                     "https://api.twilio.com/2010-04-01/Accounts/{}/Calls.json",
@@ -214,6 +251,7 @@ pub async fn records(
             query.push(("Page", page.to_string()));
             query.push(("SortBy", "DateCreated:desc".into()));
             query.extend(who.map(|w| ("To", format!("+{w}"))));
+            query.extend(caller.map(|w| ("From", format!("+{w}"))));
             (
                 format!(
                     "{}/v1/Accounts/{}/Calls.json",
@@ -227,6 +265,7 @@ pub async fn records(
             query.push(("limit", PAGE.to_string()));
             query.push(("offset", (page * PAGE).to_string()));
             query.extend(who.map(|w| ("to_number", w)));
+            query.extend(caller.map(|w| ("from_number", w)));
             (
                 format!(
                     "https://api.plivo.com/v1/Account/{}/Call/",
@@ -239,6 +278,7 @@ pub async fn records(
             query.push(("per_page", PAGE.to_string()));
             query.push(("page", (page + 1).to_string()));
             query.extend(who.map(|w| ("to_number", w)));
+            query.extend(caller.map(|w| ("from_number", w)));
             (
                 format!(
                     "https://api.vobiz.ai/api/v1/Account/{}/cdr",
@@ -259,6 +299,107 @@ pub async fn records(
         .collect();
     let more = rows.len() >= PAGE;
     Ok((rows, more))
+}
+
+/// Everything the carrier keeps about one call, as it names it: its costs, lines, codecs and how it ended.
+pub async fn one_call(ctx: &Ctx, c: &Conn, id: &str) -> Result<Vec<(String, String)>, String> {
+    let plain = |x: char| x.is_ascii_alphanumeric() || x == '-' || x == '_';
+    if id.is_empty() || id.len() > 100 || !id.chars().all(plain) {
+        return Err("That is no id of a call.".into());
+    }
+    let account = |key: &str| c.cfg(key);
+    let (url, inner) = match c.provider.id.as_str() {
+        "twilio-voice" => (
+            format!(
+                "https://api.twilio.com/2010-04-01/Accounts/{}/Calls/{id}.json",
+                account("account_sid")
+            ),
+            "",
+        ),
+        "exotel" => (
+            format!(
+                "{}/v1/Accounts/{}/Calls/{id}.json",
+                exotel_host(c),
+                account("account_sid")
+            ),
+            "/Call",
+        ),
+        "plivo-voice" => (
+            format!(
+                "https://api.plivo.com/v1/Account/{}/Call/{id}/",
+                account("auth_id")
+            ),
+            "",
+        ),
+        "vobiz" => (
+            format!(
+                "https://api.vobiz.ai/api/v1/Account/{}/cdr/{id}",
+                account("auth_id")
+            ),
+            "/data",
+        ),
+        _ => return Err(format!("{} has no call records.", c.provider.name)),
+    };
+    let v = send_json(signed(c, ctx.http.get(ctx.url(&url)))).await?;
+    let v = v.pointer(inner).cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    facts("", &v, &mut out);
+    if out.is_empty() {
+        return Err(format!("{} told nothing about that call.", c.provider.name));
+    }
+    Ok(out)
+}
+
+/// The values of an answer with their names in words, one level deep. Empty ones, addresses of the API and account
+/// ids are left out.
+fn facts(of: &str, v: &Value, out: &mut Vec<(String, String)>) {
+    for (k, x) in v.as_object().into_iter().flatten() {
+        let skip = ["uri", "account", "auth", "api_id", "_url", "token"];
+        let key = words(k);
+        if skip.iter().any(|s| k.to_lowercase().contains(s)) {
+            continue;
+        }
+        if x.is_object() {
+            if of.is_empty() {
+                facts(&key, x, out);
+            }
+            continue;
+        }
+        let text = match x {
+            Value::Bool(b) => if *b { "Yes" } else { "No" }.to_owned(),
+            Value::Array(_) => continue,
+            x => value_str(x),
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let label = if of.is_empty() {
+            key
+        } else {
+            format!("{of}: {}", key.to_lowercase())
+        };
+        out.push((label, crate::http::truncate(&text, 300)));
+    }
+}
+
+/// "hangup_cause_name" and "HangupCauseName" as "Hangup cause name".
+fn words(key: &str) -> String {
+    let mut out = String::new();
+    let mut before = ' ';
+    for c in key.chars() {
+        if c == '_' || c == '-' {
+            out.push(' ');
+        } else if c.is_uppercase() && before.is_lowercase() {
+            out.push(' ');
+            out.push(c.to_ascii_lowercase());
+        } else if out.is_empty() {
+            out.push(c.to_ascii_uppercase());
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+        before = c;
+    }
+    out
 }
 
 /// The same facts under each carrier's names.
@@ -395,6 +536,8 @@ pub struct RecordsQuery {
     pub page: usize,
     /// Only calls to this number.
     pub number: String,
+    /// Only calls from this number.
+    pub from: String,
 }
 
 pub async fn read_records(
@@ -408,7 +551,7 @@ pub async fn read_records(
         r,
         conn,
         "call records",
-        records(&ext.ctx, conn, page, &q.number),
+        records(&ext.ctx, conn, page, &q.number, &q.from),
     )
     .await
     .map_err(|e| ApiError::bad_request(crate::http::truncate(&e, 300)))?;
@@ -424,6 +567,32 @@ async fn records_route(
 ) -> ApiResult<Json<Value>> {
     let conn = opened(&state, &ext, &headers, &org, &id).await?;
     Ok(Json(read_records(&ext, &state.records, &conn, &q).await?))
+}
+
+pub async fn read_call(
+    ext: &Integrations,
+    r: &Records,
+    conn: &Conn,
+    call: &str,
+) -> ApiResult<Value> {
+    let facts = logged(r, conn, "call record", one_call(&ext.ctx, conn, call))
+        .await
+        .map_err(|e| ApiError::bad_request(crate::http::truncate(&e, 300)))?;
+    let facts: Vec<Value> = facts
+        .into_iter()
+        .map(|(label, value)| json!({ "label": label, "value": value }))
+        .collect();
+    Ok(json!({ "facts": facts }))
+}
+
+async fn call_route(
+    State(state): State<AppState>,
+    Extension(ext): Ext,
+    headers: HeaderMap,
+    Path((org, id, call)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    let conn = opened(&state, &ext, &headers, &org, &id).await?;
+    Ok(Json(read_call(&ext, &state.records, &conn, &call).await?))
 }
 
 #[derive(Deserialize, Default)]

@@ -1,5 +1,5 @@
 import { orgApi, request, uploadFile } from '@dashapp/platform-ui';
-import type { Connection, ConnectionList, MapConfig, WebhookEntry, WebhookResult } from './types.ts';
+import type { Check, Connection, ConnectionList, MapConfig, MessageCost, WebhookEntry, WebhookResult } from './types.ts';
 
 export type ConnectionInput = {
   provider?: string;
@@ -26,12 +26,21 @@ export type SendInput = {
 
 export type Result = { ok: boolean; message: string; link?: string | null; answer?: string | null; reference?: string | null };
 
+export type ImportSkipped = { name: string; provider: string | null; reason: string };
+export type ImportSecrets = 'restored' | 'left-out' | 'passphrase-needed';
+/** What an upload of a file would do, before anything is saved. */
+export type ImportPreview = {
+  planned: { name: string; provider: string; providerName: string; action: 'add' | 'replace' }[];
+  skipped: ImportSkipped[];
+  secrets: ImportSecrets;
+};
+
 /** What an import did. `secrets`: restored with the passphrase, left out of the file, or needing the passphrase. */
 export type ImportResult = {
   created: number;
   updated: number;
-  skipped: string[];
-  secrets: 'restored' | 'left-out' | 'passphrase-needed';
+  skipped: ImportSkipped[];
+  secrets: ImportSecrets;
   connections: Connection[];
 };
 
@@ -73,13 +82,33 @@ export const attentionPath = (org: string) => `${orgApi(org)}/attention`;
 export const diagnosticsPath = (org: string, id: string) => `${one(org, id)}/diagnostics`;
 export const webhooksPath = (org: string, connection: string, result: WebhookResult | '') => `${orgApi(org)}/webhooks?${new URLSearchParams({ connection, result, limit: '100' })}`;
 export const callsPath = (org: string, connection: string, failed: boolean) => `${orgApi(org)}/calls?${new URLSearchParams({ connection, failed: String(failed), limit: '100' })}`;
-export const callRecordsPath = (org: string, id: string, page: number, number: string) => `${one(org, id)}/call-records?${new URLSearchParams({ page: String(page), number })}`;
+export const callRecordsPath = (org: string, id: string, page: number, number: string, from: string) => `${one(org, id)}/call-records?${new URLSearchParams({ page: String(page), number, from })}`;
+export const callRecordPath = (org: string, id: string, call: string) => `${one(org, id)}/call-records/${encodeURIComponent(call)}`;
 
 /** Reads a kept post of the provider again, as if it had just arrived. */
 export const replayWebhook = (org: string, id: string) => request<WebhookEntry>(`${orgApi(org)}/webhooks/${encodeURIComponent(id)}/replay`, { method: 'POST' });
 export const readBalance = (org: string, id: string) => request<{ balance: { amount: number; currency: string }; low: boolean }>(`${one(org, id)}/balance`);
 /** Reads the approved templates from the provider now; `busy`: it is already being done. */
 export const syncTemplates = (org: string, id: string) => request<{ count: number | null; busy: boolean }>(`${one(org, id)}/templates/sync`, { method: 'POST' });
+/** Asks the provider about what is still "sent"; `news`: how many it had an answer for. */
+export const askStatus = (org: string, id: string) => request<{ asked: number; news: number }>(`${one(org, id)}/reconcile`, { method: 'POST' });
+
+export const slackPath = (org: string, id: string) => `${one(org, id)}/slack`;
+export const joinChannel = (org: string, id: string, channel: string) => request<unknown>(`${slackPath(org, id)}/join`, { method: 'POST', body: { channel } });
+export const setDefaultChannel = (org: string, id: string, channel: string) => request<Connection>(`${slackPath(org, id)}/channel`, { method: 'PUT', body: { channel } });
+export const modelsPath = (org: string, id: string) => `${one(org, id)}/models`;
+export const setModel = (org: string, id: string, model: string) => request<Connection>(`${one(org, id)}/model`, { method: 'PUT', body: { model } });
+export const numberPath = (org: string, id: string) => `${one(org, id)}/number`;
+export const costPath = (org: string, category: string, to: string, count: number) => `${orgApi(org)}/whatsapp-cost?${new URLSearchParams({ category, to, count: String(count) })}`;
+
+export type Preflight = { ok: boolean; checks: Check[]; cost: MessageCost | null };
+/** Would this WhatsApp message be taken, and what would it cost? Nothing is sent. */
+export const preflight = (org: string, id: string, body: SendInput) => request<Preflight>(`${one(org, id)}/preflight`, { method: 'POST', body });
+
+export const portalsPath = (org: string) => `${orgApi(org)}/portals`;
+/** Lets a portal send through a connection; an empty one is the slot's default. */
+export const assignPortal = (org: string, body: { portal: string; slot: string; connection: string }) => request<unknown>(portalsPath(org), { method: 'PUT', body });
+
 export type CodeChannel = '' | 'sms' | 'voice' | 'email' | 'whatsapp';
 /** The steps after a sign-in code was sent: send it again, or check what the person typed. */
 export const codeStep = (org: string, id: string, body: { step: 'resend' | 'check'; reference: string; code: string; channel: CodeChannel }) =>
@@ -90,6 +119,8 @@ export const exportConnections = (org: string, ids: string[], passphrase: string
   request<unknown>(`${base(org)}/export`, { method: 'POST', body: { ids, passphrase } });
 export const importConnections = (org: string, file: unknown, passphrase: string) =>
   request<ImportResult>(`${base(org)}/import`, { method: 'POST', body: { file, passphrase } });
+export const previewImport = (org: string, file: unknown) =>
+  request<ImportPreview>(`${base(org)}/import`, { method: 'POST', body: { file, preview: true } });
 
 /** Sends a file to a storage connection: up to this portal first (checked, 25 MB at most), then on to the provider. */
 export async function uploadTo(org: string, id: string, file: File, folder: string, onProgress?: (fraction: number) => void) {

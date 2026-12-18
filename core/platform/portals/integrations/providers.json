@@ -22,9 +22,10 @@
     {
       "id": "code",
       "name": "Code",
-      "summary": "Repositories, issues and releases.",
+      "summary": "Repositories, issues and releases, and what watches them.",
       "slots": [
-        "code"
+        "code",
+        "monitoring"
       ]
     },
     {
@@ -122,6 +123,11 @@
       "id": "code",
       "name": "Code hosting",
       "summary": "Git repositories, issues and releases."
+    },
+    {
+      "id": "monitoring",
+      "name": "Quality and monitoring",
+      "summary": "What watches the code and the servers."
     },
     {
       "id": "chat",
@@ -582,6 +588,73 @@
       "setup": []
     },
     {
+      "id": "sonarqube",
+      "name": "SonarQube",
+      "category": "code",
+      "slot": "monitoring",
+      "color": "#126ED3",
+      "icon": null,
+      "monogram": "SQ",
+      "auth": "key",
+      "summary": "Code quality on SonarQube Cloud or your own server.",
+      "docs": "https://docs.sonarsource.com/sonarqube-server/latest/extension-guide/web-api/",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "Server",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "default": "https://sonarcloud.io"
+        },
+        {
+          "key": "token",
+          "label": "User token",
+          "secret": true,
+          "required": true,
+          "help": "My Account → Security → Generate token."
+        },
+        {
+          "key": "organization",
+          "label": "Organization key",
+          "secret": false,
+          "required": false,
+          "help": "Only for SonarQube Cloud."
+        }
+      ],
+      "setup": []
+    },
+    {
+      "id": "signoz",
+      "name": "SigNoz",
+      "category": "code",
+      "slot": "monitoring",
+      "color": "#E75030",
+      "icon": null,
+      "monogram": "SZ",
+      "auth": "key",
+      "summary": "Traces, metrics and logs of your servers.",
+      "docs": "https://signoz.io/docs/",
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "SigNoz URL",
+          "secret": false,
+          "required": true,
+          "type": "url",
+          "help": "Like https://your-team.signoz.cloud."
+        },
+        {
+          "key": "api_key",
+          "label": "API key",
+          "secret": true,
+          "required": true,
+          "help": "Settings → API keys; the Viewer role is enough."
+        }
+      ],
+      "setup": []
+    },
+    {
       "id": "slack",
       "name": "Slack",
       "category": "chat",
@@ -610,8 +683,8 @@
         }
       ],
       "setup": [
-        "Give the app the chat:write bot scope, install it to the workspace and copy the bot token.",
-        "Invite the bot to each channel it posts in (/invite @your-app)."
+        "Give the app the bot scopes chat:write, channels:read and channels:join (and groups:read for private channels), install it to the workspace and copy the bot token.",
+        "Public channels are joined under More → Channels and permissions; invite the bot to a private channel with /invite @your-app."
       ]
     },
     {
@@ -709,6 +782,14 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -767,6 +848,14 @@
           "secret": true,
           "required": true,
           "help": "Certificates & secrets → New client secret; copy the Value (shown once)."
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -838,6 +927,14 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -934,6 +1031,14 @@
           "required": false
         },
         {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
           "key": "webhook_key",
           "label": "Event webhook verification key",
           "secret": false,
@@ -969,6 +1074,14 @@
           "required": true,
           "help": "An address on a verified domain, e.g. Acme <hi@acme.com>.",
           "type": "email"
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         },
         {
           "key": "webhook_secret",
@@ -1020,6 +1133,14 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         },
         {
           "key": "webhook_key",
@@ -1084,6 +1205,14 @@
           "required": false
         },
         {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
+        },
+        {
           "key": "webhook_signing_key",
           "label": "HTTP webhook signing key",
           "secret": true,
@@ -1125,6 +1254,14 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -1170,6 +1307,14 @@
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "reply_to",
+          "label": "Reply to",
+          "secret": false,
+          "required": false,
+          "type": "email",
+          "help": "Where answers go when the message names no other address."
         }
       ],
       "setup": [
@@ -1504,7 +1649,7 @@
           "label": "Project ID",
           "secret": false,
           "required": false,
-          "help": "AiSensy → Developer. Together with the project API password, your approved templates are read."
+          "help": "AiSensy → Developer. Together with the project API password, your approved templates, credit and the number's limit are read."
         },
         {
           "key": "project_key",
@@ -1512,6 +1657,14 @@
           "secret": true,
           "required": false,
           "help": "AiSensy → Developer → Project API."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         },
         {
           "key": "webhook_secret",
@@ -1523,7 +1676,7 @@
       ],
       "setup": [
         "Every message goes through a Live API campaign; a message's Template overrides the default campaign name.",
-        "AiSensy has no test call: send a test message."
+        "With the project ID and its API password the test asks AiSensy; without them, send a test message."
       ]
     },
     {
@@ -1599,6 +1752,14 @@
           "required": true,
           "help": "With country code, e.g. 917834811114.",
           "type": "phone"
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1737,6 +1898,19 @@
           "type": "phone"
         },
         {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
+        },
+        {
           "key": "low_balance",
           "label": "Warn when the credit is below",
           "secret": false,
@@ -1778,6 +1952,19 @@
           "required": true,
           "help": "A Vobiz number, e.g. 91XXXXXXXXXX.",
           "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
         },
         {
           "key": "low_balance",
@@ -1841,6 +2028,19 @@
           "secret": false,
           "required": true,
           "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
         }
       ],
       "setup": []
@@ -1877,6 +2077,19 @@
           "required": true,
           "help": "A Plivo voice number.",
           "type": "phone"
+        },
+        {
+          "key": "record_calls",
+          "label": "Record calls",
+          "secret": false,
+          "required": false,
+          "type": "select",
+          "options": [
+            "no",
+            "yes"
+          ],
+          "default": "no",
+          "help": "The carrier keeps the recording and may charge for it. Tell people that they are recorded where the law asks for it."
         },
         {
           "key": "low_balance",

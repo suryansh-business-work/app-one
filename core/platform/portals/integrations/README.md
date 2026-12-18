@@ -11,9 +11,9 @@ A portal saves a request record with status `queued`. Integrations listens for t
 | Request | Channel | Connection picked |
 | --- | --- | --- |
 | `<portal>.messages` (communications, workflows, agents) | email, sms, whatsapp | The connection kept for the asking portal, else the slot's default. |
-| `communications.slack-messages` | slack | The Slack connection; the message's channel, else the connection's default channel. |
+| `communications.slack-messages` | slack | The Slack connection; the message's channel, else the connection's default channel. `title` and `link` make it an alert: in Slack a header and an **Open** button, elsewhere lines of text. |
 | `communications.otp-logs` | otp | The MSG91 OTP connection only. |
-| `crm.calls` | call | A calling connection: the agent's phone rings first, then the customer. |
+| `crm.calls` | call | A calling connection: the agent's phone rings first, then the customer. It is recorded when the connection's **Record calls** is yes (Twilio, Plivo, Vobiz, Exotel); tell people that it is. |
 | `marketing.posts` | post | The connection of the post's network. |
 | `marketing.customer-notifications` | push | App push (`fcm`) for device tokens, Browser push (`web-push`) for browser subscriptions. |
 | `<portal>.ai-requests` | ai | The default AI connection usable by the portal (OpenAI, Claude, Gemini and the others in `ai.rs`). |
@@ -38,7 +38,7 @@ Every field is optional and read from the request record's values:
 | Field | Channel | What it is |
 | --- | --- | --- |
 | `cc`, `bcc` | email | Addresses: a list, or text separated by commas or semicolons. |
-| `replyTo` | email | One address. |
+| `replyTo` | email | One address; blank is the connection's own **Reply to**. |
 | `attachments` | email | `[{"url": "…"}]`, the same as JSON text, or one address per line. Only https addresses of this platform's portals (`https://<portal>…/api/…`) are read, at most 10 files and 7 MB together; nothing else is fetched, redirects and private addresses are refused. |
 | `unsubscribeUrl` | email | An https address; sent as `List-Unsubscribe` with one-click `List-Unsubscribe-Post`. It must answer a POST. |
 | `template` | whatsapp, sms | The template's name or the provider's id. |
@@ -56,6 +56,21 @@ sends twice. When the provider surely took nothing (not reached, busy, "too many
 15, 60 and 180 minutes (a sign-in code after 20 and 60 seconds, a call never). The delivery is `retrying` meanwhile, and
 `cancelled` when the request was withdrawn. With no clear answer the provider may have taken it: the delivery fails,
 says so, and is not repeated.
+
+### AI calls that are stopped
+
+The AI portal owns the switch of each feature and the allowances; `ai_limits.rs` hears them (`ai.features.*`, `ai.limits.*`,
+`ai.limit-settings.*`, `ai.usage.created` and `.updated`) and keeps what it needs in `_ai_rules` and `_ai_spent`. Before a model is
+asked, a call is refused when its feature is off or when its person, channel or portal used up the allowance of the day, week
+or month. The delivery then fails with the reason and `stoppedBy` (`feature` or `limit`), and the asking portal gets the same
+in `integrations.ai-answers.created`. The default allowance counts only once the organization's limit settings were heard. A
+prompt tried by hand on a connection is not limited. When this portal starts it asks for the rules (`platform.snapshot.requested`)
+and the AI portal says them again, one `ai.rules.snapshot` per organization; a rule heard later than that snapshot stays. The diagnostics of an AI connection say what is known.
+
+### Addresses people type
+
+A server address, webhook or picture somebody enters is asked only if it is public: names that lead to this machine or a
+private network are refused, also after a redirect, for HTTP and for SMTP (`http.rs`).
 
 ## Delivery reports and incoming messages
 
@@ -82,12 +97,15 @@ Every post is logged (`_webhooks`, 14 days) with shortened numbers and no text. 
 to read it again (**Read again**, `replay_webhook_post`). Requests to providers are logged too (14 days), without keys,
 numbers, queries or bodies.
 
+A report can get lost. Every 30 minutes the messages and calls that are still "sent" or "started" are asked about at Twilio,
+Plivo (SMS), Exotel and Resend, once after two hours and once after a day (`reconcile.rs`); **Ask what was delivered** does it now.
+
 ## Events for other portals
 
 | Event | When | Values |
 | --- | --- | --- |
 | `integrations.templates.created`, `.updated`, `.deleted` | The provider's WhatsApp templates changed; all again (as `.updated`) on `platform.snapshot.requested` from communications, marketing, workflows or agents | `name`, `templateId`, `language`, `category` (marketing, utility, authentication, other), `status` (approved, pending, rejected, paused, disabled, other), `reason`, `header` (none, text, image, video, document, location), `headerText`, `body`, `footer`, `buttons`, `variables` (how many), `variableNames`, `provider`, `connection`, `connectionName` |
-| `integrations.alerts.created` | A working connection stopped working or works again, its sign-in ends within days, or its credit is low | `kind`, `title`, `message`, `connection`, `connectionName`, `provider`, `slot`, `isDefault`, `link` |
+| `integrations.alerts.created` (the module `alerts`, kept as a list) | A working connection stopped working or works again, its sign-in ends within days, or its credit is low | `kind`, `title`, `message`, `connection`, `connectionName`, `provider`, `slot`, `isDefault`, `link` |
 | `integrations.push-tokens.expired` | A push service no longer knows a device | `device`, `reason`; `source` is `marketing.push-devices:<id>` |
 
 Templates are read every 6 hours, when Meta says one changed, and on **Read templates now**. A message naming a template
@@ -103,6 +121,17 @@ Working connections are tested once a day (not those whose test costs something)
 person, worst first. `GET /connections/{id}/diagnostics` checks everything about one connection without calling its
 provider. The credit limit for the low-credit alert is a field of the connection.
 
+## What an account has
+
+- **Slack**: what the bot may do and what it lacks, the channels it sees, adding it to a public one, the default channel.
+- **WhatsApp number** (Meta, WAPI, Gupshup, AiSensy): name review, quality, and how many new people it may write to a day.
+- **Check first**: would this WhatsApp message be taken, and what does it cost? The number, the template with its values and
+  the file are looked at; nothing is sent.
+- **Message prices** (module `message-rates`): the organization's own price per kind and calling code, in its currency. The
+  price with the longest fitting code counts; providers do not tell theirs.
+- **AI models**: the key's models read from the provider, with price and end date where it tells them, and the one in use.
+- **By portal**: what each portal sends through in each slot, and another connection for it.
+
 ## API (`/api/o/{org}`)
 
 Reading connections and `attention` is open to members; everything else asks for an owner or admin.
@@ -117,15 +146,25 @@ Reading connections and `attention` is open to members; everything else asks for
 | `GET /webhooks?connection=&result=&limit=`, `POST /webhooks/{id}/replay` | What providers posted |
 | `GET /calls?connection=&failed=&limit=` | Requests to providers |
 | `POST /connections/{id}/templates/sync` | Read the WhatsApp templates now |
-| `GET /connections/{id}/balance`, `/call-records?page=&number=` | The carrier's credit and calls |
+| `GET /connections/{id}/balance`, `/call-records?page=&number=&from=`, `/call-records/{call}` | The carrier's credit and calls; everything it keeps about one |
+| `POST /connections/{id}/reconcile` | Ask what became of messages without news; `{asked, news}` |
+| `GET /connections/{id}/slack`, `POST …/slack/join`, `PUT …/slack/channel` | Permissions and channels; `{"channel"}` to join or to use by default |
+| `GET /connections/{id}/models`, `PUT /connections/{id}/model` | The models of an AI key; `{"model"}` chooses one |
+| `GET /connections/{id}/number`, `POST /connections/{id}/preflight` | How a WhatsApp number stands; check a message (the body of `/send`) |
+| `GET /whatsapp-cost?category=&to=&count=` | What messages cost by the price list (members) |
+| `GET, PUT /portals` | Which connection each portal uses (members may read); `{"portal", "slot", "connection"}`, empty for the default |
+| `POST /connections/export`, `/import` | The connections as a file, and back; `{"preview": true}` says what an import would do |
 | `POST /connections/{id}/code` | `resend` or `check` a sign-in code (MSG91 OTP) |
 
 ## MCP tools
 
 `list_providers`, `list_connections`, `list_connections_needing_attention`, `diagnose_connection`, `test_connection`,
 `set_default_connection`, `switch_connection`, `list_webhook_posts`, `replay_webhook_post`, `list_provider_calls`,
-`sync_whatsapp_templates`, `get_carrier_balance` and `list_carrier_calls`, for owners and admins. No tool takes or shows a
-key; making another connection the default and switching one on or off ask for a confirmation.
+`sync_whatsapp_templates`, `get_carrier_balance`, `list_carrier_calls`, `get_carrier_call`, `list_portal_connections`,
+`assign_portal_connection`, `get_slack_workspace`, `join_slack_channel`, `set_slack_default_channel`, `check_whatsapp_number`,
+`check_whatsapp_message`, `estimate_whatsapp_cost`, `list_ai_models`, `set_ai_model` and `refresh_delivery_status`, for owners and
+admins. No tool takes or shows a key. Making another connection the default, switching one on or off, giving a portal another
+one, joining a channel, and choosing a default channel or a model ask for a confirmation.
 
 ## Providers added for Communications
 
@@ -141,4 +180,5 @@ provider's reason. Adapters run against a local mock in `mock_tests.rs`.
 
 Connections with what needs attention, the connect form, Send a test (`SendTestDialog.tsx`: a channel for Slack, a phone
 and then the code for an OTP widget, a token for push), where to enter the address for reports (`ReceiveDialog.tsx`) and the
-logs of one connection (`LogDialogs.tsx`: diagnostics, webhook log, provider calls, call records). Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.
+logs of one connection (`LogDialogs.tsx`: diagnostics, webhook log, provider calls, call records), what its account has
+(`AccountDialogs.tsx`) and what each portal uses (`PortalsPage.tsx`). Run the tests with `npx vitest run --root portals/integrations/web` from `core/platform`.

@@ -45,7 +45,7 @@ async fn read(who: &str, req: crate::http::Req) -> Result<Value, Fault> {
     let res = req
         .send()
         .await
-        .map_err(|e| format!("{who} did not answer: {}", e.without_url()))?;
+        .map_err(|e| format!("{who} did not answer: {e}"))?;
     let status = res.status();
     let text = res.text().await.unwrap_or_default();
     let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

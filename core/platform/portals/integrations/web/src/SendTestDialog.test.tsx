@@ -167,6 +167,18 @@ describe('Try a prompt', () => {
 });
 
 describe('Send a test, to team chat', () => {
+  it('posts an alert with a title and a link', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Posted.' } });
+    open(provider('slack', 'chat'));
+    expect(screen.getByText('Shown as an Open button under the message.')).toBeInTheDocument();
+    for (const [label, value] of [[/^Channel/, '#a'], [/^Title/, 'Payout failed'], [/^Message/, 'The bank said no.'], [/^Link/, 'https://x.example/1']] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await screen.findByText(/Posted./);
+    expect(api.to(SEND)[0]?.body).toEqual({ to: '#a', title: 'Payout failed', body: 'The bank said no.', link: 'https://x.example/1' });
+  });
+
   it("posts to Telegram's default chat when no chat is given", async () => {
     const api = mockApi({ [SEND]: { ok: true, message: 'Posted.' } });
     open(provider('telegram', 'chat'));
@@ -275,6 +287,30 @@ describe('Send a test, by channel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText(/Sent\./)).toBeInTheDocument();
     expect(api.to(SEND)[0]?.body).toEqual({ to: '+911', template: 'order_ready', language: 'hi', mediaUrl: 'https://acme.com/a.jpg' });
+  });
+
+  it('checks a WhatsApp message before it costs anything', async () => {
+    const CHECK = 'POST /api/o/acme/connections/c1/preflight';
+    const checks = [{ id: 'to', state: 'ok', label: 'The number is complete', detail: '+911' }];
+    const api = mockApi({ [CHECK]: { ok: true, checks, cost: { category: 'utility', price: 0.12, count: 1, total: 0.12, currency: 'INR', rate: 'Utility' } } });
+    open(provider('meta-whatsapp', 'whatsapp'));
+    const check = screen.getByRole('button', { name: 'Check first' });
+    expect(check).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/To \(phone\)/), { target: { value: '+911' } });
+    await userEvent.click(check);
+    expect(await screen.findByText('The number is complete')).toBeInTheDocument();
+    expect(screen.getByText(/^It costs .*0\.12 \(Utility\)\.$/)).toBeInTheDocument();
+    expect(api.to(CHECK)[0]?.body).toEqual({ to: '+911' });
+    // What was checked is not what is written now.
+    fireEvent.change(screen.getByLabelText(/^Message/), { target: { value: 'Hi' } });
+    expect(screen.queryByText('The number is complete')).not.toBeInTheDocument();
+    api.set(CHECK, { ok: true, checks, cost: null });
+    await userEvent.click(check);
+    expect(await screen.findByText('The number is complete')).toBeInTheDocument();
+    expect(screen.queryByText(/^It costs/)).not.toBeInTheDocument();
+    api.set(CHECK, { status: 400, body: { error: 'Give one https address.' } });
+    await userEvent.click(check);
+    expect(await screen.findByText('Give one https address.')).toBeInTheDocument();
   });
 
   it('shows a failed request, and Close closes', async () => {

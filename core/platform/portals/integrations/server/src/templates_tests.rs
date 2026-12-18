@@ -389,7 +389,7 @@ async fn every_provider_gets_language_and_file() {
         body: String::new(),
         template: Some("offer".into()),
         params: vec!["Asha".into()],
-        options: Options {
+        options: Box::new(Options {
             language: "hi".into(),
             media_url: Some("https://x.example/price.pdf".into()),
             named: if named {
@@ -398,7 +398,7 @@ async fn every_provider_gets_language_and_file() {
                 vec![]
             },
             ..Options::default()
-        },
+        }),
     };
     let (ctx, seen) = mock(vec![
         (

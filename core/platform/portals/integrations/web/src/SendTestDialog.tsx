@@ -1,7 +1,8 @@
-import { errorMessage } from '@dashapp/platform-ui';
+import { errorMessage, formatMoney } from '@dashapp/platform-ui';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState, type FormEvent } from 'react';
-import { codeStep, sendTest, type CodeChannel, type Result, type SendInput } from './api.ts';
+import { codeStep, preflight, sendTest, type CodeChannel, type Preflight, type Result, type SendInput } from './api.ts';
+import { Checks } from './LogDialogs.tsx';
 import type { Connection, Provider } from './types.ts';
 
 type Props = Readonly<{ org: string; connection: Connection; provider: Provider; onClose: () => void; onSent: () => void }>;
@@ -29,7 +30,11 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
   const [sent, setSent] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [channel, setChannel] = useState<CodeChannel>('');
-  const set = (key: keyof SendInput) => (event: { target: { value: string } }) => setInput((v) => ({ ...v, [key]: event.target.value }));
+  const [checked, setChecked] = useState<Preflight | null>(null);
+  const set = (key: keyof SendInput) => (event: { target: { value: string } }) => {
+    setInput((v) => ({ ...v, [key]: event.target.value }));
+    setChecked(null);
+  };
   const category = provider.category;
   const codeOnly = CODE_ONLY.has(provider.id);
   const browser = provider.id === 'web-push';
@@ -57,6 +62,19 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
       return res;
     });
   const step = (what: 'resend' | 'check') => run(() => codeStep(org, connection.id, { step: what, reference: sent!, code: code.trim(), channel }));
+
+  /** Looks at a WhatsApp message before it costs anything. */
+  async function check() {
+    setBusy(true);
+    setResult(null);
+    try {
+      setChecked(await preflight(org, connection.id, input));
+    } catch (err) {
+      setResult({ ok: false, message: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -140,7 +158,9 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
               {provider.id === 'telegram' && (
                 <TextField label="Chat" value={input.to ?? ''} onChange={set('to')} placeholder="@channel or chat ID" helperText="Leave blank for the connection's default chat." />
               )}
+              <TextField label="Title" value={input.title ?? ''} onChange={set('title')} placeholder="Payment failed" />
               <TextField label="Message" value={input.body ?? ''} onChange={set('body')} multiline minRows={3} required />
+              <TextField label="Link" value={input.link ?? ''} onChange={set('link')} type="url" helperText={provider.id === 'slack' ? 'Shown as an Open button under the message.' : 'Added under the message.'} />
             </>
           ) : codeOnly ? (
             <>
@@ -196,6 +216,16 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
               )}
             </>
           )}
+          {checked && (
+            <Box component="section" aria-label="Checked">
+              <Checks checks={checked.checks} />
+              {checked.cost && (
+                <Typography variant="body2">
+                  It costs {formatMoney(checked.cost.total, checked.cost.currency)} ({checked.cost.rate}).
+                </Typography>
+              )}
+            </Box>
+          )}
           {category !== 'ai' && !sent && (
             <Typography variant="caption" color="text.secondary">
               This really goes out, and your provider may charge for it.
@@ -207,6 +237,11 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
         <Button onClick={onClose} disabled={busy}>
           Close
         </Button>
+        {category === 'whatsapp' && (
+          <Button onClick={() => void check()} disabled={busy || !input.to}>
+            Check first
+          </Button>
+        )}
         <Button type="submit" variant="contained" disabled={busy}>
           {sent ? (busy ? 'Checking…' : 'Check code') : busy ? 'Sending…' : (VERB[category] ?? 'Send')}
         </Button>

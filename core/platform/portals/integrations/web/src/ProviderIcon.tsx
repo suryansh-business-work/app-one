@@ -99,6 +99,12 @@ function initials(name: string): string {
     .join('');
 }
 
+/** White on the brand's dark colours, black on its light ones: whichever is easier to read. */
+function textOn(colour: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(colour.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
+}
+
 /** The provider's brand mark, or its monogram on its brand colour. */
 export function ProviderIcon({ provider, size = 28 }: Readonly<{ provider: Provider; size?: number }>) {
   const icon = provider.icon ? ICONS[provider.icon] : undefined;
@@ -116,7 +122,7 @@ export function ProviderIcon({ provider, size = 28 }: Readonly<{ provider: Provi
         bgcolor: icon ? 'transparent' : provider.color,
         border: icon ? '1px solid' : 'none',
         borderColor: 'divider',
-        color: '#fff',
+        color: textOn(provider.color),
         fontSize: size * (text.length > 2 ? 0.28 : 0.38),
         fontWeight: 700,
         letterSpacing: '-0.02em',

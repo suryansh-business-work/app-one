@@ -5,10 +5,10 @@ use crate::Integrations;
 use crate::calls::{self, CallsQuery};
 use crate::carrier::{self, RecordsQuery};
 use crate::providers;
-use crate::routes::{activate, choose_default, find, views};
+use crate::routes::{SendBody, activate, choose_default, find, views};
 use crate::store::{self, Conn};
 use crate::webhooks::{self, LogQuery};
-use crate::{health, templates};
+use crate::{health, models, portals_map, reconcile, slack, templates, whatsapp};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::mcp::schemars::JsonSchema;
 use portal_engine::mcp::{McpTool, ToolCall};
@@ -89,6 +89,88 @@ struct RecordsArgs {
     /// Only calls to this number.
     #[serde(default)]
     number: String,
+    /// Only calls from this number.
+    #[serde(default)]
+    from: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct CallArgs {
+    /// The connection's id, from `list_connections`.
+    connection: String,
+    /// The call's id, from `list_carrier_calls`.
+    call: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct AssignArgs {
+    /// The portal's id, from `list_portal_connections`.
+    portal: String,
+    /// What the connection is used for, like email or whatsapp: a slot from `list_portal_connections`.
+    slot: String,
+    /// The connection's id; empty for the slot's default.
+    #[serde(default)]
+    connection: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct ChannelArgs {
+    /// The connection's id, from `list_connections`.
+    connection: String,
+    /// The channel's id, from `get_slack_workspace`.
+    channel: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct ModelArgs {
+    /// The connection's id, from `list_connections`.
+    connection: String,
+    /// The model's id, from `list_ai_models`.
+    model: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct MessageArgs {
+    /// The connection's id, from `list_connections`.
+    connection: String,
+    /// The phone number, with its country code.
+    to: String,
+    /// The template's name; empty for plain text.
+    #[serde(default)]
+    template: String,
+    /// The template's language; empty for the connection's.
+    #[serde(default)]
+    language: String,
+    /// The text, or one value of the template per line.
+    #[serde(default)]
+    text: String,
+    /// The https address of the picture, video or document on top.
+    #[serde(default)]
+    media_url: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct CostArgs {
+    /// marketing, utility, authentication or service.
+    category: String,
+    /// A phone number, or only a country's calling code, like 91.
+    #[serde(default)]
+    to: String,
+    /// How many messages; 1 when left out.
+    #[serde(default)]
+    count: Option<u64>,
 }
 
 fn open(ext: &Integrations, d: &mongodb::bson::Document) -> ApiResult<Conn> {
@@ -123,7 +205,7 @@ pub fn tools(ext: &Arc<Integrations>) -> Vec<McpTool> {
         ext.clone(),
         ext.clone(),
     );
-    vec![
+    let mut all = vec![
         McpTool::read(
             "list_providers",
             "Every provider an organization can connect, what it is used for and which keys a person has to enter. Keys \
@@ -268,9 +350,170 @@ pub fn tools(ext: &Arc<Integrations>) -> Vec<McpTool> {
                     let q = RecordsQuery {
                         page: a.page,
                         number: a.number,
+                        from: a.from,
                     };
                     carrier::read_records(&ext, &call.state.records, &conn, &q).await
                 }
+            },
+        ),
+    ];
+    all.extend(looking(ext));
+    all.extend(changing(ext));
+    all
+}
+
+/// The tools that look at one connection's account.
+fn looking(ext: &Arc<Integrations>) -> Vec<McpTool> {
+    let (e1, e2, e3, e4, e5) = (
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+        ext.clone(),
+    );
+    vec![
+        McpTool::read(
+            "list_portal_connections",
+            "Every portal with the connection it sends through in each slot: one kept for it, or the default, and why \
+             nothing would go out.",
+            |call: ToolCall, _: NoArgs| async move {
+                Ok(json!({ "portals": portals_map::map(&call.state, &call.org).await? }))
+            },
+        ),
+        McpTool::read(
+            "get_slack_workspace",
+            "What the Slack bot may do and what it still lacks, and the channels it can see and is in.",
+            move |call: ToolCall, a: IdArgs| {
+                let ext = e1.clone();
+                async move { slack::look(&ext, &call.state, &call.org, &a.connection).await }
+            },
+        ),
+        McpTool::read(
+            "get_carrier_call",
+            "Everything a calling provider keeps about one call: its cost in parts, lines and how it ended.",
+            move |call: ToolCall, a: CallArgs| {
+                let ext = e2.clone();
+                async move {
+                    let d = find(&call.state, &call.org, &a.connection).await?;
+                    let conn = open(&ext, &d)?;
+                    carrier::read_call(&ext, &call.state.records, &conn, &a.call).await
+                }
+            },
+        ),
+        McpTool::read(
+            "check_whatsapp_number",
+            "How a WhatsApp number stands: its name's review, quality rating and how many new people it may write to a \
+             day (Meta, WAPI, Gupshup, AiSensy).",
+            move |call: ToolCall, a: IdArgs| {
+                let ext = e3.clone();
+                async move {
+                    let d = find(&call.state, &call.org, &a.connection).await?;
+                    let conn = open(&ext, &d)?;
+                    Ok(json!({ "checks": whatsapp::look(&ext, &call.state.records, &conn).await? }))
+                }
+            },
+        ),
+        McpTool::read(
+            "check_whatsapp_message",
+            "Would this WhatsApp message be taken, and what would it cost? Checks the number, the template and its \
+             values, and the file. Nothing is sent.",
+            move |call: ToolCall, a: MessageArgs| {
+                let ext = e4.clone();
+                async move {
+                    let d = find(&call.state, &call.org, &a.connection).await?;
+                    let body = SendBody {
+                        to: a.to,
+                        template: a.template,
+                        language: a.language,
+                        body: a.text,
+                        media_url: a.media_url,
+                        ..SendBody::default()
+                    };
+                    whatsapp::preflight(&ext, &call.state.records, &d, &body).await
+                }
+            },
+        ),
+        McpTool::read(
+            "estimate_whatsapp_cost",
+            "What a number of WhatsApp messages costs by the organization's own price list (Message prices).",
+            |call: ToolCall, a: CostArgs| async move {
+                let q = whatsapp::CostQuery {
+                    category: a.category,
+                    to: a.to,
+                    count: a.count,
+                };
+                whatsapp::estimate(&call.state.records, &call.org, &q).await
+            },
+        ),
+        McpTool::read(
+            "list_ai_models",
+            "The models an AI connection's key can use, read from the provider now: what they cost, and when one is \
+             switched off, where the provider says so.",
+            move |call: ToolCall, a: IdArgs| {
+                let ext = e5.clone();
+                async move { models::list(&ext, &call.state, &call.org, &a.connection).await }
+            },
+        ),
+    ]
+}
+
+/// The tools that change what connections do.
+fn changing(ext: &Arc<Integrations>) -> Vec<McpTool> {
+    let (e1, e2, e3, e4) = (ext.clone(), ext.clone(), ext.clone(), ext.clone());
+    vec![
+        McpTool::write(
+            "assign_portal_connection",
+            "Let a portal send through another connection of a slot, or through the slot's default again.",
+            |call: ToolCall, a: AssignArgs| async move {
+                portals_map::assign(&call.state, &call.org, &a.portal, &a.slot, &a.connection)
+                    .await?;
+                Ok(json!({ "portals": portals_map::map(&call.state, &call.org).await? }))
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "join_slack_channel",
+            "Add the Slack bot to a public channel, so it can post there.",
+            move |call: ToolCall, a: ChannelArgs| {
+                let ext = e1.clone();
+                async move {
+                    slack::enter(&ext, &call.state, &call.org, &a.connection, &a.channel).await
+                }
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "set_slack_default_channel",
+            "Choose the Slack channel for messages that name none.",
+            move |call: ToolCall, a: ChannelArgs| {
+                let ext = e2.clone();
+                async move {
+                    slack::set_channel(&ext, &call.state, &call.org, &a.connection, &a.channel)
+                        .await?;
+                    Ok(json!({ "defaultChannel": a.channel.trim() }))
+                }
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "set_ai_model",
+            "Choose the model that answers questions which name none. Another model may cost more.",
+            move |call: ToolCall, a: ModelArgs| {
+                let ext = e3.clone();
+                async move {
+                    models::choose(&ext, &call.state, &call.org, &a.connection, &a.model).await?;
+                    Ok(json!({ "model": a.model.trim() }))
+                }
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "refresh_delivery_status",
+            "Ask the provider what became of messages and calls that are still \"sent\" or \"started\" (Twilio, Plivo \
+             SMS, Exotel, Resend). Nothing is sent to anybody.",
+            move |call: ToolCall, a: IdArgs| {
+                let ext = e4.clone();
+                async move { reconcile::by_hand(&ext, &call.state, &call.org, &a.connection).await }
             },
         ),
     ]

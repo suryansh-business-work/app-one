@@ -94,7 +94,7 @@ async fn get(ctx: &Ctx, u: &url::Url) -> Result<reqwest::Response, String> {
             .get(ctx.url(u.as_str()))
             .send()
             .await
-            .map_err(failed);
+            .map_err(|e| format!("An attachment could not be read: {e}"));
     }
     let host = u.host_str().unwrap_or_default().to_owned();
     let at: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))

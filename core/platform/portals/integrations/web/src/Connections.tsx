@@ -23,7 +23,8 @@ import {
   type Theme,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { attentionPath, authorize, connectionsPath, deleteConnection, makeDefault, readBalance, setActive, syncTemplates, testConnection } from './api.ts';
+import { askStatus, attentionPath, authorize, connectionsPath, deleteConnection, makeDefault, readBalance, setActive, syncTemplates, testConnection } from './api.ts';
+import { CostDialog, ModelsDialog, NumberDialog, SlackDialog } from './AccountDialogs.tsx';
 import { Attention } from './Attention.tsx';
 import { ConnectDialog } from './ConnectDialog.tsx';
 import { creditText, type RowAction } from './ConnectionRow.tsx';
@@ -42,7 +43,18 @@ import { UploadDialog } from './UploadDialog.tsx';
 const OVERVIEW = 'overview';
 
 /** Dialogs that only show one connection. */
-const LISTS = { log: TestLogDialog, receive: ReceiveDialog, diagnostics: DiagnosticsDialog, webhooks: WebhookLogDialog, calls: CallsDialog, records: CallRecordsDialog };
+const LISTS = {
+  log: TestLogDialog,
+  receive: ReceiveDialog,
+  diagnostics: DiagnosticsDialog,
+  webhooks: WebhookLogDialog,
+  calls: CallsDialog,
+  records: CallRecordsDialog,
+  slack: SlackDialog,
+  number: NumberDialog,
+  costs: CostDialog,
+  models: ModelsDialog,
+};
 
 type Dialogs =
   | { kind: 'connect'; provider: Provider; connection?: Connection }
@@ -109,7 +121,7 @@ const groupTabs = {
   '& .MuiTabs-scroller': { overflowX: { xs: 'auto', md: 'hidden' } },
   '& .MuiTabs-list': { flexDirection: { xs: 'row', md: 'column' }, gap: 0.25, pr: { md: 1 }, pb: { xs: 0.5, md: 0 } },
   '& .MuiTab-root': { alignItems: 'flex-start', textAlign: 'left', minHeight: 0, py: 0.75, px: 1.25, borderRadius: 1, textTransform: 'none', minWidth: 0, whiteSpace: 'nowrap' },
-  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'primary.main', boxShadow: (t: Theme) => `inset 2px 0 0 ${t.palette.primary.main}` },
+  '& .MuiTab-root.Mui-selected': { bgcolor: 'action.selected', color: 'primary.dark', boxShadow: (t: Theme) => `inset 2px 0 0 ${t.palette.primary.main}` },
 } as const;
 
 function GroupLabel({ name, ready, total }: Readonly<{ name: string; ready: number; total: number }>) {
@@ -227,12 +239,21 @@ export function Connections({ title }: Readonly<{ title: string }>) {
           const { count, busy: already } = await syncTemplates(org.slug, c.id);
           return { ok: true, text: already ? 'The templates are being read already.' : `${count} ${count === 1 ? 'template' : 'templates'} read from ${provider.name}.` };
         });
+      case 'status':
+        return void run(c.id, async () => {
+          const { asked, news } = await askStatus(org.slug, c.id);
+          return { ok: true, text: asked === 0 ? 'Nothing is waiting for news.' : `Asked about ${asked}: ${news} with news.` };
+        });
       case 'log':
       case 'receive':
       case 'diagnostics':
       case 'webhooks':
       case 'calls':
       case 'records':
+      case 'slack':
+      case 'number':
+      case 'costs':
+      case 'models':
         return setDialog({ kind: action, connection: c });
       case 'download':
         return setDialog({ kind: 'export', only: c });
@@ -404,7 +425,17 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       )}
       {dialog?.kind === 'send' && <SendTestDialog org={org.slug} connection={dialog.connection} provider={dialog.provider} onClose={() => setDialog(null)} onSent={refresh} />}
       {dialog?.kind === 'upload' && <UploadDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} onDone={refresh} />}
-      {ListOf && <ListOf org={org.slug} connection={(dialog as { connection: Connection }).connection} onClose={() => setDialog(null)} />}
+      {ListOf && (
+        <ListOf
+          org={org.slug}
+          connection={(dialog as { connection: Connection }).connection}
+          onClose={() => {
+            setDialog(null);
+            // A default channel or a model may have been chosen: the next edit needs the new version.
+            refresh();
+          }}
+        />
+      )}
       {dialog?.kind === 'export' && <ExportDialog org={org.slug} only={dialog.only} count={connections.length} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'import' && <ImportDialog org={org.slug} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog?.kind === 'request' && <RequestDialog org={org.slug} groups={groups} initialGroup={group?.id ?? 'other'} onClose={() => setDialog(null)} />}

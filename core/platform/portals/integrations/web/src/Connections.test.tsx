@@ -6,6 +6,7 @@ import { creditText, primaryAction } from './ConnectionRow.tsx';
 import { Connections } from './Connections.tsx';
 import { custom } from './custom.tsx';
 import { Guide } from './Guide.tsx';
+import { PortalsPage } from './PortalsPage.tsx';
 import type { AttentionItem, Connection, Provider, Registry } from './types.ts';
 
 const REGISTRY = 'GET /api/integrations/providers';
@@ -211,8 +212,8 @@ describe('Connections: groups and slots', () => {
     expect(screen.getByRole('switch', { name: 'Ops mail switched on' })).toBeChecked();
 
     // Provider cards: connections, auth kind, docs.
-    expect(screen.getByLabelText('2 connected')).toBeInTheDocument();
-    expect(screen.getByLabelText('1 connected')).toBeInTheDocument();
+    expect(screen.getByText('2 connected')).toBeInTheDocument();
+    expect(screen.getByText('1 connected')).toBeInTheDocument();
     expect(screen.getByText(/^Sign in ·/)).toBeInTheDocument();
     expect(screen.getByText(/^API key ·/)).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Docs' })[0]).toHaveAttribute('href', 'https://docs.example.com/resend');
@@ -516,8 +517,8 @@ describe('Connections: actions', () => {
 });
 
 describe('Connections: what a provider can do', () => {
-  const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms', can: ['messages', 'reports', 'templates'] });
-  const twilio = provider({ id: 'twilio-voice', name: 'Twilio', category: 'voice', slot: 'sms', can: ['reports', 'balance', 'records'] });
+  const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms', can: ['messages', 'reports', 'templates', 'slack', 'number', 'costs', 'models'] });
+  const twilio = provider({ id: 'twilio-voice', name: 'Twilio', category: 'voice', slot: 'sms', can: ['reports', 'balance', 'records', 'status'] });
   const line = conn({ id: 'w1', provider: 'wati', slot: 'sms', name: 'Main line', portals: ['crm', 'hr'], templates: { count: 1, at: 1, error: null }, notes: 'Asha owns it' });
   const calls = conn({ id: 't1', provider: 'twilio-voice', slot: 'sms', name: 'Phone', balance: { amount: 2.5, currency: 'USD', low: true, at: 1 } });
   const setup = (extra: Record<string, unknown> = {}) => routes({ [REGISTRY]: { ...registry, providers: [...registry.providers, wati, twilio] }, [LIST]: { connections: [line, calls], canManage: true }, ...extra });
@@ -567,8 +568,24 @@ describe('Connections: what a provider can do', () => {
     expect(await screen.findByText('Phone has 900 credits left.')).toBeInTheDocument();
   });
 
-  it('opens the diagnostics, the webhook log, the provider calls and the call records', async () => {
+  it('asks the provider what became of messages', async () => {
+    const ASK = `POST ${one('t1', '/reconcile')}`;
+    const api = setup({ [ASK]: { asked: 3, news: 2 } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    await choose('Phone', 'Ask what was delivered');
+    expect(await screen.findByText('Asked about 3: 2 with news.')).toBeInTheDocument();
+    api.set(ASK, { asked: 0, news: 0 });
+    await choose('Phone', 'Ask what was delivered');
+    expect(await screen.findByText('Nothing is waiting for news.')).toBeInTheDocument();
+  });
+
+  it('opens the diagnostics, the logs, the call records and what the account has', async () => {
     setup({
+      [`GET ${one('w1', '/slack')}`]: { team: 'Acme', bot: 'b', permissions: [], channels: [], more: false, defaultChannel: '' },
+      [`GET ${one('w1', '/number')}`]: { checks: [] },
+      [`GET ${one('w1', '/models')}`]: { models: [], current: '', known: false },
+      'GET /api/o/acme/whatsapp-cost': { price: 1, count: 1000, total: 1000, currency: 'INR', rate: 'All', category: 'marketing' },
       [`GET ${one('w1', '/diagnostics')}`]: { checks: [] },
       'GET /api/o/acme/webhooks': { webhooks: [] },
       'GET /api/o/acme/calls': { calls: [] },
@@ -581,6 +598,10 @@ describe('Connections: what a provider can do', () => {
       ['Main line', 'Webhook log', 'Webhook log · Main line'],
       ['Main line', 'Provider calls', 'Provider calls · Main line'],
       ['Phone', 'Call records', 'Call records · Phone'],
+      ['Main line', 'Channels and permissions', 'Channels and permissions · Main line'],
+      ['Main line', 'Check the number', 'WhatsApp number · Main line'],
+      ['Main line', 'What messages cost', 'What messages cost · Main line'],
+      ['Main line', 'Models', 'Models · Main line'],
     ] as const) {
       await choose(name, item);
       expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
@@ -765,6 +786,6 @@ describe('Guide', () => {
   });
 
   it('is one of the custom pages, with Connections', () => {
-    expect(custom).toEqual({ connections: Connections, guide: Guide });
+    expect(custom).toEqual({ connections: Connections, guide: Guide, portals: PortalsPage });
   });
 });

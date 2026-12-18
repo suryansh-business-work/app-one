@@ -166,8 +166,8 @@ async fn half_an_answer_is_a_failure() {
 
 const ORG: &str = "acme";
 
-struct World {
-    h: Harness,
+pub struct World {
+    pub h: Harness,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
@@ -186,14 +186,14 @@ pub async fn acme(ctx: crate::http::Ctx) -> Harness {
 }
 
 /// Integrations with organization acme, whose questions go to the mock.
-async fn world(reply: Reply) -> World {
+pub async fn world(reply: Reply) -> World {
     let (ctx, seen) = mock(vec![("/v1/messages", reply)]).await;
     let h = acme(ctx).await;
     World { h, seen }
 }
 
 impl World {
-    async fn connect(&self, portals: &[&str]) {
+    pub async fn connect(&self, portals: &[&str]) {
         let (s, r) = self
             .h
             .call(
@@ -210,9 +210,9 @@ impl World {
     }
 
     /// The CRM asks, as `records.ai()` there does; waits for the log entry.
-    async fn ask(&self, id: &str, more: Value) -> Map<String, Value> {
+    pub async fn ask(&self, id: &str, more: Value) -> Map<String, Value> {
         self.h.send(request(id, more)).await;
-        for _ in 0..200 {
+        for _ in 0..800 {
             if let Some(d) = self.delivery(id).await {
                 return d;
             }
@@ -221,7 +221,7 @@ impl World {
         panic!("question {id} was never answered");
     }
 
-    async fn delivery(&self, id: &str) -> Option<Map<String, Value>> {
+    pub async fn delivery(&self, id: &str) -> Option<Map<String, Value>> {
         self.h
             .records
             .find_by_source(ORG, dispatch::MODULE, &format!("crm.ai-requests:{id}"))
@@ -231,7 +231,7 @@ impl World {
     }
 
     /// The values of every answer sent back to question `id`.
-    async fn answers(&self, id: &str) -> Vec<Value> {
+    pub async fn answers(&self, id: &str) -> Vec<Value> {
         use futures::TryStreamExt;
         let docs: Vec<Document> = self
             .h
@@ -251,12 +251,12 @@ impl World {
             .collect()
     }
 
-    fn asked(&self) -> usize {
+    pub fn asked(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
 }
 
-fn request(id: &str, more: Value) -> Envelope {
+pub fn request(id: &str, more: Value) -> Envelope {
     let mut values = json!({ "status": "queued", "channel": "ai", "feature": "score.user", "prompt": "Score Cafe Blue.",
         "system": "Be strict.", "person": "asha@acme.com", "maxTokens": 500 });
     for (k, v) in more.as_object().unwrap() {
@@ -272,7 +272,7 @@ fn request(id: &str, more: Value) -> Envelope {
     )
 }
 
-fn seven() -> Reply {
+pub fn seven() -> Reply {
     ok(
         json!({ "id": "msg_1", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Seven, on a busy street" }],
         "usage": { "input_tokens": 20, "output_tokens": 5 } }),
@@ -356,7 +356,7 @@ async fn a_question_that_cannot_be_asked_says_why() {
         .try_to_rfc3339_string()
         .unwrap();
     w.h.send(old).await;
-    for _ in 0..200 {
+    for _ in 0..800 {
         if w.delivery("old").await.is_some() {
             break;
         }

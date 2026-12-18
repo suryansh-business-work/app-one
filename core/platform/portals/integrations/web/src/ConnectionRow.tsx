@@ -24,13 +24,23 @@ export type RowAction =
   | 'calls'
   | 'balance'
   | 'records'
-  | 'templates';
+  | 'templates'
+  | 'slack'
+  | 'number'
+  | 'costs'
+  | 'status'
+  | 'models';
 
 /** The menu's extra lines, each for providers that can do it. */
 const EXTRAS: { action: RowAction; label: string; needs: Ability[] }[] = [
+  { action: 'slack', label: 'Channels and permissions', needs: ['slack'] },
+  { action: 'models', label: 'Models', needs: ['models'] },
+  { action: 'number', label: 'Check the number', needs: ['number'] },
+  { action: 'costs', label: 'What messages cost', needs: ['costs'] },
   { action: 'templates', label: 'Read templates now', needs: ['templates'] },
   { action: 'balance', label: 'Check credit', needs: ['balance'] },
   { action: 'records', label: 'Call records', needs: ['records'] },
+  { action: 'status', label: 'Ask what was delivered', needs: ['status'] },
   { action: 'webhooks', label: 'Webhook log', needs: ['messages', 'reports'] },
 ];
 
@@ -88,18 +98,18 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             {c.name}
           </Typography>
           {c.inUse ? (
-            <Chip size="small" label="In use" color="success" sx={{ height: 20 }} />
+            <Chip size="small" label="In use" color="success" />
           ) : (
             c.isDefault && (
               <Tooltip describeChild title={notInUse(c)}>
-                <Chip size="small" label="Default" color="warning" variant="outlined" sx={{ height: 20 }} />
+                <Chip size="small" label="Default" color="warning" variant="outlined" />
               </Tooltip>
             )
           )}
-          {kept > 0 && <Chip size="small" label={`In use by ${count(kept, 'portal')}`} color="success" variant="outlined" sx={{ height: 20 }} />}
-          {c.balance?.low && <Chip size="small" label="Low credit" color="warning" sx={{ height: 20 }} />}
-          {c.status !== 'connected' && <Chip size="small" label={status.label} color={status.color} variant="outlined" sx={{ height: 20 }} />}
-          {!c.active && <Chip size="small" label="Off" variant="outlined" sx={{ height: 20 }} />}
+          {kept > 0 && <Chip size="small" label={`In use by ${count(kept, 'portal')}`} color="success" variant="outlined" />}
+          {c.balance?.low && <Chip size="small" label="Low credit" color="warning" />}
+          {c.status !== 'connected' && <Chip size="small" label={status.label} color={status.color} variant="outlined" />}
+          {!c.active && <Chip size="small" label="Off" variant="outlined" />}
         </Stack>
         <Typography variant="body2" color="text.secondary" noWrap title={detail ?? undefined}>
           {provider.name}

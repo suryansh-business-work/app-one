@@ -60,7 +60,7 @@ fn redirect_uri(state: &AppState) -> String {
     )
 }
 
-fn can_manage(user: &User, access: &OrgAccess) -> bool {
+pub fn can_manage(user: &User, access: &OrgAccess) -> bool {
     user.admin || matches!(access.role.as_str(), "owner" | "admin")
 }
 
@@ -127,6 +127,14 @@ fn can(id: &str) -> Vec<&'static str> {
         ("balance", crate::carrier::has_balance(id)),
         ("records", crate::carrier::has_records(id)),
         ("code", id == "msg91-otp"),
+        ("slack", id == "slack"),
+        ("number", crate::whatsapp::has_number(id)),
+        ("costs", whatsapp),
+        ("status", crate::reconcile::supported(id)),
+        (
+            "models",
+            providers::provider(id).is_some_and(|p| p.category == Category::Ai),
+        ),
     ]
     .into_iter()
     .filter_map(|(what, yes)| yes.then_some(what))
@@ -470,23 +478,23 @@ async fn tests(
     })))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
-struct SendBody {
-    to: String,
-    subject: String,
-    body: String,
-    template: String,
-    agent: String,
-    title: String,
-    media_url: String,
+pub struct SendBody {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    pub template: String,
+    pub agent: String,
+    pub title: String,
+    pub media_url: String,
     /// WhatsApp: the language of the template.
-    language: String,
-    link: String,
+    pub language: String,
+    pub link: String,
 }
 
 /// What a test send from the connection card does: `(channel, outbound, recipient)`.
-fn test_outbound(
+pub fn test_outbound(
     provider: &providers::Provider,
     b: &SendBody,
 ) -> ApiResult<(&'static str, Outbound, String)> {
@@ -507,15 +515,18 @@ fn test_outbound(
             body: body.to_owned(),
             template,
             params,
-            options: if provider.category == Category::Whatsapp {
+            options: Box::new(if provider.category == Category::Whatsapp {
                 Options {
                     language: b.language.trim().to_owned(),
                     media_url: opt(&b.media_url),
                     ..Options::default()
                 }
             } else {
-                Options::default()
-            },
+                Options {
+                    link: opt(&b.link).unwrap_or_default(),
+                    ..Options::default()
+                }
+            }),
         }
     };
     let planned = match provider.category {
@@ -555,7 +566,11 @@ fn test_outbound(
             message(&b.to, &b.title, &b.body, None),
             crate::webhooks::masked(&b.to),
         ),
-        Category::Chat => ("slack", message(&b.to, "", &b.body, None), b.to.clone()),
+        Category::Chat => (
+            "slack",
+            message(&b.to, &b.title, &b.body, None),
+            b.to.clone(),
+        ),
         Category::Ai => {
             if b.body.trim().is_empty() {
                 return Err(ApiError::bad_request("Write a prompt to send."));
@@ -898,6 +913,7 @@ async fn voice_answer(Query(q): Query<HashMap<String, String>>) -> Response {
         get("from"),
         get("to"),
         get("exp").parse().unwrap_or(0),
+        get("rec") == "1",
         get("sig"),
     ) {
         Some(xml) => ([(header::CONTENT_TYPE, "application/xml")], xml).into_response(),

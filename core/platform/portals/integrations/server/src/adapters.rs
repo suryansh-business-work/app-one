@@ -10,13 +10,15 @@ use crate::providers::Category;
 use crate::providers::Provider;
 use crate::store::Conn;
 use crate::{
-    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, storage, stores,
+    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, slack, storage,
+    stores,
 };
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lettre::message::header::{ContentType, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -41,6 +43,24 @@ pub struct Options {
     pub files: Vec<File>,
     /// Where one click stops these emails (https).
     pub unsubscribe: String,
+    /// Team chat: what the message is about, opened with a button.
+    pub link: String,
+}
+
+/// A message for team chat as one text: its title, what it says and its link, nothing twice.
+pub fn plain(title: &str, text: &str, link: &str) -> String {
+    let (title, text, link) = (title.trim(), text.trim(), link.trim());
+    let mut parts = Vec::new();
+    if !title.is_empty() && !text.starts_with(title) {
+        parts.push(title);
+    }
+    if !text.is_empty() {
+        parts.push(text);
+    }
+    if !link.is_empty() && !text.contains(link) {
+        parts.push(link);
+    }
+    parts.join("\n")
 }
 
 /// What a portal asked to send.
@@ -53,7 +73,7 @@ pub enum Outbound {
         body: String,
         template: Option<String>,
         params: Vec<String>,
-        options: Options,
+        options: Box<Options>,
     },
     /// A WhatsApp message people answer with a tap: up to three buttons or a list, with or without a file. Providers
     /// without them get the choices as numbered lines.
@@ -238,14 +258,7 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         _ => {}
     }
     match conn.provider.id.as_str() {
-        "slack" => {
-            let me = slack(ctx, conn, "auth.test", &[]).await?;
-            Ok(format!(
-                "Posting to {} as {}.",
-                value_str(&me["team"]),
-                value_str(&me["user"])
-            ))
-        }
+        "slack" => slack::test(ctx, conn).await,
         "gmail" | "microsoft365" | "linkedin" | "x" | "youtube" => {
             identify(ctx, conn).await?;
             Ok(format!("Connected as {}.", conn.account("name")))
@@ -281,7 +294,8 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
             Ok(format!("Connected as @{}.", value_str(&me["username"])))
         }
         "smtp" => {
-            let ok = smtp_transport(conn)?
+            let ok = smtp_transport(ctx, conn)
+                .await?
                 .test_connection()
                 .await
                 .map_err(|e| e.to_string())?;
@@ -483,20 +497,26 @@ fn mime(
     Ok(msg)
 }
 
-fn smtp_transport(conn: &Conn) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
+pub type Smtp = AsyncSmtpTransport<Tokio1Executor>;
+
+/// The connection's mail server, reached exactly where its name was checked and proving that name with its
+/// certificate.
+async fn smtp_transport(ctx: &Ctx, conn: &Conn) -> Result<Smtp, String> {
     let host = conn.cfg("host");
     let port: u16 = conn
         .cfg("port")
         .parse()
         .map_err(|_| "Port must be a number.")?;
-    let builder = if conn.cfg("security") == "tls" {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&host)
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)
-    }
-    .map_err(|e| e.to_string())?
-    .port(port)
-    .timeout(Some(Duration::from_secs(20)));
+    let at = ctx.address(&host, port).await?;
+    let proof = TlsParameters::new(host).map_err(|e| e.to_string())?;
+    let builder = Smtp::builder_dangerous(at.ip().to_string())
+        .port(port)
+        .tls(if conn.cfg("security") == "tls" {
+            Tls::Wrapper(proof)
+        } else {
+            Tls::Required(proof)
+        })
+        .timeout(Some(Duration::from_secs(20)));
     let user = conn.cfg("username");
     Ok(if user.is_empty() {
         builder
@@ -504,6 +524,35 @@ fn smtp_transport(conn: &Conn) -> Result<AsyncSmtpTransport<Tokio1Executor>, Str
         builder.credentials(Credentials::new(user, conn.secret("password")))
     }
     .build())
+}
+
+pub async fn send_smtp(server: &Smtp, host: String, msg: lettre::Message) -> Result<Sent, String> {
+    let started = Instant::now();
+    let sent = server.send(msg).await;
+    // A mail server that was never reached, or that said "not now", has not taken the email.
+    let unreached = |e: &lettre::transport::smtp::Error| {
+        e.is_tls() || e.to_string().starts_with("Connection error")
+    };
+    note(Call {
+        method: "SMTP".into(),
+        host,
+        status: match &sent {
+            Ok(_) => Some(250),
+            Err(e) => e.status().map(u16::from),
+        },
+        millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error: sent.as_ref().err().map(ToString::to_string),
+        unreached: sent.as_ref().is_err_and(unreached),
+        busy: sent
+            .as_ref()
+            .is_err_and(lettre::transport::smtp::Error::is_transient),
+        ..Call::default()
+    });
+    let res = sent.map_err(|e| e.to_string())?;
+    Ok(Sent::new(
+        truncate(&res.message().collect::<Vec<_>>().join(" "), 120),
+        "sent",
+    ))
 }
 
 pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, String> {
@@ -519,11 +568,16 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                 options,
                 ..
             } => {
+                // Answers go where the message says, else where the connection does.
+                let mut options = options.clone();
+                if options.reply_to.is_empty() {
+                    options.reply_to = conn.cfg("reply_to");
+                }
                 let mail = Mail {
                     to,
                     subject,
                     body,
-                    options,
+                    options: &options,
                 };
                 if email::supported(&conn.provider.id) {
                     email::send(ctx, conn, &mail).await
@@ -545,10 +599,19 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         },
         Category::Maps => Err("Maps connections do not send anything.".into()),
         Category::Chat => match out {
-            Outbound::Message { to, body, .. } if chat::supported(&conn.provider.id) => {
-                chat::send(ctx, conn, to, body).await
+            Outbound::Message {
+                to,
+                subject,
+                body,
+                options,
+                ..
+            } => {
+                if chat::supported(&conn.provider.id) {
+                    chat::send(ctx, conn, to, &plain(subject, body, &options.link)).await
+                } else {
+                    slack::send(ctx, conn, to, subject, body, &options.link).await
+                }
             }
-            Outbound::Message { to, body, .. } => send_slack(ctx, conn, to, body).await,
             _ => Err("Team chat connections only post messages.".into()),
         },
         Category::Ai => match out {
@@ -564,88 +627,6 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
             conn.provider.name
         )),
     }
-}
-
-/// One Slack Web API call with the bot token, form-encoded (every method takes that). Slack answers a refusal with
-/// HTTP 200 and `ok: false`.
-async fn slack(
-    ctx: &Ctx,
-    conn: &Conn,
-    method: &str,
-    form: &[(&str, &str)],
-) -> Result<Value, String> {
-    let v = json_or_error(
-        ctx.http
-            .post(ctx.url(&format!("https://slack.com/api/{method}")))
-            .bearer_auth(conn.secret("bot_token"))
-            .form(form)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?,
-    )
-    .await?;
-    if v["ok"] == json!(true) {
-        Ok(v)
-    } else {
-        let error = value_str(&v["error"]);
-        Err(match error.as_str() {
-            "not_in_channel" => {
-                "Slack: the bot is not in that channel; invite it with /invite first.".into()
-            }
-            "channel_not_found" => {
-                "Slack: no channel by that name or ID that the bot can see.".into()
-            }
-            "invalid_auth" | "not_authed" | "token_revoked" => {
-                "Slack refused the bot token; paste a current xoxb- token.".into()
-            }
-            "missing_scope" => format!(
-                "Slack: the bot token lacks the {} scope.",
-                value_str(&v["needed"])
-            ),
-            "" => "Slack did not accept the request.".into(),
-            other => format!("Slack: {other}"),
-        })
-    }
-}
-
-/// Posts to a channel (the message's, else the connection's default) and links to the posted message.
-async fn send_slack(ctx: &Ctx, conn: &Conn, to: &str, text: &str) -> Result<Sent, String> {
-    let channel = Some(to.trim().to_owned())
-        .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| conn.cfg("default_channel"));
-    if channel.is_empty() {
-        return Err("Choose a Slack channel, or set a default channel on the connection.".into());
-    }
-    if text.trim().is_empty() {
-        return Err("Slack messages need text.".into());
-    }
-    let posted = slack(
-        ctx,
-        conn,
-        "chat.postMessage",
-        &[
-            ("channel", channel.as_str()),
-            ("text", text),
-            ("unfurl_links", "false"),
-        ],
-    )
-    .await?;
-    let (id, ts) = (value_str(&posted["channel"]), value_str(&posted["ts"]));
-    // The link is a nicety: a message that went out is sent even when Slack will not say where.
-    let link = slack(
-        ctx,
-        conn,
-        "chat.getPermalink",
-        &[("channel", id.as_str()), ("message_ts", ts.as_str())],
-    )
-    .await
-    .ok()
-    .map(|v| value_str(&v["permalink"]))
-    .filter(|l| !l.is_empty());
-    Ok(Sent {
-        link,
-        ..Sent::new(format!("{id}/{ts}"), "sent")
-    })
 }
 
 async fn send_email(ctx: &Ctx, conn: &mut Conn, mail: &Mail<'_>) -> Result<Sent, String> {
@@ -708,32 +689,7 @@ async fn send_email(ctx: &Ctx, conn: &mut Conn, mail: &Mail<'_>) -> Result<Sent,
         }
         "smtp" => {
             let msg = mime(conn, &conn.cfg("from_email"), mail, subject, false)?;
-            let started = Instant::now();
-            let sent = smtp_transport(conn)?.send(msg).await;
-            // A mail server that was never reached, or that said "not now", has not taken the email.
-            let unreached = |e: &lettre::transport::smtp::Error| {
-                e.is_tls() || e.to_string().starts_with("Connection error")
-            };
-            note(Call {
-                method: "SMTP".into(),
-                host: conn.cfg("host"),
-                status: match &sent {
-                    Ok(_) => Some(250),
-                    Err(e) => e.status().map(u16::from),
-                },
-                millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                error: sent.as_ref().err().map(ToString::to_string),
-                unreached: sent.as_ref().is_err_and(unreached),
-                busy: sent
-                    .as_ref()
-                    .is_err_and(lettre::transport::smtp::Error::is_transient),
-                ..Call::default()
-            });
-            let res = sent.map_err(|e| e.to_string())?;
-            Ok(Sent::new(
-                truncate(&res.message().collect::<Vec<_>>().join(" "), 120),
-                "sent",
-            ))
+            send_smtp(&smtp_transport(ctx, conn).await?, conn.cfg("host"), msg).await
         }
         "mailflare" => {
             if !(o.cc.is_empty() && o.bcc.is_empty() && o.files.is_empty()) {
@@ -1083,9 +1039,4 @@ pub fn browser_config(conn: &Conn) -> Option<Value> {
         }
         _ => return maps::browser_config(conn),
     })
-}
-
-#[allow(dead_code)]
-pub fn b64(bytes: &[u8]) -> String {
-    STANDARD.encode(bytes)
 }

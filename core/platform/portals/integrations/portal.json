@@ -35,7 +35,8 @@
         { "key": "tokensOut", "label": "Tokens out", "type": "number" },
         { "key": "durationMs", "label": "Took (ms)", "type": "number" },
         { "key": "answer", "label": "Answer", "type": "longtext", "help": "What an AI model answered a test prompt. Answers to other portals are kept only by the portal that asked." },
-        { "key": "error", "label": "Error", "type": "text", "help": "The provider's reason when it failed." }
+        { "key": "error", "label": "Error", "type": "text", "help": "The provider's reason when it failed." },
+        { "key": "stoppedBy", "label": "Stopped by", "type": "select", "filter": true, "help": "An AI call that was not made: the feature is switched off, or a limit is used up, in the AI portal.", "options": [{ "value": "feature", "label": "Feature switched off" }, { "value": "limit", "label": "Limit used up" }] }
       ]
     },
     {
@@ -105,6 +106,44 @@
         { "key": "response", "label": "Answer from the platform team", "type": "longtext" },
         { "key": "requestedBy", "label": "Requested by", "type": "text", "list": true, "search": true }
       ]
+    },
+    {
+      "id": "alerts",
+      "name": "Alerts",
+      "singular": "Alert",
+      "description": "Connections that stopped working or work again, sign-ins that end soon and credit that runs low.",
+      "titleField": "title",
+      "writes": "extension",
+      "boardField": "kind",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Connection", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "kind", "label": "What happened", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "failed", "label": "Stopped working" }, { "value": "recovered", "label": "Works again" }, { "value": "expiring", "label": "Sign-in ends soon" }, { "value": "low-balance", "label": "Credit is low" }] },
+        { "key": "message", "label": "Details", "type": "longtext", "list": true },
+        { "key": "provider", "label": "Provider", "type": "text", "list": true, "search": true },
+        { "key": "slot", "label": "Used for", "type": "text", "list": true, "search": true },
+        { "key": "isDefault", "label": "Is the default", "type": "boolean", "filter": true },
+        { "key": "connectionName", "label": "Connection name", "type": "text", "search": true },
+        { "key": "connection", "label": "Connection id", "type": "text", "search": true },
+        { "key": "link", "label": "Open", "type": "url" }
+      ]
+    },
+    {
+      "id": "message-rates",
+      "name": "Message prices",
+      "singular": "Price",
+      "description": "What one WhatsApp message costs you, by kind and country. Test sends and cost estimates use it; the price with the longest fitting country code wins.",
+      "titleField": "name",
+      "boardField": "category",
+      "defaultSort": { "field": "name", "dir": "asc" },
+      "fields": [
+        { "key": "name", "label": "Name", "type": "text", "required": true, "list": true, "search": true, "help": "For example Marketing, India." },
+        { "key": "category", "label": "Kind", "type": "select", "required": true, "defaultValue": "marketing", "list": true, "filter": true, "options": [{ "value": "marketing", "label": "Marketing" }, { "value": "utility", "label": "Utility" }, { "value": "authentication", "label": "Sign-in code" }, { "value": "service", "label": "Answer within 24 hours" }] },
+        { "key": "countryCode", "label": "Country code", "type": "text", "list": true, "search": true, "help": "The calling code, like 91. Leave blank for every country without a price of its own." },
+        { "key": "price", "label": "Price of one message", "type": "number", "required": true, "list": true, "help": "In the currency of the organization, with as many decimals as your provider's price list has." },
+        { "key": "validFrom", "label": "Price since", "type": "date" },
+        { "key": "notes", "label": "Notes", "type": "longtext" }
+      ]
     }
   ],
   "kpis": [
@@ -124,9 +163,12 @@
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "connections", "label": "Connections", "kind": "custom" },
+    { "id": "portals", "label": "By portal", "kind": "custom" },
     { "id": "deliveries", "label": "Deliveries", "kind": "module", "module": "deliveries" },
     { "id": "templates", "label": "WhatsApp templates", "kind": "module", "module": "templates" },
+    { "id": "message-rates", "label": "Message prices", "kind": "module", "module": "message-rates" },
     { "id": "tests", "label": "Test log", "kind": "module", "module": "tests" },
+    { "id": "alerts", "label": "Alerts", "kind": "module", "module": "alerts" },
     { "id": "requests", "label": "Requests", "kind": "module", "module": "requests" },
     { "id": "guide", "label": "How it works", "kind": "custom" }
   ],

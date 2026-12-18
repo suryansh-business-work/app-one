@@ -1,7 +1,7 @@
 import { errorMessage } from '@dashapp/platform-ui';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useState, type FormEvent } from 'react';
-import { downloadJson, exportConnections, importConnections, type ImportResult } from './api.ts';
+import { downloadJson, exportConnections, importConnections, previewImport, type ImportPreview, type ImportResult, type ImportSkipped } from './api.ts';
 import type { Connection } from './types.ts';
 
 /** Passphrases seal the secrets in the file; the server refuses shorter ones. */
@@ -100,6 +100,48 @@ const SECRETS: Record<ImportResult['secrets'], string> = {
   'passphrase-needed': 'The keys were not restored: upload again with the passphrase.',
 };
 
+function Skipped({ items }: Readonly<{ items: ImportSkipped[] }>) {
+  return (
+    <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+      {items.map((s) => (
+        <li key={`${s.provider} ${s.name} ${s.reason}`}>
+          {s.name}: {s.reason}
+        </li>
+      ))}
+    </Box>
+  );
+}
+
+/** What the chosen file would add and replace. */
+function Preview({ plan }: Readonly<{ plan: ImportPreview }>) {
+  const groups = [
+    { label: 'Will be added', items: plan.planned.filter((p) => p.action === 'add') },
+    { label: 'Will be replaced', items: plan.planned.filter((p) => p.action === 'replace') },
+  ].filter((g) => g.items.length > 0);
+  return (
+    <Stack spacing={1}>
+      {groups.map((g) => (
+        <Box key={g.label}>
+          <Typography variant="subtitle2">
+            {g.label} ({g.items.length})
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {g.items.map((p) => `${p.name} (${p.providerName})`).join(', ')}
+          </Typography>
+        </Box>
+      ))}
+      {plan.planned.length === 0 && <Alert severity="warning">Nothing in this file can be uploaded.</Alert>}
+      {plan.skipped.length > 0 && (
+        <Alert severity="warning">
+          Will be skipped:
+          <Skipped items={plan.skipped} />
+        </Alert>
+      )}
+      {plan.secrets === 'passphrase-needed' && <Alert severity="info">This file has keys: enter its passphrase to restore them too.</Alert>}
+    </Stack>
+  );
+}
+
 /** Uploads a downloaded file: connections with the same provider and name are updated, the rest are added. */
 export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; onClose: () => void; onDone: () => void }>) {
   const [file, setFile] = useState<{ name: string; data: unknown } | null>(null);
@@ -107,16 +149,29 @@ export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [plan, setPlan] = useState<ImportPreview | null>(null);
 
   async function pick(picked: File | undefined) {
     setError(null);
     setResult(null);
     if (!picked) return;
+    setPlan(null);
+    setFile(null);
+    let data: unknown;
     try {
-      setFile({ name: picked.name, data: JSON.parse(await picked.text()) as unknown });
+      data = JSON.parse(await picked.text());
     } catch {
-      setFile(null);
       setError(`${picked.name} is not a downloaded integrations file.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      setPlan(await previewImport(org, data));
+      setFile({ name: picked.name, data });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -127,6 +182,7 @@ export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; o
     try {
       const res = await importConnections(org, file!.data, passphrase);
       setResult(res);
+      setPlan(null);
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -144,13 +200,7 @@ export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; o
           {result && (
             <Alert severity={result.skipped.length > 0 ? 'warning' : 'success'}>
               {summary(result)} {SECRETS[result.secrets]}
-              {result.skipped.length > 0 && (
-                <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
-                  {result.skipped.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </Box>
-              )}
+              {result.skipped.length > 0 && <Skipped items={result.skipped} />}
             </Alert>
           )}
           <Typography variant="body2" color="text.secondary">
@@ -160,6 +210,7 @@ export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; o
             {file ? file.name : 'Choose a file'}
             <input hidden type="file" accept="application/json,.json" aria-label="Integrations file" onChange={(e) => void pick(e.target.files?.[0])} />
           </Button>
+          {plan && <Preview plan={plan} />}
           <TextField
             label="Passphrase"
             type="password"
@@ -175,7 +226,7 @@ export function ImportDialog({ org, onClose, onDone }: Readonly<{ org: string; o
           {result ? 'Done' : 'Cancel'}
         </Button>
         <Button type="submit" variant="contained" disabled={busy || !file}>
-          {busy ? 'Uploading…' : 'Upload'}
+          {busy ? 'Working…' : 'Upload'}
         </Button>
       </DialogActions>
     </Dialog>

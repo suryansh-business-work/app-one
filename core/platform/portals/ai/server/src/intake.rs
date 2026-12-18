@@ -5,13 +5,14 @@
 use crate::allowances;
 use crate::calls::{self, CallInput, Origin, TEXTS, in_days, moment, text_id, write_call};
 use crate::desk::{limit_settings, obj, settings_values};
-use crate::util::{flag, num, num_or0, text, text_or};
+use crate::util::{flag, iso, now_ms, num, num_or0, text, text_or};
 use mongodb::IndexModel;
-use mongodb::bson::{Document, doc};
+use mongodb::bson::{Bson, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::events::Envelope;
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::records::{Actor, RecordView, Records};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// Calls of people's own AI apps over MCP; they use the person's own subscription, so they cost nothing here.
 pub const OWN_CALLS: &str = "_own_ai_calls";
@@ -19,6 +20,12 @@ const OWN_KEEP_DAYS: i64 = 190;
 /// The longest prompt or answer kept.
 const TEXT_MAX: usize = 20_000;
 const BY: &str = "ai@events";
+/// What a portal that starts asks for; Integrations needs the rules it enforces.
+const SNAPSHOT: &str = "platform.snapshot.requested";
+/// Every switch, limit and setting of one organization. Without an organization on the event itself, so it is in no
+/// audit log and starts nothing: nobody changed anything.
+const RULES: &str = "ai.rules.snapshot";
+const RULE_MODULES: [&str; 3] = ["features", "limits", "limit-settings"];
 
 pub fn bindings() -> Vec<String> {
     [
@@ -26,6 +33,7 @@ pub fn bindings() -> Vec<String> {
         "integrations.ai-answers.created",
         "*.ai-requests.created",
         "*.mcp-calls.created",
+        SNAPSHOT,
     ]
     .map(str::to_owned)
     .to_vec()
@@ -46,6 +54,7 @@ pub async fn ensure_indexes(records: &Records) -> Result<(), mongodb::error::Err
 pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
     let values = obj(ev.data["values"].clone());
     let done = match ev.kind.as_str() {
+        SNAPSHOT if ev.source == "integrations" => tell_rules(records).await,
         "integrations.deliveries.created" if text_or(&values, "channel") == "ai" => {
             delivered(records, ev, &values).await
         }
@@ -66,6 +75,39 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
         _ => Ok(()),
     };
     done.map_err(|e| e.message)
+}
+
+/// Says every organization's switches and limits again, one event each.
+async fn tell_rules(records: &Records) -> ApiResult<()> {
+    // From before they are read: a change made meanwhile is newer than this.
+    let at = iso(now_ms());
+    let mut orgs: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for module in RULE_MODULES {
+        let mut rows = records
+            .coll(module)
+            .find(doc! { "deletedAt": Bson::Null })
+            .await?;
+        while rows.advance().await? {
+            let d = rows.deserialize_current()?;
+            let r = RecordView::from_doc(&d);
+            let rule = json!({ "module": module, "id": r.id, "values": r.values });
+            let org = d.get_str("orgId").unwrap_or_default().to_owned();
+            orgs.entry(org).or_default().push(rule);
+        }
+    }
+    let said: Vec<Document> = orgs
+        .into_iter()
+        .map(|(org, rules)| {
+            let data = json!({ "org": org, "at": at, "rules": rules });
+            Envelope::new(RULES, "ai", "", "", 0, data).outbox_doc()
+        })
+        .collect();
+    if records.events && !said.is_empty() {
+        let outbox = records.db.collection::<Document>(OUTBOX);
+        outbox.insert_many(said).await?;
+        records.outbox_ready.notify_one();
+    }
+    Ok(())
 }
 
 /// Keeps the prompt or the answer of a call, when the organization asked for that.
@@ -131,8 +173,11 @@ async fn delivered(records: &Records, ev: &Envelope, values: &Map<String, Value>
     {
         return Ok(());
     }
-    let portal = text(values, "requestedBy")
-        .or_else(|| source.split('.').next().map(str::to_owned))
+    // The portal's id, as limits for an app and the areas name it; `requestedBy` is the name people read.
+    let portal = source
+        .split_once(".ai-requests:")
+        .map(|(id, _)| id.to_owned())
+        .or_else(|| text(values, "requestedBy"))
         .unwrap_or_default();
     let key = text(values, "feature").unwrap_or_else(|| "other".into());
     let feature = known_feature(records, org, &portal, &key).await?;
@@ -144,11 +189,13 @@ async fn delivered(records: &Records, ev: &Envelope, values: &Map<String, Value>
             .or_else(|| text(values, "recipient"))
             .unwrap_or_else(|| "none".into()),
         provider: provider_key(&text_or(values, "provider")).to_owned(),
-        status: if text(values, "status").as_deref() == Some("failed") {
-            "failed".into()
-        } else {
-            "success".into()
-        },
+        status: match text(values, "status").as_deref() {
+            // Refused before it left: the feature is off or a limit is used up.
+            Some("failed") if text(values, "stoppedBy").is_some() => "skipped",
+            Some("failed") => "failed",
+            _ => "success",
+        }
+        .into(),
         channel: if person.is_empty() {
             "system"
         } else {

@@ -67,6 +67,8 @@ async fn a_connection_that_stops_working_is_noticed() {
     let refused = json!({ "error": { "message": "Token expired" } });
     answer(&replies, NUMBER, (401, refused, vec![]));
     health::sweep(&ext, &h.records).await.unwrap();
+    let (_, kept) = h.get("/api/o/demo/m/alerts?sort=createdAt").await;
+    assert!(kept.to_string().contains("stopped working"), "{kept}");
     let told = sent(&h, "integrations.alerts.created").await;
     let v = &told[0]["data"]["values"];
     assert_eq!(
@@ -315,24 +317,24 @@ async fn fields_are_checked_and_notes_kept() {
     };
     assert_eq!(
         can("meta-whatsapp"),
-        json!(["messages", "reports", "templates"])
+        json!(["messages", "reports", "templates", "number", "costs"])
     );
     assert_eq!(
         can("twilio-voice"),
-        json!(["reports", "balance", "records"])
+        json!(["reports", "balance", "records", "status"])
     );
     assert_eq!(can("msg91-otp"), json!(["reports", "code"]));
-    assert_eq!(can("slack"), json!([]));
+    assert_eq!(can("slack"), json!(["slack"]));
     h.drop().await;
 }
 
-const ORG: &str = "acme";
-const OWNER: &str = "owner@acme.example";
-const MEMBER: &str = "member@acme.example";
-const STRANGER: &str = "owner@other.example";
+pub const ORG: &str = "acme";
+pub const OWNER: &str = "owner@acme.example";
+pub const MEMBER: &str = "member@acme.example";
+pub const STRANGER: &str = "owner@other.example";
 
 /// With sign-in: two organizations, each with an owner and a member.
-async fn company(ctx: crate::http::Ctx) -> Harness {
+pub async fn company(ctx: crate::http::Ctx) -> Harness {
     let ext = Integrations {
         vault: crate::vault::Vault::from_base64(portal_engine::seal::DEV_KEY).unwrap(),
         ctx,
@@ -354,7 +356,7 @@ async fn company(ctx: crate::http::Ctx) -> Harness {
     h
 }
 
-async fn by(
+pub async fn by(
     h: &Harness,
     who: &str,
     method: Method,
@@ -420,7 +422,7 @@ async fn only_managers_of_the_organization_see_the_logs() {
     h.drop().await;
 }
 
-const TOOLS: [&str; 13] = [
+const TOOLS: [&str; 25] = [
     "list_providers",
     "list_connections",
     "list_connections_needing_attention",
@@ -434,6 +436,18 @@ const TOOLS: [&str; 13] = [
     "sync_whatsapp_templates",
     "get_carrier_balance",
     "list_carrier_calls",
+    "list_portal_connections",
+    "get_slack_workspace",
+    "get_carrier_call",
+    "check_whatsapp_number",
+    "check_whatsapp_message",
+    "estimate_whatsapp_cost",
+    "list_ai_models",
+    "assign_portal_connection",
+    "join_slack_channel",
+    "set_slack_default_channel",
+    "set_ai_model",
+    "refresh_delivery_status",
 ];
 
 #[tokio::test]

@@ -4,11 +4,11 @@ use super::*;
 use crate::calls::{self, TEXTS, text_id};
 use crate::util::{iso, now_ms};
 use mongodb::bson::{Document, doc};
-use portal_engine::events::Envelope;
+use portal_engine::events::{Envelope, OUTBOX};
 
 /// The Integrations portal says that a portal's AI call is done.
 fn delivery(id: &str, more: Value) -> Envelope {
-    let mut values = json!({ "channel": "ai", "status": "completed", "feature": "lead.score", "requestedBy": "crm",
+    let mut values = json!({ "channel": "ai", "status": "completed", "feature": "lead.score", "requestedBy": "CRM",
         "person": "asha@acme.com", "provider": "OpenAI", "model": "gpt-4o-mini", "tokensIn": 1000, "tokensOut": 500,
         "durationMs": 640, "sentAt": iso(now_ms() - 1000) });
     let Value::Object(more) = more else { panic!() };
@@ -103,6 +103,39 @@ async fn logs_every_ai_call_of_the_portals_and_learns_their_features() {
         w.get(&w.admin, "/calls/nope").await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn a_call_that_was_stopped_is_skipped_and_the_rules_are_said_again() {
+    let w = world_with_events().await;
+    let stopped = json!({ "status": "failed", "stoppedBy": "limit", "error": "Your AI usage limit of $5.00 is used up." });
+    w.h.send(delivery("r1", stopped)).await;
+    let (_, log) = w.get(&w.admin, "/calls").await;
+    let call = &log["items"][0];
+    assert_eq!(
+        (&call["status"], &call["costUsd"]),
+        (&json!("skipped"), &json!(0.0)),
+        "{log}"
+    );
+
+    let outbox = w.h.records.db.collection::<Document>(OUTBOX);
+    outbox.delete_many(doc! {}).await.unwrap();
+    let start = |who: &str| Envelope::new("platform.snapshot.requested", who, "", "", 0, json!({}));
+    w.h.send(start("crm")).await;
+    let said = doc! { "routingKey": "ai.rules.snapshot" };
+    assert_eq!(outbox.count_documents(said.clone()).await.unwrap(), 0);
+    w.h.send(start("integrations")).await;
+    let row = outbox.find_one(said).await.unwrap().unwrap();
+    let ev: Envelope = serde_json::from_str(row.get_str("body").unwrap()).unwrap();
+    assert_eq!((ev.org_id.as_str(), &ev.data["org"]), ("", &json!(ORG)));
+    let rules = ev.data["rules"].as_array().unwrap();
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["module"] == "features" && r["values"]["key"] == "crm.lead.score"),
+        "{rules:?}"
+    );
+    assert!(ev.data["at"].as_str().unwrap() <= ev.occurred_at.as_str());
 }
 
 fn asked(id: &str) -> Envelope {

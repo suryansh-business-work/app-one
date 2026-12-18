@@ -5,6 +5,7 @@
 use crate::Integrations;
 use crate::adapters::{Choice, Options, Outbound};
 use crate::ai::{self, Answer, Ask};
+use crate::ai_limits;
 use crate::lookups::{self, Fault};
 use crate::oauth::value_str;
 use crate::providers;
@@ -276,18 +277,12 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body,
                     template,
                     params,
-                    options,
+                    options: Box::new(options),
                 },
             })
         }
         ("communications", "slack-messages") => {
-            let text = s(values, "text");
-            let link = s(values, "link");
-            let body = if link.is_empty() || text.contains(&link) {
-                text
-            } else {
-                format!("{text}\n{link}")
-            };
+            let body = s(values, "text");
             let channel = s(values, "channel");
             Ok(Plan {
                 channel: "slack",
@@ -304,7 +299,10 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body,
                     template: None,
                     params: Vec::new(),
-                    options: Options::default(),
+                    options: Box::new(Options {
+                        link: s(values, "link"),
+                        ..Options::default()
+                    }),
                 },
             })
         }
@@ -324,7 +322,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body: String::new(),
                     template: None,
                     params: Vec::new(),
-                    options: Options::default(),
+                    options: Box::default(),
                 },
             })
         }
@@ -585,7 +583,8 @@ fn age_ms(ev: &Envelope) -> i64 {
     })
 }
 
-/// Answers one question on the organization's default AI connection. The answer goes back in its own event and is
+/// Answers one question on the organization's default AI connection, unless the AI portal switched its feature off or
+/// an allowance is used up. The answer goes back in its own event and is
 /// not stored here; the delivery keeps who asked, which model answered and the tokens it took.
 pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
     let values = ev
@@ -612,11 +611,29 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
         .map_or(ev.source.clone(), |a| a.name.clone());
     let started = std::time::Instant::now();
     let mut via = (String::new(), String::new());
+    let feature = s(&values, "feature");
+    let person = s(&values, "person");
+    let mut stopped = None;
     let outcome: Result<Answer, String> = async {
         if age_ms(ev) > AI_STALE_MS {
             return Err("the question waited too long and was not asked. Try again.".into());
         }
         let ask = question(&values)?;
+        let call = ai_limits::Call {
+            org,
+            portal: &ev.source,
+            portal_name: &requester,
+            feature: if feature.is_empty() {
+                "other"
+            } else {
+                &feature
+            },
+            person: &person,
+        };
+        if let Some(no) = ai_limits::check(&records.db, &call).await? {
+            stopped = Some(no.by);
+            return Err(no.message);
+        }
         let doc = pick(records, org, &ev.source, &requester, "ai").await?;
         let conn = store::open(&ext.vault, &doc)?;
         via = (conn.provider.name.clone(), conn.name.clone());
@@ -624,7 +641,6 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     }
     .await;
     let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let feature = s(&values, "feature");
     let mut delivery = Map::new();
     let mut put = |k: &str, v: Value| delivery.insert(k.to_owned(), v);
     put(
@@ -637,12 +653,15 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     );
     put("channel", json!("ai"));
     put("feature", json!(feature));
-    put("person", json!(s(&values, "person")));
+    put("person", json!(person));
     put("requestedBy", json!(requester));
     put("provider", json!(via.0));
     put("connection", json!(via.1));
     put("durationMs", json!(took));
     put("sentAt", json!(now_iso()));
+    if let Some(by) = stopped {
+        put("stoppedBy", json!(by));
+    }
     let back = match &outcome {
         Ok(a) => {
             put("status", json!("completed"));
@@ -659,7 +678,7 @@ pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
             let why = crate::http::truncate(e, 400);
             put("status", json!("failed"));
             put("error", json!(why));
-            json!({ "channel": "ai", "status": "failed", "error": why })
+            json!({ "channel": "ai", "status": "failed", "error": why, "stoppedBy": stopped })
         }
     };
     // The answer first: the person is waiting for it, the log entry is not.
@@ -814,7 +833,7 @@ mod tests {
                 body: "Asha\n\n#1234".into(),
                 template: Some("order_update".into()),
                 params: vec!["Asha".into(), "#1234".into()],
-                options: Options::default(),
+                options: Box::default(),
             }
         );
         assert!(
@@ -858,10 +877,13 @@ mod tests {
             Outbound::Message {
                 to: "#support".into(),
                 subject: "New ticket".into(),
-                body: "Ticket 42 is waiting\nhttps://example.com/t/42".into(),
+                body: "Ticket 42 is waiting".into(),
                 template: None,
                 params: vec![],
-                options: Options::default(),
+                options: Box::new(Options {
+                    link: "https://example.com/t/42".into(),
+                    ..Options::default()
+                }),
             }
         );
         let mail = plan(

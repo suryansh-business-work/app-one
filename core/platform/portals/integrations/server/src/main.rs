@@ -3,6 +3,9 @@
 
 mod adapters;
 mod ai;
+mod ai_limits;
+#[cfg(test)]
+mod ai_limits_tests;
 #[cfg(test)]
 mod ai_tests;
 mod analytics;
@@ -31,8 +34,16 @@ mod lookups_tests;
 mod maps;
 mod messaging;
 #[cfg(test)]
+mod messaging_tests;
+#[cfg(test)]
 mod mock_tests;
+mod models;
 mod oauth;
+#[cfg(test)]
+mod oauth_tests;
+mod portals_map;
+#[cfg(test)]
+mod probe_tests;
 mod providers;
 mod push;
 #[cfg(test)]
@@ -40,12 +51,16 @@ mod push_tests;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
+mod reconcile;
 mod requests;
 mod routes;
+#[cfg(test)]
+mod routes_tests;
 mod sends;
 #[cfg(test)]
 mod sends_tests;
 mod signatures;
+mod slack;
 mod storage;
 mod store;
 mod stores;
@@ -55,9 +70,14 @@ mod templates;
 mod templates_tests;
 mod tools;
 mod transfer;
+#[cfg(test)]
+mod transfer_tests;
 mod vault;
 mod voice;
 mod webhooks;
+mod whatsapp;
+#[cfg(test)]
+mod workspace_tests;
 
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
@@ -94,6 +114,8 @@ impl Extension for Integrations {
             webhooks::init(db).await.map_err(|e| e.to_string())?;
             calls::init(db).await.map_err(|e| e.to_string())?;
             push::init(db).await.map_err(|e| e.to_string())?;
+            ai_limits::init(db).await.map_err(|e| e.to_string())?;
+            reconcile::init(db).await.map_err(|e| e.to_string())?;
             sends::init(db).await.map_err(|e| e.to_string())
         })
     }
@@ -103,6 +125,7 @@ impl Extension for Integrations {
     fn bindings(&self) -> Vec<String> {
         let mut all = dispatch::bindings();
         all.extend(push::bindings());
+        all.extend(ai_limits::bindings());
         all
     }
 
@@ -121,6 +144,9 @@ impl Extension for Integrations {
             }
             if ev.kind.starts_with("marketing.push-devices.") {
                 return push::on_device(self, records, ev).await;
+            }
+            if ai_limits::is_one(ev) {
+                return ai_limits::hear(&records.db, ev).await;
             }
             if dispatch::is_ai_request(ev) {
                 // A model takes up to two minutes: answer on the side, so codes and messages are not held up.
@@ -159,6 +185,11 @@ impl Extension for Integrations {
             .merge(templates::routes(self.clone()))
             .merge(calls::routes(self.clone()))
             .merge(carrier::routes(self.clone()))
+            .merge(slack::routes(self.clone()))
+            .merge(models::routes(self.clone()))
+            .merge(whatsapp::routes(self.clone()))
+            .merge(reconcile::routes(self.clone()))
+            .merge(portals_map::routes())
             .merge(health::routes(self))
     }
 
@@ -172,7 +203,7 @@ impl Extension for Integrations {
     }
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
-        let (sending, reading, testing) = (self.clone(), self.clone(), self);
+        let (sending, reading, asking, testing) = (self.clone(), self.clone(), self.clone(), self);
         vec![
             Schedule::every("sends.retry", Duration::from_secs(20), move |records| {
                 let ext = sending.clone();
@@ -182,6 +213,14 @@ impl Extension for Integrations {
                 let ext = reading.clone();
                 async move { templates::sweep(&ext, &records).await }
             }),
+            Schedule::every(
+                "deliveries.reconcile",
+                Duration::from_secs(1800),
+                move |records| {
+                    let ext = asking.clone();
+                    async move { reconcile::sweep(&ext, &records).await }
+                },
+            ),
             Schedule::every(
                 "connections.retest",
                 Duration::from_secs(600),
@@ -232,7 +271,11 @@ fn main() -> ExitCode {
         DEFINITION,
         Some(Arc::new(Integrations {
             vault,
-            ctx: http::Ctx::new(),
+            ctx: if dev {
+                http::Ctx::local()
+            } else {
+                http::Ctx::new()
+            },
             asking: Arc::new(tokio::sync::Semaphore::new(ASKING)),
             pushing: Arc::new(tokio::sync::Semaphore::new(PUSHING)),
             origin,

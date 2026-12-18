@@ -249,6 +249,32 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
     }
 }
 
+/// The provider's own list of models, as it writes them.
+pub async fn models(ctx: &Ctx, conn: &Conn) -> Result<Vec<Value>, String> {
+    let name = conn.provider.name.clone();
+    let (req, list) = match conn.provider.id.as_str() {
+        "anthropic" => (
+            anthropic(ctx, conn, Method::GET, "/v1/models").query(&[("limit", "1000")]),
+            "data",
+        ),
+        "gemini" => (
+            gemini(ctx, conn, Method::GET, "/models").query(&[("pageSize", "1000")]),
+            "models",
+        ),
+        _ => (openai(ctx, conn, Method::GET, "/models")?, "data"),
+    };
+    let v = call(req).await.map_err(|e| format!("{name}: {e}"))?;
+    let all = v[list].as_array().cloned();
+    let all = all.ok_or_else(|| format!("{name} did not send a list of models."))?;
+    // Gemini lists models that only make embeddings or pictures too.
+    let writes = |m: &Value| {
+        m["supportedGenerationMethods"]
+            .as_array()
+            .is_none_or(|a| a.iter().any(|x| x == "generateContent"))
+    };
+    Ok(all.into_iter().filter(writes).collect())
+}
+
 /// One question to a model.
 #[derive(Debug, Clone, Default)]
 pub struct Ask {

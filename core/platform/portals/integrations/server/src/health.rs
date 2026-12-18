@@ -1,6 +1,6 @@
 //! Is every connection well? Testing one by hand or once a day, what needs a person's attention, and the diagnostics
-//! of one connection. When a working connection breaks (or works again, or its sign-in is about to end), other
-//! portals hear it as `integrations.alerts.created`.
+//! of one connection. When a working connection breaks (or works again, or its sign-in is about to end), an alert is
+//! written, and the other portals hear it as `integrations.alerts.created`.
 
 use crate::adapters;
 use crate::calls::watched;
@@ -10,7 +10,7 @@ use crate::inbound;
 use crate::providers::{self, AuthKind, Category};
 use crate::routes::{Ext, TESTS, find, manager};
 use crate::store::{self, Conn, Status};
-use crate::{Integrations, receipts, sends, signatures, templates, webhooks};
+use crate::{Integrations, ai_limits, receipts, sends, signatures, templates, webhooks};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
@@ -19,7 +19,6 @@ use futures::TryStreamExt;
 use mongodb::bson::{self, Bson, DateTime, Document, doc};
 use mongodb::options::ReturnDocument;
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::ratelimit::{Limit, client_ip};
 use portal_engine::records::{Actor, Records};
@@ -200,7 +199,7 @@ async fn log(
     Ok(())
 }
 
-/// Tells the other portals about a connection that needs somebody, or no longer does.
+/// An alert about a connection that needs somebody, or no longer does: kept here, and heard by the other portals.
 async fn alert(
     ext: &Integrations,
     records: &Records,
@@ -209,9 +208,6 @@ async fn alert(
     kind: &str,
     message: &str,
 ) -> ApiResult<()> {
-    if !records.events {
-        return Ok(());
-    }
     let origin = ext.origin.trim_end_matches('/');
     let values = json!({
         "kind": kind, "title": format!("{}: {}", providers::slot_name(conn.provider.slot()), conn.name),
@@ -220,16 +216,12 @@ async fn alert(
         "isDefault": d.get_bool("isDefault").unwrap_or(false),
         "link": format!("{origin}/o/{}/connections", conn.org),
     });
-    let ev = Envelope::new(
-        "integrations.alerts.created",
-        "integrations",
-        &conn.org,
-        "integrations@events",
-        0,
-        json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": values["title"], "values": values,
-            "changed": [], "source": null }),
-    );
-    inbound::queue(records, &ev).await
+    let values = values.as_object().cloned().unwrap_or_default();
+    let by = Actor::person("integrations@events");
+    records
+        .create(&conn.org, "alerts", &values, None, &by)
+        .await?;
+    Ok(())
 }
 
 /// Providers whose test costs money: only people run it.
@@ -438,7 +430,7 @@ async fn attention_route(
 }
 
 /// One line of the diagnostics: `state` is ok, warn, bad or info.
-fn line(id: &str, state: &str, label: &str, detail: impl Into<String>) -> Value {
+pub fn line(id: &str, state: &str, label: &str, detail: impl Into<String>) -> Value {
     json!({ "id": id, "state": state, "label": label, "detail": detail.into() })
 }
 
@@ -565,6 +557,28 @@ pub async fn diagnostics(
     }
     if conn.provider.category == Category::Whatsapp {
         out.push(templates_line(d, &conn));
+    }
+    if conn.provider.category == Category::Ai {
+        let known = ai_limits::known(&records.db, &conn.org).await?;
+        let off: Vec<&str> = known["off"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if !off.is_empty() {
+            let detail = format!("The AI portal stops: {}.", off.join(", "));
+            out.push(line("off", "info", "AI features switched off", detail));
+        }
+        let detail = format!("{} of their own are set.", known["limits"]);
+        out.push(if known["on"] == true {
+            line("limits", "ok", "The AI portal's limits hold", detail)
+        } else {
+            line(
+                "limits",
+                "info",
+                "No default AI limit",
+                "The AI portal's limits are switched off, or were never saved there.",
+            )
+        });
     }
     if let Ok(b) = d.get_document("balance") {
         let low = b.get_bool("low").unwrap_or(false);

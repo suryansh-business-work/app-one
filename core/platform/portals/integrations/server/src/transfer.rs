@@ -146,6 +146,8 @@ pub async fn export(
 pub struct ImportBody {
     file: Value,
     passphrase: String,
+    /// Only say what an upload would add and replace; nothing is saved.
+    preview: bool,
 }
 
 /// What one entry of the file says, checked.
@@ -277,6 +279,7 @@ pub async fn import(
         None
     };
     let (mut created, mut updated, mut skipped) = (0_u32, 0_u32, Vec::new());
+    let mut planned: Vec<Value> = Vec::new();
     let db = &state.records.db;
     for v in list {
         let label = v["name"].as_str().unwrap_or("(no name)").to_owned();
@@ -290,6 +293,19 @@ pub async fn import(
         let existing = store::coll(db)
             .find_one(doc! { "org": &org, "provider": &e.provider.id, "name": &e.name })
             .await?;
+        if b.preview {
+            // The same connection twice in one file: the second replaces the first.
+            let again = planned
+                .iter()
+                .any(|p| p["provider"] == e.provider.id.as_str() && p["name"] == e.name.as_str());
+            planned.push(json!({
+                "name": e.name,
+                "provider": e.provider.id,
+                "providerName": e.provider.name,
+                "action": if existing.is_some() || again { "replace" } else { "add" },
+            }));
+            continue;
+        }
         let id = match existing {
             Some(d) => {
                 let id = d.get_str("_id").unwrap_or_default().to_owned();
@@ -351,11 +367,23 @@ pub async fn import(
         let saved = find(&state, &org, &id).await?;
         inbound::tell_number(&ext, &state.records, &saved, "updated").await;
     }
+    let secrets = if seal.is_some() {
+        "restored"
+    } else if sealed {
+        "passphrase-needed"
+    } else {
+        "left-out"
+    };
+    if b.preview {
+        return Ok(Json(
+            json!({ "planned": planned, "skipped": skipped, "secrets": secrets }),
+        ));
+    }
     Ok(Json(json!({
         "created": created,
         "updated": updated,
         "skipped": skipped,
-        "secrets": if seal.is_some() { "restored" } else if sealed { "passphrase-needed" } else { "left-out" },
+        "secrets": secrets,
         "connections": views(&state, &ext, &org).await?,
     })))
 }

@@ -32,36 +32,46 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-fn sign(key: &[u8], from: &str, to: &str, exp: i64) -> String {
+fn sign(key: &[u8], from: &str, to: &str, exp: i64, record: bool) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("any key length");
     mac.update(format!("{from}|{to}|{exp}").as_bytes());
+    if record {
+        mac.update(b"|record");
+    }
     hex::encode(mac.finalize().into_bytes())
 }
 
-pub fn answer_url(from: &str, to: &str) -> Option<String> {
+/// `record`: the carrier records the talk with the customer.
+pub fn answer_url(from: &str, to: &str, record: bool) -> Option<String> {
     let s = SIGNER.get()?;
     let exp = now() + LIFETIME;
     let q = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("from", from)
         .append_pair("to", to)
         .append_pair("exp", &exp.to_string())
-        .append_pair("sig", &sign(&s.key, from, to, exp))
+        .append_pair("rec", if record { "1" } else { "0" })
+        .append_pair("sig", &sign(&s.key, from, to, exp, record))
         .finish();
     Some(format!("{}/api/voice/answer?{q}", s.origin))
 }
 
 /// The call XML for a valid, unexpired signature.
-pub fn answer(from: &str, to: &str, exp: i64, sig: &str) -> Option<String> {
+pub fn answer(from: &str, to: &str, exp: i64, record: bool, sig: &str) -> Option<String> {
     let s = SIGNER.get()?;
-    let expected = sign(&s.key, from, to, exp);
+    let expected = sign(&s.key, from, to, exp, record);
     let same: bool = subtle_eq(expected.as_bytes(), sig.as_bytes());
     if !same || exp < now() {
         return None;
     }
     let digits: String = to.chars().filter(char::is_ascii_digit).collect();
     let caller: String = from.chars().filter(char::is_ascii_digit).collect();
+    let record = if record {
+        "<Record recordSession=\"true\" startOnDialAnswer=\"true\" redirect=\"false\" maxLength=\"3600\"/>"
+    } else {
+        ""
+    };
     Some(format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Dial callerId=\"{caller}\"><Number>{digits}</Number></Dial></Response>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response>{record}<Dial callerId=\"{caller}\"><Number>{digits}</Number></Dial></Response>"
     ))
 }
 
@@ -76,7 +86,7 @@ mod tests {
     #[test]
     fn signed_and_expiring() {
         init("https://integrations.dashapp.cloud/", b"k");
-        let url = answer_url("911234567890", "+919876543210").unwrap();
+        let url = answer_url("911234567890", "+919876543210", false).unwrap();
         assert!(url.starts_with("https://integrations.dashapp.cloud/api/voice/answer?from=911234567890&to=%2B919876543210&exp="));
         let q: std::collections::HashMap<String, String> = url::Url::parse(&url)
             .unwrap()
@@ -84,22 +94,26 @@ mod tests {
             .into_owned()
             .collect();
         let exp: i64 = q["exp"].parse().unwrap();
-        let xml = answer(&q["from"], &q["to"], exp, &q["sig"]).unwrap();
+        let xml = answer(&q["from"], &q["to"], exp, false, &q["sig"]).unwrap();
+        assert!(xml.contains(
+            "<Response><Dial callerId=\"911234567890\"><Number>919876543210</Number></Dial>"
+        ));
         assert!(
-            xml.contains("<Dial callerId=\"911234567890\"><Number>919876543210</Number></Dial>")
+            answer(&q["from"], &q["to"], exp, true, &q["sig"]).is_none(),
+            "recording was not signed"
         );
         assert!(
-            answer(&q["from"], "+919999999999", exp, &q["sig"]).is_none(),
+            answer(&q["from"], "+919999999999", exp, false, &q["sig"]).is_none(),
             "another number"
         );
         assert!(
-            answer(&q["from"], &q["to"], exp + 1, &q["sig"]).is_none(),
+            answer(&q["from"], &q["to"], exp + 1, false, &q["sig"]).is_none(),
             "changed expiry"
         );
         let old = now() - 1;
         let s = SIGNER.get().unwrap();
         assert!(
-            answer("1", "2", old, &sign(&s.key, "1", "2", old)).is_none(),
+            answer("1", "2", old, false, &sign(&s.key, "1", "2", old, false)).is_none(),
             "expired"
         );
     }

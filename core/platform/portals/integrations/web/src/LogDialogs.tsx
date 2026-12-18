@@ -4,8 +4,8 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
-import { useState, type ReactNode } from 'react';
-import { callRecordsPath, callsPath, diagnosticsPath, replayWebhook, webhooksPath } from './api.ts';
+import { Fragment, useState, type ReactNode } from 'react';
+import { callRecordPath, callRecordsPath, callsPath, diagnosticsPath, replayWebhook, webhooksPath } from './api.ts';
 import type { CallEntry, CallRecord, Check, Connection, WebhookEntry, WebhookResult } from './types.ts';
 
 type Props = Readonly<{ org: string; connection: Connection; onClose: () => void }>;
@@ -13,7 +13,7 @@ type Props = Readonly<{ org: string; connection: Connection; onClose: () => void
 const time = (ms: number) => formatDateTime(new Date(ms).toISOString());
 
 /** A dialog that lists something about one connection: its error, its loading, its emptiness and its rows. */
-function ListDialog({
+export function ListDialog({
   title,
   note,
   error,
@@ -51,7 +51,7 @@ function ListDialog({
   );
 }
 
-const Rows = ({ children }: Readonly<{ children: ReactNode }>) => (
+export const Rows = ({ children }: Readonly<{ children: ReactNode }>) => (
   <Stack component="ul" divider={<Box component="li" aria-hidden sx={{ borderTop: 1, borderColor: 'divider', listStyle: 'none' }} />} sx={{ m: 0, p: 0, listStyle: 'none' }}>
     {children}
   </Stack>
@@ -63,6 +63,25 @@ const STATE_ICON: Record<Check['state'], ReactNode> = {
   bad: <CancelIcon color="error" fontSize="small" titleAccess="Wrong" />,
   info: <InfoOutlinedIcon color="disabled" fontSize="small" titleAccess="Note" />,
 };
+
+/** Checks as a list: how each stands, what it is and the details. */
+export const Checks = ({ checks }: Readonly<{ checks: Check[] }>) => (
+  <Rows>
+    {checks.map((c) => (
+      <Stack component="li" key={c.id} direction="row" sx={{ gap: 1, py: 0.75 }}>
+        {STATE_ICON[c.state]}
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="subtitle2">{c.label}</Typography>
+          {(c.detail || c.at) && (
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {[c.detail, c.at && formatDateTime(c.at)].filter(Boolean).join(' · ')}
+            </Typography>
+          )}
+        </Box>
+      </Stack>
+    ))}
+  </Rows>
+);
 
 /** Everything that can be wrong with one connection, in one list. It does not call the provider. */
 export function DiagnosticsDialog({ org, connection, onClose }: Props) {
@@ -80,21 +99,7 @@ export function DiagnosticsDialog({ org, connection, onClose }: Props) {
         </Button>
       }
     >
-      <Rows>
-        {data?.checks.map((c) => (
-          <Stack component="li" key={c.id} direction="row" sx={{ gap: 1, py: 0.75 }}>
-            {STATE_ICON[c.state]}
-            <Box sx={{ minWidth: 0 }}>
-              <Typography variant="subtitle2">{c.label}</Typography>
-              {(c.detail || c.at) && (
-                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                  {[c.detail, c.at && formatDateTime(c.at)].filter(Boolean).join(' · ')}
-                </Typography>
-              )}
-            </Box>
-          </Stack>
-        ))}
-      </Rows>
+      <Checks checks={data?.checks ?? []} />
     </ListDialog>
   );
 }
@@ -241,11 +246,34 @@ export function CallsDialog({ org, connection, onClose }: Props) {
 /** "1:05" for 65 seconds. */
 const length = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
+/** Everything the carrier keeps about one call. */
+function CallFacts({ org, id, call }: Readonly<{ org: string; id: string; call: string }>) {
+  const { data, error } = useApi<{ facts: { label: string; value: string }[] }>(callRecordPath(org, id, call));
+  if (error) return <Alert severity="error">{errorMessage(error)}</Alert>;
+  if (!data) return <CircularProgress size={18} aria-label="Loading the call" />;
+  return (
+    <Box component="dl" sx={{ m: 0, py: 0.5, display: 'grid', gridTemplateColumns: 'minmax(90px, 1fr) 2fr', columnGap: 1.5, rowGap: 0.25, typography: 'body2' }}>
+      {data.facts.map((f) => (
+        <Fragment key={f.label}>
+          <Box component="dt" sx={{ color: 'text.secondary' }}>
+            {f.label}
+          </Box>
+          <Box component="dd" sx={{ m: 0, overflowWrap: 'anywhere' }}>
+            {f.value}
+          </Box>
+        </Fragment>
+      ))}
+    </Box>
+  );
+}
+
 /** The calls as the carrier has them, with their length and cost, page by page. */
 export function CallRecordsDialog({ org, connection, onClose }: Props) {
   const [number, setNumber] = useState('');
-  const [asked, setAsked] = useState({ page: 0, number: '' });
-  const { data, error, loading } = useApi<{ records: CallRecord[]; page: number; more: boolean }>(callRecordsPath(org, connection.id, asked.page, asked.number));
+  const [from, setFrom] = useState('');
+  const [asked, setAsked] = useState({ page: 0, number: '', from: '' });
+  const [open, setOpen] = useState<string | null>(null);
+  const { data, error, loading } = useApi<{ records: CallRecord[]; page: number; more: boolean }>(callRecordsPath(org, connection.id, asked.page, asked.number, asked.from));
   const rows = data?.records ?? [];
   const go = (page: number) => setAsked((a) => ({ ...a, page }));
   return (
@@ -271,22 +299,29 @@ export function CallRecordsDialog({ org, connection, onClose }: Props) {
         direction="row"
         onSubmit={(e) => {
           e.preventDefault();
-          setAsked({ page: 0, number: number.trim() });
+          setAsked({ page: 0, number: number.trim(), from: from.trim() });
         }}
-        sx={{ gap: 1, mt: 0.5, mb: 1 }}
+        sx={{ gap: 1, mt: 0.5, mb: 1, flexWrap: 'wrap' }}
       >
-        <TextField size="small" label="Only this number" type="tel" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+91 98765 43210" />
+        <TextField size="small" label="Calls to" type="tel" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+91 98765 43210" />
+        <TextField size="small" label="Calls from" type="tel" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="+91 98765 43210" />
         <Button type="submit">Find</Button>
       </Stack>
       <Rows>
         {rows.map((r) => (
           <Box component="li" key={r.id} sx={{ py: 0.75 }}>
-            <Typography variant="body2">
-              {r.from} → {r.to}
-            </Typography>
+            <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
+              <Typography variant="body2" sx={{ flexGrow: 1 }}>
+                {r.from} → {r.to}
+              </Typography>
+              <Button size="small" aria-expanded={open === r.id} aria-label={`Details of the call to ${r.to}`} onClick={() => setOpen(open === r.id ? null : r.id)}>
+                Details
+              </Button>
+            </Stack>
             <Typography variant="caption" color="text.secondary">
               {[r.at && formatDateTime(r.at), r.direction, r.status, length(r.seconds), r.cost !== null && (r.currency ? formatMoney(r.cost, r.currency) : String(r.cost))].filter(Boolean).join(' · ')}
             </Typography>
+            {open === r.id && <CallFacts org={org} id={connection.id} call={r.id} />}
           </Box>
         ))}
       </Rows>

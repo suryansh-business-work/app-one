@@ -78,6 +78,19 @@ pub fn indian_local(phone: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{phone} is not an Indian mobile number."))
 }
 
+/// A refusal inside a 200 answer, in the provider's words: a sentence, or a list of them.
+fn refused(who: &str, v: &Value) -> String {
+    let said = match &v["message"] {
+        Value::Array(all) => all.iter().map(value_str).collect::<Vec<_>>().join(" "),
+        one => value_str(one),
+    };
+    if said.is_empty() {
+        format!("{who} did not accept it and gave no reason.")
+    } else {
+        format!("{who}: {said}")
+    }
+}
+
 async fn send_json(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
@@ -143,6 +156,15 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
                 v["templates"].as_array().map_or(0, Vec::len)
             ))
         }
+        "aisensy" if !c.cfg("project_id").is_empty() && !c.secret("project_key").is_empty() => {
+            let v = crate::whatsapp::aisensy_project(ctx, c).await?;
+            Ok(format!(
+                "Project {} ({}), {}.",
+                value_str(&v["wa_display_name"]),
+                value_str(&v["wa_number"]),
+                value_str(&v["status"]).to_lowercase()
+            ))
+        }
         "aisensy" | "interakt" => Ok(format!(
             "Saved. {} has no test call: send a test message to check it.",
             c.provider.name
@@ -202,7 +224,7 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
             if v["return"] == json!(true) {
                 Ok(format!("Wallet balance ₹{}.", value_str(&v["wallet"])))
             } else {
-                Err(value_str(&v["message"]))
+                Err(refused("Fast2SMS", &v))
             }
         }
         "vonage" => {
@@ -414,7 +436,7 @@ async fn send_rich(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, S
                 body: numbered(body, buttons, rows, media_url.as_deref()),
                 template: None,
                 params: Vec::new(),
-                options: Options::default(),
+                options: Box::default(),
             };
             Box::pin(send(ctx, conn, &plain)).await
         }
@@ -600,6 +622,10 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                             .await?
                         }
                     };
+                    if v["result"] == json!(false) {
+                        let why = first(&v, &["/info", "/message"]);
+                        return Err(refused("WATI", &json!({ "message": why })));
+                    }
                     // Reports name the message, not the broadcast it went out in.
                     Ok(Sent::new(
                         first(
@@ -685,7 +711,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                     if v["result"] == json!(true) {
                         Ok(Sent::new(value_str(&v["id"]), "sent"))
                     } else {
-                        Err(value_str(&v["message"]))
+                        Err(refused("Interakt", &v))
                     }
                 }
                 "twilio-sms" => {
@@ -727,7 +753,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                     if v["type"] == "success" {
                         Ok(Sent::new(value_str(&v["message"]), "sent"))
                     } else {
-                        Err(value_str(&v["message"]))
+                        Err(refused("MSG91", &v))
                     }
                 }
                 "msg91-otp" => {
@@ -755,7 +781,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                     if v["return"] == json!(true) {
                         Ok(Sent::new(value_str(&v["request_id"]), "sent"))
                     } else {
-                        Err(value_str(&v["message"]))
+                        Err(refused("Fast2SMS", &v))
                     }
                 }
                 "vonage" => {
@@ -807,12 +833,18 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         }
         Outbound::Call { to, agent } => {
             let (to, agent) = (e164(to)?, e164(agent)?);
+            let record = c.cfg("record_calls") == "yes";
             match c.provider.id.as_str() {
                 "twilio-voice" => {
                     let sid = c.cfg("account_sid");
                     let twiml = format!(
-                        "<Response><Dial callerId=\"{}\">{to}</Dial></Response>",
-                        xml_escape(&c.cfg("from"))
+                        "<Response><Dial callerId=\"{}\"{}>{to}</Dial></Response>",
+                        xml_escape(&c.cfg("from")),
+                        if record {
+                            " record=\"record-from-answer\""
+                        } else {
+                            ""
+                        }
                     );
                     let mut form = vec![("To", agent), ("From", c.cfg("from")), ("Twiml", twiml)];
                     if !c.report_to.is_empty() {
@@ -836,6 +868,9 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                         ("To", to),
                         ("CallerId", c.cfg("caller_id")),
                     ];
+                    if record {
+                        form.push(("Record", "true".into()));
+                    }
                     if !c.report_to.is_empty() {
                         form.push(("StatusCallback", c.report_to.clone()));
                         form.push(("StatusCallbackEvents[0]", "terminal".into()));
@@ -854,7 +889,7 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
                     Ok(Sent::new(value_str(&v["Call"]["Sid"]), "initiated"))
                 }
                 "vobiz" | "plivo-voice" => {
-                    let answer = crate::voice::answer_url(&c.cfg("from"), &to)
+                    let answer = crate::voice::answer_url(&c.cfg("from"), &to, record)
                         .ok_or("Calling is not set up on this server (PUBLIC_ORIGIN).")?;
                     let req = if c.provider.id == "vobiz" {
                         let id = c.cfg("auth_id");
