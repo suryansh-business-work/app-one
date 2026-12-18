@@ -175,6 +175,21 @@ another currency keeps its own. Amounts are not converted. A portal that starts 
 | Extension | `records.def_for(org)`; `records.choices(org, module, field)` (code and label, hidden ones included) to check and name; `records.offered(…)` for forms; `records.currency(org)`; `money::money(amount, &currency)` for text such as `₹12,34,567` |
 | Web | `useChoices(module, field)` → `{ options, label(value), offered(current?), initial(preferred) }`; `formatValue(amount, 'currency')`; `moneyLabel('Amount ({currency})')` |
 
+## Languages
+
+The screens speak the language each person chose in the account menu, else the organization's default, and write dates
+and times as its App settings (Admin) say. English is the source and the fallback: definitions and code stay in plain
+English, and a text without a translation shows in English.
+
+- The **Localization portal** (`portals/localization/README.md`) owns the languages, the translations and the
+  organization's own wording ("Leads" as "Enquiries"), and sends what is approved by event.
+- The **engine** (`engine/src/i18n.rs`) keeps each organization's bundle in the portal's own database, serves it, and
+  tells the Localization portal at start which texts the portal shows. Nothing to turn on. An extension that writes to
+  a person asks `records.language(org, email)` and `records.texts(org, locale)`.
+- The **web app** translates the shell, the shared components and everything `portal.json` names by itself. The texts of
+  a portal's own pages use `t()`, `tn()` and `msg()` (`ui/README.md`, "Languages"); `node ui/scripts/texts.mjs <id>`
+  then writes `portals/<id>/web/public/texts.json`, which is committed. A portal can adopt them page by page.
+
 ## HTTP API (every portal)
 
 All JSON. Errors are `{ "error": "message", "fields"?: { "key": "message" } }` with 400, 401, 403, 404, 409 or 422.
@@ -195,6 +210,8 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 | GET | `/health` | `{ status: "ok", database: "ok", events: "ok"/"off"/"down" }` |
 | GET | `/api/session` | `Session` (401 `{ error, login }` when not signed in) |
 | GET | `/api/orgs/:org/logo` | the organization's logo image (cached; `?v=` busts) |
+| GET | `/api/o/:org/i18n/:locale?v=` | `{ locale, texts, places }`: the approved texts of this portal in a language the organization has on, cached by version |
+| PUT | `/api/o/:org/language` `{ language }` | `{ locale, chosen }`: the caller's own language, `null` for the organization's default |
 | GET | `/api/o/:org/summary?tz=&today=YYYY-MM-DD` | `{ kpis: KpiValue[], charts: ChartSpec[] }` |
 | GET | `/api/o/:org/m/:module?q=&page=1&pageSize=25&sort=&dir=&f.<field>=&deleted=1` | `{ items: Record[], total, page, pageSize }` (`f.<ref>=<record id>`) |
 | GET | `/api/o/:org/m/:module/board?q=&f.<field>=` | `{ columns: [{ value, label, total, items: Record[] }] }` (≤ 50 per column, last column `value: ""` "Other") |
@@ -220,7 +237,8 @@ type Session = {
   user: { email: string; name: string; admin: boolean };
   portal: { id: string; name: string };
   orgs: Array<{ slug: string; name: string; logo: string | null; role: 'owner' | 'admin' | 'member'; portals: string[];
-    setup: { lists: { [listId: string]: Option[] }; currency: string } | null }>;  // null: everything as defined
+    setup: { lists: { [listId: string]: Option[] }; currency: string } | null;  // null: everything as defined
+    i18n: { default: string; languages: Language[]; locale: string; chosen: string | null; version: string; dateFormat: string | null; timeFormat: string | null } | null }>;  // null: English
   apps: Array<{ id: string; name: string; group: string; summary: string; url: string }>;
   superadmin: { name: string; url: string };
   website: string;                       // https://dashapp.cloud/
@@ -371,6 +389,7 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Throttled sender (caps, quiet hours, random gaps) | `sender.rs` | `Extension::senders` | `/api/o/:org/sending/…` |
 | Public token pages (no sign-in, rate limited) | `links.rs` | `Extension::public_pages` | `/api/t/:token`, `/api/o/:org/links…` |
 | Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
+| Languages of the screens | `i18n.rs` | always | `/api/o/:org/i18n/:locale`, `/api/o/:org/language` |
 | MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
 | MCP for signed-in people, calls log, tools list | `mcp_access.rs` | always (`McpTool::for_members` for a portal's own tools) | `/mcp`, `/.well-known/oauth-protected-resource` |
 | Public routes outside `/api` (discovery documents) | `extension.rs` | `Extension::root_routes` | the extension's own paths |
@@ -786,6 +805,11 @@ applied once. Every event:
 | `superadmin.member.removed` | super-admin | `{ org, email }` |
 | `platform.snapshot.requested` | a portal at start | `{ portal }`: the super-admin republishes every organization and member, Admin the organizations' currencies |
 | `admin.app-settings.snapshot` | Admin, as that answer | `{ id, title, values: { currency } }`; not counted or logged as activity |
+| `localization.languages.snapshot`, `localization.texts-<portal>.snapshot`, `localization.people.snapshot` | Localization, after a change and when a portal starts | an organization's languages; a portal's approved texts in one language; who chose which language |
+| `localization.text-requests.created` | Localization at start | asks every portal for its texts |
+| `<portal>.screen-texts.snapshot` | every portal at start, and as that answer | `{ title, portal, hash, texts: [{ text, one?, uses: [{ place, kind }] }] }` |
+| `<portal>.person-languages.updated` | a portal where someone chose a language | `{ email, language, at }` |
+| `admin.screen-formats.snapshot` | Admin | how an organization writes dates and times |
 | `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
 | `<portal>.files.created/updated/deleted` | every portal that stores files | `{ id, title, values: { name, mime, size, width, height, module, field, record, uploadedBy, url } }` (File events) |
 | `uploads.sync-requests.created` | Uploads | `{ values: { portal? } }`: the organization's portals (or one) tell about their files again |

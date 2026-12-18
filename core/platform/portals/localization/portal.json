@@ -4,109 +4,211 @@
   "description": "Portals and apps in every language the organization works in: languages, texts with translation progress, AI translation and the business's own wording.",
   "modules": [
     {
-      "id": "languages",
-      "name": "Languages",
-      "singular": "Language",
-      "description": "Languages people can choose.",
-      "titleField": "name",
-      "boardField": "status",
-      "unique": [
-        [
-          "code"
-        ]
-      ],
+      "id": "glossary",
+      "name": "Glossary",
+      "singular": "Word",
+      "description": "Words that are never translated (names, brands), and words that always get the same translation. AI keeps to them, and people are told when a translation does not.",
+      "titleField": "term",
       "defaultSort": {
-        "field": "name",
+        "field": "term",
         "dir": "asc"
       },
+      "unique": [
+        [
+          "term",
+          "language"
+        ]
+      ],
       "fields": [
         {
-          "key": "name",
-          "label": "Name",
+          "key": "term",
+          "label": "Word in English",
           "type": "text",
           "required": true,
           "list": true,
           "search": true
         },
         {
-          "key": "code",
-          "label": "Code",
-          "type": "text",
+          "key": "rule",
+          "label": "Rule",
+          "type": "select",
           "required": true,
+          "list": true,
+          "filter": true,
+          "defaultValue": "keep",
+          "options": [
+            {
+              "value": "keep",
+              "label": "Never translate it"
+            },
+            {
+              "value": "translate",
+              "label": "Always translate it like this"
+            }
+          ]
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "type": "text",
           "list": true,
           "search": true,
           "pattern": "^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?$",
-          "patternMessage": "Use a code like en, hi or pt-BR."
+          "patternMessage": "Use a code like hi or pt-BR.",
+          "help": "The language's code, like hi. Empty for a word that stays the same in every language."
         },
         {
-          "key": "status",
-          "label": "Status",
+          "key": "translation",
+          "label": "Translation",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext",
+          "help": "What the word means here, for the translators."
+        }
+      ]
+    },
+    {
+      "id": "releases",
+      "name": "Releases",
+      "singular": "Release",
+      "description": "Every time approved texts went to the portals.",
+      "writes": "extension",
+      "titleField": "title",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "title",
+          "label": "What",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "languages",
+          "label": "Languages",
+          "type": "tags",
+          "list": true
+        },
+        {
+          "key": "portals",
+          "label": "Portals",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "texts",
+          "label": "Texts",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "how",
+          "label": "Published",
           "type": "select",
-          "options": [
-            {
-              "value": "draft",
-              "label": "Draft"
-            },
-            {
-              "value": "live",
-              "label": "Live"
-            }
-          ],
-          "defaultValue": "draft",
+          "required": true,
           "list": true,
           "filter": true,
-          "required": true
+          "defaultValue": "hand",
+          "options": [
+            {
+              "value": "hand",
+              "label": "By hand"
+            },
+            {
+              "value": "automatic",
+              "label": "By itself"
+            }
+          ]
         },
         {
-          "key": "rtl",
-          "label": "Right to left",
-          "type": "boolean",
-          "list": true
+          "key": "note",
+          "label": "Note",
+          "type": "longtext",
+          "list": true,
+          "search": true
         }
       ]
     }
   ],
   "kpis": [
     {
-      "id": "live",
-      "label": "Live languages",
-      "module": "languages",
+      "id": "words",
+      "label": "Glossary words",
+      "module": "glossary",
       "kind": "count",
-      "where": [
-        {
-          "field": "status",
-          "op": "eq",
-          "value": "live"
-        }
-      ],
       "format": "number",
-      "hint": "Languages people can choose",
+      "hint": "Words with a rule",
+      "featured": true
+    },
+    {
+      "id": "published",
+      "label": "Texts published",
+      "module": "releases",
+      "kind": "sum",
+      "field": "texts",
+      "format": "number",
+      "hint": "In every release together",
       "featured": true
     }
   ],
   "widgets": [
     {
-      "id": "by-status",
-      "title": "By status",
-      "module": "languages",
-      "kind": "group",
-      "field": "status",
-      "chart": "doughnut",
-      "description": "Languages by status.",
-      "featured": true
+      "id": "releases-over-time",
+      "title": "Releases",
+      "module": "releases",
+      "kind": "trend",
+      "chart": "bar",
+      "description": "How often texts went to the portals.",
+      "featured": true,
+      "field": "createdAt"
     }
   ],
   "sections": [
     {
       "id": "overview",
-      "label": "Overview",
+      "label": "Progress",
       "kind": "overview"
+    },
+    {
+      "id": "texts",
+      "label": "Texts",
+      "kind": "custom",
+      "group": "Translate"
+    },
+    {
+      "id": "wording",
+      "label": "Your wording",
+      "kind": "custom",
+      "group": "Translate"
+    },
+    {
+      "id": "glossary",
+      "label": "Glossary",
+      "kind": "module",
+      "module": "glossary",
+      "group": "Translate"
     },
     {
       "id": "languages",
       "label": "Languages",
+      "kind": "custom",
+      "group": "Set up"
+    },
+    {
+      "id": "releases",
+      "label": "Releases",
       "kind": "module",
-      "module": "languages"
+      "module": "releases",
+      "group": "Set up"
     }
   ],
   "reactions": []
