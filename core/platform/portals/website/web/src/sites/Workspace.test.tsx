@@ -237,7 +237,9 @@ describe('Pages', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create link' }));
     await vi.waitFor(() => expect(api.to(`POST ${P}/previews`)[1]?.body).toEqual({ hours: 24, version: 2 }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop the link made on 17 Dec 2026' }));
-    expect(await screen.findByText('The link no longer works')).toBeInTheDocument();
+    await vi.waitFor(() => expect(api.to(`POST ${API}/previews/h2/revoke`)).toHaveLength(1));
+    // Toasts come one after another: the one about the restored version may still be up.
+    expect(await screen.findByText('The link no longer works', {}, { timeout: 12_000 })).toBeInTheDocument();
   });
 });
 

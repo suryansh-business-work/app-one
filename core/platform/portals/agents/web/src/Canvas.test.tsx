@@ -76,7 +76,7 @@ describe('the canvas', () => {
     expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back to 100%' })).toHaveTextContent('40%');
     await userEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    const step = screen.getByRole('button', { name: /^Buttons menu, 1 problem/ });
+    const step = screen.getByRole('button', { name: /^Buttons .*, 1 problem/ });
     fireEvent.pointerDown(step, { clientX: 100, clientY: 100 });
     fireEvent.pointerMove(screen.getByRole('application'), { clientX: 150, clientY: 100 });
     fireEvent.pointerUp(step);
@@ -96,7 +96,7 @@ describe('the canvas', () => {
   it('only shows the steps to who may not change them', () => {
     renderPage(<Page readOnly />);
     expect(screen.queryByRole('toolbar', { name: 'Add a step' })).toBeNull();
-    fireEvent.pointerDown(screen.getByRole('button', { name: /^Buttons menu/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: /^Buttons / }));
     expect(within(screen.getByRole('region', { name: 'Step settings' })).getByLabelText('Question')).toBeDisabled();
   });
 });

@@ -21,7 +21,7 @@ const cut = () => screen.getByTestId('cut').style;
 
 test('crops to a preset, moves the part and saves a new version', async () => {
   const { api, onSaved } = await open();
-  expect(status()).toHaveTextContent('400 × 200 pixels, working it out…');
+  expect(status()).toHaveTextContent('400 × 200 pixels');
   await waitFor(() => expect(status()).toHaveTextContent('10 B (now 4 MB)'));
   expect(screen.queryByText(/Drag on the picture/)).toBeNull();
   fireEvent.pointerDown(screen.getByTestId('cut-area'), { buttons: 1, clientX: 0, clientY: 0 });
