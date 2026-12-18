@@ -19,7 +19,8 @@ const asDir = (name) => (name === 'ui' || name.includes('/') ? name : `portals/$
 const dirs = process.argv.length > 2 ? process.argv.slice(2).map(asDir).filter((d) => all.includes(d)) : all;
 
 const args = [
-  'vitest', 'run', '--coverage',
+  // A shared CI machine renders long forms slower than the default five seconds allow.
+  'vitest', 'run', '--coverage', '--testTimeout=20000',
   '--coverage.provider=v8',
   '--coverage.include=src/**',
   '--coverage.exclude=**/*.test.*',

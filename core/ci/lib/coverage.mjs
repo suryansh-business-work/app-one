@@ -1,6 +1,7 @@
 // Coverage per crate and per web app, from the reports of cargo llvm-cov and vitest.
 
-const TEST_FILE = /\/(tests|it|testing)(\.rs$|\/)/;
+// Test code, judged inside src/ only (there is a portal called "tests"): tests.rs, ai_tests.rs, tests/..., it.rs, testing.rs.
+const TEST_FILE = /\/src\/(.*\/)?((\w+_)?tests|it|testing)(\.rs$|\/)/;
 const crateOf = (path) => {
   const p = path.replaceAll('\\', '/');
   return /\/core\/platform\/portals\/([^/]+)\/server\/src\//.exec(p)?.[1] ?? (/\/core\/platform\/engine\/src\//.test(p) ? 'engine' : null);
@@ -24,7 +25,7 @@ export function testsPassed(log) {
   const out = {};
   let crate = null;
   for (const line of log.split('\n')) {
-    const bin = /Running .*deps[\\/]portal_(\w+?)-[0-9a-f]{16}/.exec(line);
+    const bin = /Running .*[\\/]portal_(\w+?)-[0-9a-f]{16}/.exec(line);
     if (bin) crate = bin[1];
     const passed = /^test result: \w+\. (\d+) passed/.exec(line);
     if (passed && crate) out[crate] = (out[crate] ?? 0) + Number(passed[1]);

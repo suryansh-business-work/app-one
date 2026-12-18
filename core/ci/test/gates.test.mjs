@@ -37,13 +37,15 @@ test('Rust coverage counts a crate by its own files, without its tests', () => {
     file('/w/core/platform/portals/crm/server/src/lead.rs', 8, 10),
     file('/w/core/platform/portals/crm/server/src/tests.rs', 50, 50),
     file('/w/core/platform/portals/crm/server/src/tests/a.rs', 50, 50),
+    file('/w/core/platform/portals/crm/server/src/ai_tests.rs', 50, 50),
+    file('/w/core/platform/portals/tests/server/src/bugs.rs', 3, 4),
     file('/w/core/platform/engine/src/http.rs', 1, 100),
   ] }] };
-  const u = rustUnits(report, ['crm']);
-  assert.deepEqual(u, { 'rust/crm': { covered: 8, total: 10 } });
+  const u = rustUnits(report, ['crm', 'tests']);
+  assert.deepEqual(u, { 'rust/crm': { covered: 8, total: 10 }, 'rust/tests': { covered: 3, total: 4 } });
   assert.equal(belowFloor(u, { crm: 80 }).length, 0);
   assert.equal(belowFloor(u, { crm: 80.5 })[0].percent, 80);
-  const log = '     Running unittests src/main.rs (target/llvm-cov-target/debug/deps/portal_crm-0123456789abcdef)\ntest result: ok. 56 passed; 0 failed;\n';
+  const log = '     Running unittests src/main.rs (target/llvm-cov-target/debug/build/portal-crm/0123456789abcdef/out/portal_crm-0123456789abcdef)\ntest result: ok. 56 passed; 0 failed;\n';
   assert.deepEqual(testsPassed(log), { crm: 56 });
 });
 

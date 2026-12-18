@@ -34,7 +34,7 @@ describe('Test runs', () => {
     const api = mockApi({ ...PROJECTS, [`GET ${API}/run-choices`]: choices, [`GET ${API}/trend`]: { items: [brief(), brief({ id: 'r2', passRate: null, lineCoverage: null })] } });
     open('/o/acme/runs?selectedtab=trend');
     expect(await screen.findByText('Duration in seconds')).toBeInTheDocument();
-    expect(screen.getByText('[["10 Dec 2026"],[0.815]]')).toBeInTheDocument();
+    expect(await screen.findByText('[["10 Dec 2026"],[0.815]]')).toBeInTheDocument();
     await pick('Kind', 'End to end');
     await pick('Branch', 'All branches');
     await pick('Period', '90 days');
