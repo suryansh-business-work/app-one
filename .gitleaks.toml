@@ -1,0 +1,22 @@
+# Secrets scan of the CI (core/ci/security.mjs). Everything gitleaks knows, except the made-up values below. Never add a
+# real key here: revoke it instead.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Key pairs and tokens made for tests, and examples in documentation"
+regexTarget = "match"
+regexes = [
+  '''MC4CAQAwBQYDK2VwBCIEIAMX1HJTrm16I7I3LRxumyR4tRs9rv8kjp''',
+  '''eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJhcHAuZGFzaGFwcC5jbG91ZCIsImF1ZCI6ImRhc2hhcHAtcG9ydGFscyIsInN1YiI6InUxIi''',
+  '''-----BEGIN PRIVATE KEY-----(\\r)?\\n(\{\}|MIIabc)''',
+  '''MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgevZzL1gdAFr88hb2''',
+  '''AKIAABCDEFGHIJKLMNOP''',
+  '''YOUR_(API_KEY|MCP_TOKEN)''',
+  '''admin:admin''',
+]
+
+[[allowlists]]
+description = "The guessing rule finds made-up passwords in tests; keys of a known shape are still found there"
+targetRules = ["generic-api-key"]
+paths = ['''\.test\.tsx?$''', '''/tests?(\.rs$|/)''', '''_tests\.rs$''']

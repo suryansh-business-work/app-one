@@ -84,7 +84,7 @@ check "ci-deploy never prunes containers or volumes" bash -c "! grep -Eq 'system
 check "every MongoDB gets 64000 open files (1024 runs out with the portals' collections)" test "$(grep -A3 "image: mongo:8" docker-compose.yml | grep -c "nofile: { soft: 64000, hard: 64000 }")" = "$(grep -c "image: mongo:8" docker-compose.yml)"
 check "compose pins app images to IMAGE_TAG" test "$(grep -c 'dashapp-\(api\|website\|portal\):\${IMAGE_TAG:-latest}' docker-compose.yml)" = 3
 check "compose pins every organization portal image to IMAGE_TAG" test "$(grep -c 'dashapp-portal-[a-z]*:\${IMAGE_TAG:-latest}' docker-compose.yml)" = "$(grep -c '"port": 91' ../../platform/catalog/apps.json)"
-check "deploy job runs only on main pushes" grep -q "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" "$wf"
+check "deploy job runs only on main pushes" bash -c "sed -n '/^  deploy:/,/steps:/p' '$wf' | grep -q \"needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'\""
 
 # Standards Portal on app.dashapp.cloud.
 check "workflow bundles the portal sign-up allowlist" grep -q "deploy.tgz.* portal-allowed-emails$" "$wf"
