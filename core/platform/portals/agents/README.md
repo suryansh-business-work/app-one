@@ -1,3 +1,96 @@
 # Agents portal
 
-`agents.dashapp.cloud`: Chat bots that answer customers on WhatsApp: build them on a canvas, link numbers, watch live chats, take over from the bot, and read every run.
+`agents.dashapp.cloud`: chat bots that answer customers on WhatsApp. Build them on a canvas, choose the numbers they
+answer on, watch the live chats, take over from a bot, and read every run.
+
+The portal never talks to WhatsApp itself. Integrations holds the numbers and their keys, tells this portal what
+people wrote, and sends what it queues.
+
+## How a message is answered
+
+1. `integrations.inbound-messages.created` puts the message in its chat's inbox, once per event `data.id`.
+2. A worker takes the chat's lease and its items one by one. What an item changes (the run, the transcript, the queued
+   messages and their events) is saved in one transaction, so a restart never answers twice or loses a message.
+3. Who answers, in this order:
+   - a stop word (`STOP`) opts the person out on every number and ends their runs; a start word opts them in again;
+   - an opted-out person gets nothing;
+   - while a person of the team has the chat, bots stay quiet and the chat is marked as waiting;
+   - the bot that waits for this answer, unless another bot's words may start it at any time;
+   - a live bot of the number whose trigger word fits, else the number's default bot, else a bot without words.
+4. Timers (every 2 seconds) go on with delays and end the waits nobody answered.
+
+Rules that always hold:
+
+- Free text goes out only within 24 hours of the person's last message. Outside it only an approved template is
+  queued; anything else is refused (to a person) or fails the run (to a bot), and the event log says why.
+- 40 bot messages in 5 minutes to one chat stop its bots for an hour, so two bots cannot talk to each other for ever.
+- Answering as a person pauses the bots of the chat for the takeover hours: the bot's own, else the organization's
+  (4 by default; 0 = until the chat is given back).
+- A run keeps the steps it started with; changing the bot changes only later runs.
+
+## What a bot is made of
+
+Steps: start, message, buttons (3 at most), list (10 at most), question (text, number, email, phone, date or file,
+checked and saved as an answer), media, template, keywords, condition, set a value, delay, AI answer, AI sort, tag, hand
+over to a person, end. Texts may use `{{message}}`, `{{contact.name}}`, `{{contact.phone}}`, `{{number}}`, `{{bot}}`,
+`{{business}}` and every saved answer. AI steps ask the model through the engine (`records.ai()`), never directly.
+
+A bot is a draft, live or paused. It goes live only without problems (no number, a step nothing leads to, an endless
+circle, a text WhatsApp would refuse, …); a live bot that is saved with problems is paused. In test mode it answers only
+its test contacts. Deleting a bot ends its runs.
+
+## What it holds (`portal.json`)
+
+| Module | What it is |
+| --- | --- |
+| `bots` | The bots: status, trigger words, numbers, test contacts, takeover hours. |
+| `numbers` | The WhatsApp numbers connected in Integrations and the default bot of each. |
+| `contacts` | The people who wrote, their tags and whether they opted out. |
+| `messages` | Everything sent, with what became of it (filled by the reactions on deliveries). |
+| `handovers` | Chats a bot gave to a person, with what the bot learned first. |
+
+Beside them the server keeps `bot_flows` (the drawn steps), `bot_chats`, `bot_transcript`, `bot_runs`, `bot_inbox`
+(30 days), `bot_log` (180 days) and `bot_settings`.
+
+## API (`server/`, under `/api/o/{org}`)
+
+Every member may use these unless marked (A): owners and admins only.
+
+- `GET bots`, `GET bots/{id}`; (A) `POST bots`, `PUT bots/{id} {version, values, graph}`, `DELETE bots/{id}`,
+  `POST bots/{id}/status {status}`, `POST bots/{id}/duplicate`.
+- `POST bots/check {values, graph}` (the problems of unsaved steps), `POST bots/{id}/test {graph, input}` (walks the steps,
+  sends nothing), `POST bots/{id}/start {phone, number, name}`.
+- `GET numbers`; (A) `PUT numbers/{id} {bots, defaultBot}`.
+- `GET chats?view=all|waiting|quiet|bot&q=&number=&page=&pageSize=`, `GET chats/{id}?before=`,
+  `POST chats/{id}/reply {text, mediaUrl, mediaType, template}`, `POST chats/{id}/pause {hours}`,
+  `POST chats/{id}/release`.
+- `GET runs?status=&bot=&q=`, `GET runs/{id}`, `POST runs/{id}/cancel`.
+- `GET log?type=&q=`; (A) `GET tool-log?outcome=&q=` (what AI assistants did through MCP).
+- `GET bot-settings`; (A) `PUT bot-settings {stopWords, startWords, stopText, startText, takeoverHours, version}`.
+
+Open pages hear `agents.chat {chat, waiting}` on the live stream when a chat moves.
+
+## Events
+
+In: `integrations.inbound-messages.created`, `integrations.numbers.created|updated|deleted`,
+`integrations.deliveries.created|updated` (source `agents.messages:<id>`).
+
+Out: `agents.messages.created` (Integrations sends it; buttons and lists go as objects), `agents.handovers.created` (a
+chat needs a person), and the usual record events of the modules.
+
+## MCP tools
+
+`list_bots`, `get_bot`, `create_bot`, `save_bot`, `set_bot_status`*, `duplicate_bot`, `delete_bot`*, `test_bot`,
+`start_bot_for_contact`*, `list_bot_numbers`, `link_number_bots`, `list_chats`, `get_chat`, `reply_in_chat`*,
+`pause_bots_in_chat`, `release_chat`, `list_bot_runs`, `get_bot_run`, `cancel_bot_run`, `list_bot_events`,
+`get_bot_settings`, `save_bot_settings`. Those with * ask for confirmation. The permissions are those of the API.
+
+## Pages (`web/src/`)
+
+Bots (list and builder: `Bots.tsx`, `Builder.tsx`, `Canvas.tsx`, `flowKinds.tsx`), numbers, live chats, runs, the event
+log with the AI tools' log, and settings. The tests are beside them.
+
+## Checks
+
+From `core/platform`: `cargo clippy -p portal-agents --all-targets -- -D warnings`, `cargo test -p portal-agents` (needs
+MongoDB, `TEST_MONGODB_URI`), `npx vitest run --root portals/agents/web --coverage`, `npm run build -w portals/agents/web`.

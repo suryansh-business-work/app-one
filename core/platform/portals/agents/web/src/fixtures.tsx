@@ -1,0 +1,62 @@
+/** Sample answers of the Agents API for the page tests. */
+import type { FlowGraph } from '@dashapp/platform-ui';
+import { record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import type { ReactElement } from 'react';
+import { useLocation } from 'react-router-dom';
+import type { Bot, BusinessNumber, Chat, ChatDetail, Line, LogRow, Run, Values } from './api.ts';
+
+export const admin = sessionAs('agents', 'admin', 'asha@acme.com');
+export const member = sessionAs('agents', 'member', 'max@acme.com');
+export const API = '/api/o/acme';
+export const NUMBER = '+919800000000';
+const AT = '2026-12-10T10:00:00Z';
+
+export const graph: FlowGraph = {
+  nodes: [
+    { id: 'start', kind: 'trigger', x: 20, y: 20, config: {} },
+    { id: 'menu', kind: 'buttons', x: 20, y: 140, config: { text: 'How can we help?', options: 'Prices\nHours' } },
+  ],
+  edges: [{ from: 'start', exit: 'next', to: 'menu' }],
+};
+
+export const botRecord = (values: Values = {}, id = 'b1') => record({
+  name: 'Front desk', status: 'draft', description: null, keywords: null, match: 'contains', interrupts: null, numbers: [NUMBER], testMode: null, testContacts: null, takeoverHours: null, ...values,
+} as Parameters<typeof record>[0], { id });
+
+export const bot = (values: Values = {}, over: Partial<Bot> = {}): Bot => ({ ...botRecord(values), stats: { runs: 12, active: 2, failed: 1, lastAt: AT }, issues: 0, ...over });
+
+export const number = (values: Values = {}, over: Partial<BusinessNumber> = {}): BusinessNumber => ({
+  ...record({ number: NUMBER, label: 'Shop', provider: 'meta', connection: 'c1', active: true, defaultBot: null, ...values } as Parameters<typeof record>[0], { id: 'n1' }),
+  bots: [{ id: 'b1', name: 'Front desk', status: 'live', testMode: false, keywords: ['hi'] }], chats: 3, ...over,
+});
+
+export const chat = (over: Partial<Chat> = {}): Chat => ({
+  id: 'c1', number: NUMBER, phone: '+919876543210', name: 'Ravi', lastInAt: AT, lastAt: AT, lastText: 'Hello', lastBy: 'contact', quiet: false, quietUntil: null, quietWhy: '',
+  quietBy: '', waiting: false, freeTextUntil: '2026-12-11T10:00:00Z', ...over,
+});
+
+export const line = (seq: number, over: Partial<Line> = {}): Line => ({
+  seq, at: AT, by: 'contact', who: 'Ravi', kind: 'text', text: `Message ${seq}`, choices: [], mediaUrl: '', mediaType: '', run: '', status: '', error: '', ...over,
+});
+
+export const run = (over: Partial<Run> = {}): Run => ({
+  id: 'r1', chat: 'c1', number: NUMBER, phone: '+919876543210', name: 'Ravi', bot: 'b1', botName: 'Front desk', test: false, startedBy: 'message', starter: '', status: 'waiting-reply',
+  steps: 4, result: '', error: '', startedAt: AT, updatedAt: AT, endedAt: null, dueAt: '2026-12-11T10:00:00Z', ...over,
+});
+
+export const detail = (over: Partial<ChatDetail> = {}): ChatDetail => ({
+  chat: chat(), contact: { id: 'p1', name: 'Ravi', tags: ['vip'], optedOut: false, notes: '' }, refused: '', quietHours: 4, runs: [], lines: [line(5), line(6, { by: 'bot', text: 'Hi!', status: 'read' })],
+  more: false, ...over,
+});
+
+export const logRow = (over: Partial<LogRow> = {}): LogRow => ({
+  id: 'l1', at: AT, type: 'started', note: 'Hello', bot: 'b1', botName: 'Front desk', number: NUMBER, phone: '+919876543210', name: 'Ravi', chat: 'c1', run: 'r1', by: '', ...over,
+});
+
+function Where() {
+  const at = useLocation();
+  return <output aria-label="address">{`${at.pathname}${at.search}`}</output>;
+}
+
+/** Renders a page with the address it is at (`screen.getByLabelText('address')`). */
+export const renderAt = (ui: ReactElement, path = '/o/acme', session = admin) => renderPage(<>{ui}<Where /></>, { session, path });
