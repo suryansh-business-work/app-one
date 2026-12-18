@@ -8,6 +8,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { t, tn } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 /** One step of a flow, placed on the canvas at `x`, `y`. `config` is whatever the step kind needs. */
@@ -146,7 +147,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
   return (
     <Stack spacing={1.5}>
       {editable && (
-        <Stack direction="row" role="toolbar" aria-label="Add a step" sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <Stack direction="row" role="toolbar" aria-label={t('Add a step')} sx={{ flexWrap: 'wrap', gap: 1 }}>
           {kinds.map((k) => {
             const taken = k.single && graph.nodes.some((n) => n.kind === k.kind);
             return (
@@ -167,7 +168,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
           <Box
             ref={canvas}
             role="application"
-            aria-label="Flow canvas"
+            aria-label={t('Flow canvas')}
             onPointerMove={pointerMove}
             onPointerUp={() => setDrag(null)}
             onPointerLeave={() => setDrag(null)}
@@ -176,7 +177,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
           >
             {graph.nodes.length === 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-                {editable ? 'Add a first step from the buttons above.' : 'This flow has no steps yet.'}
+                {editable ? t('Add a first step from the buttons above.') : t('This flow has no steps yet.')}
               </Typography>
             )}
             <svg width={width} height={height} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden="true">
@@ -205,7 +206,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  aria-label={`${label(node)} ${node.id}${problems.length ? `, ${problems.length} problem${problems.length > 1 ? 's' : ''}` : ''}`}
+                  aria-label={`${label(node)} ${node.id}${problems.length ? `, ${tn(problems.length, '{{count}} problem', '{{count}} problems')}` : ''}`}
                   onPointerDown={(event) => pointerDown(event, node)}
                   onKeyDown={(event) => keyDown(event, node)}
                   sx={{
@@ -222,9 +223,9 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
             })}
           </Box>
         </Paper>
-        <Paper variant="outlined" sx={{ p: 1.5 }} aria-label="Step settings" role="region">
+        <Paper variant="outlined" sx={{ p: 1.5 }} aria-label={t('Step settings')} role="region">
           {!current ? (
-            <Typography variant="body2" color="text.secondary">Select a step to see its settings and where it leads.</Typography>
+            <Typography variant="body2" color="text.secondary">{t('Select a step to see its settings and where it leads.')}</Typography>
           ) : (
             <Stack spacing={1.5}>
               <Box>
@@ -234,7 +235,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
               {nodeIssues(current.id).map((i) => <Alert key={i.message} severity="warning">{i.message}</Alert>)}
               {inspector?.(current, (config) => onChange?.(configureFlowNode(graph, current.id, config)))}
               {exitsOf(current).length === 0 ? (
-                <Typography variant="caption" color="text.secondary">The flow ends here.</Typography>
+                <Typography variant="caption" color="text.secondary">{t('The flow ends here.')}</Typography>
               ) : (
                 exitsOf(current).map((exit) => {
                   const to = graph.edges.find((e) => e.from === current.id && e.exit === exit.id)?.to ?? '';
@@ -243,12 +244,12 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
                       key={exit.id}
                       select
                       size="small"
-                      label={exitsOf(current).length > 1 ? `Then (${exit.label})` : 'Then'}
+                      label={exitsOf(current).length > 1 ? t('Then ({{exit}})', { exit: exit.label }) : t('Then')}
                       value={graph.nodes.some((n) => n.id === to) ? to : ''}
                       disabled={!editable}
                       onChange={(event) => onChange?.(connectFlow(graph, current.id, exit.id, event.target.value || null))}
                     >
-                      <MenuItem value="">End the flow</MenuItem>
+                      <MenuItem value="">{t('End the flow')}</MenuItem>
                       {graph.nodes.filter((n) => n.id !== current.id && kindOf(n.kind)?.single !== true).map((n) => (
                         <MenuItem key={n.id} value={n.id}>{`${label(n)} · ${summaryOf?.(n) || n.id}`}</MenuItem>
                       ))}
@@ -258,7 +259,7 @@ export function FlowEditor({ graph, kinds, exitsOf, onChange, selected = null, o
               )}
               {editable && (
                 <Button color="error" size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => { onChange!(removeFlowNode(graph, current.id)); onSelect?.(null); }}>
-                  Delete step
+                  {t('Delete step')}
                 </Button>
               )}
             </Stack>

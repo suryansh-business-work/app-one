@@ -1071,8 +1071,13 @@ struct JobArgs {
     id: String,
 }
 
-/// The MCP actor sees every job, like an admin.
-const MCP_VIEWER: &str = "mcp";
+/// Who looks at jobs over MCP: the operator sees every job, like an admin; a person what they see in the portal.
+fn mcp_viewer(call: &crate::mcp::ToolCall) -> (String, bool) {
+    match &call.person {
+        Some(p) => (p.user.email.clone(), p.manages()),
+        None => ("mcp".into(), true),
+    }
+}
 
 pub(crate) fn mcp_tools() -> Vec<McpTool> {
     vec![
@@ -1088,50 +1093,57 @@ pub(crate) fn mcp_tools() -> Vec<McpTool> {
                     page: a.page.unwrap_or(1),
                     page_size: 25,
                 };
+                let (email, admin) = mcp_viewer(&call);
                 let (items, total) = call
                     .state
                     .records
                     .jobs()
-                    .list(&call.org, MCP_VIEWER, true, &q)
+                    .list(&call.org, &email, admin, &q)
                     .await?;
                 Ok(json!({ "items": items, "total": total }))
             },
-        ),
+        )
+        .for_members(),
         McpTool::read(
             "get_job_status",
             "A background job's status and progress: counts, the latest failures and its result when done.",
             |call, a: JobArgs| async move {
+                let (email, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .get(&call.org, &a.id)
-                    .await?
-                    .ok_or_else(|| ApiError::not_found("This job does not exist."))
+                    .seen(&call.org, &a.id, &email, admin)
+                    .await
             },
-        ),
+        )
+        .for_members(),
         McpTool::write(
             "cancel_job",
             "Cancel a running background job. Ask the user first.",
             |call, a: JobArgs| async move {
+                let (email, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .cancel(&call.org, &a.id, MCP_VIEWER, true)
+                    .cancel(&call.org, &a.id, &email, admin)
                     .await
             },
         )
+        .for_members()
         .confirmed(),
         McpTool::write(
             "retry_job",
             "Run a finished background job again with the same parameters (a new job). Ask the user first.",
             |call, a: JobArgs| async move {
+                let (_, admin) = mcp_viewer(&call);
                 call.state
                     .records
                     .jobs()
-                    .retry(&call.org, &a.id, &call.actor.email, true)
+                    .retry(&call.org, &a.id, &call.actor.email, admin)
                     .await
             },
         )
+        .for_members()
         .confirmed(),
     ]
 }

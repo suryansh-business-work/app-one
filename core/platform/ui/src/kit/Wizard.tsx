@@ -6,6 +6,7 @@ import Step from '@mui/material/Step';
 import StepLabel from '@mui/material/StepLabel';
 import Stepper from '@mui/material/Stepper';
 import { useState, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { errorMessage } from '../api.ts';
 
 export type WizardStep = {
@@ -63,17 +64,17 @@ export function Wizard({ steps, submitLabel, onSubmit, onCancel }: Props) {
         <Stepper activeStep={active} alternativeLabel>
           {steps.map((s) => (
             <Step key={s.label}>
-              <StepLabel optional={s.optional ? <span>Optional</span> : undefined}>{s.label}</StepLabel>
+              <StepLabel optional={s.optional ? <span>{t('Optional')}</span> : undefined}>{s.label}</StepLabel>
             </Step>
           ))}
         </Stepper>
         <div role="group" aria-label={step?.label}>{step?.content}</div>
         {problem && <Alert severity="error">{problem}</Alert>}
         <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-          {onCancel && <Button color="inherit" onClick={onCancel} disabled={busy}>Cancel</Button>}
-          <Button color="inherit" onClick={() => setActive(active - 1)} disabled={active === 0 || busy}>Back</Button>
+          {onCancel && <Button color="inherit" onClick={onCancel} disabled={busy}>{t('Cancel')}</Button>}
+          <Button color="inherit" onClick={() => setActive(active - 1)} disabled={active === 0 || busy}>{t('Back')}</Button>
           <Button variant="contained" color="inherit" onClick={() => void next()} disabled={busy}>
-            {last ? (busy ? 'Saving…' : submitLabel) : 'Next'}
+            {last ? (busy ? t('Saving…') : submitLabel) : t('Next')}
           </Button>
         </Stack>
       </Stack>

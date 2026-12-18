@@ -7,6 +7,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState, type DragEvent, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type TreeNode = {
@@ -68,7 +69,7 @@ type Props = Readonly<{
  * An org chart you can edit: nested cards, each with its children below it. Click a card to select it, the + to add
  * a child, or drag a card onto another to move it (never into its own branch).
  */
-export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, empty = 'Nothing here yet.' }: Props) {
+export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, empty = t('Nothing here yet.') }: Props) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
@@ -118,7 +119,7 @@ export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, em
           </Box>
           {node.badge && <Chip size="small" label={node.badge} />}
           {onAdd && (
-            <IconButton size="small" aria-label={`Add under ${node.title}`} onClick={(event) => { event.stopPropagation(); onAdd(node.id); }}>
+            <IconButton size="small" aria-label={t('Add under {{node}}', { node: node.title })} onClick={(event) => { event.stopPropagation(); onAdd(node.id); }}>
               <Add fontSize="small" />
             </IconButton>
           )}
@@ -136,8 +137,8 @@ export function TreeEditor({ nodes, selected, onSelect, onAdd, onMove, extra, em
           {...target('__top', null)}
           sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 0.75, border: 1, borderStyle: 'dashed', borderRadius: 1, borderColor: over === '__top' ? tokens.violet : 'divider', bgcolor: over === '__top' ? tokens.violetSoft : 'transparent' }}
         >
-          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>{onMove ? 'Drop a card here to move it to the top.' : ''}</Typography>
-          {onAdd && <Button size="small" color="inherit" startIcon={<Add />} onClick={() => onAdd(null)}>Add at top</Button>}
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>{onMove ? t('Drop a card here to move it to the top.') : ''}</Typography>
+          {onAdd && <Button size="small" color="inherit" startIcon={<Add />} onClick={() => onAdd(null)}>{t('Add at top')}</Button>}
         </Box>
       )}
       {top.length === 0 ? <Typography variant="body2" color="text.secondary">{empty}</Typography> : (

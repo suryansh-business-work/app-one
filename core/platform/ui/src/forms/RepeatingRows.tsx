@@ -10,6 +10,7 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useRef, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 
 /** The errors of row `index` under `prefix`, keyed by the row's own field (`contacts.1.email` → `email`). */
 export function rowErrorsOf(errors: Readonly<Record<string, string>>, prefix: string, index: number): Record<string, string> {
@@ -91,7 +92,7 @@ export type RepeatingRowsProps<T extends object> = Readonly<{
  * `renderRow`) and its own errors; Add up to `max`, Remove down to `min`, optional move up/down. Rows keep their
  * identity (and focus) when another row is removed.
  */
-export function RepeatingRows<T extends object>({ label, rows, onChange, newRow, renderRow, prefix, errors = {}, rowTitle, addLabel = 'Add another', min = 0, canRemove, max = 20, reorderable, error, disabled }: RepeatingRowsProps<T>) {
+export function RepeatingRows<T extends object>({ label, rows, onChange, newRow, renderRow, prefix, errors = {}, rowTitle, addLabel = t('Add another'), min = 0, canRemove, max = 20, reorderable, error, disabled }: RepeatingRowsProps<T>) {
   const ids = useRef(new WeakMap<object, string>());
   const counter = useRef(0);
   const keyOf = (row: T) => {
@@ -133,13 +134,13 @@ export function RepeatingRows<T extends object>({ label, rows, onChange, newRow,
               <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{title}</Typography>
               {reorderable && (
                 <>
-                  <Tooltip title="Move up"><span><IconButton aria-label={`Move ${title} up`} disabled={disabled || index === 0} onClick={() => move(index, -1)}><ArrowUpward fontSize="small" /></IconButton></span></Tooltip>
-                  <Tooltip title="Move down"><span><IconButton aria-label={`Move ${title} down`} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}><ArrowDownward fontSize="small" /></IconButton></span></Tooltip>
+                  <Tooltip title={t('Move up')}><span><IconButton aria-label={t('Move {{title}} up', { title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}><ArrowUpward fontSize="small" /></IconButton></span></Tooltip>
+                  <Tooltip title={t('Move down')}><span><IconButton aria-label={t('Move {{title}} down', { title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}><ArrowDownward fontSize="small" /></IconButton></span></Tooltip>
                 </>
               )}
               {rows.length > min && (canRemove?.(row) ?? true) && (
-                <Tooltip title="Remove">
-                  <IconButton aria-label={`Remove ${title}`} disabled={disabled} onClick={() => onChange(rows.filter((_, i) => i !== index))}><DeleteOutline fontSize="small" /></IconButton>
+                <Tooltip title={t('Remove')}>
+                  <IconButton aria-label={t('Remove {{title}}', { title })} disabled={disabled} onClick={() => onChange(rows.filter((_, i) => i !== index))}><DeleteOutline fontSize="small" /></IconButton>
                 </Tooltip>
               )}
             </Stack>
@@ -152,7 +153,7 @@ export function RepeatingRows<T extends object>({ label, rows, onChange, newRow,
         <Button color="inherit" variant="outlined" startIcon={<Add fontSize="small" />} disabled={disabled || rows.length >= max} onClick={() => onChange([...rows, newRow()])}>
           {addLabel}
         </Button>
-        {rows.length >= max && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>At most {max}.</Typography>}
+        {rows.length >= max && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{t('At most {{max}}.', { max })}</Typography>}
       </Box>
     </Stack>
   );

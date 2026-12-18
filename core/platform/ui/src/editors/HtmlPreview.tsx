@@ -14,6 +14,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type PreviewDevice = 'desktop' | 'phone';
@@ -57,7 +58,7 @@ export type HtmlPreviewProps = Readonly<{
  * A safe preview of HTML in a sandboxed frame (no scripts run), at desktop (640px) or phone (375px) width, with a
  * full-screen view.
  */
-export function HtmlPreview({ html, title = 'Preview', loading, error, height = 520, device: deviceProp, onDeviceChange }: HtmlPreviewProps) {
+export function HtmlPreview({ html, title = t('Preview'), loading, error, height = 520, device: deviceProp, onDeviceChange }: HtmlPreviewProps) {
   const [ownDevice, setOwnDevice] = useState<PreviewDevice>('desktop');
   const device = deviceProp ?? ownDevice;
   const [full, setFull] = useState(false);
@@ -67,13 +68,13 @@ export function HtmlPreview({ html, title = 'Preview', loading, error, height = 
     <Box>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, mb: 1 }}>
         <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{title}</Typography>
-        <ToggleButtonGroup exclusive size="small" value={device} onChange={(_, v: PreviewDevice | null) => v && setDevice(v)} aria-label="Preview width">
-          <ToggleButton value="desktop" aria-label="Desktop width"><DesktopWindows fontSize="small" /></ToggleButton>
-          <ToggleButton value="phone" aria-label="Phone width"><Smartphone fontSize="small" /></ToggleButton>
+        <ToggleButtonGroup exclusive size="small" value={device} onChange={(_, v: PreviewDevice | null) => v && setDevice(v)} aria-label={t('Preview width')}>
+          <ToggleButton value="desktop" aria-label={t('Desktop width')}><DesktopWindows fontSize="small" /></ToggleButton>
+          <ToggleButton value="phone" aria-label={t('Phone width')}><Smartphone fontSize="small" /></ToggleButton>
         </ToggleButtonGroup>
-        <Tooltip title="Full screen"><IconButton aria-label="Full screen preview" onClick={() => setFull(true)} disabled={Boolean(error)}><Fullscreen fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={t('Full screen')}><IconButton aria-label={t('Full screen preview')} onClick={() => setFull(true)} disabled={Boolean(error)}><Fullscreen fontSize="small" /></IconButton></Tooltip>
       </Stack>
-      {loading && <LinearProgress aria-label="Rendering preview" sx={{ mb: 0.5 }} />}
+      {loading && <LinearProgress aria-label={t('Rendering preview')} sx={{ mb: 0.5 }} />}
       {error ? <Alert severity="error">{error}</Alert> : (
         <Box sx={{ bgcolor: tokens.sunken, borderRadius: 1, p: { xs: 0.5, sm: 1.5 } }}>
           <Frame html={html} title={title} width={PREVIEW_WIDTHS[device]} height={height} />
@@ -82,10 +83,10 @@ export function HtmlPreview({ html, title = 'Preview', loading, error, height = 
       <Dialog fullScreen open={full} onClose={() => setFull(false)} aria-labelledby="html-preview-full-title">
         <DialogTitle id="html-preview-full-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Box component="span" sx={{ flexGrow: 1 }}>{title}</Box>
-          <IconButton aria-label="Close preview" onClick={() => setFull(false)}><Close /></IconButton>
+          <IconButton aria-label={t('Close preview')} onClick={() => setFull(false)}><Close /></IconButton>
         </DialogTitle>
         <Box sx={{ flexGrow: 1, p: 2, bgcolor: tokens.sunken }}>
-          <Frame html={html} title={`${title} (full screen)`} width="100%" height="100%" />
+          <Frame html={html} title={t('{{title}} (full screen)', { title })} width="100%" height="100%" />
         </Box>
       </Dialog>
     </Box>

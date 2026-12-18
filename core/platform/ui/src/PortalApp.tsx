@@ -6,6 +6,7 @@ import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, type ComponentType, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { t } from './i18n/texts.ts';
 import { ApiError, useApi } from './api.ts';
 import { PortalContext, sectionPath, type PortalContextValue } from './context.ts';
 import { ActivitySection } from './sections/ActivitySection.tsx';
@@ -19,8 +20,11 @@ import { OrgSwitcher } from './shell/OrgSwitcher.tsx';
 import { ColorModeProvider } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
 import { ToastHost } from './feedback/notify.tsx';
+import { translateDefinition } from './i18n/definition.ts';
+import { LanguageGate } from './i18n/LanguageGate.tsx';
+import { LanguageTheme } from './i18n/LanguageTheme.tsx';
 import { applySetup, withSetup } from './setup.ts';
-import type { PortalDefinition, Section, Session } from './types.ts';
+import type { PortalDefinition, Section, Session, SessionOrg } from './types.ts';
 
 /** Pages a portal supplies itself, by section id (sections of kind `custom`). */
 export type CustomSections = Record<string, ComponentType<{ title: string }>>;
@@ -42,9 +46,9 @@ function Home({ definition, session }: SessionProps) {
   if (first) return <Navigate to={sectionPath(first.slug, undefined)} replace />;
   return (
     <BareShell session={session} portalName={definition.name}>
-      <Panel title="No organization yet">
+      <Panel title={t('No organization yet')}>
         <Typography variant="body2" color="text.secondary">
-          You are signed in as {session.user.email}, but no organization has given you access to {definition.name} yet. Ask your administrator to invite you.
+          {t('You are signed in as {{email}}, but no organization has given you access to {{portal}} yet. Ask your administrator to invite you.', { email: session.user.email, portal: definition.name })}
         </Typography>
       </Panel>
     </BareShell>
@@ -55,7 +59,7 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
   switch (section.kind) {
     case 'custom': {
       const Page = custom?.[section.id];
-      return Page ? <Page title={section.label} /> : <Alert severity="error">This portal has no page for “{section.label}”.</Alert>;
+      return Page ? <Page title={section.label} /> : <Alert severity="error">{t('This portal has no page for “{{section}}”.', { section: section.label })}</Alert>;
     }
     case 'overview': {
       // A portal may draw its own overview (the Client portal's dashboard) by giving a page under the overview's id.
@@ -68,43 +72,58 @@ function SectionBody({ section, definition, custom }: Readonly<{ section: Sectio
     case 'activity': return <ActivitySection title={section.label} />;
     case 'module': {
       const module = definition.modules.find((m) => m.id === section.module);
-      return module ? <ModuleSection module={module} title={section.label} /> : <Alert severity="error">This section points at a module that does not exist.</Alert>;
+      return module ? <ModuleSection module={module} title={section.label} /> : <Alert severity="error">{t('This section points at a module that does not exist.')}</Alert>;
     }
     default: return null;
   }
 }
 
 /** `/o/:org`, `/o/:org/:section` and anything under a section (`/o/:org/:section/*`). */
-function OrgPage({ definition: shared, session, custom, reload }: SessionProps) {
+function OrgPage({ definition, session, custom, reload }: SessionProps) {
   const params = useParams();
   // Both routes that render this page have `:org`, so it is always set.
   const slug = params.org!;
   const org = session.orgs.find((o) => o.slug === slug) ?? null;
-  const setup = org?.setup;
-  const definition = useMemo(() => withSetup(shared, setup), [shared, setup]);
-  applySetup(setup);
-  const sections = org ? visibleSections(definition, session, org) : [];
-  const section = params.section ? sections.find((s) => s.id === params.section) : sections[0];
-  const context = useMemo<PortalContextValue | null>(() => (org ? { definition, session, org, reload } : null), [definition, session, org, reload]);
+  const missing = org === null;
 
   useEffect(() => {
-    document.title = [section?.kind === 'overview' ? null : section?.label, org?.name, definition.name, 'DashApp'].filter(Boolean).join(' · ');
-  }, [section, org, definition.name]);
+    if (missing) document.title = `${definition.name} · DashApp`;
+  }, [missing, definition.name]);
 
-  if (!org || !context) {
+  if (!org) {
     return (
       <BareShell session={session} portalName={definition.name}>
-        <Panel title="Organization not found">
+        <Panel title={t('Organization not found')}>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            “{slug}” is not an organization you can open in {definition.name}. Choose one of yours.
+            {t('“{{slug}}” is not an organization you can open in {{portal}}. Choose one of yours.', { slug, portal: definition.name })}
           </Typography>
           {session.orgs.length > 0
             ? <OrgSwitcher orgs={session.orgs} current={null} section={params.section} />
-            : <Typography variant="body2">You have no organizations yet. Ask your administrator to invite you.</Typography>}
+            : <Typography variant="body2">{t('You have no organizations yet. Ask your administrator to invite you.')}</Typography>}
         </Panel>
       </BareShell>
     );
   }
+  return (
+    <LanguageGate org={org} portal={definition.id}>
+      <OpenOrg org={org} wanted={params.section} definition={definition} session={session} custom={custom} reload={reload} />
+    </LanguageGate>
+  );
+}
+
+/** The open organization: the portal as it set it up, in the language of the person. */
+function OpenOrg({ org, wanted, definition: shared, session, custom, reload }: SessionProps & Readonly<{ org: SessionOrg; wanted: string | undefined }>) {
+  const { setup, i18n } = org;
+  const definition = useMemo(() => translateDefinition(withSetup(shared, setup)), [shared, setup, i18n]);
+  applySetup(setup);
+  const sections = visibleSections(definition, session, org);
+  const section = wanted ? sections.find((s) => s.id === wanted) : sections[0];
+  const context = useMemo<PortalContextValue>(() => ({ definition, session, org, reload }), [definition, session, org, reload]);
+
+  useEffect(() => {
+    document.title = [section?.kind === 'overview' ? null : section?.label, org.name, definition.name, 'DashApp'].filter(Boolean).join(' · ');
+  }, [section, org, definition.name]);
+
   if (!section) return <Navigate to={sectionPath(org.slug, undefined)} replace />;
 
   return (
@@ -124,16 +143,16 @@ function Centered({ children }: Readonly<{ children: ReactNode }>) {
 function SessionGate({ definition, custom }: DefinitionProps) {
   const { data: session, error, reload } = useApi<Session>('/api/session');
   if (error instanceof ApiError && error.status === 401) {
-    return <Centered><Typography color="text.secondary">Taking you to sign in…</Typography></Centered>;
+    return <Centered><Typography color="text.secondary">{t('Taking you to sign in…')}</Typography></Centered>;
   }
   if (error && !session) {
     return (
       <Centered>
-        <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>Could not open {definition.name}: {error.message}</Alert>
+        <Alert severity="error" action={<Button color="inherit" onClick={reload}>{t('Retry')}</Button>}>{t('Could not open {{portal}}: {{message}}', { portal: definition.name, message: error.message })}</Alert>
       </Centered>
     );
   }
-  if (!session) return <Centered><CircularProgress size={24} aria-label={`Loading ${definition.name}`} /></Centered>;
+  if (!session) return <Centered><CircularProgress size={24} aria-label={t('Loading {{portal}}', { portal: definition.name })} /></Centered>;
   return (
     <Routes>
       <Route path="/" element={<Home definition={definition} session={session} />} />
@@ -149,12 +168,14 @@ function SessionGate({ definition, custom }: DefinitionProps) {
 export function PortalApp({ definition, custom }: DefinitionProps) {
   return (
     <ColorModeProvider>
-      <ConfirmProvider>
-        <BrowserRouter>
-          <SessionGate definition={definition} custom={custom} />
-        </BrowserRouter>
-        <ToastHost />
-      </ConfirmProvider>
+      <LanguageTheme>
+        <ConfirmProvider>
+          <BrowserRouter>
+            <SessionGate definition={definition} custom={custom} />
+          </BrowserRouter>
+          <ToastHost />
+        </ConfirmProvider>
+      </LanguageTheme>
     </ColorModeProvider>
   );
 }

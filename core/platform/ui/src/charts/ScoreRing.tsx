@@ -6,6 +6,7 @@ import Popover from '@mui/material/Popover';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type ScoreBand = 'high' | 'medium' | 'low' | 'none';
@@ -20,7 +21,7 @@ export function scoreBand(score: number | null | undefined, max = 100, cuts: rea
 const BAND_COLOR: Readonly<Record<ScoreBand, string>> = { high: tokens.success, medium: tokens.warning, low: tokens.error, none: tokens.textMuted };
 
 /** A score as a ring filled to its share of `max`, coloured by band (green, amber, red). */
-export function ScoreRing({ score, max = 100, size = 36, label = 'Score' }: Readonly<{ score: number | null | undefined; max?: number; size?: number; label?: string }>) {
+export function ScoreRing({ score, max = 100, size = 36, label = t('Score') }: Readonly<{ score: number | null | undefined; max?: number; size?: number; label?: string }>) {
   const band = scoreBand(score, max);
   const value = band === 'none' ? 0 : Math.min(1, Math.max(0, score! / max));
   const stroke = Math.max(3, size / 10);
@@ -28,7 +29,7 @@ export function ScoreRing({ score, max = 100, size = 36, label = 'Score' }: Read
   const circumference = 2 * Math.PI * r;
   const text = band === 'none' ? '—' : String(Math.round(score!));
   return (
-    <Box role="img" aria-label={band === 'none' ? `${label}: not scored` : `${label}: ${text} out of ${max}`} sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+    <Box role="img" aria-label={band === 'none' ? t('{{label}}: not scored', { label }) : t('{{label}}: {{score}} out of {{max}}', { label, score: text, max })} sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tokens.border} strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={BAND_COLOR[band]} strokeWidth={stroke} strokeLinecap="round"
@@ -58,24 +59,24 @@ export type ScoreQuickViewProps = Readonly<{
  * A score ring that opens a quick view on click: the score, its class and each factor's points as a bar. Use it in
  * table cells and detail heroes.
  */
-export function ScoreQuickView({ score, max = 100, classification, factors = [], footer, label = 'Score', size = 36 }: ScoreQuickViewProps) {
+export function ScoreQuickView({ score, max = 100, classification, factors = [], footer, label = t('Score'), size = 36 }: ScoreQuickViewProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const band = scoreBand(score, max);
   return (
     <>
-      <Box component="button" type="button" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-label={`${label} details`}
+      <Box component="button" type="button" aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-label={t('{{label}} details', { label })}
         onClick={(e) => { e.stopPropagation(); setAnchor(e.currentTarget); }}
         sx={{ all: 'unset', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 0.75, borderRadius: 1, '&:focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: 2 } }}>
         <ScoreRing score={score} max={max} size={size} label={label} />
         {classification && <Chip label={classification} size="small" variant="outlined" />}
       </Box>
       <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-        onClick={(e) => e.stopPropagation()} slotProps={{ paper: { role: 'dialog', 'aria-label': `${label} details`, sx: { p: 2, width: 320, maxWidth: 'calc(100vw - 32px)' } } }}>
+        onClick={(e) => e.stopPropagation()} slotProps={{ paper: { role: 'dialog', 'aria-label': t('{{label}} details', { label }), sx: { p: 2, width: 320, maxWidth: 'calc(100vw - 32px)' } } }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <ScoreRing score={score} max={max} size={56} label={label} />
           <Box>
             <Typography variant="subtitle2">{label}</Typography>
-            <Typography variant="body2" color="text.secondary">{band === 'none' ? 'Not scored yet' : `${Math.round(score!)} out of ${max}`}{classification ? ` · ${classification}` : ''}</Typography>
+            <Typography variant="body2" color="text.secondary">{band === 'none' ? t('Not scored yet') : t('{{score}} out of {{max}}', { score: Math.round(score!), max })}{classification ? ` · ${classification}` : ''}</Typography>
           </Box>
         </Stack>
         {factors.length > 0 && <Divider sx={{ my: 1.5 }} />}
@@ -86,7 +87,7 @@ export function ScoreQuickView({ score, max = 100, classification, factors = [],
                 <Typography variant="body2">{f.label}</Typography>
                 <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{f.points} / {f.max}</Typography>
               </Stack>
-              <LinearProgress variant="determinate" value={f.max > 0 ? Math.min(100, (f.points / f.max) * 100) : 0} aria-label={`${f.label}: ${f.points} of ${f.max}`} sx={{ height: 6, borderRadius: 3 }} />
+              <LinearProgress variant="determinate" value={f.max > 0 ? Math.min(100, (f.points / f.max) * 100) : 0} aria-label={t('{{factor}}: {{points}} of {{max}}', { factor: f.label, points: f.points, max: f.max })} sx={{ height: 6, borderRadius: 3 }} />
               {f.note && <Typography variant="caption" color="text.secondary">{f.note}</Typography>}
             </Box>
           ))}

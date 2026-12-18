@@ -32,9 +32,10 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Where a write that [`Extension::before_write`] looks at came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
-    /// The generic module API: a person in the portal.
+    /// The generic module API: a person in the portal, or their own AI app over MCP.
     Api,
-    /// The generic MCP write tools: an operator's AI client.
+    /// The generic MCP write tools with the operator's token. A person's AI app writes as [`Via::Api`]: the same
+    /// rules as that person in the portal.
     Mcp,
     /// A reaction to another portal's event.
     Reaction,
@@ -123,6 +124,12 @@ pub trait Extension: Send + Sync + 'static {
 
     /// Routes under `/api`, behind the same write guard (x-portal-request header, own origin) as the engine's.
     fn routes(self: Arc<Self>) -> Router<AppState> {
+        Router::new()
+    }
+
+    /// Routes outside `/api`, at the root of the portal's address: discovery documents under `/.well-known/`. They get
+    /// no write guard, so only answer GET with public facts.
+    fn root_routes(self: Arc<Self>) -> Router<AppState> {
         Router::new()
     }
 

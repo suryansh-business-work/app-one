@@ -3,6 +3,8 @@ import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
 import { useId } from 'react';
+import { countryName } from '../i18n/formats.ts';
+import { t } from '../i18n/texts.ts';
 
 /** Country calling codes offered by `PhoneInput` (ISO code, name, dial code). India first, as the default. */
 export const COUNTRY_DIALS: ReadonlyArray<{ code: string; name: string; dial: string }> = [
@@ -102,12 +104,12 @@ export function PhoneInput({ label, value, dial = DEFAULT_DIAL, onChange, name, 
                 disabled={disabled}
                 onChange={(e) => onChange(value, COUNTRY_DIALS.find((c) => c.code === e.target.value)!.dial)}
                 renderValue={(code) => (code === 'other' ? dial : `${code} ${dial}`)}
-                inputProps={{ 'aria-label': `${label} country code` }}
+                inputProps={{ 'aria-label': t('{{label}} country code', { label }) }}
                 MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
                 sx={{ fontSize: '0.8125rem', '& .MuiSelect-select': { py: 0, pr: '20px !important' } }}
               >
                 {!known && <MenuItem value="other">{dial}</MenuItem>}
-                {COUNTRY_DIALS.map((c) => <MenuItem key={c.code} value={c.code}>{c.name} ({c.dial})</MenuItem>)}
+                {COUNTRY_DIALS.map((c) => <MenuItem key={c.code} value={c.code}>{countryName(c.code, c.name)} ({c.dial})</MenuItem>)}
               </Select>
             </Box>
           ),

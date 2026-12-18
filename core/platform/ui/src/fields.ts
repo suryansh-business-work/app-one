@@ -1,3 +1,5 @@
+import { t } from './i18n/texts.ts';
+import { numberText } from './i18n/formats.ts';
 import type { Field, FileValue, PortalRecord, RecordValues } from './types.ts';
 
 /**
@@ -90,12 +92,12 @@ type Checked = { value: unknown; error?: string };
 
 function checkText(field: Field, text: string): Checked {
   const max = field.type === 'longtext' ? LIMITS.longtext : field.type === 'url' ? LIMITS.url : LIMITS.text;
-  if (text.length > max) return { value: text, error: `Use at most ${max.toLocaleString()} characters` };
-  if (field.type === 'email' && !EMAIL.test(text)) return { value: text, error: 'Enter a valid email address' };
-  if (field.type === 'phone' && !PHONE.test(text)) return { value: text, error: 'Enter a valid phone number, like +91 98765 43210' };
-  if (field.type === 'url' && !isHttpUrl(text)) return { value: text, error: 'Enter a full link starting with https://' };
-  if (field.type === 'select' && !field.options?.some((option) => option.value === text)) return { value: text, error: 'Choose one of the options' };
-  if (field.pattern && !new RegExp(field.pattern).test(text)) return { value: text, error: field.patternMessage ?? 'This value is not in the expected format' };
+  if (text.length > max) return { value: text, error: t('Use at most {{max}} characters', { max: numberText(max) }) };
+  if (field.type === 'email' && !EMAIL.test(text)) return { value: text, error: t('Enter a valid email address') };
+  if (field.type === 'phone' && !PHONE.test(text)) return { value: text, error: t('Enter a valid phone number, like +91 98765 43210') };
+  if (field.type === 'url' && !isHttpUrl(text)) return { value: text, error: t('Enter a full link starting with https://') };
+  if (field.type === 'select' && !field.options?.some((option) => option.value === text)) return { value: text, error: t('Choose one of the options') };
+  if (field.pattern && !new RegExp(field.pattern).test(text)) return { value: text, error: field.patternMessage ?? t('This value is not in the expected format') };
   return { value: text };
 }
 
@@ -105,40 +107,40 @@ export function checkField(field: Field, raw: FormValue | undefined): Checked {
 
   if (field.type === 'file') {
     const files = fileList(raw);
-    if (files.length === 0) return field.required ? { value: null, error: `${field.label} is required` } : { value: null };
-    if (!field.multiple) return files.length > 1 ? { value: files, error: 'Attach one file' } : { value: files[0] };
-    return files.length > LIMITS.files ? { value: files, error: `Attach at most ${LIMITS.files} files` } : { value: files };
+    if (files.length === 0) return field.required ? { value: null, error: t('{{field}} is required', { field: field.label }) } : { value: null };
+    if (!field.multiple) return files.length > 1 ? { value: files, error: t('Attach one file') } : { value: files[0] };
+    return files.length > LIMITS.files ? { value: files, error: t('Attach at most {{max}} files', { max: LIMITS.files }) } : { value: files };
   }
 
   if (isListField(field)) {
     const items = (Array.isArray(raw) ? raw : []).filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean);
     const unique = [...new Set(items)];
-    if (unique.length === 0) return field.required ? { value: null, error: 'Choose at least one' } : { value: null };
-    if (unique.length > LIMITS.listItems) return { value: unique, error: `Use at most ${LIMITS.listItems} items` };
+    if (unique.length === 0) return field.required ? { value: null, error: t('Choose at least one') } : { value: null };
+    if (unique.length > LIMITS.listItems) return { value: unique, error: t('Use at most {{max}} items', { max: LIMITS.listItems }) };
     if (field.type === 'multiselect' && unique.some((item) => !field.options?.some((option) => option.value === item))) {
-      return { value: unique, error: 'Choose from the options' };
+      return { value: unique, error: t('Choose from the options') };
     }
-    if (field.type === 'tags' && unique.some((item) => item.length > LIMITS.tag)) return { value: unique, error: `Keep each tag under ${LIMITS.tag + 1} characters` };
+    if (field.type === 'tags' && unique.some((item) => item.length > LIMITS.tag)) return { value: unique, error: t('Keep each tag under {{max}} characters', { max: LIMITS.tag + 1 }) };
     return { value: unique };
   }
 
   const text = typeof raw === 'string' ? raw.trim() : '';
-  if (text === '') return field.required ? { value: null, error: `${field.label} is required` } : { value: null };
+  if (text === '') return field.required ? { value: null, error: t('{{field}} is required', { field: field.label }) } : { value: null };
 
   if (isNumericField(field)) {
     const number = Number(text);
-    if (!Number.isFinite(number)) return { value: text, error: 'Enter a number' };
+    if (!Number.isFinite(number)) return { value: text, error: t('Enter a number') };
     if (field.type === 'currency') {
-      if (number < 0) return { value: number, error: 'Amounts cannot be negative' };
-      if (Math.round(number * 100) / 100 !== number) return { value: number, error: 'Use at most 2 decimals' };
+      if (number < 0) return { value: number, error: t('Amounts cannot be negative') };
+      if (Math.round(number * 100) / 100 !== number) return { value: number, error: t('Use at most 2 decimals') };
     }
     return { value: number };
   }
   if (field.type === 'ref') return { value: text };
-  if (field.type === 'date') return isValidDate(text) ? { value: text } : { value: text, error: 'Enter a date' };
+  if (field.type === 'date') return isValidDate(text) ? { value: text } : { value: text, error: t('Enter a date') };
   if (field.type === 'datetime') {
     const date = new Date(text);
-    return Number.isNaN(date.getTime()) ? { value: text, error: 'Enter a date and time' } : { value: date.toISOString() };
+    return Number.isNaN(date.getTime()) ? { value: text, error: t('Enter a date and time') } : { value: date.toISOString() };
   }
   return checkText(field, text);
 }

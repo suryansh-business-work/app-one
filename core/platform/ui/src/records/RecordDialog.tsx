@@ -8,6 +8,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useState, type FormEvent } from 'react';
+import { t } from '../i18n/texts.ts';
 import { ApiError, errorMessage, moduleApi, recordApi, request } from '../api.ts';
 import { initialFormValues, validateForm, type FormValue, type FormValues } from '../fields.ts';
 import { formatDateTime } from '../format.ts';
@@ -91,16 +92,16 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose, crea
     <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="md" fullScreen={fullScreen} aria-labelledby="record-dialog-title">
       <form onSubmit={(event) => void save(event)} noValidate>
         <DialogTitle id="record-dialog-title">
-          {readOnly ? module.singular : base ? `Edit ${noun}` : `New ${noun}`}
+          {readOnly ? module.singular : base ? t('Edit {{record}}', { record: noun }) : t('New {{record}}', { record: noun })}
           {base && <SourceChip source={base.source} apps={apps} />}
         </DialogTitle>
         <DialogContent dividers>
           {conflict && (
-            <Alert severity="warning" sx={{ mb: 1.5 }} action={<Button color="inherit" onClick={() => reloadConflict(conflict)}>Reload</Button>}>
-              Someone else changed this record. Reload to see their version (your changes here will be lost).
+            <Alert severity="warning" sx={{ mb: 1.5 }} action={<Button color="inherit" onClick={() => reloadConflict(conflict)}>{t('Reload')}</Button>}>
+              {t('Someone else changed this record. Reload to see their version (your changes here will be lost).')}
             </Alert>
           )}
-          {readOnly && <Alert severity="info" sx={{ mb: 1.5 }}>These records change only through this portal&apos;s own actions.</Alert>}
+          {readOnly && <Alert severity="info" sx={{ mb: 1.5 }}>{t("These records change only through this portal's own actions.")}</Alert>}
           <Box component="fieldset" disabled={readOnly} sx={{ border: 0, m: 0, p: 0, minWidth: 0, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5, alignItems: 'start', pt: 0.5 }}>
             {module.fields.map((field) => (
               <Box key={field.key} sx={{ gridColumn: field.type === 'longtext' || field.type === 'file' ? '1 / -1' : undefined, minWidth: 0 }}>
@@ -114,13 +115,13 @@ export function RecordDialog({ org, module, record, apps, onSaved, onClose, crea
           {status && <Alert severity="error" sx={{ mt: 1.5 }}>{status}</Alert>}
           {base && (
             <Typography variant="caption" component="p" sx={{ mt: 1.5 }}>
-              Created by {base.createdBy} on {formatDateTime(base.createdAt)} · Last changed by {base.updatedBy} on {formatDateTime(base.updatedAt)} · Version {base.version}
+              {t('Created by {{creator}} on {{created}} · Last changed by {{editor}} on {{changed}} · Version {{version}}', { creator: base.createdBy, created: formatDateTime(base.createdAt), editor: base.updatedBy, changed: formatDateTime(base.updatedAt), version: base.version })}
             </Typography>
           )}
         </DialogContent>
         <DialogActions>
-          <Button color="inherit" onClick={onClose} disabled={saving}>{readOnly ? 'Close' : 'Cancel'}</Button>
-          {!readOnly && <Button type="submit" variant="contained" color="inherit" disabled={saving || (!!base && !dirty)}>{saving ? 'Saving…' : 'Save'}</Button>}
+          <Button color="inherit" onClick={onClose} disabled={saving}>{readOnly ? t('Close') : t('Cancel')}</Button>
+          {!readOnly && <Button type="submit" variant="contained" color="inherit" disabled={saving || (!!base && !dirty)}>{saving ? t('Saving…') : t('Save')}</Button>}
         </DialogActions>
       </form>
     </Dialog>

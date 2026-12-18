@@ -1,0 +1,509 @@
+//! The shop's MCP tools, next to the engine's generic record tools. They call the same functions as the routes, so the
+//! same rules hold. Amounts are in the organization's currency, with at most two decimals.
+
+use crate::orders::steps::{self, Cancel, Pay, Refund, Step};
+use crate::routes::{change_settings, full_product};
+use crate::settings::{Patch, Settings};
+use crate::stock::{self, LevelQuery};
+use crate::util::managers_only;
+use crate::{ai, customers, dashboard, orders, products, returns, reviews, tx};
+use portal_engine::error::ApiResult;
+use portal_engine::mcp::{McpTool, ToolCall};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Id {
+    /// The record's id.
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderKey {
+    /// The order's record id or number (ORD-1001).
+    order: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveProduct {
+    /// The product's record id; leave it out to create one.
+    id: Option<String>,
+    product: products::Input,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProductStatus {
+    /// 1 to 100 product record ids.
+    ids: Vec<String>,
+    /// draft, active (on sale) or archived.
+    status: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Describe {
+    /// The product's record id.
+    id: String,
+    /// Facts about the product and what the texts should be like.
+    #[serde(default)]
+    notes: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeOrder {
+    /// The order's record id or number.
+    order: String,
+    /// The whole order as it should be, with every line.
+    change: orders::Input,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderContact {
+    /// The order's record id or number.
+    order: String,
+    change: orders::Contact,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderStep {
+    /// The order's record id or number.
+    order: String,
+    step: Step,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderPay {
+    /// The order's record id or number.
+    order: String,
+    payment: Pay,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderRefund {
+    /// The order's record id or number.
+    order: String,
+    refund: Refund,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderCancel {
+    /// The order's record id or number.
+    order: String,
+    cancel: Cancel,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderNote {
+    /// The order's record id or number.
+    order: String,
+    note: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReturnStep {
+    /// The return's record id.
+    id: String,
+    step: returns::Step,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReturnRefund {
+    /// The return's record id.
+    id: String,
+    refund: Refund,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveCustomer {
+    /// The customer's record id; leave it out to create one.
+    id: Option<String>,
+    customer: customers::Input,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ModerateReview {
+    /// The review's record id.
+    id: String,
+    change: reviews::Moderate,
+}
+
+/// The id of an order named by id or number.
+async fn order_id(call: &ToolCall, key: &str) -> ApiResult<String> {
+    Ok(orders::find(&call.state.records, &call.org, key)
+        .await?
+        .id()
+        .to_owned())
+}
+
+async fn order_view(call: &ToolCall, o: &tx::Stored) -> ApiResult<Value> {
+    orders::view(&call.state.records, &call.org, o).await
+}
+
+async fn return_view(call: &ToolCall, r: &tx::Stored) -> ApiResult<Value> {
+    returns::view(&call.state.records, &call.org, r).await
+}
+
+/// What the shop's staff (plain members) may use, as in the portal; the other tools are for owners and admins.
+const STAFF: [&str; 26] = [
+    "get_shop_dashboard",
+    "get_product",
+    "save_product",
+    "set_product_status",
+    "duplicate_product",
+    "suggest_product_texts",
+    "list_stock",
+    "adjust_stock",
+    "get_shop_settings",
+    "quote_order",
+    "place_order",
+    "get_order",
+    "change_order",
+    "change_order_contact",
+    "record_payment",
+    "set_order_status",
+    "add_order_note",
+    "cancel_order",
+    "open_return",
+    "get_return",
+    "set_return_status",
+    "get_customer",
+    "save_customer",
+    "get_loyalty_overview",
+    "add_review",
+    "moderate_review",
+];
+
+/// The operator, or an owner or admin of the organization.
+fn manages(call: &ToolCall) -> bool {
+    call.person.as_ref().is_none_or(|p| p.manages())
+}
+
+pub fn tools() -> Vec<McpTool> {
+    let mut all = catalogue();
+    all.extend(order_tools());
+    all.extend(people_tools());
+    all.into_iter()
+        .map(|t| {
+            if STAFF.contains(&t.name.as_str()) {
+                t.for_members()
+            } else {
+                t
+            }
+        })
+        .collect()
+}
+
+fn catalogue() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "get_shop_dashboard",
+            "Sales, orders, units, average order, top products, low stock and what waits to be done, for the last 7, 30, 90 or 365 days.",
+            |c: ToolCall, q: dashboard::Query| async move {
+                dashboard::dashboard(&c.state.records, &c.org, &q).await
+            },
+        ),
+        McpTool::read(
+            "get_product",
+            "A product with its options, variants (price, SKU, stock), page texts, what it still needs to go on sale and its sales of the last 30 days.",
+            |c: ToolCall, a: Id| async move {
+                full_product(&c.state.records, &c.org, &a.id).await
+            },
+        ),
+        McpTool::write(
+            "save_product",
+            "Creates or changes a product with its variants. Read it first with get_product and send its version. A list of variants replaces the one there is.",
+            |c: ToolCall, a: SaveProduct| async move {
+                let r = &c.state.records;
+                let p = products::save(r, &c.org, a.id.as_deref(), &a.product, &c.actor).await?;
+                products::view(r, &c.org, &p).await
+            },
+        ),
+        McpTool::write(
+            "set_product_status",
+            "Puts products on sale (active), back to draft or away (archived), up to 100 at once. Answers what became of each; a product that is not ready says what it needs.",
+            |c: ToolCall, a: ProductStatus| async move {
+                products::set_status(&c.state.records, &c.org, &a.ids, &a.status, &c.actor).await
+            },
+        ),
+        McpTool::write(
+            "duplicate_product",
+            "Makes a draft copy of a product, with new SKUs and no stock.",
+            |c: ToolCall, a: Id| async move {
+                let r = &c.state.records;
+                let p = products::duplicate(r, &c.org, &a.id, &c.actor).await?;
+                products::view(r, &c.org, &p).await
+            },
+        ),
+        McpTool::write(
+            "delete_product",
+            "Deletes a product. Refused while orders with it are still to be sent; archiving is usually better.",
+            |c: ToolCall, a: Id| async move {
+                products::delete(&c.state.records, &c.org, &a.id, &c.actor).await?;
+                Ok(json!({ "ok": true }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "suggest_product_texts",
+            "The AI writes a product's description, highlights, specifications, questions and search texts. Nothing is saved: show them, then use save_product.",
+            |c: ToolCall, a: Describe| async move {
+                ai::describe(&c.state.records, &c.org, &a.id, &a.notes, &c.actor.email).await
+            },
+        ),
+        McpTool::read(
+            "list_stock",
+            "What is left of every variant, the emptiest first; only = low or out narrows it down. Finds variants by name, SKU or barcode, with the ids orders need.",
+            |c: ToolCall, q: LevelQuery| async move {
+                stock::levels(&c.state.records, &c.org, &q).await
+            },
+        ),
+        McpTool::write(
+            "adjust_stock",
+            "Changes stock by hand: pieces that came in or left, or a count of the shelf. Saved for all lines or none, and written in the stock log.",
+            |c: ToolCall, a: stock::Adjust| async move {
+                stock::adjust(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        ),
+        McpTool::read(
+            "get_shop_settings",
+            "How the shop works: its details, number prefixes, tax in prices, shipping tax, rounding, low-stock level, return days, what products need to go on sale, and loyalty points.",
+            |c: ToolCall, _: Nothing| async move {
+                Ok(Settings::of(&c.state.records, &c.org).await?.json())
+            },
+        ),
+        McpTool::write(
+            "save_shop_settings",
+            "Changes how the shop works. Only what is given changes. Orders already placed keep their prices.",
+            |c: ToolCall, p: Patch| async move {
+                change_settings(&c.state.records, &c.org, p, &c.actor).await
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+fn order_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "quote_order",
+            "Works out what an order would cost (discount, shipping, tax, points), which shipping rates fit and whether everything is in stock. Nothing is saved.",
+            |c: ToolCall, i: orders::Input| async move {
+                orders::quote(&c.state.records, &c.org, &i, None).await
+            },
+        ),
+        McpTool::write(
+            "place_order",
+            "Places an order: takes the stock, works out the money and adds the customer when they are new. Quote it first. Give `reference` when the order comes from another system, so that it cannot be placed twice.",
+            |c: ToolCall, i: orders::Input| async move {
+                let o = orders::place(&c.state.records, &c.org, &i, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::read(
+            "get_order",
+            "An order with its lines, money, addresses, payments, returns, timeline and what can be done with it now.",
+            |c: ToolCall, a: OrderKey| async move {
+                let o = orders::find(&c.state.records, &c.org, &a.order).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "change_order",
+            "Changes what was ordered, for an order that waits for its payment. Send the whole order as it should be; products already in it keep their price unless you give one.",
+            |c: ToolCall, a: ChangeOrder| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = orders::change(&c.state.records, &c.org, &id, &a.change, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "change_order_contact",
+            "Changes the name, contact or address of an order that was not sent yet.",
+            |c: ToolCall, a: OrderContact| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = orders::contact(&c.state.records, &c.org, &id, &a.change, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "record_payment",
+            "Records money received for an order; without an amount, everything that is due. It does not charge anyone.",
+            |c: ToolCall, a: OrderPay| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = steps::pay(&c.state.records, &c.org, &id, &a.payment, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "set_order_status",
+            "Moves an order on: packed, shipped (with courier and tracking) or delivered. Only forward. Unpaid orders move only when they are paid on delivery.",
+            |c: ToolCall, a: OrderStep| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = steps::step(&c.state.records, &c.org, &id, &a.step, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "add_order_note",
+            "Writes a note on an order's timeline.",
+            |c: ToolCall, a: OrderNote| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = orders::note(&c.state.records, &c.org, &id, &a.note, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        ),
+        McpTool::write(
+            "refund_order",
+            "Records money given back for an order, at most what was paid. It does not move money itself.",
+            |c: ToolCall, a: OrderRefund| async move {
+                let id = order_id(&c, &a.order).await?;
+                let o = steps::refund(&c.state.records, &c.org, &id, &a.refund, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "cancel_order",
+            "Cancels an order that was not sent yet: stock and points go back, and the payment too when a refund is given.",
+            |c: ToolCall, a: OrderCancel| async move {
+                if a.cancel.refund.is_some() && !manages(&c) {
+                    return Err(managers_only("give money back"));
+                }
+                let id = order_id(&c, &a.order).await?;
+                let o = steps::cancel(&c.state.records, &c.org, &id, &a.cancel, &c.actor).await?;
+                order_view(&c, &o).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "open_return",
+            "Opens a return for pieces of a delivered order.",
+            |c: ToolCall, i: returns::Input| async move {
+                let r =
+                    returns::open(&c.state.records, &c.org, &i, manages(&c), &c.actor).await?;
+                return_view(&c, &r).await
+            },
+        ),
+        McpTool::read(
+            "get_return",
+            "A return with its products, what they are worth, its timeline and what can be done with it now.",
+            |c: ToolCall, a: Id| async move {
+                let r = tx::read(&c.state.records, &c.org, returns::MODULE, &a.id, returns::MISSING)
+                    .await?;
+                return_view(&c, &r).await
+            },
+        ),
+        McpTool::write(
+            "set_return_status",
+            "Approves, rejects, receives (and puts pieces back in stock) or closes a return.",
+            |c: ToolCall, a: ReturnStep| async move {
+                let r = returns::step(&c.state.records, &c.org, &a.id, &a.step, &c.actor).await?;
+                return_view(&c, &r).await
+            },
+        ),
+        McpTool::write(
+            "refund_return",
+            "Records the money given back for a received return; without an amount, what its pieces cost the customer.",
+            |c: ToolCall, a: ReturnRefund| async move {
+                let r =
+                    returns::refund(&c.state.records, &c.org, &a.id, &a.refund, &c.actor).await?;
+                return_view(&c, &r).await
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+fn people_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "get_customer",
+            "A customer of the shop with their orders, returns, reviews and points.",
+            |c: ToolCall, a: Id| async move { customers::view(&c.state.records, &c.org, &a.id).await },
+        ),
+        McpTool::write(
+            "save_customer",
+            "Creates or changes a customer. Two customers cannot have the same email.",
+            |c: ToolCall, a: SaveCustomer| async move {
+                let s = customers::save(
+                    &c.state.records,
+                    &c.org,
+                    a.id.as_deref(),
+                    &a.customer,
+                    &c.actor,
+                )
+                .await?;
+                Ok(s.view)
+            },
+        ),
+        McpTool::write(
+            "delete_customer",
+            "Deletes a customer who never ordered.",
+            |c: ToolCall, a: Id| async move {
+                customers::delete(&c.state.records, &c.org, &a.id, &c.actor).await?;
+                Ok(json!({ "ok": true }))
+            },
+        )
+        .confirmed(),
+        McpTool::read(
+            "get_loyalty_overview",
+            "The points program: members, points outstanding and their worth, what moved in 30 days and who has the most.",
+            |c: ToolCall, _: Nothing| async move { customers::loyalty(&c.state.records, &c.org).await },
+        ),
+        McpTool::write(
+            "adjust_points",
+            "Gives a customer points, or takes them with a minus.",
+            |c: ToolCall, a: customers::Adjust| async move {
+                customers::adjust(&c.state.records, &c.org, &a, &c.actor).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "add_review",
+            "Adds a customer's review of a product. It waits to be checked unless `show` is true.",
+            |c: ToolCall, a: reviews::Input| async move {
+                Ok(reviews::add(&c.state.records, &c.org, &a, &c.actor)
+                    .await?
+                    .view)
+            },
+        ),
+        McpTool::write(
+            "moderate_review",
+            "Shows (published) or hides a review, and writes the shop's reply.",
+            |c: ToolCall, a: ModerateReview| async move {
+                let r =
+                    reviews::moderate(&c.state.records, &c.org, &a.id, &a.change, &c.actor).await?;
+                Ok(r.view)
+            },
+        ),
+        McpTool::write(
+            "delete_review",
+            "Deletes a review. Hiding it is usually better.",
+            |c: ToolCall, a: Id| async move {
+                reviews::delete(&c.state.records, &c.org, &a.id, &c.actor).await?;
+                Ok(json!({ "ok": true }))
+            },
+        )
+        .confirmed(),
+    ]
+}

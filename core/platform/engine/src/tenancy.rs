@@ -39,7 +39,7 @@ pub(crate) fn is_duplicate(e: &Error) -> bool {
 }
 
 /// Upsert guarded by version: only replaces a stored document with a lower version.
-async fn upsert_versioned(
+pub(crate) async fn upsert_versioned(
     db: &Database,
     coll: &str,
     id: &str,

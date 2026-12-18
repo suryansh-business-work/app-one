@@ -91,6 +91,35 @@ characters.
 | Email status | `createEmailStatusStore, EmailStatusProvider, EmailStatusBadge, useEmailStatus` | `const store = createEmailStatusStore((emails) => lookup(emails), (email) => verify(email))`, then `<EmailStatusProvider store={store}>…<EmailStatusBadge email={row.email} /></EmailStatusProvider>`: every badge on a page shares one batched lookup (200 per call); "Check" verifies one address |
 | Jobs | `JobsDrawer, JobProgressCard, jobCounts, jobStats` | `<JobsDrawer kind="lead-rescore" />` in a page header: a badge with the running count, and a drawer listing jobs live with progress, counters, failures, Cancel, Retry, Dismiss and "Clear finished" |
 
+### Languages
+
+The screens speak the language each person chose (account menu), else the organization's default; dates, times, numbers
+and currency follow it. English is the source and the fallback: texts stay plain English in the code, and a text
+without a translation shows in English. The Localization portal owns the translations, the engine serves them, and
+`PortalApp` loads them before a page opens (`src/i18n/`).
+
+Without doing anything, a portal already speaks the language in: the shell, every shared component and message, and all
+that its `portal.json` names (portal, modules, fields, help, options, figures, charts, menu). For the texts of its own
+pages it uses:
+
+| Block | Import | Use |
+| --- | --- | --- |
+| A text | `t` | `t('Save')`, `t('Deleted “{{name}}”.', { name })`; `t('Open', undefined, 'leads.stage')` for the wording of one module or field |
+| A text that counts | `tn` | `tn(n, '{{count}} lead', '{{count}} leads')`: every plural form of the language |
+| A text in a constant | `msg` | `const LABELS = { open: msg('Open') }` at the top of a file, `t(LABELS[state])` where it shows |
+| Dates and numbers | `dateText, dateTimeText, numberText, relativeText, formatPattern, countryName` | as the organization writes them, with the names of the language; `formatDate`, `formatDateTime` and `formatValue` already use them |
+| The language | `uiLanguage, uiLocale` | `new Intl.NumberFormat(uiLocale(), …)`; `uiLanguage()?.rtl` |
+
+Rules: call `t()` while rendering, never in a constant; give it one whole sentence as a plain string (no `+`, no
+`${…}`), with `{{names}}` for the values; never pass it what people typed. Then run
+`node ui/scripts/texts.mjs <portal id>` (from `core/platform`) and keep the file it writes, `web/public/texts.json`:
+the portal's server tells the Localization portal about those texts when it starts. A new `t()` in this package needs
+`node ui/scripts/texts.mjs` (a test checks it). In tests, `renderPage(ui, { language: { code: 'hi', texts: { Save: 'सहेजें' } } })`.
+
+For a language written from right to left the page gets `dir="rtl"` and every style is mirrored; use `Box`, `sx` and
+`styled` (not the `style` attribute) for anything with a left or right. Charts, the code editor and widget dragging
+stay left to right.
+
 ### Engine client hooks
 
 | Hook | Import | Use |
@@ -116,6 +145,7 @@ building blocks"). All paths are under the open organization, with the cookie se
 | `useOrgStream`, `useJobs`, `useJob` | `GET /api/o/:org/live` (server-sent events): `ready`, `job` (a `Job` with `mine` and `canCancel` for the viewer), `record` `{ module, id, action, version, by }`, `resync`, and extensions' own `<portal>.<name>` events |
 | `JobsDrawer`, `useJobs`, `useJob` | `GET /api/o/:org/jobs?kind=&status=&mine=1&pageSize=` → `{ items, total, page, pageSize }`; `GET …/jobs/:id`; `POST …/jobs/:id/cancel` → `Job`; `POST …/jobs/:id/retry` → 201 new `Job`; `POST …/jobs/:id/dismiss` → 204; `POST …/jobs/dismiss-finished` → `{ dismissed }` |
 | `StaffPicker`, `useStaffSearch` | `GET /api/o/:org/staff?q=&limit=` (1 to 50) and `?emails=a,b` (100 at most) → `{ items: Array<{ email, name, role }> }` |
+| `PortalApp`, the language menu | `GET /api/o/:org/i18n/:locale` → `{ locale, texts, places }`; `PUT /api/o/:org/language` `{ language }` (`null`: the organization's) → `{ locale, chosen }` |
 | `ModuleDataTable` | the module list, `GET /api/o/:org/m/:module?q=&f.<field>=&sort=&dir=&page=&pageSize=` |
 
 ```ts

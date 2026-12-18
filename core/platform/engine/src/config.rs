@@ -40,7 +40,7 @@ pub struct Config {
     pub app_url_pattern: String,
     pub superadmin_url: String,
     pub website_url: String,
-    /// Bearer token for `/mcp`; without it MCP is off.
+    /// The operator's bearer token for `/mcp`: every organization, as `mcp@<portal>`. People's AI apps do not use it.
     pub mcp_token: Option<String>,
     pub static_dir: PathBuf,
     /// Development sign-in: every request is this platform admin (`PORTAL_DEV=1`).

@@ -1,3 +1,86 @@
 # MCP portal
 
-`mcp.dashapp.cloud`: Connect Claude, ChatGPT and other AI apps to the portals: setup guides, connected apps, the tools they may use, limits, usage and a log of every call.
+`mcp.dashapp.cloud`: people connect Claude, ChatGPT, Cursor and other AI apps to the portals they use. An AI app works
+**as the person who connected it**, in one organization, with that person's own access and never more. This portal is the
+sign-in (OAuth 2.1), the list of connected apps and personal tokens, the catalogue of tools, the log of calls, and the
+organization's rules. The tools themselves live in each portal, at `https://<portal>.dashapp.cloud/mcp`.
+
+## Pages
+
+| Section | What it shows |
+| --- | --- |
+| Overview | Calls, failures, time, people and working connections over 7, 30 or 90 days; calls per day; the most used tools, apps, portals and people |
+| Connect an AI app | The address of each portal with a Copy button, and the steps for Claude, Claude Code, ChatGPT, Cursor, VS Code, Gemini CLI and others |
+| Connected apps | Apps people allowed: whose, which portal, read or change, last used, Stop. Own for everybody, all for owners and admins |
+| Personal tokens | Tokens for scripts: name, portals, read or change, 7 to 365 days. Shown once |
+| Tools | Every tool of every portal the person may open: search, parameters, reads / changes data / asks first, who may use it, an example call |
+| Calls | Each call: when, who, app, portal, tool, result, time, the reason the app gave. Kept 180 days |
+| Settings | The organization's rules. Everybody reads them, owners and admins change them |
+
+Two pages stand outside the portal (`web/src/main.tsx`): `/authorize`, where an app asks for permission, and `/guide`,
+the public page on how to connect an app.
+
+## Who may do what
+
+- A connection or token belongs to one person, one organization, and the portals it was made for. On every call the portal
+  looks the person up again: a removed or blocked member, a suspended organization, or a portal the person may no longer
+  open ends it at once.
+- **Read only is the default.** An app may change data only when it asked for it, the person switched it on, and the
+  organization is not read-only. A portal's own tools are for owners and admins unless it marks them `.for_members()`.
+- Deleting and other steps marked `.confirmed()` are refused until the call says that the person agreed.
+- AI apps can list and end connections and read the log; they can never make a connection or a token, or change the rules.
+- New organizations start with: AI apps on, every portal, owners and admins only, 1000 calls an hour per person and portal.
+- `MCP_TOKEN` (the operator's server secret) keeps working as before, as `mcp@<portal>`; its calls are in the log too.
+
+## Sign-in (OAuth 2.1)
+
+1. A portal's `/mcp` answers 401 with `resource_metadata`; its `/.well-known/oauth-protected-resource` names this portal.
+2. `GET /.well-known/oauth-authorization-server` lists the endpoints. The app registers itself (`POST /api/oauth/register`;
+   limited per address; only `https`, `localhost` and a few known app schemes may be return addresses).
+3. `/authorize` shows the app's own name as unchecked, where the answer goes, the portal, the person, the organization and
+   what it may do. PKCE with S256 is needed and the return address must be exactly a registered one.
+4. `POST /api/oauth/token` swaps the code (60 seconds, once) for an access token (10 minutes, signed, for one portal) and a
+   refresh token that changes on every use (30 days unused, 90 days in all). Using a code or an old refresh token twice ends
+   the connection.
+
+Codes, refresh tokens and personal tokens are kept only as hashes. The signing key is stored sealed with `MCP_TOKEN`; the
+portals get only the public key. Changing `MCP_TOKEN` makes a new key, so access tokens then have to be refreshed.
+
+Not supported: client ID metadata documents, and other ports than the registered one on `localhost` (register again, or
+use a personal token).
+
+## Routes
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/o/:org/mcp/connect` | member | the portals with address and why one cannot be used |
+| `GET /api/o/:org/mcp/connections?q=&f.kind=&f.status=&mine=1&page=&pageSize=` | member (own), owners and admins (all) | connections and tokens |
+| `POST /api/o/:org/mcp/connections/:id/revoke` | its person, owners and admins | ends it everywhere |
+| `POST /api/o/:org/mcp/tokens` `{ name, portals, write, days }` | who may use AI apps | 201 `{ connection, token }`; 20 working tokens per person |
+| `GET`, `PUT /api/o/:org/mcp/settings` | member reads, owners and admins change | the rules; `version` guards against overwriting (409 `{ current }`) |
+| `GET /api/o/:org/mcp/tools` | member | the tools of the portals the person may open |
+| `GET /api/o/:org/mcp/calls`, `GET …/mcp/usage?days=` | member (own), owners and admins (all) | the log and its figures |
+| `GET /api/oauth/request`, `POST /api/oauth/decision` | signed-in person | what `/authorize` shows, and the answer |
+| `POST /api/oauth/register`, `/token`, `/revoke` | AI apps | OAuth |
+
+## Events
+
+| Event | Direction | What |
+| --- | --- | --- |
+| `mcp.access.snapshot` | out, to every portal | the public key, connections (hashes only) and rules; changes at once, everything again every 6 hours |
+| `mcp.tool-requests.created` | out | asks every portal to tell its tools |
+| `mcp.settings.updated`, `mcp.connections.*` | out | for the Logs portal |
+| `<portal>.mcp-tools.snapshot` | in | a portal's tools |
+| `<portal>.mcp-calls.created` | in | one call: who, app, tool, result, time. Never its arguments or its answer |
+
+## MCP tools
+
+`list_ai_connections`, `ai_usage`, `list_ai_calls`, `search_ai_tools`, `get_ai_rules` read; `end_ai_connection` ends a
+connection (needs a reason and a yes). Each person gets the same rows as on the pages.
+
+## Tests
+
+`cargo test -p portal-mcp` (needs a MongoDB replica set in `TEST_MONGODB_URI`) runs the whole sign-in against a second
+portal: another organization, removed members, suspended organizations, expired, ended and reused tokens, wrong return
+addresses, missing PKCE, asking for more than allowed, and read-only mode. `npm test` in `web/` covers the pages. After
+changing texts on the pages run `node ui/scripts/texts.mjs mcp` from `core/platform`.

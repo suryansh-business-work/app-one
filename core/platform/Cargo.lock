@@ -2990,7 +2990,15 @@ dependencies = [
 name = "portal-ecomm"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -3100,7 +3108,17 @@ dependencies = [
 name = "portal-intel"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3162,7 +3180,20 @@ dependencies = [
 name = "portal-mcp"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "http-body-util",
+ "mongodb",
  "portal-engine",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
 ]
 
 [[package]]

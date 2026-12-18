@@ -1,120 +1,101 @@
 {
   "id": "intel",
   "name": "Intel",
-  "description": "Ask questions about the business in plain words: answers come from the organization's own records and files with their sources, and changes are proposed for approval.",
+  "description": "Ask questions about the business in plain words: answers come from the organization's own records and notes, and every statement names the record it comes from.",
   "modules": [
     {
-      "id": "sources",
-      "name": "Sources",
-      "singular": "Source",
-      "description": "Where answers come from.",
-      "titleField": "name",
+      "id": "questions",
+      "name": "Questions",
+      "singular": "Question",
+      "description": "Who asked, from which portals it was answered and how it went. The words of a question stay in its person's chat.",
+      "titleField": "summary",
       "boardField": "status",
-      "defaultSort": {
-        "field": "name",
-        "dir": "asc"
-      },
+      "defaultSort": { "field": "askedAt", "dir": "desc" },
+      "owner": "person",
+      "writes": "extension",
       "fields": [
-        {
-          "key": "name",
-          "label": "Name",
-          "type": "text",
-          "required": true,
-          "list": true,
-          "search": true
-        },
-        {
-          "key": "kind",
-          "label": "Kind",
-          "type": "select",
-          "options": [
-            {
-              "value": "portal",
-              "label": "Portal"
-            },
-            {
-              "value": "files",
-              "label": "Files"
-            },
-            {
-              "value": "connection",
-              "label": "Connection"
-            }
-          ],
-          "defaultValue": "files",
-          "list": true,
-          "filter": true,
-          "required": true
-        },
+        { "key": "summary", "label": "What happened", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "person", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true },
         {
           "key": "status",
-          "label": "Status",
+          "label": "Result",
           "type": "select",
-          "options": [
-            {
-              "value": "on",
-              "label": "On"
-            },
-            {
-              "value": "off",
-              "label": "Off"
-            }
-          ],
-          "defaultValue": "on",
+          "required": true,
           "list": true,
           "filter": true,
-          "required": true
+          "options": [
+            { "value": "answered", "label": "Answered" },
+            { "value": "no-match", "label": "No record found" },
+            { "value": "failed", "label": "Failed" },
+            { "value": "stopped", "label": "Stopped" }
+          ]
         },
         {
-          "key": "notes",
-          "label": "Notes",
-          "type": "longtext"
-        }
+          "key": "depth",
+          "label": "Depth",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "quick", "label": "Quick" },
+            { "value": "thorough", "label": "Thorough" }
+          ]
+        },
+        {
+          "key": "channel",
+          "label": "Asked in",
+          "type": "select",
+          "filter": true,
+          "options": [
+            { "value": "portal", "label": "Portal" },
+            { "value": "mcp", "label": "AI client (MCP)" }
+          ]
+        },
+        { "key": "portals", "label": "Sources used", "type": "tags", "list": true },
+        { "key": "passages", "label": "Records read", "type": "number" },
+        { "key": "cited", "label": "Records quoted", "type": "number", "list": true },
+        { "key": "leftOut", "label": "Suspicious records left out", "type": "number" },
+        { "key": "seconds", "label": "Seconds", "type": "number", "list": true },
+        { "key": "tokens", "label": "AI tokens", "type": "number", "list": true },
+        { "key": "model", "label": "Model", "type": "text" },
+        {
+          "key": "rating",
+          "label": "Rating",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            { "value": "helpful", "label": "Helpful" },
+            { "value": "not-helpful", "label": "Not helpful" }
+          ]
+        },
+        { "key": "error", "label": "Why it failed", "type": "text" },
+        { "key": "askedAt", "label": "Asked", "type": "datetime", "list": true }
       ]
     }
   ],
   "kpis": [
-    {
-      "id": "on",
-      "label": "Sources in use",
-      "module": "sources",
-      "kind": "count",
-      "where": [
-        {
-          "field": "status",
-          "op": "eq",
-          "value": "on"
-        }
-      ],
-      "format": "number",
-      "hint": "Sources answers may use",
-      "featured": true
-    }
+    { "id": "answered", "label": "Questions answered", "module": "questions", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "answered" }], "format": "number", "hint": "Questions that got an answer with sources", "featured": true },
+    { "id": "answer-rate", "label": "Answer rate", "module": "questions", "kind": "ratio", "where": [{ "field": "status", "op": "eq", "value": "answered" }], "of": [{ "field": "status", "op": "in", "value": ["answered", "no-match", "failed"] }], "format": "percent", "hint": "Answered ÷ every question that was not stopped", "featured": true },
+    { "id": "helpful", "label": "Rated helpful", "module": "questions", "kind": "ratio", "where": [{ "field": "rating", "op": "eq", "value": "helpful" }], "of": [{ "field": "rating", "op": "in", "value": ["helpful", "not-helpful"] }], "format": "percent", "hint": "Helpful ÷ all ratings" },
+    { "id": "no-match", "label": "No record found", "module": "questions", "kind": "count", "where": [{ "field": "status", "op": "eq", "value": "no-match" }], "format": "number", "hint": "Questions no record answers: a note in the library may help" },
+    { "id": "tokens", "label": "AI tokens", "module": "questions", "kind": "sum", "field": "tokens", "format": "number", "hint": "Tokens all answers used" }
   ],
   "widgets": [
-    {
-      "id": "by-status",
-      "title": "By status",
-      "module": "sources",
-      "kind": "group",
-      "field": "status",
-      "chart": "doughnut",
-      "description": "Sources by status.",
-      "featured": true
-    }
+    { "id": "per-day", "title": "Questions per day", "module": "questions", "kind": "trend", "field": "createdAt", "chart": "line", "description": "Questions asked each day.", "featured": true },
+    { "id": "by-result", "title": "Results", "module": "questions", "kind": "group", "field": "status", "chart": "doughnut", "description": "How questions ended." },
+    { "id": "by-source", "title": "Sources used", "module": "questions", "kind": "group", "field": "portals", "chart": "bar", "description": "The portals answers came from." },
+    { "id": "by-rating", "title": "Ratings", "module": "questions", "kind": "group", "field": "rating", "chart": "doughnut", "description": "What people said about the answers." }
   ],
   "sections": [
-    {
-      "id": "overview",
-      "label": "Overview",
-      "kind": "overview"
-    },
-    {
-      "id": "sources",
-      "label": "Sources",
-      "kind": "module",
-      "module": "sources"
-    }
+    { "id": "overview", "label": "Ask", "kind": "overview" },
+    { "id": "search", "label": "Search", "kind": "custom" },
+    { "id": "saved", "label": "Saved answers", "kind": "custom" },
+    { "id": "library", "label": "Library", "kind": "custom" },
+    { "id": "records", "label": "What Intel knows", "kind": "custom" },
+    { "id": "sources", "label": "Sources", "kind": "custom" },
+    { "id": "usage", "label": "Usage", "kind": "custom", "module": "questions" },
+    { "id": "settings", "label": "Settings", "kind": "custom" }
   ],
   "reactions": []
 }

@@ -14,6 +14,8 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useEffect, useRef, useState } from 'react';
+import { numberText } from '../i18n/formats.ts';
+import { t } from '../i18n/texts.ts';
 import { asError } from '../engine/org.ts';
 import { useDebounced } from '../hooks.ts';
 import {
@@ -70,13 +72,13 @@ function RuleValue({ rule, field, onChange, disabled }: Readonly<{ rule: DraftRu
   switch (def?.input) {
     case 'none': return null;
     case 'days':
-      return <TextField {...common} label="Days" type="number" value={rule.value ?? ''} onChange={(e) => onChange({ ...rule, value: e.target.value })} slotProps={{ htmlInput: { min: 1, max: 3650 } }} />;
+      return <TextField {...common} label={t('Days')} type="number" value={rule.value ?? ''} onChange={(e) => onChange({ ...rule, value: e.target.value })} slotProps={{ htmlInput: { min: 1, max: 3650 } }} />;
     case 'range': {
       const [min = '', max = ''] = rule.values ?? [];
       return (
         <Stack direction="row" spacing={1} sx={{ flex: 1, minWidth: 0 }}>
-          <TextField {...common} label="From" type={type} value={min} onChange={(e) => onChange({ ...rule, values: [e.target.value, max] })} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField {...common} label="To" type={type} value={max} onChange={(e) => onChange({ ...rule, values: [min, e.target.value] })} slotProps={{ inputLabel: { shrink: true } }} />
+          <TextField {...common} label={t('From')} type={type} value={min} onChange={(e) => onChange({ ...rule, values: [e.target.value, max] })} slotProps={{ inputLabel: { shrink: true } }} />
+          <TextField {...common} label={t('To')} type={type} value={max} onChange={(e) => onChange({ ...rule, values: [min, e.target.value] })} slotProps={{ inputLabel: { shrink: true } }} />
         </Stack>
       );
     }
@@ -98,12 +100,12 @@ function RuleValue({ rule, field, onChange, disabled }: Readonly<{ rule: DraftRu
             const { key, ...props } = getItemProps({ index });
             return <Chip key={key} label={labelOf(v)} size="small" {...props} />;
           })}
-          renderInput={(params) => <TextField {...params} label="Values" placeholder={options.length ? 'Pick' : 'Type and press Enter'} />}
+          renderInput={(params) => <TextField {...params} label={t('Values')} placeholder={options.length ? t('Pick') : t('Type and press Enter')} />}
         />
       );
     }
     default:
-      return <TextField {...common} label="Value" type={type} value={rule.value ?? ''} onChange={(e) => onChange({ ...rule, value: e.target.value })} slotProps={{ inputLabel: { shrink: type === 'date' ? true : undefined } }} />;
+      return <TextField {...common} label={t('Value')} type={type} value={rule.value ?? ''} onChange={(e) => onChange({ ...rule, value: e.target.value })} slotProps={{ inputLabel: { shrink: type === 'date' ? true : undefined } }} />;
   }
 }
 
@@ -114,21 +116,21 @@ function RuleRow({ rule, fields, onChange, onRemove, disabled }: RuleProps) {
   const current = operatorDef(field.kind, rule.op);
   const shown = current && !ops.some((o) => o.op === current.op) ? [...ops, current] : ops;
   return (
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }} role="group" aria-label={`Rule on ${field.label}`}>
-      <TextField select size="small" label="Field" value={field.key} disabled={disabled} onChange={(e) => onChange({ ...newRule(fields.find((f) => f.key === e.target.value)!), id: rule.id })} sx={{ width: { xs: '100%', sm: 200 }, flexShrink: 0 }}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }} role="group" aria-label={t('Rule on {{field}}', { field: field.label })}>
+      <TextField select size="small" label={t('Field')} value={field.key} disabled={disabled} onChange={(e) => onChange({ ...newRule(fields.find((f) => f.key === e.target.value)!), id: rule.id })} sx={{ width: { xs: '100%', sm: 200 }, flexShrink: 0 }}>
         {fields.map((f) => <MenuItem key={f.key} value={f.key}>{f.label}</MenuItem>)}
       </TextField>
-      <TextField select size="small" label="Condition" value={rule.op} disabled={disabled} sx={{ width: { xs: '100%', sm: 190 }, flexShrink: 0 }}
+      <TextField select size="small" label={t('Condition')} value={rule.op} disabled={disabled} sx={{ width: { xs: '100%', sm: 190 }, flexShrink: 0 }}
         onChange={(e) => {
           const op = e.target.value as FilterRule['op'];
           const same = operatorDef(field.kind, op)!.input === current?.input;
           onChange(same ? { ...rule, op } : { ...rule, op, value: null, values: null });
         }}
       >
-        {shown.map((o) => <MenuItem key={o.op} value={o.op}>{o.label}</MenuItem>)}
+        {shown.map((o) => <MenuItem key={o.op} value={o.op}>{t(o.label)}</MenuItem>)}
       </TextField>
       <RuleValue rule={rule} field={field} onChange={onChange} disabled={disabled} />
-      <IconButton aria-label={`Remove rule on ${field.label}`} onClick={onRemove} disabled={disabled} sx={{ alignSelf: { xs: 'flex-end', sm: 'center' } }}><DeleteOutline fontSize="small" /></IconButton>
+      <IconButton aria-label={t('Remove rule on {{field}}', { field: field.label })} onClick={onRemove} disabled={disabled} sx={{ alignSelf: { xs: 'flex-end', sm: 'center' } }}><DeleteOutline fontSize="small" /></IconButton>
     </Stack>
   );
 }
@@ -136,8 +138,8 @@ function RuleRow({ rule, fields, onChange, onRemove, disabled }: RuleProps) {
 function MatchToggle({ value, onChange, disabled, label }: Readonly<{ value: 'ALL' | 'ANY'; onChange: (v: 'ALL' | 'ANY') => void; disabled?: boolean; label: string }>) {
   return (
     <ToggleButtonGroup exclusive size="small" value={value} onChange={(_, v: 'ALL' | 'ANY' | null) => v && onChange(v)} aria-label={label} disabled={disabled}>
-      <ToggleButton value="ALL">All rules (AND)</ToggleButton>
-      <ToggleButton value="ANY">Any rule (OR)</ToggleButton>
+      <ToggleButton value="ALL">{t('All rules (AND)')}</ToggleButton>
+      <ToggleButton value="ANY">{t('Any rule (OR)')}</ToggleButton>
     </ToggleButtonGroup>
   );
 }
@@ -160,7 +162,7 @@ export type FilterBuilderProps = Readonly<{
  * Builds an advanced filter: rules (field, condition, value(s)) matched ALL or ANY, plus up to 5 groups with their own
  * ALL/ANY, at most 20 rules and 100 values per rule. Shows the live matching count.
  */
-export function FilterBuilder({ fields, value, onChange, count, counting, countError, countLabel = (n) => `${n.toLocaleString()} match`, disabled }: FilterBuilderProps) {
+export function FilterBuilder({ fields, value, onChange, count, counting, countError, countLabel = (n) => t('{{count}} match', { count: numberText(n) }), disabled }: FilterBuilderProps) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(value, fields));
   const emitted = useRef<string>(JSON.stringify(value ?? null));
 
@@ -186,18 +188,18 @@ export function FilterBuilder({ fields, value, onChange, count, counting, countE
   const group = (g: DraftGroup, nested: boolean, index: number) => (
     <Stack spacing={1}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{nested ? `Group ${index + 1}` : 'Match'}</Typography>
-        <MatchToggle value={g.match} onChange={(match) => changeGroup(g.id, (x) => ({ ...x, match }))} disabled={disabled} label={nested ? `Group ${index + 1} matches` : 'Rules match'} />
-        {nested && <IconButton aria-label={`Remove group ${index + 1}`} disabled={disabled} onClick={() => update({ ...draft, groups: draft.groups.filter((x) => x.id !== g.id) })}><DeleteOutline fontSize="small" /></IconButton>}
+        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{nested ? t('Group {{number}}', { number: index + 1 }) : t('Match')}</Typography>
+        <MatchToggle value={g.match} onChange={(match) => changeGroup(g.id, (x) => ({ ...x, match }))} disabled={disabled} label={nested ? t('Group {{number}} matches', { number: index + 1 }) : t('Rules match')} />
+        {nested && <IconButton aria-label={t('Remove group {{number}}', { number: index + 1 })} disabled={disabled} onClick={() => update({ ...draft, groups: draft.groups.filter((x) => x.id !== g.id) })}><DeleteOutline fontSize="small" /></IconButton>}
       </Stack>
-      {g.rules.length === 0 && <Typography variant="body2" color="text.secondary">No rules yet.</Typography>}
+      {g.rules.length === 0 && <Typography variant="body2" color="text.secondary">{t('No rules yet.')}</Typography>}
       {g.rules.map((rule) => (
         <RuleRow key={rule.id} rule={rule} fields={fields} disabled={disabled}
           onChange={(next) => changeGroup(g.id, (x) => ({ ...x, rules: x.rules.map((r) => (r.id === rule.id ? next as DraftRule : r)) }))}
           onRemove={() => changeGroup(g.id, (x) => ({ ...x, rules: x.rules.filter((r) => r.id !== rule.id) }))}
         />
       ))}
-      <Box><Button size="small" color="inherit" startIcon={<Add fontSize="small" />} disabled={disabled || !canAddRule(tree)} onClick={() => addRule(g.id)}>Add rule</Button></Box>
+      <Box><Button size="small" color="inherit" startIcon={<Add fontSize="small" />} disabled={disabled || !canAddRule(tree)} onClick={() => addRule(g.id)}>{t('Add rule')}</Button></Box>
     </Stack>
   );
 
@@ -206,16 +208,16 @@ export function FilterBuilder({ fields, value, onChange, count, counting, countE
       <Paper variant="outlined" sx={{ p: 1.25 }}>{group(draft.root, false, 0)}</Paper>
       {draft.groups.map((g, i) => <Paper key={g.id} variant="outlined" sx={{ p: 1.25, ml: { sm: 2 }, borderStyle: 'dashed' }}>{group(g, true, i)}</Paper>)}
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-        <Button size="small" color="inherit" variant="outlined" startIcon={<Add fontSize="small" />} disabled={disabled || !canAddGroup(tree)} onClick={() => fields[0] && update({ ...draft, groups: [...draft.groups, { id: nextId(), match: 'ANY', rules: [{ ...newRule(fields[0]), id: nextId() }] }] })}>Add group</Button>
-        <Button size="small" color="inherit" disabled={disabled} onClick={() => update(toDraft(emptyFilter(), fields))}>Clear</Button>
+        <Button size="small" color="inherit" variant="outlined" startIcon={<Add fontSize="small" />} disabled={disabled || !canAddGroup(tree)} onClick={() => fields[0] && update({ ...draft, groups: [...draft.groups, { id: nextId(), match: 'ANY', rules: [{ ...newRule(fields[0]), id: nextId() }] }] })}>{t('Add group')}</Button>
+        <Button size="small" color="inherit" disabled={disabled} onClick={() => update(toDraft(emptyFilter(), fields))}>{t('Clear')}</Button>
         <Box sx={{ flexGrow: 1 }} />
         <Box aria-live="polite" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          {counting && <CircularProgress size={14} aria-label="Counting" />}
-          {countError ? <Typography variant="body2" color="error">Could not count: {countError.message}</Typography>
+          {counting && <CircularProgress size={14} aria-label={t('Counting')} />}
+          {countError ? <Typography variant="body2" color="error">{t('Could not count: {{message}}', { message: countError.message })}</Typography>
             : count !== null && count !== undefined && !counting && <Typography variant="body2" sx={{ fontWeight: 600 }}>{countLabel(count)}</Typography>}
         </Box>
       </Stack>
-      {!canAddRule(tree) && <Typography variant="caption" color="text.secondary">At most {FILTER_LIMITS.rules} rules and {FILTER_LIMITS.groups} groups.</Typography>}
+      {!canAddRule(tree) && <Typography variant="caption" color="text.secondary">{t('At most {{rules}} rules and {{groups}} groups.', { rules: FILTER_LIMITS.rules, groups: FILTER_LIMITS.groups })}</Typography>}
     </Stack>
   );
 }

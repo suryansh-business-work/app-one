@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { t } from './i18n/texts.ts';
 import type { FileValue, Sort } from './types.ts';
 
 /** A failed request. `fields` maps field keys to messages; `body` is the parsed error body (409 carries `current`). */
@@ -29,10 +30,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /** Turns an error response into an ApiError: `{ error, fields? }`, or a generic message for anything else. */
 export function toApiError(status: number, body: unknown): ApiError {
-  const message = isObject(body) && typeof body.error === 'string' && body.error ? body.error : `Request failed (${status})`;
+  // The server answers in English; what it always says the same way is translated like the rest.
+  const message = isObject(body) && typeof body.error === 'string' && body.error ? t(body.error) : t('Request failed ({{status}})', { status: String(status) });
   const fields: Record<string, string> = {};
   if (isObject(body) && isObject(body.fields)) {
-    for (const [key, value] of Object.entries(body.fields)) if (typeof value === 'string') fields[key] = value;
+    for (const [key, value] of Object.entries(body.fields)) if (typeof value === 'string') fields[key] = t(value);
   }
   return new ApiError(status, message, fields, body);
 }
@@ -74,7 +76,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 }
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong';
+  return error instanceof Error ? error.message : t('Something went wrong');
 }
 
 export type ApiState<T> = { data: T | null; error: ApiError | Error | null; loading: boolean; reload: () => void };
@@ -147,14 +149,14 @@ export function uploadFile(org: string, file: File, target: UploadTarget | null,
         return;
       }
       if (xhr.status === 401 && isObject(data) && typeof data.login === 'string') window.location.assign(loginUrl(data.login, window.location.href));
-      if (xhr.status === 413 && !isObject(data)) reject(new ApiError(413, 'This file is too large.'));
+      if (xhr.status === 413 && !isObject(data)) reject(new ApiError(413, t('This file is too large.')));
       else {
         const error = toApiError(xhr.status, data);
         reject(error.fields.file ? new ApiError(error.status, error.fields.file, error.fields, error.body) : error);
       }
     };
-    xhr.onerror = () => reject(new Error('The upload failed. Check your connection and try again.'));
-    xhr.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'));
+    xhr.onerror = () => reject(new Error(t('The upload failed. Check your connection and try again.')));
+    xhr.onabort = () => reject(new DOMException(t('The upload was cancelled.'), 'AbortError'));
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     const form = new FormData();
     form.append('file', file, file.name);

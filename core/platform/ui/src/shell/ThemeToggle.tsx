@@ -9,13 +9,16 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Tooltip from '@mui/material/Tooltip';
 import { useState } from 'react';
+import { msg, t } from '../i18n/texts.ts';
 import { useColorMode, type ColorChoice } from '../colorMode.tsx';
 
 const CHOICES: ReadonlyArray<{ value: ColorChoice; label: string; Icon: typeof LightMode }> = [
-  { value: 'system', label: 'System', Icon: SystemMode },
-  { value: 'light', label: 'Light', Icon: LightMode },
-  { value: 'dark', label: 'Dark', Icon: DarkMode },
+  { value: 'system', label: msg('System'), Icon: SystemMode },
+  { value: 'light', label: msg('Light'), Icon: LightMode },
+  { value: 'dark', label: msg('Dark'), Icon: DarkMode },
 ];
+
+const MODES = { light: msg('light'), dark: msg('dark') } as const;
 
 /** Header button: System, Light or Dark. Shows the mode in use. */
 export function ThemeToggle() {
@@ -23,7 +26,7 @@ export function ThemeToggle() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const current = CHOICES.find((c) => c.value === choice)!;
   const Icon = mode === 'dark' ? DarkMode : LightMode;
-  const label = `Theme: ${current.label}${choice === 'system' ? ` (${mode})` : ''}`;
+  const label = choice === 'system' ? t('Theme: System ({{mode}})', { mode: t(MODES[mode]) }) : t('Theme: {{choice}}', { choice: t(current.label) });
   return (
     <>
       <Tooltip title={label}>
@@ -41,7 +44,7 @@ export function ThemeToggle() {
             onClick={() => { setChoice(value); setAnchor(null); }}
           >
             <ListItemIcon><ChoiceIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>{text}</ListItemText>
+            <ListItemText>{t(text)}</ListItemText>
             {choice === value && <Check fontSize="small" sx={{ ml: 1.5 }} aria-hidden />}
           </MenuItem>
         ))}

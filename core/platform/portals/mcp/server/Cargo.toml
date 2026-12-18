@@ -6,4 +6,20 @@ publish.workspace = true
 description = "dashapp.cloud MCP portal: Connect Claude, ChatGPT and other AI apps to the portals: setup guides, connected apps, the tools they may use, limits, usage and a log of every call."
 
 [dependencies]
+axum = "0.8.9"
+base64 = "0.23.1"
+futures = "0.3.34"
+mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 portal-engine = { path = "../../../engine" }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+url = "2.5.9"
+
+[dev-dependencies]
+http-body-util = "0.1"
+portal-engine = { path = "../../../engine", features = ["testing"] }
+tower = { version = "0.5", features = ["util"] }

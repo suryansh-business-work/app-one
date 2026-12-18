@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { orgApi, request, withQuery } from '../api.ts';
 import { usePolling } from '../feedback/usePolling.ts';
 import { asError, useOrgSlug } from './org.ts';
@@ -108,7 +109,7 @@ export type JobsState = {
   track: (job: Job) => void;
 };
 
-const noOrg = () => new Error('No organization is open.');
+const noOrg = () => new Error(t('No organization is open.'));
 
 /**
  * The signed-in person's jobs (or every job they may see with `mine: false`), kept live: `job` events update the list

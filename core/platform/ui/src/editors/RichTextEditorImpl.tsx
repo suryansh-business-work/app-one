@@ -28,6 +28,8 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import StarterKit from '@tiptap/starter-kit';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { numberText } from '../i18n/formats.ts';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 import { richTextSx, type MentionItem, type RichTextEditorProps } from './RichTextEditor.tsx';
 
@@ -73,17 +75,17 @@ function LinkPopover({ editor, anchor, onClose }: Readonly<{ editor: Editor; anc
   const [error, setError] = useState('');
   const apply = () => {
     const href = safeLink(text);
-    if (!href) { setError('Enter a web address, like example.com'); return; }
+    if (!href) { setError(t('Enter a web address, like example.com')); return; }
     editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
     onClose();
   };
   return (
     <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
       <Stack component="form" spacing={1} sx={{ p: 1.5, width: 320 }} onSubmit={(e) => { e.preventDefault(); apply(); }}>
-        <TextField autoFocus label="Link address" value={text} onChange={(e) => { setText(e.target.value); setError(''); }} error={Boolean(error)} helperText={error || ' '} />
+        <TextField autoFocus label={t('Link address')} value={text} onChange={(e) => { setText(e.target.value); setError(''); }} error={Boolean(error)} helperText={error || ' '} />
         <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-          {current && <Button color="inherit" onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); onClose(); }}>Remove link</Button>}
-          <Button type="submit" variant="contained">Apply</Button>
+          {current && <Button color="inherit" onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); onClose(); }}>{t('Remove link')}</Button>}
+          <Button type="submit" variant="contained">{t('Apply')}</Button>
         </Stack>
       </Stack>
     </Popover>
@@ -139,19 +141,19 @@ function LoadedEditor({ editor, labelId, helperId, emitted, popup, label, value,
       <Typography id={labelId} variant="body2" component="div" sx={{ mb: 0.5, color: error ? 'error.main' : 'text.secondary' }}>{label}</Typography>
       <Box sx={{ border: 1, borderColor: error ? 'error.main' : 'divider', borderRadius: 1, bgcolor: disabled ? tokens.raised : 'background.paper', '&:focus-within': { borderColor: error ? 'error.main' : tokens.focus, boxShadow: `0 0 0 1px ${error ? tokens.error : tokens.focus}` } }}>
         {!hideToolbar && (
-          <Stack direction="row" role="toolbar" aria-label={`${label} formatting`} onKeyDown={onToolbarKey}
+          <Stack direction="row" role="toolbar" aria-label={t('{{label}} formatting', { label })} onKeyDown={onToolbarKey}
             sx={{ flexWrap: 'wrap', gap: 0.25, p: 0.5, borderBottom: 1, borderColor: 'divider' }}>
-            <ToolButton label="Bold" active={state.bold} disabled={disabled} onClick={run((c) => c.toggleBold())}><FormatBold fontSize="small" /></ToolButton>
-            <ToolButton label="Italic" active={state.italic} disabled={disabled} onClick={run((c) => c.toggleItalic())}><FormatItalic fontSize="small" /></ToolButton>
-            <ToolButton label="Underline" active={state.underline} disabled={disabled} onClick={run((c) => c.toggleUnderline())}><FormatUnderlined fontSize="small" /></ToolButton>
-            <ToolButton label="Strikethrough" active={state.strike} disabled={disabled} onClick={run((c) => c.toggleStrike())}><StrikethroughS fontSize="small" /></ToolButton>
-            <ToolButton label="Bulleted list" active={state.bullet} disabled={disabled} onClick={run((c) => c.toggleBulletList())}><FormatListBulleted fontSize="small" /></ToolButton>
-            <ToolButton label="Numbered list" active={state.ordered} disabled={disabled} onClick={run((c) => c.toggleOrderedList())}><FormatListNumbered fontSize="small" /></ToolButton>
-            <ToolButton label="Quote" active={state.quote} disabled={disabled} onClick={run((c) => c.toggleBlockquote())}><FormatQuote fontSize="small" /></ToolButton>
-            <ToolButton label="Link" active={state.link} disabled={disabled} onClick={() => setLinkAnchor(document.activeElement as HTMLElement)}><InsertLink fontSize="small" /></ToolButton>
+            <ToolButton label={t('Bold')} active={state.bold} disabled={disabled} onClick={run((c) => c.toggleBold())}><FormatBold fontSize="small" /></ToolButton>
+            <ToolButton label={t('Italic')} active={state.italic} disabled={disabled} onClick={run((c) => c.toggleItalic())}><FormatItalic fontSize="small" /></ToolButton>
+            <ToolButton label={t('Underline')} active={state.underline} disabled={disabled} onClick={run((c) => c.toggleUnderline())}><FormatUnderlined fontSize="small" /></ToolButton>
+            <ToolButton label={t('Strikethrough')} active={state.strike} disabled={disabled} onClick={run((c) => c.toggleStrike())}><StrikethroughS fontSize="small" /></ToolButton>
+            <ToolButton label={t('Bulleted list')} active={state.bullet} disabled={disabled} onClick={run((c) => c.toggleBulletList())}><FormatListBulleted fontSize="small" /></ToolButton>
+            <ToolButton label={t('Numbered list')} active={state.ordered} disabled={disabled} onClick={run((c) => c.toggleOrderedList())}><FormatListNumbered fontSize="small" /></ToolButton>
+            <ToolButton label={t('Quote')} active={state.quote} disabled={disabled} onClick={run((c) => c.toggleBlockquote())}><FormatQuote fontSize="small" /></ToolButton>
+            <ToolButton label={t('Link')} active={state.link} disabled={disabled} onClick={() => setLinkAnchor(document.activeElement as HTMLElement)}><InsertLink fontSize="small" /></ToolButton>
             <Box sx={{ flexGrow: 1 }} />
-            <ToolButton label="Undo" disabled={disabled || !state.canUndo} onClick={run((c) => c.undo())}><Undo fontSize="small" /></ToolButton>
-            <ToolButton label="Redo" disabled={disabled || !state.canRedo} onClick={run((c) => c.redo())}><Redo fontSize="small" /></ToolButton>
+            <ToolButton label={t('Undo')} disabled={disabled || !state.canUndo} onClick={run((c) => c.undo())}><Undo fontSize="small" /></ToolButton>
+            <ToolButton label={t('Redo')} disabled={disabled || !state.canRedo} onClick={run((c) => c.redo())}><Redo fontSize="small" /></ToolButton>
           </Stack>
         )}
         <Box sx={{
@@ -164,13 +166,13 @@ function LoadedEditor({ editor, labelId, helperId, emitted, popup, label, value,
       </Box>
       <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
         <FormHelperText id={helperId} error={error}>{helperText ?? ' '}</FormHelperText>
-        {maxLength && <FormHelperText sx={{ fontVariantNumeric: 'tabular-nums' }}>{state.count.toLocaleString()} / {maxLength.toLocaleString()}</FormHelperText>}
+        {maxLength && <FormHelperText sx={{ fontVariantNumeric: 'tabular-nums' }}>{numberText(state.count)} / {numberText(maxLength)}</FormHelperText>}
       </Stack>
       {linkAnchor && <LinkPopover editor={editor} anchor={linkAnchor} onClose={() => setLinkAnchor(null)} />}
       <Popper open={Boolean(popup)} anchorEl={popup ? popup.anchor : null} placement="bottom-start" sx={{ zIndex: 1500 }}>
         <Paper variant="outlined" sx={{ minWidth: 220, maxWidth: 320, py: 0.5 }}>
-          {popup && popup.items.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.75 }}>{popup.loading ? 'Searching…' : 'No matches'}</Typography>}
-          <Box role="listbox" aria-label="Mention suggestions">
+          {popup && popup.items.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 0.75 }}>{popup.loading ? t('Searching…') : t('No matches')}</Typography>}
+          <Box role="listbox" aria-label={t('Mention suggestions')}>
             {popup?.items.map((item, i) => (
               <ListItemButton key={item.id} role="option" aria-selected={i === popup.index} selected={i === popup.index} dense onMouseDown={(e) => { e.preventDefault(); popup.pick(item); }}>
                 <ListItemText primary={item.label} secondary={item.hint} />

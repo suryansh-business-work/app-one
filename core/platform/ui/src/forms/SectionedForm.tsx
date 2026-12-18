@@ -13,6 +13,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { t, tn } from '../i18n/texts.ts';
 import { ApiError, errorMessage } from '../api.ts';
 
 export type FormSection = {
@@ -70,7 +71,7 @@ export type SectionedFormProps = Readonly<{
  * Cancel, "Save & Continue" (stays on the page) and Save, with Expand all / Collapse all above the sections.
  * Fields find their way from the summary by `name` or `id` equal to the error key.
  */
-export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErrors, onCancel, saveLabel = 'Save', continueLabel = 'Save & Continue', busyLabel = 'Saving…', showErrors = false, disabled, status }: SectionedFormProps) {
+export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErrors, onCancel, saveLabel = t('Save'), continueLabel = t('Save & Continue'), busyLabel = t('Saving…'), showErrors = false, disabled, status }: SectionedFormProps) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(sections.filter((s, i) => s.defaultExpanded ?? i === 0).map((s) => s.id)));
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState<SubmitIntent | null>(null);
@@ -137,7 +138,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
       <Stack spacing={1.25}>
         {count > 0 && (
           <Alert severity="error" ref={summary} tabIndex={-1} sx={{ alignItems: 'flex-start', '& .MuiAlert-message': { width: '100%' } }}>
-            <AlertTitle>{count === 1 ? 'Fix 1 thing before saving' : `Fix ${count} things before saving`}</AlertTitle>
+            <AlertTitle>{tn(count, 'Fix {{count}} thing before saving', 'Fix {{count}} things before saving')}</AlertTitle>
             <Box component="ul" sx={{ m: 0, pl: 2 }}>
               {Object.entries(visibleErrors).map(([key, message]) => (
                 <li key={key}>
@@ -151,8 +152,8 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
         )}
         {sections.length > 1 && (
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            <Button size="small" color="inherit" onClick={() => setOpen(new Set(sections.map((s) => s.id)))}>Expand all</Button>
-            <Button size="small" color="inherit" onClick={() => setOpen(new Set())}>Collapse all</Button>
+            <Button size="small" color="inherit" onClick={() => setOpen(new Set(sections.map((s) => s.id)))}>{t('Expand all')}</Button>
+            <Button size="small" color="inherit" onClick={() => setOpen(new Set())}>{t('Collapse all')}</Button>
           </Stack>
         )}
         <Box>
@@ -187,7 +188,7 @@ export function SectionedForm({ sections, errors, labelOf, onSubmit, onFieldErro
         {problem && <Alert severity="error">{problem}</Alert>}
         <Paper variant="outlined" sx={{ position: 'sticky', bottom: 0, zIndex: 2, p: 1, display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>{status}</Box>
-          {onCancel && <Button color="inherit" onClick={onCancel} disabled={busy !== null}>Cancel</Button>}
+          {onCancel && <Button color="inherit" onClick={onCancel} disabled={busy !== null}>{t('Cancel')}</Button>}
           {continueLabel && (
             <Button variant="outlined" color="inherit" onClick={() => void submit('continue')} disabled={busy !== null || disabled}>
               {busy === 'continue' ? busyLabel : continueLabel}

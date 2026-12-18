@@ -4,6 +4,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useId } from 'react';
+import { t } from '../i18n/texts.ts';
 
 /** `#abc` or `#aabbcc`. */
 export const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -21,13 +22,13 @@ export function ColorField({ label, value, onChange, hint, name, disabled }: Rea
       <Box
         component="input"
         type="color"
-        aria-label={`${label} swatch`}
+        aria-label={t('{{label}} swatch', { label })}
         value={valid ? longHex(value) : '#000000'}
         disabled={disabled}
         onChange={(e) => onChange((e.target as HTMLInputElement).value)}
         sx={{ width: 40, height: 40, p: 0.25, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', cursor: 'pointer', flexShrink: 0 }}
       />
-      <TextField label={label} name={name} value={value} onChange={(e) => onChange(e.target.value.trim())} error={!valid} helperText={valid ? hint ?? ' ' : 'Must be a hex colour, like #d10f49'} disabled={disabled} slotProps={{ htmlInput: { maxLength: 7, spellCheck: false } }} fullWidth />
+      <TextField label={label} name={name} value={value} onChange={(e) => onChange(e.target.value.trim())} error={!valid} helperText={valid ? hint ?? ' ' : t('Must be a hex colour, like #d10f49')} disabled={disabled} slotProps={{ htmlInput: { maxLength: 7, spellCheck: false } }} fullWidth />
     </Stack>
   );
 }

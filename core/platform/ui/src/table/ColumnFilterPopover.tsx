@@ -10,6 +10,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useId, useState, type FormEvent } from 'react';
+import { t } from '../i18n/texts.ts';
 import { columnType, isFilterComplete, type ColumnFilter, type DataColumn, type FilterOp } from './model.ts';
 
 type Props<T> = Readonly<{
@@ -77,36 +78,36 @@ export function ColumnFilterPopover<T>({ column, anchor, filter, onApply, onClos
   return (
     <Popover open={anchor !== null} anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} slotProps={{ paper: { sx: { width: 280, p: 1.5 } } }}>
       <form onSubmit={apply} aria-labelledby={`${id}-title`}>
-        <Typography id={`${id}-title`} variant="subtitle2" sx={{ mb: 1 }}>Filter by {column.header.toLowerCase()}</Typography>
+        <Typography id={`${id}-title`} variant="subtitle2" sx={{ mb: 1 }}>{t('Filter by {{column}}', { column: column.header.toLowerCase() })}</Typography>
         <Stack spacing={1.25}>
           {type === 'text' && (
             <>
-              <TextField select label="Condition" value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as FilterOp })} fullWidth>
-                <MenuItem value="contains">Contains</MenuItem>
-                <MenuItem value="eq">Is exactly</MenuItem>
-                <MenuItem value="ne">Is not</MenuItem>
+              <TextField select label={t('Condition')} value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as FilterOp })} fullWidth>
+                <MenuItem value="contains">{t('Contains')}</MenuItem>
+                <MenuItem value="eq">{t('Is exactly')}</MenuItem>
+                <MenuItem value="ne">{t('Is not')}</MenuItem>
               </TextField>
-              <TextField label="Value" value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} autoFocus fullWidth />
+              <TextField label={t('Value')} value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} autoFocus fullWidth />
             </>
           )}
           {type === 'number' && (
             <>
-              <TextField select label="Condition" value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as FilterOp })} fullWidth>
-                <MenuItem value="between">Between</MenuItem>
-                <MenuItem value="eq">Equals</MenuItem>
-                <MenuItem value="gte">At least</MenuItem>
-                <MenuItem value="lte">At most</MenuItem>
+              <TextField select label={t('Condition')} value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as FilterOp })} fullWidth>
+                <MenuItem value="between">{t('Between')}</MenuItem>
+                <MenuItem value="eq">{t('Equals')}</MenuItem>
+                <MenuItem value="gte">{t('At least')}</MenuItem>
+                <MenuItem value="lte">{t('At most')}</MenuItem>
               </TextField>
               {draft.op === 'between'
-                ? <Stack direction="row" spacing={1}>{range(0, 'Min')}{range(1, 'Max')}</Stack>
-                : <TextField label="Value" type="number" value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} slotProps={{ htmlInput: { step: 'any' } }} autoFocus fullWidth />}
+                ? <Stack direction="row" spacing={1}>{range(0, t('Min'))}{range(1, t('Max'))}</Stack>
+                : <TextField label={t('Value')} type="number" value={draft.value} onChange={(e) => setDraft({ ...draft, value: e.target.value })} slotProps={{ htmlInput: { step: 'any' } }} autoFocus fullWidth />}
             </>
           )}
-          {date && <Stack direction="row" spacing={1}>{range(0, 'From')}{range(1, 'To')}</Stack>}
+          {date && <Stack direction="row" spacing={1}>{range(0, t('From'))}{range(1, t('To'))}</Stack>}
           {type === 'boolean' && (
             <RadioGroup aria-label={column.header} value={draft.op} onChange={(e) => setDraft({ ...draft, op: e.target.value as FilterOp })}>
-              <FormControlLabel value="is_true" control={<Radio />} label="Yes" />
-              <FormControlLabel value="is_false" control={<Radio />} label="No" />
+              <FormControlLabel value="is_true" control={<Radio />} label={t('Yes')} />
+              <FormControlLabel value="is_false" control={<Radio />} label={t('No')} />
             </RadioGroup>
           )}
           {type === 'enum' && (
@@ -123,12 +124,12 @@ export function ColumnFilterPopover<T>({ column, anchor, filter, onApply, onClos
                   )}
                 />
               ))}
-              {options.length === 0 && <Typography variant="body2" color="text.secondary">No values to pick.</Typography>}
+              {options.length === 0 && <Typography variant="body2" color="text.secondary">{t('No values to pick.')}</Typography>}
             </Box>
           )}
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-            {filter && <Button color="inherit" onClick={() => onApply(null)}>Clear</Button>}
-            <Button type="submit" variant="contained" color="inherit">Apply</Button>
+            {filter && <Button color="inherit" onClick={() => onApply(null)}>{t('Clear')}</Button>}
+            <Button type="submit" variant="contained" color="inherit">{t('Apply')}</Button>
           </Stack>
         </Stack>
       </form>

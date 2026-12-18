@@ -13,6 +13,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { FormDialog } from '../kit/FormDialog.tsx';
 import type { DataColumn, SavedView } from './model.ts';
 
@@ -37,46 +38,46 @@ export function ViewsMenu({ views, active, modified, onApply, onSave, onUpdate, 
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState('');
   const close = () => setAnchor(null);
-  const label = active ? `${active.name}${modified ? ' (changed)' : ''}` : 'Views';
+  const label = active ? (modified ? t('{{view}} (changed)', { view: active.name }) : active.name) : t('Views');
 
   return (
     <>
-      <Button color="inherit" variant="outlined" startIcon={<BookmarkBorder fontSize="small" />} onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu" aria-label={`Saved views: ${label}`} sx={{ maxWidth: 220 }}>
+      <Button color="inherit" variant="outlined" startIcon={<BookmarkBorder fontSize="small" />} onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu" aria-label={t('Saved views: {{label}}', { label })} sx={{ maxWidth: 220 }}>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={close}>
-        <ListSubheader>Saved views</ListSubheader>
-        {views.length === 0 && <MenuItem disabled>No saved views yet</MenuItem>}
+        <ListSubheader>{t('Saved views')}</ListSubheader>
+        {views.length === 0 && <MenuItem disabled>{t('No saved views yet')}</MenuItem>}
         {views.map((view) => (
           <MenuItem key={view.id} selected={view.id === active?.id} onClick={() => { onApply(view); close(); }}>
             <ListItemIcon>{view.id === active?.id ? <Check fontSize="small" /> : null}</ListItemIcon>
-            <ListItemText secondary={view.isDefault ? 'Opens by default' : undefined}>{view.name}</ListItemText>
+            <ListItemText secondary={view.isDefault ? t('Opens by default') : undefined}>{view.name}</ListItemText>
           </MenuItem>
         ))}
         <Divider />
-        <MenuItem onClick={() => { setName(''); setNameError(''); setNaming(true); close(); }}>Save current view as…</MenuItem>
-        {active && modified && <MenuItem onClick={() => { void onUpdate(); close(); }}>Update “{active.name}”</MenuItem>}
-        {active && <MenuItem onClick={() => { void onDefault(); close(); }}>{active.isDefault ? 'Stop opening by default' : 'Open by default'}</MenuItem>}
-        {active && <MenuItem onClick={() => { void onDelete(); close(); }} sx={{ color: 'error.main' }}>Delete “{active.name}”</MenuItem>}
-        <MenuItem onClick={() => { onReset(); close(); }}>Reset to default</MenuItem>
+        <MenuItem onClick={() => { setName(''); setNameError(''); setNaming(true); close(); }}>{t('Save current view as…')}</MenuItem>
+        {active && modified && <MenuItem onClick={() => { void onUpdate(); close(); }}>{t('Update “{{view}}”', { view: active.name })}</MenuItem>}
+        {active && <MenuItem onClick={() => { void onDefault(); close(); }}>{active.isDefault ? t('Stop opening by default') : t('Open by default')}</MenuItem>}
+        {active && <MenuItem onClick={() => { void onDelete(); close(); }} sx={{ color: 'error.main' }}>{t('Delete “{{view}}”', { view: active.name })}</MenuItem>}
+        <MenuItem onClick={() => { onReset(); close(); }}>{t('Reset to default')}</MenuItem>
       </Menu>
       {naming && (
         <FormDialog
-          title="Save view"
-          description="Saves the search, filters, sort, columns and page size, for you only."
-          submitLabel="Save view"
+          title={t('Save view')}
+          description={t('Saves the search, filters, sort, columns and page size, for you only.')}
+          submitLabel={t('Save view')}
           maxWidth="xs"
           onClose={() => setNaming(false)}
           onSubmit={async () => {
             const trimmed = name.trim();
-            if (!trimmed) { setNameError('Give the view a name.'); return; }
-            if (trimmed.length > 60) { setNameError('Keep the name under 60 characters.'); return; }
-            if (views.some((v) => v.name.toLowerCase() === trimmed.toLowerCase())) { setNameError('A view with that name exists.'); return; }
+            if (!trimmed) { setNameError(t('Give the view a name.')); return; }
+            if (trimmed.length > 60) { setNameError(t('Keep the name under 60 characters.')); return; }
+            if (views.some((v) => v.name.toLowerCase() === trimmed.toLowerCase())) { setNameError(t('A view with that name exists.')); return; }
             await onSave(trimmed);
             setNaming(false);
           }}
         >
-          <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(nameError)} helperText={nameError || ' '} autoFocus required fullWidth />
+          <TextField label={t('Name')} value={name} onChange={(e) => setName(e.target.value)} error={Boolean(nameError)} helperText={nameError || ' '} autoFocus required fullWidth />
         </FormDialog>
       )}
     </>
@@ -96,9 +97,9 @@ export function ColumnsMenu<T>({ columns, hidden, onToggle, onReset, compact, on
   const hideable = columns.filter((c) => c.hideable !== false && c.type !== 'actions');
   return (
     <>
-      <Button color="inherit" variant="outlined" startIcon={<ViewColumn fontSize="small" />} onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu">Columns</Button>
+      <Button color="inherit" variant="outlined" startIcon={<ViewColumn fontSize="small" />} onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu">{t('Columns')}</Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)} slotProps={{ paper: { sx: { maxHeight: 420 } } }}>
-        <ListSubheader>Show columns</ListSubheader>
+        <ListSubheader>{t('Show columns')}</ListSubheader>
         {hideable.map((column) => (
           <MenuItem key={column.field} onClick={() => onToggle(column.field)} role="menuitemcheckbox" aria-checked={!hidden.has(column.field)}>
             <Checkbox edge="start" checked={!hidden.has(column.field)} tabIndex={-1} disableRipple slotProps={{ input: { 'aria-hidden': true } }} sx={{ py: 0 }} />
@@ -108,9 +109,9 @@ export function ColumnsMenu<T>({ columns, hidden, onToggle, onReset, compact, on
         <Divider />
         <MenuItem onClick={() => onCompact(!compact)} role="menuitemcheckbox" aria-checked={compact}>
           <Checkbox edge="start" checked={compact} tabIndex={-1} disableRipple slotProps={{ input: { 'aria-hidden': true } }} sx={{ py: 0 }} />
-          <ListItemText>Compact rows</ListItemText>
+          <ListItemText>{t('Compact rows')}</ListItemText>
         </MenuItem>
-        <MenuItem onClick={() => { onReset(); setAnchor(null); }}>Reset columns</MenuItem>
+        <MenuItem onClick={() => { onReset(); setAnchor(null); }}>{t('Reset columns')}</MenuItem>
       </Menu>
     </>
   );
@@ -136,14 +137,14 @@ export function ExportMenu({ total, pageCount, selectedCount, formats, busy, onE
   return (
     <>
       <Button color="inherit" variant="outlined" startIcon={<Download fontSize="small" />} onClick={(e) => setAnchor(e.currentTarget)} disabled={busy || total === 0} aria-haspopup="menu">
-        {busy ? 'Exporting…' : 'Export'}
+        {busy ? t('Exporting…') : t('Export')}
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}>
         {formats.flatMap((format) => [
           <ListSubheader key={`${format}-title`}>{names[format]}</ListSubheader>,
-          ...(selectedCount > 0 ? [item('selected', format, `${names[format]}: selected rows (${selectedCount})`)] : []),
-          item('page', format, `${names[format]}: this page (${pageCount})`),
-          item('all', format, `${names[format]}: all ${total} matching`),
+          ...(selectedCount > 0 ? [item('selected', format, t('{{format}}: selected rows ({{count}})', { format: names[format], count: selectedCount }))] : []),
+          item('page', format, t('{{format}}: this page ({{count}})', { format: names[format], count: pageCount })),
+          item('all', format, t('{{format}}: all {{count}} matching', { format: names[format], count: total })),
         ])}
       </Menu>
     </>
@@ -157,26 +158,26 @@ export function SelectRowsDialog({ total, onSelect, onClose }: Readonly<{ total:
   const [errors, setErrors] = useState<{ from?: string; to?: string }>({});
   return (
     <FormDialog
-      title="Select rows"
-      description={`Rows are counted in the order the table shows them, 1 to ${total}.`}
-      submitLabel="Select"
+      title={t('Select rows')}
+      description={t('Rows are counted in the order the table shows them, 1 to {{total}}.', { total })}
+      submitLabel={t('Select')}
       maxWidth="xs"
       onClose={onClose}
       onSubmit={() => {
         const a = Number(from);
         const b = Number(to);
         const next: { from?: string; to?: string } = {};
-        if (!Number.isInteger(a) || a < 1 || a > total) next.from = `A row from 1 to ${total}.`;
-        if (!Number.isInteger(b) || b < 1 || b > total) next.to = `A row from 1 to ${total}.`;
-        else if (!next.from && b < a) next.to = 'Not before From.';
+        if (!Number.isInteger(a) || a < 1 || a > total) next.from = t('A row from 1 to {{total}}.', { total });
+        if (!Number.isInteger(b) || b < 1 || b > total) next.to = t('A row from 1 to {{total}}.', { total });
+        else if (!next.from && b < a) next.to = t('Not before From.');
         setErrors(next);
         if (next.from || next.to) return;
         onSelect(a, b);
       }}
     >
       <Stack direction="row" spacing={1}>
-        <TextField label="From row" type="number" value={from} onChange={(e) => setFrom(e.target.value)} error={Boolean(errors.from)} helperText={errors.from ?? ' '} slotProps={{ htmlInput: { min: 1, max: total } }} fullWidth />
-        <TextField label="To row" type="number" value={to} onChange={(e) => setTo(e.target.value)} error={Boolean(errors.to)} helperText={errors.to ?? ' '} slotProps={{ htmlInput: { min: 1, max: total } }} fullWidth />
+        <TextField label={t('From row')} type="number" value={from} onChange={(e) => setFrom(e.target.value)} error={Boolean(errors.from)} helperText={errors.from ?? ' '} slotProps={{ htmlInput: { min: 1, max: total } }} fullWidth />
+        <TextField label={t('To row')} type="number" value={to} onChange={(e) => setTo(e.target.value)} error={Boolean(errors.to)} helperText={errors.to ?? ' '} slotProps={{ htmlInput: { min: 1, max: total } }} fullWidth />
       </Stack>
     </FormDialog>
   );

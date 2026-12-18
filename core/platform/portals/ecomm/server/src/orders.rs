@@ -1,0 +1,776 @@
+//! Orders: placing and changing them. What an order costs, its stock and its points are worked out here, in one
+//! transaction; `steps` takes it from payment to delivery.
+
+mod shape;
+pub mod steps;
+
+use crate::customers::{self, Who};
+use crate::money::{self, MAX};
+use crate::pricing::{self, Item, Terms};
+use crate::products;
+use crate::settings::Settings;
+use crate::stock::{self, Change, Why};
+use crate::tx::{self, Save, Stored, Tx, checked, next_number, same_version};
+use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
+use crate::{in_tx, returns};
+use futures::TryStreamExt;
+use mongodb::bson::{Bson, Document, doc};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::records::{Actor, Records};
+use serde_json::{Map, Value, json};
+pub use shape::{Address, Contact, Detail, DiscountKind, Event, Input, Line};
+use shape::{LineInput, put_figures};
+use std::collections::HashMap;
+
+pub const MODULE: &str = "orders";
+pub const MISSING: &str = "No such order.";
+
+/// An order worked out and not saved yet.
+pub struct Draft {
+    pub detail: Detail,
+    /// What is left of every line's variant, and whether it can be sold beyond that.
+    left: Vec<(i64, bool)>,
+    /// The shipping rates that fit the order: `(id, name, charge, delivery time)`.
+    rates: Vec<(String, String, i64, String)>,
+}
+
+/// The line of one variant: as it is sold now, or as it was already ordered.
+async fn line(
+    tx: &mut Tx<'_>,
+    i: usize,
+    input: &LineInput,
+    old: Option<&Detail>,
+    settings: &Settings,
+) -> ApiResult<(Line, i64, bool)> {
+    let problem = |m: String| bad_field(&format!("lines.{i}"), m);
+    let ordered = old.and_then(|o| {
+        o.lines
+            .iter()
+            .find(|l| l.variant == input.variant || l.sku == input.variant)
+    });
+    let found = products::by_variant(tx, &input.variant).await?;
+    let now = match found {
+        Some((p, v)) => {
+            let what = stock::called(p.values(), &v);
+            if ordered.is_none() && (s(p.values(), "status") != "active" || !v.active) {
+                return Err(problem(format!("{what} is not on sale.")));
+            }
+            let (tax_name, tax_rate) = products::tax_of(tx, p.values()).await?;
+            let free = !yes(p.values(), "trackStock") || yes(p.values(), "allowBackorder");
+            let line = Line {
+                product: p.id().to_owned(),
+                variant: v.id.clone(),
+                name: s(p.values(), "name").to_owned(),
+                options: v.label(),
+                sku: v.sku.clone(),
+                image: products::photo(p.values(), &v),
+                price: v.price,
+                cost: v.cost,
+                weight: v.weight.unwrap_or(0),
+                tax_name,
+                tax_code: s(p.values(), "taxCode").to_owned(),
+                tax_rate,
+                returnable: yes(p.values(), "returnable"),
+                ..Line::default()
+            };
+            Some((line, v.stock, free))
+        }
+        None => None,
+    };
+    let (mut line, left, free) = match (ordered, now) {
+        // What was ordered stays as it was ordered, also when the product changed since.
+        (Some(o), Some((_, left, free))) => (o.clone(), left + o.quantity, free),
+        (Some(o), None) => (o.clone(), o.quantity, false),
+        (None, Some(now)) => now,
+        (None, None) => {
+            return Err(problem(format!(
+                "There is no variant \"{}\".",
+                input.variant
+            )));
+        }
+    };
+    if !(1..=settings.max_per_line).contains(&input.quantity) {
+        return Err(problem(format!(
+            "Order 1 to {} of one variant.",
+            settings.max_per_line
+        )));
+    }
+    line.quantity = input.quantity;
+    if let Some(p) = input.price {
+        line.price = p.0;
+    }
+    Ok((line, left, free))
+}
+
+/// Does a shipping rate reach this address and order?
+fn rate_fits(rate: &Values, to: &Address, items: i64, weight: i64) -> bool {
+    let list = |k: &str| -> Vec<String> {
+        rate.get(k)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|t| t.trim().to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let within = |k: &str, value: &str| {
+        let list = list(k);
+        list.is_empty() || list.contains(&value.trim().to_lowercase())
+    };
+    let squeezed = |t: &str| t.replace([' ', '-'], "").to_lowercase();
+    let postal = squeezed(&to.postal_code);
+    let prefixes = list("postalPrefixes");
+    let from = money::of(rate.get("minSubtotal")).unwrap_or(0);
+    let up_to = money::of(rate.get("maxSubtotal")).unwrap_or(i64::MAX);
+    let most = int(rate, "maxWeight");
+    within("countries", &to.country)
+        && within("regions", &to.region)
+        && (prefixes.is_empty() || prefixes.iter().any(|p| postal.starts_with(&squeezed(p))))
+        && (from..=up_to).contains(&items)
+        && (most == 0 || weight <= most)
+}
+
+fn rate_charge(rate: &Values, items: i64) -> i64 {
+    match money::of(rate.get("freeAbove")) {
+        Some(free) if items >= free => 0,
+        _ => money::of(rate.get("amount")).unwrap_or(0),
+    }
+}
+
+/// Works out an order; nothing is written. `old` is the order being changed.
+async fn work_out(
+    tx: &mut Tx<'_>,
+    input: &Input,
+    old: Option<&Detail>,
+    settings: &Settings,
+) -> ApiResult<Draft> {
+    if input.lines.is_empty() || input.lines.len() > 100 {
+        return Err(bad_field("lines", "Add 1 to 100 products to the order."));
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    let mut left = Vec::new();
+    for (i, l) in input.lines.iter().enumerate() {
+        let (line, stock, free) = line(tx, i, l, old, settings).await?;
+        if lines.iter().any(|x| x.variant == line.variant) {
+            return Err(bad_field(
+                &format!("lines.{i}"),
+                "This product is in the order twice.",
+            ));
+        }
+        lines.push(line);
+        left.push((stock, free));
+    }
+    let items: Vec<Item> = lines
+        .iter()
+        .map(|l| Item {
+            quantity: l.quantity,
+            price: l.price,
+            tax_rate: l.tax_rate,
+        })
+        .collect();
+    let subtotal = items
+        .iter()
+        .map(|i| i128::from(i.quantity) * i128::from(i.price))
+        .sum::<i128>();
+    let subtotal = i64::try_from(subtotal)
+        .ok()
+        .filter(|t| *t <= MAX)
+        .ok_or_else(|| bad_field("lines", "This order is too large."))?;
+    let discount = match input.discount_kind {
+        DiscountKind::Amount => input.discount.0,
+        DiscountKind::Percent if input.discount.0 <= 10_000 => {
+            money::mul_div(subtotal, input.discount.0, 10_000)
+        }
+        DiscountKind::Percent => {
+            return Err(bad_field("discount", "Enter a percentage from 0 to 100."));
+        }
+    };
+    if discount > subtotal {
+        return Err(bad_field(
+            "discount",
+            "The discount is more than the items cost.",
+        ));
+    }
+    if subtotal < settings.min_order {
+        let currency = tx.records.currency(tx.org);
+        return Err(bad_field(
+            "lines",
+            format!(
+                "Orders start at {}.",
+                money::shown(settings.min_order, &currency)
+            ),
+        ));
+    }
+    let net = subtotal - discount;
+    let points = match old {
+        // The points of a placed order stay; only what they pay must still fit.
+        Some(o) if o.points_worth > net => {
+            return Err(bad_field(
+                "lines",
+                "The points used on this order are worth more than its items now.",
+            ));
+        }
+        Some(o) => (o.points_used, o.points_worth),
+        None if input.points == 0 => (0, 0),
+        None => {
+            let who = match input.customer.as_deref().filter(|c| !c.is_empty()) {
+                Some(id) => tx.maybe(customers::MODULE, id).await?,
+                None => None,
+            };
+            let balance = int(customers::needed(who.as_ref())?.values(), "points");
+            (
+                input.points,
+                customers::worth(input.points, balance, net, settings)?,
+            )
+        }
+    };
+    let weight: i64 = lines.iter().map(|l| l.weight * l.quantity).sum();
+    let delivery = input.delivery.cleaned("delivery")?;
+    let mut rates = Vec::new();
+    let mut known = tx
+        .all("shipping-rates", doc! { "values.active": true })
+        .await?;
+    known.sort_by_key(|r| (int(r.values(), "position"), r.view.created_at.clone()));
+    for r in known {
+        let v = r.values();
+        if rate_fits(v, &delivery, net, weight) {
+            rates.push((
+                r.id().to_owned(),
+                s(v, "name").to_owned(),
+                rate_charge(v, net),
+                s(v, "deliveryTime").to_owned(),
+            ));
+        }
+    }
+    let picked = input.shipping_rate.as_deref().filter(|r| !r.is_empty());
+    let (shipping_name, shipping) = match (picked, input.shipping) {
+        (Some(id), None) => match (rates.iter().find(|r| r.0 == id), old) {
+            (Some(r), _) => (r.1.clone(), r.2),
+            (None, Some(o)) if o.shipping_rate.as_deref() == Some(id) => {
+                (o.shipping_name.clone(), o.shipping)
+            }
+            _ => {
+                return Err(bad_field(
+                    "shippingRate",
+                    "This shipping rate does not fit the order.",
+                ));
+            }
+        },
+        (_, Some(own)) => ("Shipping".into(), own.0),
+        (None, None) => (String::new(), 0),
+    };
+    let terms = Terms {
+        discount,
+        points: points.1,
+        shipping,
+        shipping_tax_rate: settings.shipping_tax,
+        inclusive: old.map_or(settings.prices_include_tax, |o| o.inclusive),
+        round: settings.round_total,
+    };
+    let priced = pricing::price(&items, &terms);
+    if priced.total > MAX {
+        return Err(bad_field("lines", "This order is too large."));
+    }
+    for (l, p) in lines.iter_mut().zip(&priced.lines) {
+        (l.gross, l.off, l.tax, l.total) = (p.gross, p.off, p.tax, p.total);
+    }
+    let detail = Detail {
+        lines,
+        delivery,
+        billing: input
+            .billing
+            .as_ref()
+            .map(|b| b.cleaned("billing"))
+            .transpose()?,
+        discount_kind: input.discount_kind,
+        discount_value: input.discount.0,
+        shipping_rate: picked
+            .filter(|_| input.shipping.is_none())
+            .map(str::to_owned),
+        shipping_name,
+        shipping,
+        shipping_tax: priced.shipping_tax,
+        shipping_tax_rate: settings.shipping_tax,
+        inclusive: terms.inclusive,
+        points_used: points.0,
+        points_worth: points.1,
+        subtotal: priced.subtotal,
+        discount: priced.discount,
+        tax: priced.tax,
+        round_off: priced.round_off,
+        total: priced.total,
+        ..Detail::default()
+    };
+    Ok(Draft {
+        detail,
+        left,
+        rates,
+    })
+}
+
+/// What an order would cost, with the shipping rates that fit it and what is left of every line. Nothing is saved.
+pub async fn quote(
+    records: &Records,
+    org: &str,
+    input: &Input,
+    change: Option<&str>,
+) -> ApiResult<Value> {
+    let settings = Settings::of(records, org).await?;
+    let nobody = Actor::person("");
+    let old: Option<Detail> = match change {
+        Some(id) => Some(
+            tx::read(records, org, MODULE, id, MISSING)
+                .await?
+                .detail()?,
+        ),
+        None => None,
+    };
+    // Read in one transaction that is never committed.
+    let mut tx = Tx::begin(records, org, &nobody).await?;
+    let d = work_out(&mut tx, input, old.as_ref(), &settings).await?;
+    let mut out = d.detail.json();
+    for (l, (left, free)) in out["lines"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(d.left)
+    {
+        l["left"] = json!(left);
+        l["short"] = json!(!free && l["quantity"].as_i64().unwrap_or(0) > left);
+    }
+    out["shippingRates"] = d
+        .rates
+        .iter()
+        .map(|(id, name, charge, time)| {
+            json!({ "id": id, "name": name, "amount": money::major(*charge), "deliveryTime": time })
+        })
+        .collect();
+    out["pointsEarned"] = json!(customers::earned_for(
+        d.detail.total - d.detail.shipping,
+        &settings
+    ));
+    Ok(out)
+}
+
+/// The plain fields of the order's record that come from the caller, checked.
+fn header(
+    records: &Records,
+    org: &str,
+    input: &Input,
+    status: &str,
+    number: &str,
+) -> ApiResult<Values> {
+    let mut v = Map::new();
+    let email = input.email.trim().to_lowercase();
+    for (k, t) in [
+        ("number", number),
+        ("status", status),
+        ("customerName", input.name.trim()),
+        ("email", &email),
+        ("phone", input.phone.trim()),
+        ("channel", input.channel.as_deref().unwrap_or_default()),
+        ("discountCode", input.discount_code.trim()),
+        ("reference", input.reference.trim()),
+        ("note", input.note.trim()),
+        ("city", input.delivery.city.trim()),
+    ] {
+        v.insert(k.into(), json!(t));
+    }
+    v.insert("payOnDelivery".into(), json!(input.pay_on_delivery));
+    checked(records, org, MODULE, &v)
+}
+
+/// Fills in the name and contact of a known customer where the caller left them out.
+async fn with_customer(records: &Records, org: &str, input: &Input) -> ApiResult<Input> {
+    let mut input = input.clone();
+    if let Some(id) = input.customer.as_deref().filter(|c| !c.is_empty()) {
+        let c = records
+            .coll(customers::MODULE)
+            .find_one(doc! { "_id": id, "orgId": org, "deletedAt": Bson::Null })
+            .await?
+            .map(Stored::new)
+            .ok_or_else(|| bad_field("customer", "Choose an existing customer."))?;
+        for (to, k) in [
+            (&mut input.name, "name"),
+            (&mut input.email, "email"),
+            (&mut input.phone, "phone"),
+        ] {
+            if to.trim().is_empty() {
+                s(c.values(), k).clone_into(to);
+            }
+        }
+    } else {
+        input.customer = None;
+    }
+    if input.name.trim().is_empty() {
+        if !input.email.trim().is_empty() || !input.phone.trim().is_empty() {
+            return Err(bad_field("name", "Enter the customer's name."));
+        }
+        input.name = "Walk-in customer".into();
+    }
+    Ok(input)
+}
+
+fn leaving(lines: &[Line]) -> Vec<Change> {
+    lines.iter().map(|l| l.change(-l.quantity)).collect()
+}
+
+/// Takes a new order: counts its money, takes its stock and points, and records a payment when it came with one.
+pub async fn place(
+    records: &Records,
+    org: &str,
+    input: &Input,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    let settings = Settings::of(records, org).await?;
+    if !settings.open {
+        return Err(conflict("The shop is closed: new orders are not taken."));
+    }
+    let input = with_customer(records, org, input).await?;
+    header(records, org, &input, "pending", "-")?;
+    if let Some(p) = &input.payment {
+        steps::method(records, org, &p.method)?;
+    }
+    // Once before a number is taken, so that an order that cannot be placed does not use one up.
+    quote(records, org, &input, None).await?;
+    let number = format!(
+        "{}{}",
+        settings.order_prefix,
+        next_number(records, org, MODULE).await?
+    );
+    in_tx!(records, org, actor, |tx| {
+        place_in(tx, &input, &settings, &number).await
+    })
+}
+
+async fn place_in(
+    tx: &mut Tx<'_>,
+    input: &Input,
+    settings: &Settings,
+    number: &str,
+) -> ApiResult<Stored> {
+    let reference = input.reference.trim();
+    if !reference.is_empty() {
+        let filter =
+            doc! { "orgId": tx.org, "deletedAt": Bson::Null, "values.reference": reference };
+        if let Some(o) = tx.find_one(MODULE, filter).await?.map(Stored::new) {
+            return Err(conflict(format!(
+                "Order {} already has the reference {reference}.",
+                s(o.values(), "number")
+            )));
+        }
+    }
+    let mut d = work_out(tx, input, None, settings).await?.detail;
+    let mut values = header(tx.records, tx.org, input, "pending", number)?;
+    let who = Who {
+        id: input.customer.as_deref(),
+        name: input.name.trim(),
+        email: s(&values, "email"),
+        phone: s(&values, "phone"),
+        address: d.delivery.values(),
+    };
+    let customer = customers::for_order(tx, &who).await?;
+    let customer = customer.as_ref().map(|c| c.id().to_owned());
+    values.insert("customer".into(), json!(customer));
+    let sold = Why {
+        kind: "sold",
+        order: Some(number),
+        ..Why::default()
+    };
+    stock::shift(tx, &leaving(&d.lines), &sold, settings).await?;
+    if let (Some(c), true) = (&customer, d.points_used > 0) {
+        let note = "Used on an order";
+        customers::points(tx, c, "used", -d.points_used, Some(number), note).await?;
+    }
+    d.event(tx, "placed", "Order placed", "");
+    let paid = input.payment.as_ref().map(|p| (p, d.total));
+    if let Some((p, amount)) = paid.filter(|(_, total)| *total > 0) {
+        d.paid = amount;
+        let text = steps::money_text(tx, "Paid", amount, &p.method);
+        d.event(tx, "payment", &text, &p.reference);
+    }
+    if d.due(false) == 0 {
+        values.insert("status".into(), json!("paid"));
+    }
+    put_figures(&mut values, &d);
+    let order = tx.create(MODULE, &values, Some(&d), true).await?;
+    if let Some((p, amount)) = paid.filter(|(_, total)| *total > 0) {
+        steps::record(tx, &order, "payment", amount, &p.method, &p.reference, "").await?;
+    }
+    if let Some(c) = &customer {
+        customers::recount(tx, c).await?;
+    }
+    Ok(order)
+}
+
+/// Changes what was ordered, for an order that waits for its payment.
+pub async fn change(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Input,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    let settings = Settings::of(records, org).await?;
+    let mut input = with_customer(records, org, input).await?;
+    input.payment = None;
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        same_version(&before, input.version)?;
+        if s(before.values(), "status") != "pending" {
+            return Err(conflict(
+                "Only an order that waits for its payment can be changed. Cancel it or make a return instead.",
+            ));
+        }
+        let old: Detail = before.detail()?;
+        let mut d = work_out(tx, &input, Some(&old), &settings).await?.detail;
+        (d.paid, d.refunded) = (old.paid, old.refunded);
+        d.events.clone_from(&old.events);
+        if d.total < d.paid - d.refunded {
+            return Err(conflict(
+                "The order would cost less than what is already paid. Give money back first.",
+            ));
+        }
+        let number = s(before.values(), "number").to_owned();
+        let mut pieces: HashMap<&str, (i64, &Line)> = HashMap::new();
+        for l in &old.lines {
+            pieces.insert(&l.variant, (l.quantity, l));
+        }
+        for l in &d.lines {
+            pieces.entry(&l.variant).or_insert((0, l)).0 -= l.quantity;
+        }
+        let moved: Vec<Change> = pieces.values().map(|(n, l)| l.change(*n)).collect();
+        let why = Why {
+            kind: "order-changed",
+            order: Some(&number),
+            ..Why::default()
+        };
+        stock::shift(tx, &moved, &why, &settings).await?;
+        d.event(tx, "changed", "Order changed", "");
+        let mut values = header(tx.records, tx.org, &input, "pending", &number)?;
+        // The customer of an order stays; contact details may differ.
+        values.insert("customer".into(), before.values()["customer"].clone());
+        if d.due(false) == 0 {
+            values.insert("status".into(), json!("paid"));
+        }
+        put_figures(&mut values, &d);
+        let saved = tx
+            .save(MODULE, &before, &values, Some(&d), Save::Change)
+            .await?;
+        if let Some(c) = opt(&values, "customer") {
+            customers::recount(tx, c).await?;
+        }
+        Ok(saved)
+    })
+}
+
+/// Changes where an order goes and whom to ask, until it is sent.
+pub async fn contact(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Contact,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        same_version(&before, input.version)?;
+        if !["pending", "paid", "packed"].contains(&s(before.values(), "status")) {
+            return Err(conflict("The order has already been sent or cancelled."));
+        }
+        let mut d: Detail = before.detail()?;
+        let mut values = before.values().clone();
+        for (k, t) in [
+            ("customerName", &input.name),
+            ("email", &input.email),
+            ("phone", &input.phone),
+            ("note", &input.note),
+        ] {
+            if let Some(t) = t {
+                values.insert(k.into(), json!(t));
+            }
+        }
+        if let Some(a) = &input.delivery {
+            d.delivery = a.cleaned("delivery")?;
+            values.insert("city".into(), json!(d.delivery.city));
+        }
+        if let Some(a) = &input.billing {
+            d.billing = Some(a.cleaned("billing")?).filter(|a| *a != Address::default());
+        }
+        d.event(tx, "changed", "Delivery details changed", "");
+        tx.save(MODULE, &before, &values, Some(&d), Save::Change)
+            .await
+    })
+}
+
+/// Keeps a note on the order's timeline.
+pub async fn note(
+    records: &Records,
+    org: &str,
+    id: &str,
+    text: &str,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    let text = clean(text, 1000, "note")?;
+    if text.is_empty() {
+        return Err(bad_field("note", "Write the note first."));
+    }
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        let mut d: Detail = before.detail()?;
+        d.event(tx, "note", "Note", &text);
+        tx.save(MODULE, &before, before.values(), Some(&d), Save::Figure)
+            .await
+    })
+}
+
+/// What can be done with an order now.
+fn actions(values: &Values, d: &Detail, settings: &Settings) -> Value {
+    let status = s(values, "status");
+    let open = ["pending", "paid", "packed"].contains(&status);
+    let cancelled = status == "cancelled";
+    let due = d.due(cancelled);
+    let may_go = due == 0 || yes(values, "payOnDelivery");
+    let late = returns::too_late(values, settings);
+    json!({
+        "change": status == "pending",
+        "contact": open,
+        "pack": matches!(status, "pending" | "paid") && may_go,
+        "ship": open && may_go,
+        "deliver": status == "shipped",
+        "track": status == "shipped",
+        "cancel": open,
+        "pay": due > 0,
+        "refund": d.paid > d.refunded,
+        "return": settings.returns_on && status == "delivered" && !late,
+        "lateReturn": settings.returns_on && status == "delivered" && late,
+    })
+}
+
+/// An order as its page, the invoice and the tools show it.
+pub async fn view(records: &Records, org: &str, o: &Stored) -> ApiResult<Value> {
+    let settings = Settings::of(records, org).await?;
+    let d: Detail = o.detail()?;
+    let mut record = [o.view.clone()];
+    records
+        .with_refs(org, records.module(MODULE)?, &mut record)
+        .await?;
+    let mut out = d.json();
+    out["record"] = record[0].json();
+    out["actions"] = actions(o.values(), &d, &settings);
+    out["refundable"] = money::major(d.paid - d.refunded);
+    for module in ["payments", "returns"] {
+        let filter = doc! { "orgId": org, "deletedAt": Bson::Null, "values.order": o.id() };
+        let docs: Vec<Document> = records
+            .coll(module)
+            .find(filter)
+            .sort(doc! { "createdAt": 1 })
+            .await?
+            .try_collect()
+            .await?;
+        out[module] = docs
+            .into_iter()
+            .map(|d| Stored::new(d).view.json())
+            .collect();
+    }
+    let shop = settings.json();
+    out["shop"] = [
+        "shopName",
+        "legalName",
+        "taxNumber",
+        "address",
+        "email",
+        "phone",
+        "website",
+        "invoiceNote",
+    ]
+    .into_iter()
+    .map(|k| (k.to_owned(), shop[k].clone()))
+    .collect::<Map<_, _>>()
+    .into();
+    Ok(out)
+}
+
+/// The order with this record id or number.
+pub async fn find(records: &Records, org: &str, key: &str) -> ApiResult<Stored> {
+    records
+        .coll(MODULE)
+        .find_one(doc! { "orgId": org, "deletedAt": Bson::Null, "$or": [{ "_id": key }, { "values.number": key.trim().to_uppercase() }] })
+        .await?
+        .map(Stored::new)
+        .ok_or_else(|| ApiError::not_found(MISSING))
+}
+
+/// A product's sales of the last 30 days, without cancelled orders: `{ orders, units, sales }`.
+pub async fn sales_of(records: &Records, org: &str, product: &str) -> ApiResult<Value> {
+    let since = mongodb::bson::DateTime::from_millis(
+        mongodb::bson::DateTime::now().timestamp_millis() - 30 * 86_400_000,
+    );
+    let rows: Vec<Document> = records
+        .coll(MODULE)
+        .aggregate([
+            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "createdAt": { "$gte": since }, "values.status": { "$ne": "cancelled" }, "detail.lines.product": product } },
+            doc! { "$unwind": "$detail.lines" },
+            doc! { "$match": { "detail.lines.product": product } },
+            doc! { "$group": { "_id": "$_id", "units": { "$sum": "$detail.lines.quantity" }, "sales": { "$sum": "$detail.lines.total" } } },
+            doc! { "$group": { "_id": Bson::Null, "orders": { "$sum": 1_i64 }, "units": { "$sum": "$units" }, "sales": { "$sum": "$sales" } } },
+        ])
+        .await?
+        .try_collect()
+        .await?;
+    let of = |k: &str| rows.first().and_then(|r| r.get_i64(k).ok()).unwrap_or(0);
+    Ok(json!({ "orders": of("orders"), "units": of("units"), "sales": money::major(of("sales")) }))
+}
+
+impl Detail {
+    /// Writes one line of the order's timeline.
+    pub fn event(&mut self, tx: &Tx<'_>, kind: &str, text: &str, note: &str) {
+        self.events.push(Event {
+            at: now_iso(),
+            kind: kind.to_owned(),
+            text: text.to_owned(),
+            note: note.trim().to_owned(),
+            by: tx.actor.email.clone(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rate(v: Value) -> Values {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn finds_the_rates_that_fit() {
+        let to = Address {
+            country: "India".into(),
+            region: "Uttar Pradesh".into(),
+            postal_code: "226 001".into(),
+            ..Address::default()
+        };
+        let fits = |v: Value| rate_fits(&rate(v), &to, 50_000, 900);
+        assert!(fits(json!({ "amount": 50 })));
+        assert!(fits(
+            json!({ "countries": ["india"], "regions": ["uttar pradesh"], "postalPrefixes": ["226"] })
+        ));
+        assert!(!fits(json!({ "countries": ["Nepal"] })));
+        assert!(!fits(json!({ "regions": ["Bihar"] })));
+        assert!(!fits(json!({ "postalPrefixes": ["110", "2267"] })));
+        assert!(!fits(json!({ "minSubtotal": 500.01 })));
+        assert!(!fits(json!({ "maxSubtotal": 499.99 })));
+        assert!(fits(
+            json!({ "minSubtotal": 500, "maxSubtotal": 500, "maxWeight": 900 })
+        ));
+        assert!(!fits(json!({ "maxWeight": 899 })));
+        let r = rate(json!({ "amount": 49.5, "freeAbove": 999 }));
+        assert_eq!(
+            (rate_charge(&r, 99_899), rate_charge(&r, 99_900)),
+            (4950, 0)
+        );
+    }
+}

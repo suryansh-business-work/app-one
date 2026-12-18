@@ -22,6 +22,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
+import { t } from '../i18n/texts.ts';
 import { canManage, sectionPath } from '../context.ts';
 import { tokens } from '../theme.ts';
 import type { PortalDefinition, Section, Session, SessionOrg } from '../types.ts';
@@ -51,11 +52,11 @@ export function Header({ session, org, portalName, section, onMenu }: HeaderProp
       component="header"
       sx={{ position: 'sticky', top: 0, zIndex: 'appBar', height: HEADER_HEIGHT, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5, px: { xs: 0.5, sm: 1.5 }, bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
     >
-      {onMenu && <IconButton aria-label="Open navigation" onClick={onMenu}><Menu fontSize="small" /></IconButton>}
+      {onMenu && <IconButton aria-label={t('Open navigation')} onClick={onMenu}><Menu fontSize="small" /></IconButton>}
       {org && <OrgAvatar org={org} size={26} />}
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flexGrow: 1 }}>
         <OrgSwitcher orgs={session.orgs} current={org} section={section}>
-          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: { xs: 110, sm: 240 } }}>{org?.name ?? 'Organizations'}</Box>
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: { xs: 110, sm: 240 } }}>{org?.name ?? t('Organizations')}</Box>
         </OrgSwitcher>
         <Typography component="span" sx={{ color: 'text.secondary', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
           <Box component="span" sx={{ color: tokens.borderStrong, mr: 0.75 }} aria-hidden>·</Box>{portalName}
@@ -63,7 +64,7 @@ export function Header({ session, org, portalName, section, onMenu }: HeaderProp
       </Box>
       {org && <AppLauncher apps={session.apps} org={org} currentId={session.portal.id} />}
       <ThemeToggle />
-      <UserMenu session={session} />
+      <UserMenu session={session} org={org} />
     </Box>
   );
 }
@@ -138,24 +139,24 @@ export function NavList({ sections, org, active, mode, closed, onToggleGroup, on
       <Box sx={{ px: 1, pt: 1, display: 'flex', justifyContent: 'center' }}>
         {full ? (
           <TextField
-            size="small" fullWidth placeholder="Search menu" value={query} inputRef={input}
+            size="small" fullWidth placeholder={t('Search menu')} value={query} inputRef={input}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Escape') setQuery(''); }}
             slotProps={{
-              htmlInput: { 'aria-label': 'Search menu' },
+              htmlInput: { 'aria-label': t('Search menu') },
               input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> },
             }}
           />
         ) : (
-          <Tooltip title="Search menu" placement="right">
-            <IconButton aria-label="Search menu" onClick={openSearch} sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+          <Tooltip title={t('Search menu')} placement="right">
+            <IconButton aria-label={t('Search menu')} onClick={openSearch} sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
               <Search fontSize="small" />
             </IconButton>
           </Tooltip>
         )}
       </Box>
-      <List component="nav" aria-label="Sections" sx={{ px: 1, py: 1, overflowY: 'auto', flexGrow: 1 }}>
-        {shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 1, py: 0.5 }}>Nothing matches “{query.trim()}”.</Typography>}
+      <List component="nav" aria-label={t('Sections')} sx={{ px: 1, py: 1, overflowY: 'auto', flexGrow: 1 }}>
+        {shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ px: 1, py: 0.5 }}>{t('Nothing matches “{{search}}”.', { search: query.trim() })}</Typography>}
         {shown.map((section, index) => {
           const selected = section.id === active;
           const group = section.group ?? null;
@@ -194,8 +195,8 @@ export function NavList({ sections, org, active, mode, closed, onToggleGroup, on
       </List>
       {onMode && (
         <Box sx={{ p: 1, display: 'flex', justifyContent: full ? 'flex-end' : 'center', borderTop: 1, borderColor: 'divider' }}>
-          <Tooltip title={full ? 'Collapse to icons' : 'Expand menu'} placement="right">
-            <IconButton onClick={() => onMode(full ? 'icon' : 'full')} aria-label={full ? 'Collapse menu to icons' : 'Expand menu'} sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+          <Tooltip title={full ? t('Collapse to icons') : t('Expand menu')} placement="right">
+            <IconButton onClick={() => onMode(full ? 'icon' : 'full')} aria-label={full ? t('Collapse menu to icons') : t('Expand menu')} sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
               {full ? <ChevronLeft fontSize="small" /> : <ChevronRight fontSize="small" />}
             </IconButton>
           </Tooltip>
@@ -231,7 +232,7 @@ export function Shell({ definition, session, org, section, children }: ShellProp
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
           <Box
-            component="aside" aria-label="Menu"
+            component="aside" aria-label={t('Menu')}
             sx={{ width, flexShrink: 0, borderRight: 1, borderColor: 'divider', bgcolor: 'background.paper', transition: 'width 200ms ease', '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}
           >
             <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

@@ -1,0 +1,507 @@
+//! The shop's API (under /api/o/{org}/shop, behind the engine's write guard). Whoever may open the portal runs the
+//! shop: catalogue, stock, orders and returns. What gives money or points away, deletes, or changes how the shop
+//! works is for the organization's owners and admins.
+
+use crate::ai;
+use crate::customers;
+use crate::dashboard::{self, Query as DashboardQuery};
+use crate::orders::{self, steps};
+use crate::products;
+use crate::returns;
+use crate::reviews;
+use crate::settings::{Patch, Settings};
+use crate::stock::{self, LevelQuery};
+use crate::tx;
+use crate::util::managers_only;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::http::{AppState, limited};
+use portal_engine::records::{Actor, Records};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+type Answer = ApiResult<Json<Value>>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/o/{org}/shop/dashboard", get(show_dashboard))
+        .route("/o/{org}/shop/settings", get(settings).put(save_settings))
+        .route("/o/{org}/shop/products", post(create_product))
+        .route("/o/{org}/shop/products/status", post(product_status))
+        .route(
+            "/o/{org}/shop/products/{id}",
+            get(product).put(save_product).delete(delete_product),
+        )
+        .route(
+            "/o/{org}/shop/products/{id}/duplicate",
+            post(duplicate_product),
+        )
+        .route("/o/{org}/shop/products/{id}/describe", post(describe))
+        .route("/o/{org}/shop/stock", get(levels).post(adjust_stock))
+        .route("/o/{org}/shop/orders", post(place_order))
+        .route("/o/{org}/shop/orders/quote", post(quote))
+        .route("/o/{org}/shop/orders/{id}", get(order).put(change_order))
+        .route("/o/{org}/shop/orders/{id}/quote", post(quote_change))
+        .route("/o/{org}/shop/orders/{id}/contact", post(contact))
+        .route("/o/{org}/shop/orders/{id}/status", post(order_status))
+        .route("/o/{org}/shop/orders/{id}/payments", post(pay))
+        .route("/o/{org}/shop/orders/{id}/refunds", post(refund))
+        .route("/o/{org}/shop/orders/{id}/cancel", post(cancel))
+        .route("/o/{org}/shop/orders/{id}/notes", post(add_note))
+        .route("/o/{org}/shop/returns", post(open_return))
+        .route("/o/{org}/shop/returns/{id}", get(show_return))
+        .route("/o/{org}/shop/returns/{id}/status", post(return_status))
+        .route("/o/{org}/shop/returns/{id}/refund", post(refund_return))
+        .route("/o/{org}/shop/customers", post(create_customer))
+        .route(
+            "/o/{org}/shop/customers/{id}",
+            get(customer).put(save_customer).delete(delete_customer),
+        )
+        .route("/o/{org}/shop/reviews", post(add_review))
+        .route(
+            "/o/{org}/shop/reviews/{id}",
+            post(moderate).delete(delete_review),
+        )
+        .route("/o/{org}/shop/loyalty", get(loyalty).post(adjust_points))
+}
+
+/// Who asks, in which organization.
+struct Staff {
+    records: Records,
+    actor: Actor,
+    /// Owner or admin of the organization (or of the platform).
+    manager: bool,
+}
+
+impl Staff {
+    async fn of(st: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Self> {
+        let (user, access) = st.org(headers, org).await?;
+        Ok(Self {
+            records: st.records.clone(),
+            manager: !limited(&user, &access),
+            actor: Actor::person(&user.email),
+        })
+    }
+    fn must_manage(&self, what: &str) -> ApiResult<()> {
+        if self.manager {
+            Ok(())
+        } else {
+            Err(managers_only(what))
+        }
+    }
+}
+
+/// The JSON body as `T`, or 400 saying what is wrong with it.
+fn read<T: DeserializeOwned>(body: Value) -> ApiResult<T> {
+    serde_json::from_value(body)
+        .map_err(|e| ApiError::bad_request(format!("The request is not right: {e}.")))
+}
+
+type One = Path<(String, String)>;
+
+async fn show_dashboard(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<DashboardQuery>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(dashboard::dashboard(&w.records, &org, &q).await?))
+}
+
+async fn settings(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(Settings::of(&w.records, &org).await?.json()))
+}
+
+async fn save_settings(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("change the shop settings")?;
+    let patch: Patch = read(body)?;
+    Ok(Json(
+        change_settings(&w.records, &org, patch, &w.actor).await?,
+    ))
+}
+
+/// Saves the settings; a new low-stock level counts for every product at once.
+pub async fn change_settings(
+    records: &Records,
+    org: &str,
+    patch: Patch,
+    actor: &Actor,
+) -> ApiResult<Value> {
+    let before = Settings::of(records, org).await?;
+    let after = Settings::save(records, org, patch, &actor.email).await?;
+    if after.low_stock_at != before.low_stock_at {
+        products::new_low_level(records, org, actor).await?;
+    }
+    Ok(after.json())
+}
+
+async fn create_product(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let p = products::save(&w.records, &org, None, &read(body)?, &w.actor).await?;
+    Ok(Json(products::view(&w.records, &org, &p).await?))
+}
+
+async fn product(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(full_product(&w.records, &org, &id).await?))
+}
+
+/// A product with its sales of the last 30 days.
+pub async fn full_product(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
+    let p = tx::read(records, org, products::MODULE, id, products::MISSING).await?;
+    let mut out = products::view(records, org, &p).await?;
+    out["recent"] = orders::sales_of(records, org, id).await?;
+    Ok(out)
+}
+
+async fn save_product(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let p = products::save(&w.records, &org, Some(&id), &read(body)?, &w.actor).await?;
+    Ok(Json(products::view(&w.records, &org, &p).await?))
+}
+
+async fn delete_product(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("delete products")?;
+    products::delete(&w.records, &org, &id, &w.actor).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn duplicate_product(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let p = products::duplicate(&w.records, &org, &id, &w.actor).await?;
+    Ok(Json(products::view(&w.records, &org, &p).await?))
+}
+
+#[derive(Deserialize)]
+struct StatusBody {
+    ids: Vec<String>,
+    status: String,
+}
+
+async fn product_status(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: StatusBody = read(body)?;
+    let results = products::set_status(&w.records, &org, &b.ids, &b.status, &w.actor).await?;
+    Ok(Json(json!({ "results": results })))
+}
+
+#[derive(Deserialize)]
+struct DescribeBody {
+    #[serde(default)]
+    notes: String,
+}
+
+async fn describe(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: DescribeBody = read(body)?;
+    let t = ai::describe(&w.records, &org, &id, &b.notes, &w.actor.email).await?;
+    Ok(Json(json!(t)))
+}
+
+async fn levels(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    Query(q): Query<LevelQuery>,
+    h: HeaderMap,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(stock::levels(&w.records, &org, &q).await?))
+}
+
+async fn adjust_stock(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let lines = stock::adjust(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(json!({ "lines": lines })))
+}
+
+async fn place_order(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = orders::place(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn quote(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(
+        orders::quote(&w.records, &org, &read(body)?, None).await?,
+    ))
+}
+
+async fn quote_change(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(
+        orders::quote(&w.records, &org, &read(body)?, Some(&id)).await?,
+    ))
+}
+
+async fn order(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = orders::find(&w.records, &org, &id).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn change_order(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = orders::change(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn contact(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = orders::contact(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn order_status(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = steps::step(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn pay(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let o = steps::pay(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn refund(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("give money back")?;
+    let o = steps::refund(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn cancel(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: steps::Cancel = read(body)?;
+    if b.refund.is_some() {
+        w.must_manage("give money back")?;
+    }
+    let o = steps::cancel(&w.records, &org, &id, &b, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+#[derive(Deserialize)]
+struct NoteBody {
+    note: String,
+}
+
+async fn add_note(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let b: NoteBody = read(body)?;
+    let o = orders::note(&w.records, &org, &id, &b.note, &w.actor).await?;
+    Ok(Json(orders::view(&w.records, &org, &o).await?))
+}
+
+async fn open_return(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let r = returns::open(&w.records, &org, &read(body)?, w.manager, &w.actor).await?;
+    Ok(Json(returns::view(&w.records, &org, &r).await?))
+}
+
+async fn show_return(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let r = tx::read(&w.records, &org, returns::MODULE, &id, returns::MISSING).await?;
+    Ok(Json(returns::view(&w.records, &org, &r).await?))
+}
+
+async fn return_status(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let r = returns::step(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(returns::view(&w.records, &org, &r).await?))
+}
+
+async fn refund_return(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("give money back")?;
+    let r = returns::refund(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(returns::view(&w.records, &org, &r).await?))
+}
+
+async fn create_customer(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let c = customers::save(&w.records, &org, None, &read(body)?, &w.actor).await?;
+    Ok(Json(c.view.json()))
+}
+
+async fn customer(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(customers::view(&w.records, &org, &id).await?))
+}
+
+async fn save_customer(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let c = customers::save(&w.records, &org, Some(&id), &read(body)?, &w.actor).await?;
+    Ok(Json(c.view.json()))
+}
+
+async fn delete_customer(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("delete customers")?;
+    customers::delete(&w.records, &org, &id, &w.actor).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn add_review(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let r = reviews::add(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(r.view.json()))
+}
+
+async fn moderate(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let r = reviews::moderate(&w.records, &org, &id, &read(body)?, &w.actor).await?;
+    Ok(Json(r.view.json()))
+}
+
+async fn delete_review(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("delete reviews")?;
+    reviews::delete(&w.records, &org, &id, &w.actor).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn loyalty(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(customers::loyalty(&w.records, &org).await?))
+}
+
+async fn adjust_points(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("give or take points")?;
+    Ok(Json(
+        customers::adjust(&w.records, &org, &read(body)?, &w.actor).await?,
+    ))
+}

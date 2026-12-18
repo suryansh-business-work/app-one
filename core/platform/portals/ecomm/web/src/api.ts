@@ -1,0 +1,99 @@
+/** What the shop's API answers (`/api/o/:org/shop/…`, see the portal README). Amounts are in whole units of the currency. */
+import type { FileValue, PortalRecord } from '@dashapp/platform-ui';
+
+export type Address = {
+  name: string; phone: string; line1: string; line2: string; city: string; region: string; postalCode: string; country: string;
+};
+export const ADDRESS_PARTS = ['name', 'phone', 'line1', 'line2', 'city', 'region', 'postalCode', 'country'] as const;
+export const NO_ADDRESS: Address = { name: '', phone: '', line1: '', line2: '', city: '', region: '', postalCode: '', country: '' };
+
+export type OrderLine = {
+  product: string; variant: string; name: string; options: string; title: string; sku: string; image: string | null; quantity: number;
+  price: number; taxName: string; taxCode: string; taxRate: number; gross: number; off: number; tax: number; total: number; returnable: boolean;
+};
+export type TimelineEvent = { at: string; kind: string; text: string; note: string; by: string };
+
+/** The money of an order or of a quote. */
+export type Figures = {
+  subtotal: number; discount: number; pointsUsed: number; pointsWorth: number; pointsEarned: number; shipping: number; shippingName: string;
+  shippingTax: number; pricesIncludeTax: boolean; tax: number; taxes: Array<{ name: string; rate: number; taxable: number; tax: number }>;
+  roundOff: { minus: boolean; amount: number }; total: number;
+};
+export type Quote = Figures & {
+  lines: Array<OrderLine & { left: number; short: boolean }>;
+  shippingRates: Array<{ id: string; name: string; amount: number; deliveryTime: string | null }>;
+};
+export type Shop = {
+  shopName: string; legalName: string; taxNumber: string; address: string; email: string; phone: string; website: string; invoiceNote: string;
+};
+export type OrderAction = 'change' | 'contact' | 'pack' | 'ship' | 'deliver' | 'track' | 'cancel' | 'pay' | 'refund' | 'return' | 'lateReturn';
+export type Order = Figures & {
+  record: PortalRecord; lines: OrderLine[]; delivery: Address; billing: Address | null; discountKind: 'amount' | 'percent'; discountValue: number;
+  shippingRate: string | null; events: TimelineEvent[]; actions: Record<OrderAction, boolean>; refundable: number;
+  payments: PortalRecord[]; returns: PortalRecord[]; shop: Shop;
+};
+
+export type ReturnLine = { product: string; variant: string; title: string; sku: string; image: string | null; quantity: number; amount: number; restocked: number };
+export type Return = {
+  record: PortalRecord; lines: ReturnLine[]; events: TimelineEvent[]; worth: number;
+  actions: Record<'approve' | 'reject' | 'receive' | 'refund' | 'close', boolean>;
+};
+
+export type Customer = {
+  record: PortalRecord; orders: PortalRecord[]; returns: PortalRecord[]; reviews: PortalRecord[]; points: PortalRecord[]; pointsWorth: number; loyaltyOn: boolean;
+};
+
+export type Variant = {
+  id: string; sku: string; barcode: string; options: string[]; label: string; price: number; compareAtPrice: number | null; cost: number | null;
+  weight: number | null; image: string | null; active: boolean; stock: number;
+};
+export type Pair = { name: string; value: string };
+export type Content = { highlights: string[]; specifications: Pair[]; questions: Pair[]; howToUse: string; care: string };
+export type Product = {
+  record: PortalRecord; options: Array<{ name: string; values: string[] }>; variants: Variant[]; content: Content;
+  checks: Array<{ id: string; label: string; ok: boolean; needed: boolean }>; lowStockAt: number;
+  recent?: { orders: number; units: number; sales: number };
+};
+/** What the AI writer suggests. */
+export type Texts = Content & { shortDescription: string; description: string; seoTitle: string; seoDescription: string };
+
+export type Level = {
+  product: string; name: string; status: string; variant: string; label: string; sku: string; barcode: string; price: number; stock: number;
+  lowStockAt: number; state: string; backorder: boolean; image: string | null;
+};
+export type Levels = { items: Level[]; total: number };
+
+export type Loyalty = {
+  on: boolean; members: number; outstanding: number; worth: number; earned: number; used: number; givenBack: number; takenBack: number; adjusted: number;
+  top: PortalRecord[];
+};
+
+type Slice = { value: string; label: string; count: number; sales: number };
+export type TodoKey = 'pack' | 'ship' | 'deliver' | 'unpaid' | 'owed' | 'returns' | 'reviews' | 'out' | 'low';
+export type Dashboard = {
+  days: number; from: string; to: string; currency: string; open: boolean; sales: number; salesBefore: number; orders: number; ordersBefore: number;
+  average: number; averageBefore: number; units: number; refunded: number; buyers: number; newCustomers: number; cancelled: number;
+  trend: Array<{ day: string; sales: number; orders: number }>; byStatus: Slice[]; byChannel: Slice[];
+  topProducts: Array<{ product: string; name: string; image: string | null; units: number; sales: number }>; lowStock: Level[]; todo: Record<TodoKey, number>;
+};
+
+export type Settings = {
+  version: number; shopName: string; legalName: string; taxNumber: string; address: string; email: string; phone: string; website: string; invoiceNote: string;
+  open: boolean; orderPrefix: string; returnPrefix: string; skuPrefix: string; pricesIncludeTax: boolean; shippingTax: number; roundTotal: boolean;
+  lowStockAt: number; minOrder: number; maxPerLine: number; restockOnCancel: boolean; returnsOn: boolean; returnDays: number; publishNeeds: string[];
+  loyaltyOn: boolean; spendPerPoint: number; pointValue: number; minPoints: number; maxPointsPercent: number;
+};
+
+/** A record's value as text ('' for none). */
+export const text = (record: PortalRecord, key: string): string => {
+  const value = record.values[key];
+  return value === null || value === undefined ? '' : String(value);
+};
+export const num = (record: PortalRecord, key: string): number => Number(record.values[key] ?? 0);
+export const yes = (record: PortalRecord, key: string): boolean => record.values[key] === true;
+export const photosOf = (record: PortalRecord): FileValue[] => (record.values.images ?? []) as FileValue[];
+
+/** An amount typed with at most two decimals. */
+export const isAmount = (value: string): boolean => /^\d{1,10}(\.\d{1,2})?$/.test(value.trim());
+/** A whole number from 0. */
+export const isCount = (value: string): boolean => /^\d{1,9}$/.test(value.trim());

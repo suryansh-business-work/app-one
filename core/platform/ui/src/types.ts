@@ -120,8 +120,20 @@ export type PortalDefinition = {
 export type OrgRole = 'owner' | 'admin' | 'member';
 /** What an organization changed: the lists it made its own, by id, and its currency. */
 export type OrgSetup = { lists: Record<string, FieldOption[]>; currency: string };
-/** `setup`: null when the organization uses everything as defined. */
-export type SessionOrg = { slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null };
+/** A language people can choose: its code (`hi`), and its name in English and in itself. */
+export type Language = { code: string; name: string; nativeName: string; rtl: boolean };
+/**
+ * The languages of an organization and the one this person reads it in: `locale` is `chosen` while the organization
+ * offers it, else its `default`. `version` names the approved texts ('' while there are none).
+ */
+export type SessionLanguages = {
+  default: string; languages: Language[]; locale: string; chosen: string | null; version: string;
+  dateFormat: string | null; timeFormat: string | null;
+};
+/** `setup`: null when the organization uses everything as defined. `i18n`: null while it set no language and no date format. */
+export type SessionOrg = {
+  slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null; i18n?: SessionLanguages | null;
+};
 export type SessionApp = { id: string; name: string; group: string; summary: string; url: string };
 
 export type Session = {

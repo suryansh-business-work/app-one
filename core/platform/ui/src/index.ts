@@ -3,6 +3,9 @@ export { ApiError, errorMessage, fileUrl, listQuery, moduleApi, orgApi, recordAp
 export { canManage, sectionPath, usePortal } from './context.ts';
 export * as dates from './dates.ts';
 export { currencySymbol, displayValue, formatDate, formatDateTime, formatValue, moneyLabel, orgCurrency } from './format.ts';
+// Language (README, "Languages"): `t()` for the texts of a page, and dates and numbers as the organization writes them.
+export { msg, t, tn, uiLanguage, uiLocale, type Translated, type UiLanguage, type Vars } from './i18n/texts.ts';
+export { countryName, dateText, dateTimeText, formatPattern, numberText, relativeText } from './i18n/formats.ts';
 export { offered, useChoices, withSetup, type Choices } from './setup.ts';
 export { useDebounced } from './hooks.ts';
 export { Card, Empty, formatMoney, KeyValues, Loading, Problem, Stat, StatusChip, type Tone } from './kit/display.tsx';

@@ -137,10 +137,39 @@ impl Harness {
         }
     }
 
-    /// An MCP client of this portal's tools (the engine's and the extension's), as `/mcp` serves them, over an
-    /// in-memory connection: initialized, without HTTP or the bearer token.
+    /// An MCP client of this portal's tools (the engine's and the extension's) as the operator, over an in-memory
+    /// connection: initialized, without HTTP or the bearer token.
     pub async fn mcp(&self) -> McpClient {
-        let mcp = crate::mcp::PortalMcp::new(self.state.clone()).expect("MCP tools");
+        self.mcp_for(crate::mcp_access::Caller::Operator).await
+    }
+
+    /// [`Harness::mcp`] as the AI app of `email` in `org`, allowed to change data when `write`. The person must be a
+    /// member there (`member_event`) and the organization's MCP settings must let them.
+    pub async fn mcp_as(&self, org: &str, email: &str, write: bool) -> McpClient {
+        let grant = crate::mcp_access::Grant {
+            id: "harness".into(),
+            org: org.into(),
+            email: email.into(),
+            name: "Tester".into(),
+            client: "Harness".into(),
+            portals: vec![self.records.def.id.clone()],
+            write,
+            hash: None,
+            expires_at: i64::MAX,
+            revoked: false,
+            version: 1,
+        };
+        let person = crate::mcp_access::person(&self.state, &grant)
+            .await
+            .expect("this person may use MCP here");
+        self.mcp_for(crate::mcp_access::Caller::Person(Arc::new(person)))
+            .await
+    }
+
+    async fn mcp_for(&self, caller: crate::mcp_access::Caller) -> McpClient {
+        let mcp = crate::mcp::PortalMcp::new(self.state.clone())
+            .expect("MCP tools")
+            .for_caller(caller);
         let (client, server) = tokio::io::duplex(1 << 20);
         tokio::spawn(async move {
             if let Ok(running) = rmcp::serve_server(mcp, server).await {

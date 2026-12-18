@@ -10,6 +10,7 @@ import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import { Component, useEffect, useId, useRef, type ErrorInfo, type KeyboardEvent, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 
 /** Catches a render error inside a panel so one broken drawer never blanks the page. */
 export class PanelBoundary extends Component<{ children: ReactNode; onReset?: () => void }, { error: Error | null }> {
@@ -23,8 +24,8 @@ export class PanelBoundary extends Component<{ children: ReactNode; onReset?: ()
   override render() {
     if (!this.state.error) return this.props.children;
     return (
-      <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => { this.setState({ error: null }); this.props.onReset?.(); }}>Try again</Button>}>
-        This panel could not be shown: {this.state.error.message}
+      <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => { this.setState({ error: null }); this.props.onReset?.(); }}>{t('Try again')}</Button>}>
+        {t('This panel could not be shown: {{message}}', { message: this.state.error.message })}
       </Alert>
     );
   }
@@ -40,7 +41,7 @@ function DrawerHeader({ title, titleId, subtitle, actions, onClose }: HeaderProp
         {subtitle && <Typography variant="caption" color="text.secondary" component="div" noWrap>{subtitle}</Typography>}
       </Box>
       {actions}
-      <IconButton aria-label="Close" onClick={onClose}><Close fontSize="small" /></IconButton>
+      <IconButton aria-label={t('Close')} onClick={onClose}><Close fontSize="small" /></IconButton>
     </Stack>
   );
 }

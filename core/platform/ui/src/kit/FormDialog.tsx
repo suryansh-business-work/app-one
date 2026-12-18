@@ -8,6 +8,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { ApiError, errorMessage } from '../api.ts';
 import { theme } from '../theme.ts';
 
@@ -39,7 +40,7 @@ type Props = Readonly<{
  * A dialog around a form: title, fields, an error line, Cancel and a submit button that shows progress. Escape and the
  * backdrop close it except while saving. Full screen on phones.
  */
-export function FormDialog({ title, description, submitLabel = 'Save', busyLabel = 'Saving…', danger, maxWidth = 'sm', onSubmit, onFieldErrors, onClose, children, disabled }: Props) {
+export function FormDialog({ title, description, submitLabel = t('Save'), busyLabel = t('Saving…'), danger, maxWidth = 'sm', onSubmit, onFieldErrors, onClose, children, disabled }: Props) {
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function FormDialog({ title, description, submitLabel = 'Save', busyLabel
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button color="inherit" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button color="inherit" onClick={onClose} disabled={busy}>{t('Cancel')}</Button>
           <Button type="submit" variant="contained" color={danger ? 'error' : 'inherit'} disabled={busy || disabled}>{busy ? busyLabel : submitLabel}</Button>
         </DialogActions>
       </form>

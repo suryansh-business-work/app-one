@@ -7,6 +7,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
+import { t } from '../i18n/texts.ts';
 import { fileList, LIMITS, type FormValue } from '../fields.ts';
 import { currencySymbol, optionLabel } from '../format.ts';
 import { offered } from '../setup.ts';
@@ -27,7 +28,7 @@ const MAX_LENGTH: Partial<Record<FieldType, number>> = { text: LIMITS.text, emai
 
 /** One form control for a field, chosen by its type. Dates use the browser's own date inputs. */
 export function FieldInput({ field, value, onChange, error, org, module, link }: Props) {
-  const label = field.required ? field.label : `${field.label} (optional)`;
+  const label = field.required ? field.label : t('{{field}} (optional)', { field: field.label });
   const help = error ?? field.help ?? '';
   const text = typeof value === 'string' ? value : '';
   const list = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -57,7 +58,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
         onChange={(_, next) => onChange(next.map(String))} getOptionLabel={(option) => optionLabel(field, option)}
         renderValue={(selected, getItemProps) => selected.map((option, index) => <Chip label={optionLabel(field, option)} {...getItemProps({ index })} key={option} />)}
         renderInput={(params) => (
-          <TextField {...params} label={label} error={!!error} helperText={help || (field.type === 'tags' ? 'Type and press Enter to add' : '')} />
+          <TextField {...params} label={label} error={!!error} helperText={help || (field.type === 'tags' ? t('Type and press Enter to add') : '')} />
         )}
       />
     );
@@ -77,7 +78,7 @@ export function FieldInput({ field, value, onChange, error, org, module, link }:
         input: field.type === 'currency' ? { startAdornment: <InputAdornment position="start">{currencySymbol(field.currency)}</InputAdornment> } : undefined,
       }}
     >
-      {field.type === 'select' && !field.required && <MenuItem value=""><em>None</em></MenuItem>}
+      {field.type === 'select' && !field.required && <MenuItem value=""><em>{t('None')}</em></MenuItem>}
       {field.type === 'select' && offered(field, [text]).map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
     </TextField>
   );

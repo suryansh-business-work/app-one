@@ -4,6 +4,7 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import { useCallback, useId, useRef, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { t } from '../i18n/texts.ts';
 
 /** The query key tabs are kept in. A second, independent strip on the same page passes its own (`selectedtab_x`). */
 export const TAB_PARAM = 'selectedtab';
@@ -94,7 +95,7 @@ export function UrlTabs({ items, fallback, param = TAB_PARAM, label, children }:
             label={item.count === undefined || item.count === null ? item.label : (
               <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                 {item.label}
-                <Chip label={item.count} size="small" sx={{ height: 18, fontSize: '0.6875rem' }} aria-label={`${item.count} items`} />
+                <Chip label={item.count} size="small" sx={{ height: 18, fontSize: '0.6875rem' }} aria-label={t('{{count}} items', { count: item.count })} />
               </Box>
             )}
           />

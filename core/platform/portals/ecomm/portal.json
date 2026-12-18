@@ -7,9 +7,9 @@
       "id": "products",
       "name": "Products",
       "singular": "Product",
-      "description": "What the shop sells.",
+      "description": "What the shop sells, with variants, prices and stock.",
       "titleField": "name",
-      "boardField": "status",
+      "writes": "extension",
       "defaultSort": {
         "field": "updatedAt",
         "dir": "desc"
@@ -24,6 +24,12 @@
           "search": true
         },
         {
+          "key": "slug",
+          "label": "Web address",
+          "type": "text",
+          "search": true
+        },
+        {
           "key": "sku",
           "label": "SKU",
           "type": "text",
@@ -31,9 +37,18 @@
           "search": true
         },
         {
+          "key": "codes",
+          "label": "All SKUs and barcodes",
+          "type": "longtext",
+          "search": true
+        },
+        {
           "key": "status",
           "label": "Status",
           "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
           "options": [
             {
               "value": "draft",
@@ -48,29 +63,1662 @@
               "label": "Archived"
             }
           ],
-          "defaultValue": "draft",
+          "defaultValue": "draft"
+        },
+        {
+          "key": "stockStatus",
+          "label": "Stock status",
+          "type": "select",
           "list": true,
           "filter": true,
-          "required": true
+          "options": [
+            {
+              "value": "in-stock",
+              "label": "In stock"
+            },
+            {
+              "value": "low-stock",
+              "label": "Low stock"
+            },
+            {
+              "value": "out-of-stock",
+              "label": "Out of stock"
+            },
+            {
+              "value": "not-tracked",
+              "label": "Not tracked"
+            }
+          ]
+        },
+        {
+          "key": "productType",
+          "label": "Product type",
+          "type": "select",
+          "filter": true,
+          "optionList": "product-types"
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "ref",
+          "list": true,
+          "filter": true,
+          "module": "categories"
+        },
+        {
+          "key": "brand",
+          "label": "Brand",
+          "type": "ref",
+          "list": true,
+          "filter": true,
+          "module": "brands"
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "type": "tags"
         },
         {
           "key": "price",
           "label": "Price",
           "type": "currency",
           "currency": "INR",
+          "list": true,
+          "help": "The lowest price of its variants."
+        },
+        {
+          "key": "compareAtPrice",
+          "label": "Compare-at price",
+          "type": "currency",
+          "currency": "INR",
+          "help": "The old or printed price, shown struck through."
+        },
+        {
+          "key": "stock",
+          "label": "Stock",
+          "type": "number",
+          "list": true,
+          "help": "All variants together."
+        },
+        {
+          "key": "lowStockAt",
+          "label": "Low stock at",
+          "type": "number",
+          "help": "Warn when a variant has this many or fewer."
+        },
+        {
+          "key": "trackStock",
+          "label": "Track stock",
+          "type": "boolean",
+          "defaultValue": true
+        },
+        {
+          "key": "allowBackorder",
+          "label": "Sell when out of stock",
+          "type": "boolean",
+          "defaultValue": false
+        },
+        {
+          "key": "taxRate",
+          "label": "Tax rate",
+          "type": "ref",
+          "filter": true,
+          "module": "tax-rates"
+        },
+        {
+          "key": "taxCode",
+          "label": "Tax code",
+          "type": "text",
+          "help": "For example the HSN or commodity code."
+        },
+        {
+          "key": "weight",
+          "label": "Weight (g)",
+          "type": "number"
+        },
+        {
+          "key": "images",
+          "label": "Photos",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 8,
+          "multiple": true,
+          "help": "The first photo is the cover."
+        },
+        {
+          "key": "shortDescription",
+          "label": "Short description",
+          "type": "longtext"
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        },
+        {
+          "key": "badge",
+          "label": "Badge",
+          "type": "text",
+          "help": "A short label such as New or Bestseller."
+        },
+        {
+          "key": "featured",
+          "label": "Featured",
+          "type": "boolean",
+          "filter": true,
+          "defaultValue": false
+        },
+        {
+          "key": "returnable",
+          "label": "Can be returned",
+          "type": "boolean",
+          "defaultValue": true
+        },
+        {
+          "key": "sold",
+          "label": "Units sold",
+          "type": "number"
+        },
+        {
+          "key": "rating",
+          "label": "Rating",
+          "type": "number"
+        },
+        {
+          "key": "reviewCount",
+          "label": "Reviews",
+          "type": "number"
+        },
+        {
+          "key": "variantCount",
+          "label": "Variants",
+          "type": "number"
+        },
+        {
+          "key": "seoTitle",
+          "label": "Search title",
+          "type": "text"
+        },
+        {
+          "key": "seoDescription",
+          "label": "Search description",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "categories",
+      "name": "Categories",
+      "singular": "Category",
+      "description": "How products are grouped. A category can sit inside another, up to three levels.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "position",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "slug",
+          "label": "Web address",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Left empty, it is made from the name."
+        },
+        {
+          "key": "parent",
+          "label": "Inside category",
+          "type": "ref",
+          "list": true,
+          "filter": true,
+          "module": "categories"
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext"
+        },
+        {
+          "key": "image",
+          "label": "Image",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 8
+        },
+        {
+          "key": "position",
+          "label": "Position",
+          "type": "number",
+          "list": true,
+          "help": "Lower comes first.",
+          "defaultValue": 0
+        },
+        {
+          "key": "showInMenu",
+          "label": "Show in the menu",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        },
+        {
+          "key": "seoTitle",
+          "label": "Search title",
+          "type": "text"
+        },
+        {
+          "key": "seoDescription",
+          "label": "Search description",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "brands",
+      "name": "Brands",
+      "singular": "Brand",
+      "description": "The brands the shop sells.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "name",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "slug",
+          "label": "Web address",
+          "type": "text",
+          "list": true,
+          "search": true,
+          "help": "Left empty, it is made from the name."
+        },
+        {
+          "key": "logo",
+          "label": "Logo",
+          "type": "file",
+          "accept": [
+            "image/*"
+          ],
+          "maxSizeMb": 4
+        },
+        {
+          "key": "tagline",
+          "label": "Tagline",
+          "type": "text",
           "list": true
         },
         {
           "key": "description",
           "label": "Description",
           "type": "longtext"
+        },
+        {
+          "key": "website",
+          "label": "Website",
+          "type": "url"
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        }
+      ]
+    },
+    {
+      "id": "stock-movements",
+      "name": "Stock movements",
+      "singular": "Stock movement",
+      "description": "Every change of stock, with who made it, why and what was left.",
+      "titleField": "sku",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "sku",
+          "label": "SKU",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "product",
+          "label": "Product",
+          "type": "ref",
+          "list": true,
+          "filter": true,
+          "module": "products"
+        },
+        {
+          "key": "variant",
+          "label": "Variant",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Change",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "initial",
+              "label": "Starting stock"
+            },
+            {
+              "value": "received",
+              "label": "Received"
+            },
+            {
+              "value": "removed",
+              "label": "Removed"
+            },
+            {
+              "value": "damaged",
+              "label": "Damaged"
+            },
+            {
+              "value": "counted",
+              "label": "Counted"
+            },
+            {
+              "value": "sold",
+              "label": "Sold"
+            },
+            {
+              "value": "order-changed",
+              "label": "Order changed"
+            },
+            {
+              "value": "cancelled",
+              "label": "Order cancelled"
+            },
+            {
+              "value": "returned",
+              "label": "Returned"
+            }
+          ]
+        },
+        {
+          "key": "quantity",
+          "label": "Quantity",
+          "type": "number",
+          "list": true,
+          "help": "Minus for stock that left."
+        },
+        {
+          "key": "balance",
+          "label": "Left after",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "reason",
+          "label": "Reason",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "optionList": "stock-reasons"
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "orderNumber",
+          "label": "Order",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "by",
+          "label": "By",
+          "type": "text",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "orders",
+      "name": "Orders",
+      "singular": "Order",
+      "description": "Every order from payment to delivery.",
+      "titleField": "number",
+      "boardField": "status",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "number",
+          "label": "Number",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Pending"
+            },
+            {
+              "value": "paid",
+              "label": "Paid"
+            },
+            {
+              "value": "packed",
+              "label": "Packed"
+            },
+            {
+              "value": "shipped",
+              "label": "Shipped"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "cancelled",
+              "label": "Cancelled"
+            }
+          ],
+          "defaultValue": "pending"
+        },
+        {
+          "key": "paymentStatus",
+          "label": "Payment",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "unpaid",
+              "label": "Unpaid"
+            },
+            {
+              "value": "partly-paid",
+              "label": "Partly paid"
+            },
+            {
+              "value": "paid",
+              "label": "Paid"
+            },
+            {
+              "value": "partly-refunded",
+              "label": "Partly refunded"
+            },
+            {
+              "value": "refunded",
+              "label": "Refunded"
+            }
+          ],
+          "defaultValue": "unpaid"
+        },
+        {
+          "key": "customerName",
+          "label": "Customer name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "customer",
+          "label": "Customer",
+          "type": "ref",
+          "filter": true,
+          "module": "customers"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Sold through",
+          "type": "select",
+          "filter": true,
+          "optionList": "sales-channels"
+        },
+        {
+          "key": "payOnDelivery",
+          "label": "Pay on delivery",
+          "type": "boolean",
+          "filter": true,
+          "defaultValue": false
+        },
+        {
+          "key": "units",
+          "label": "Units",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "items",
+          "label": "Items",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "subtotal",
+          "label": "Items total",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "discount",
+          "label": "Discount",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "discountCode",
+          "label": "Discount code",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "shipping",
+          "label": "Shipping",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "tax",
+          "label": "Tax",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "total",
+          "label": "Total",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "paid",
+          "label": "Paid",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "refunded",
+          "label": "Refunded",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "due",
+          "label": "Still to pay",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "courier",
+          "label": "Courier",
+          "type": "select",
+          "filter": true,
+          "optionList": "couriers"
+        },
+        {
+          "key": "trackingNumber",
+          "label": "Tracking number",
+          "type": "text",
+          "search": true
+        },
+        {
+          "key": "trackingUrl",
+          "label": "Tracking link",
+          "type": "url"
+        },
+        {
+          "key": "city",
+          "label": "City",
+          "type": "text"
+        },
+        {
+          "key": "reference",
+          "label": "Outside reference",
+          "type": "text",
+          "search": true,
+          "help": "The order number in another system."
+        },
+        {
+          "key": "note",
+          "label": "Customer note",
+          "type": "longtext"
+        },
+        {
+          "key": "shippedAt",
+          "label": "Shipped at",
+          "type": "datetime"
+        },
+        {
+          "key": "deliveredAt",
+          "label": "Delivered at",
+          "type": "datetime"
+        },
+        {
+          "key": "cancelledAt",
+          "label": "Cancelled at",
+          "type": "datetime"
+        },
+        {
+          "key": "cancelReason",
+          "label": "Cancel reason",
+          "type": "select",
+          "filter": true,
+          "optionList": "cancel-reasons"
+        }
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Payments and refunds",
+      "singular": "Payment",
+      "description": "Money received for orders and money given back.",
+      "titleField": "number",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "number",
+          "label": "Number",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "kind",
+          "label": "Type",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "payment",
+              "label": "Payment"
+            },
+            {
+              "value": "refund",
+              "label": "Refund"
+            }
+          ]
+        },
+        {
+          "key": "order",
+          "label": "Order record",
+          "type": "ref",
+          "module": "orders"
+        },
+        {
+          "key": "orderNumber",
+          "label": "Order",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "customerName",
+          "label": "Customer",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "method",
+          "label": "Method",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "optionList": "payment-methods"
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "reference",
+          "label": "Reference",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "returns",
+      "name": "Returns",
+      "singular": "Return",
+      "description": "Goods customers send back, from the request to the refund.",
+      "titleField": "number",
+      "boardField": "status",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "number",
+          "label": "Number",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "requested",
+              "label": "Requested"
+            },
+            {
+              "value": "approved",
+              "label": "Approved"
+            },
+            {
+              "value": "received",
+              "label": "Received"
+            },
+            {
+              "value": "refunded",
+              "label": "Refunded"
+            },
+            {
+              "value": "closed",
+              "label": "Closed"
+            },
+            {
+              "value": "rejected",
+              "label": "Rejected"
+            }
+          ],
+          "defaultValue": "requested"
+        },
+        {
+          "key": "order",
+          "label": "Order record",
+          "type": "ref",
+          "filter": true,
+          "module": "orders"
+        },
+        {
+          "key": "orderNumber",
+          "label": "Order",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "customerName",
+          "label": "Customer",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "reason",
+          "label": "Reason",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "optionList": "return-reasons"
+        },
+        {
+          "key": "units",
+          "label": "Units",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "items",
+          "label": "Items",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "refundAmount",
+          "label": "Refund",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "restocked",
+          "label": "Back in stock",
+          "type": "boolean"
+        },
+        {
+          "key": "comments",
+          "label": "Comments",
+          "type": "longtext"
+        },
+        {
+          "key": "receivedAt",
+          "label": "Received at",
+          "type": "datetime"
+        },
+        {
+          "key": "refundedAt",
+          "label": "Refunded at",
+          "type": "datetime"
+        }
+      ]
+    },
+    {
+      "id": "customers",
+      "name": "Customers",
+      "singular": "Customer",
+      "description": "People who bought from the shop, with what they spent and their points.",
+      "titleField": "name",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "lastOrderAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "line1",
+          "label": "Address line 1",
+          "type": "text"
+        },
+        {
+          "key": "line2",
+          "label": "Address line 2",
+          "type": "text"
+        },
+        {
+          "key": "city",
+          "label": "City",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "region",
+          "label": "State or region",
+          "type": "text"
+        },
+        {
+          "key": "postalCode",
+          "label": "Postal code",
+          "type": "text"
+        },
+        {
+          "key": "country",
+          "label": "Country",
+          "type": "text"
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "type": "tags"
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext"
+        },
+        {
+          "key": "marketing",
+          "label": "Agreed to offers",
+          "type": "boolean",
+          "filter": true,
+          "defaultValue": false
+        },
+        {
+          "key": "orders",
+          "label": "Orders",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "spent",
+          "label": "Spent",
+          "type": "currency",
+          "currency": "INR",
+          "list": true
+        },
+        {
+          "key": "points",
+          "label": "Points",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "lastOrderAt",
+          "label": "Last order",
+          "type": "datetime",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "reviews",
+      "name": "Reviews",
+      "singular": "Review",
+      "description": "What customers say about products, checked before it is shown.",
+      "titleField": "reviewer",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "reviewer",
+          "label": "Reviewer",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "product",
+          "label": "Product",
+          "type": "ref",
+          "list": true,
+          "filter": true,
+          "module": "products"
+        },
+        {
+          "key": "rating",
+          "label": "Rating",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "5",
+              "label": "5 stars"
+            },
+            {
+              "value": "4",
+              "label": "4 stars"
+            },
+            {
+              "value": "3",
+              "label": "3 stars"
+            },
+            {
+              "value": "2",
+              "label": "2 stars"
+            },
+            {
+              "value": "1",
+              "label": "1 star"
+            }
+          ]
+        },
+        {
+          "key": "comment",
+          "label": "Comment",
+          "type": "longtext",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Waiting"
+            },
+            {
+              "value": "published",
+              "label": "Shown"
+            },
+            {
+              "value": "hidden",
+              "label": "Hidden"
+            }
+          ],
+          "defaultValue": "pending"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "email",
+          "search": true
+        },
+        {
+          "key": "verified",
+          "label": "Bought it",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": false
+        },
+        {
+          "key": "reply",
+          "label": "Our reply",
+          "type": "longtext"
+        },
+        {
+          "key": "repliedAt",
+          "label": "Replied at",
+          "type": "datetime"
+        }
+      ]
+    },
+    {
+      "id": "loyalty-entries",
+      "name": "Points",
+      "singular": "Points entry",
+      "description": "Every point customers earned or used.",
+      "titleField": "customerName",
+      "writes": "extension",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "customerName",
+          "label": "Customer name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "customer",
+          "label": "Customer",
+          "type": "ref",
+          "filter": true,
+          "module": "customers"
+        },
+        {
+          "key": "kind",
+          "label": "Type",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "earned",
+              "label": "Earned"
+            },
+            {
+              "value": "used",
+              "label": "Used"
+            },
+            {
+              "value": "given-back",
+              "label": "Given back"
+            },
+            {
+              "value": "taken-back",
+              "label": "Taken back"
+            },
+            {
+              "value": "adjusted",
+              "label": "Adjusted"
+            }
+          ]
+        },
+        {
+          "key": "points",
+          "label": "Points",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "balance",
+          "label": "Balance after",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "orderNumber",
+          "label": "Order",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "note",
+          "label": "Note",
+          "type": "longtext",
+          "list": true
+        }
+      ]
+    },
+    {
+      "id": "shipping-rates",
+      "name": "Shipping rates",
+      "singular": "Shipping rate",
+      "description": "What delivery costs, and where each rate applies.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "position",
+        "dir": "asc"
+      },
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "amount",
+          "label": "Charge",
+          "type": "currency",
+          "currency": "INR",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "freeAbove",
+          "label": "Free above",
+          "type": "currency",
+          "currency": "INR",
+          "list": true,
+          "help": "Free when the items cost this much or more."
+        },
+        {
+          "key": "countries",
+          "label": "Countries",
+          "type": "tags",
+          "list": true,
+          "help": "Empty: everywhere."
+        },
+        {
+          "key": "regions",
+          "label": "States or regions",
+          "type": "tags",
+          "help": "Empty: every region."
+        },
+        {
+          "key": "postalPrefixes",
+          "label": "Postal codes starting with",
+          "type": "tags",
+          "help": "Empty: every postal code."
+        },
+        {
+          "key": "minSubtotal",
+          "label": "From items total",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "maxSubtotal",
+          "label": "Up to items total",
+          "type": "currency",
+          "currency": "INR"
+        },
+        {
+          "key": "maxWeight",
+          "label": "Up to weight (g)",
+          "type": "number"
+        },
+        {
+          "key": "deliveryTime",
+          "label": "Delivery time",
+          "type": "text",
+          "list": true,
+          "help": "For example 2 to 4 days."
+        },
+        {
+          "key": "position",
+          "label": "Position",
+          "type": "number",
+          "help": "Lower comes first.",
+          "defaultValue": 0
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        }
+      ]
+    },
+    {
+      "id": "tax-rates",
+      "name": "Tax rates",
+      "singular": "Tax rate",
+      "description": "The taxes products are sold with.",
+      "titleField": "name",
+      "defaultSort": {
+        "field": "rate",
+        "dir": "asc"
+      },
+      "unique": [
+        [
+          "name"
+        ]
+      ],
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "rate",
+          "label": "Rate (%)",
+          "type": "number",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "description",
+          "label": "Description",
+          "type": "longtext",
+          "list": true
+        },
+        {
+          "key": "active",
+          "label": "Active",
+          "type": "boolean",
+          "list": true,
+          "filter": true,
+          "defaultValue": true
+        }
+      ]
+    }
+  ],
+  "optionLists": [
+    {
+      "id": "product-types",
+      "name": "Product types",
+      "description": "The top level customers shop by.",
+      "options": [
+        {
+          "value": "general",
+          "label": "General"
+        },
+        {
+          "value": "men",
+          "label": "Men"
+        },
+        {
+          "value": "women",
+          "label": "Women"
+        },
+        {
+          "value": "kids",
+          "label": "Kids"
+        },
+        {
+          "value": "home",
+          "label": "Home"
+        }
+      ]
+    },
+    {
+      "id": "sales-channels",
+      "name": "Sales channels",
+      "description": "Where orders come from.",
+      "options": [
+        {
+          "value": "shop",
+          "label": "Shop"
+        },
+        {
+          "value": "website",
+          "label": "Website"
+        },
+        {
+          "value": "phone",
+          "label": "Phone"
+        },
+        {
+          "value": "whatsapp",
+          "label": "WhatsApp"
+        },
+        {
+          "value": "social-media",
+          "label": "Social media"
+        },
+        {
+          "value": "marketplace",
+          "label": "Marketplace"
+        }
+      ]
+    },
+    {
+      "id": "payment-methods",
+      "name": "Payment methods",
+      "description": "How customers pay and get money back.",
+      "options": [
+        {
+          "value": "cash",
+          "label": "Cash"
+        },
+        {
+          "value": "card",
+          "label": "Card"
+        },
+        {
+          "value": "bank-transfer",
+          "label": "Bank transfer"
+        },
+        {
+          "value": "online-payment",
+          "label": "Online payment"
+        },
+        {
+          "value": "wallet",
+          "label": "UPI or wallet"
+        },
+        {
+          "value": "cheque",
+          "label": "Cheque"
+        }
+      ]
+    },
+    {
+      "id": "stock-reasons",
+      "name": "Stock reasons",
+      "description": "Why stock was changed by hand.",
+      "options": [
+        {
+          "value": "new-delivery",
+          "label": "New delivery"
+        },
+        {
+          "value": "stock-count",
+          "label": "Stock count"
+        },
+        {
+          "value": "damaged",
+          "label": "Damaged"
+        },
+        {
+          "value": "expired",
+          "label": "Expired"
+        },
+        {
+          "value": "lost",
+          "label": "Lost"
+        },
+        {
+          "value": "own-use",
+          "label": "Own use"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ]
+    },
+    {
+      "id": "cancel-reasons",
+      "name": "Cancel reasons",
+      "description": "Why orders are cancelled.",
+      "options": [
+        {
+          "value": "customer-asked",
+          "label": "Customer asked"
+        },
+        {
+          "value": "out-of-stock",
+          "label": "Out of stock"
+        },
+        {
+          "value": "payment-failed",
+          "label": "Payment failed"
+        },
+        {
+          "value": "wrong-address",
+          "label": "Wrong address"
+        },
+        {
+          "value": "duplicate-order",
+          "label": "Duplicate order"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ]
+    },
+    {
+      "id": "return-reasons",
+      "name": "Return reasons",
+      "description": "Why customers return goods.",
+      "options": [
+        {
+          "value": "damaged",
+          "label": "Damaged"
+        },
+        {
+          "value": "wrong-item",
+          "label": "Wrong item"
+        },
+        {
+          "value": "not-as-described",
+          "label": "Not as described"
+        },
+        {
+          "value": "does-not-fit",
+          "label": "Does not fit"
+        },
+        {
+          "value": "changed-their-mind",
+          "label": "Changed their mind"
+        },
+        {
+          "value": "other",
+          "label": "Other"
+        }
+      ]
+    },
+    {
+      "id": "couriers",
+      "name": "Couriers",
+      "description": "Who delivers the parcels.",
+      "options": [
+        {
+          "value": "own-delivery",
+          "label": "Own delivery"
+        },
+        {
+          "value": "local-courier",
+          "label": "Local courier"
+        },
+        {
+          "value": "national-courier",
+          "label": "National courier"
+        },
+        {
+          "value": "postal-service",
+          "label": "Postal service"
+        },
+        {
+          "value": "pickup-by-customer",
+          "label": "Pickup by customer"
         }
       ]
     }
   ],
   "kpis": [
     {
-      "id": "active",
+      "id": "to-pack",
+      "label": "To pack",
+      "module": "orders",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "paid"
+        }
+      ],
+      "format": "number",
+      "hint": "Paid, not packed yet",
+      "featured": true
+    },
+    {
+      "id": "unpaid",
+      "label": "Waiting for payment",
+      "module": "orders",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "pending"
+        }
+      ],
+      "format": "number",
+      "hint": "Pending orders",
+      "featured": true
+    },
+    {
+      "id": "sales",
+      "label": "Sales",
+      "module": "orders",
+      "kind": "sum",
+      "field": "total",
+      "where": [
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "cancelled"
+        }
+      ],
+      "format": "currency",
+      "hint": "All orders that were not cancelled",
+      "featured": true
+    },
+    {
+      "id": "refunds",
+      "label": "Given back",
+      "module": "orders",
+      "kind": "sum",
+      "field": "refunded",
+      "where": [],
+      "format": "currency",
+      "hint": "Refunds of all orders"
+    },
+    {
+      "id": "active-products",
       "label": "Products on sale",
       "module": "products",
       "kind": "count",
@@ -82,20 +1730,106 @@
         }
       ],
       "format": "number",
-      "hint": "Active products",
+      "hint": "Active products"
+    },
+    {
+      "id": "low-stock",
+      "label": "Low or out of stock",
+      "module": "products",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "active"
+        },
+        {
+          "field": "stockStatus",
+          "op": "in",
+          "value": [
+            "low-stock",
+            "out-of-stock"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Products on sale to restock",
       "featured": true
+    },
+    {
+      "id": "open-returns",
+      "label": "Open returns",
+      "module": "returns",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "requested",
+            "approved",
+            "received"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Returns still to finish"
+    },
+    {
+      "id": "waiting-reviews",
+      "label": "Reviews to check",
+      "module": "reviews",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "pending"
+        }
+      ],
+      "format": "number",
+      "hint": "Not shown yet"
     }
   ],
   "widgets": [
     {
-      "id": "by-status",
-      "title": "By status",
-      "module": "products",
+      "id": "sales-trend",
+      "title": "Sales per day",
+      "module": "orders",
+      "kind": "trend",
+      "field": "createdAt",
+      "sumField": "total",
+      "chart": "line",
+      "description": "Order totals of the last 30 days.",
+      "featured": true
+    },
+    {
+      "id": "orders-by-status",
+      "title": "Orders by status",
+      "module": "orders",
       "kind": "group",
       "field": "status",
-      "chart": "doughnut",
-      "description": "Products by status.",
+      "chart": "bar",
+      "description": "Where every order stands.",
       "featured": true
+    },
+    {
+      "id": "orders-by-channel",
+      "title": "Orders by channel",
+      "module": "orders",
+      "kind": "group",
+      "field": "channel",
+      "chart": "doughnut",
+      "description": "Where orders come from."
+    },
+    {
+      "id": "returns-by-reason",
+      "title": "Returns by reason",
+      "module": "returns",
+      "kind": "group",
+      "field": "reason",
+      "chart": "bar",
+      "description": "Why goods come back."
     }
   ],
   "sections": [
@@ -105,10 +1839,100 @@
       "kind": "overview"
     },
     {
+      "id": "orders",
+      "label": "Orders",
+      "kind": "custom",
+      "module": "orders",
+      "group": "Selling"
+    },
+    {
+      "id": "returns",
+      "label": "Returns",
+      "kind": "custom",
+      "module": "returns",
+      "group": "Selling"
+    },
+    {
+      "id": "payments",
+      "label": "Payments and refunds",
+      "kind": "module",
+      "module": "payments",
+      "group": "Selling"
+    },
+    {
+      "id": "customers",
+      "label": "Customers",
+      "kind": "custom",
+      "module": "customers",
+      "group": "Selling"
+    },
+    {
+      "id": "loyalty",
+      "label": "Loyalty points",
+      "kind": "custom",
+      "module": "loyalty-entries",
+      "group": "Selling"
+    },
+    {
       "id": "products",
       "label": "Products",
+      "kind": "custom",
+      "module": "products",
+      "group": "Catalogue"
+    },
+    {
+      "id": "stock",
+      "label": "Stock",
+      "kind": "custom",
+      "module": "stock-movements",
+      "group": "Catalogue"
+    },
+    {
+      "id": "categories",
+      "label": "Categories",
       "kind": "module",
-      "module": "products"
+      "module": "categories",
+      "group": "Catalogue"
+    },
+    {
+      "id": "brands",
+      "label": "Brands",
+      "kind": "module",
+      "module": "brands",
+      "group": "Catalogue"
+    },
+    {
+      "id": "reviews",
+      "label": "Reviews",
+      "kind": "custom",
+      "module": "reviews",
+      "group": "Catalogue"
+    },
+    {
+      "id": "shipping-rates",
+      "label": "Shipping rates",
+      "kind": "module",
+      "module": "shipping-rates",
+      "group": "Setup"
+    },
+    {
+      "id": "tax-rates",
+      "label": "Tax rates",
+      "kind": "module",
+      "module": "tax-rates",
+      "group": "Setup"
+    },
+    {
+      "id": "settings",
+      "label": "Shop settings",
+      "kind": "custom",
+      "group": "Setup"
+    },
+    {
+      "id": "lists",
+      "label": "Lists",
+      "kind": "lists",
+      "group": "Setup"
     }
   ],
   "reactions": []

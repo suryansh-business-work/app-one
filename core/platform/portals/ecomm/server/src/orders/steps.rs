@@ -1,0 +1,427 @@
+//! An order's way from payment to delivery: payments, packing, shipping, delivery, refunds and cancelling.
+
+use super::shape::put_figures;
+use super::{Detail, MISSING, MODULE};
+use crate::customers;
+use crate::in_tx;
+use crate::money::{self, Money};
+use crate::settings::Settings;
+use crate::stock::{self, Why};
+use crate::tx::{Save, Stored, Tx, next_number, same_version};
+use crate::util::{Values, bad_field, clean, conflict, int, now_iso, opt, s, yes};
+use portal_engine::error::ApiResult;
+use portal_engine::records::{Actor, Records};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+/// Checks a payment method against the organization's list.
+pub fn method(records: &Records, org: &str, method: &str) -> ApiResult<()> {
+    let known = records.choices(org, "payments", "method");
+    if known.iter().any(|(v, _)| v == method) {
+        Ok(())
+    } else {
+        Err(bad_field("method", "Choose how the money was paid."))
+    }
+}
+
+/// `Paid ₹1,200.00 by Card`.
+pub fn money_text(tx: &Tx<'_>, what: &str, amount: i64, method: &str) -> String {
+    let label = tx
+        .records
+        .choices(tx.org, "payments", "method")
+        .into_iter()
+        .find(|(v, _)| v == method)
+        .map_or_else(|| method.to_owned(), |(_, l)| l);
+    let shown = money::shown(amount, &tx.records.currency(tx.org));
+    format!("{what} {shown} by {label}")
+}
+
+/// Writes a payment or refund into the money log.
+pub async fn record(
+    tx: &mut Tx<'_>,
+    order: &Stored,
+    kind: &str,
+    amount: i64,
+    method: &str,
+    reference: &str,
+    note: &str,
+) -> ApiResult<()> {
+    let number = next_number(tx.records, tx.org, "payments").await?;
+    let mut v = Map::new();
+    v.insert("number".into(), json!(format!("PAY-{number}")));
+    v.insert("kind".into(), json!(kind));
+    v.insert("order".into(), json!(order.id()));
+    v.insert("orderNumber".into(), order.values()["number"].clone());
+    v.insert(
+        "customerName".into(),
+        order.values()["customerName"].clone(),
+    );
+    v.insert("method".into(), json!(method));
+    v.insert("amount".into(), money::major(amount));
+    v.insert("reference".into(), json!(reference.trim()));
+    v.insert("note".into(), json!(note.trim()));
+    tx.create::<Value>("payments", &v, None, true).await?;
+    Ok(())
+}
+
+/// Saves an order after a step and counts its customer again.
+pub async fn keep(
+    tx: &mut Tx<'_>,
+    before: &Stored,
+    mut values: Values,
+    d: &Detail,
+) -> ApiResult<Stored> {
+    put_figures(&mut values, d);
+    let saved = tx
+        .save(MODULE, before, &values, Some(d), Save::Change)
+        .await?;
+    if let Some(c) = opt(&values, "customer") {
+        customers::recount(tx, c).await?;
+    }
+    Ok(saved)
+}
+
+/// Gives the customer the points a delivered, paid order earns. Once per order.
+async fn earn(
+    tx: &mut Tx<'_>,
+    values: &Values,
+    d: &mut Detail,
+    settings: &Settings,
+) -> ApiResult<()> {
+    let Some(customer) = opt(values, "customer").map(str::to_owned) else {
+        return Ok(());
+    };
+    if s(values, "status") != "delivered" || d.due(false) > 0 || d.points_earned > 0 {
+        return Ok(());
+    }
+    let points = customers::earned_for(d.total - d.shipping - d.refunded, settings);
+    if points > 0 && tx.maybe(customers::MODULE, &customer).await?.is_some() {
+        let number = s(values, "number").to_owned();
+        let note = "Earned on an order";
+        customers::points(tx, &customer, "earned", points, Some(&number), note).await?;
+        d.points_earned = points;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Pay {
+    /// Left out: everything that is due.
+    pub amount: Option<Money>,
+    /// A value of the organization's "Payment methods" list.
+    pub method: String,
+    /// The payment's number at the bank or provider.
+    pub reference: String,
+    pub note: String,
+}
+
+/// Records money received for an order. Fully paid, a waiting order becomes "paid".
+pub async fn pay(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Pay,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    method(records, org, &input.method)?;
+    let settings = Settings::of(records, org).await?;
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        let mut d: Detail = before.detail()?;
+        let mut values = before.values().clone();
+        let due = d.due(s(&values, "status") == "cancelled");
+        if due == 0 {
+            return Err(conflict("Nothing is due on this order."));
+        }
+        let amount = input.amount.map_or(due, |m| m.0);
+        if !(1..=due).contains(&amount) {
+            let most = money::shown(due, &records.currency(org));
+            return Err(bad_field(
+                "amount",
+                format!("Enter an amount up to {most}."),
+            ));
+        }
+        d.paid += amount;
+        if s(&values, "status") == "pending" && d.due(false) == 0 {
+            values.insert("status".into(), json!("paid"));
+        }
+        let text = money_text(tx, "Paid", amount, &input.method);
+        d.event(tx, "payment", &text, &input.reference);
+        earn(tx, &values, &mut d, &settings).await?;
+        record(
+            tx,
+            &before,
+            "payment",
+            amount,
+            &input.method,
+            &input.reference,
+            &input.note,
+        )
+        .await?;
+        keep(tx, &before, values, &d).await
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Step {
+    /// The version read before changing it.
+    pub version: Option<i64>,
+    /// packed, shipped or delivered. "shipped" again changes the tracking.
+    pub status: String,
+    /// A value of the organization's "Couriers" list, when shipped.
+    pub courier: Option<String>,
+    pub tracking_number: Option<String>,
+    /// A link starting with https://.
+    pub tracking_url: Option<String>,
+    pub note: String,
+}
+
+/// Packs, ships or delivers an order. Only forward, and only paid orders unless they are paid on delivery.
+pub async fn step(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Step,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    const WAY: [&str; 5] = ["pending", "paid", "packed", "shipped", "delivered"];
+    let to = input.status.as_str();
+    let Some(target) = WAY.iter().position(|w| *w == to).filter(|i| *i > 1) else {
+        return Err(bad_field(
+            "status",
+            if to == "paid" {
+                "Record the payment instead: the order is paid when nothing is due."
+            } else if to == "cancelled" {
+                "Cancel the order instead."
+            } else {
+                "Choose packed, shipped or delivered."
+            },
+        ));
+    };
+    let note = clean(&input.note, 1000, "note")?;
+    let settings = Settings::of(records, org).await?;
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        same_version(&before, input.version)?;
+        let mut d: Detail = before.detail()?;
+        let mut values = before.values().clone();
+        let from = s(before.values(), "status");
+        let Some(at) = WAY.iter().position(|w| *w == from) else {
+            return Err(conflict("This order was cancelled."));
+        };
+        let again = at == target && to == "shipped";
+        if target <= at && !again {
+            return Err(conflict(format!("The order is already {from}.")));
+        }
+        if d.due(false) > 0 && !yes(&values, "payOnDelivery") {
+            return Err(conflict(
+                "The order is not paid yet. Record the payment, or mark it as paid on delivery.",
+            ));
+        }
+        if to == "shipped" {
+            for (k, v) in [
+                ("courier", &input.courier),
+                ("trackingNumber", &input.tracking_number),
+                ("trackingUrl", &input.tracking_url),
+            ] {
+                if let Some(v) = v {
+                    values.insert(k.into(), json!(v.trim()));
+                }
+            }
+        }
+        values.insert("status".into(), json!(to));
+        let now = now_iso();
+        if to == "shipped" && !again {
+            values.insert("shippedAt".into(), json!(now));
+        }
+        if to == "delivered" {
+            if opt(&values, "shippedAt").is_none() {
+                values.insert("shippedAt".into(), json!(now));
+            }
+            values.insert("deliveredAt".into(), json!(now));
+        }
+        let text = match to {
+            "packed" => "Packed".to_owned(),
+            "delivered" => "Delivered".to_owned(),
+            _ if again => "Tracking changed".to_owned(),
+            _ => match opt(&values, "trackingNumber") {
+                Some(n) => format!("Shipped, tracking number {n}"),
+                None => "Shipped".to_owned(),
+            },
+        };
+        d.event(tx, to, &text, &note);
+        earn(tx, &values, &mut d, &settings).await?;
+        keep(tx, &before, values, &d).await
+    })
+}
+
+/// Money for a refund, and how it goes back.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Refund {
+    /// Left out: everything that was paid and not given back yet.
+    pub amount: Option<Money>,
+    /// A value of the organization's "Payment methods" list.
+    pub method: String,
+    /// The refund's number at the bank or provider.
+    pub reference: String,
+    pub note: String,
+}
+
+/// Counts a refund on the order: its money, the timeline, the log and the points the refunded part had earned.
+pub async fn give_back(
+    tx: &mut Tx<'_>,
+    order: &Stored,
+    values: &Values,
+    d: &mut Detail,
+    amount: i64,
+    input: &Refund,
+) -> ApiResult<()> {
+    let left = d.paid - d.refunded;
+    if left <= 0 {
+        return Err(conflict("No money of this order is left to give back."));
+    }
+    if !(1..=left).contains(&amount) {
+        let most = money::shown(left, &tx.records.currency(tx.org));
+        return Err(bad_field(
+            "amount",
+            format!("Enter an amount up to {most}."),
+        ));
+    }
+    d.refunded += amount;
+    let text = money_text(tx, "Gave back", amount, &input.method);
+    d.event(tx, "refund", &text, &input.note);
+    if let (Some(customer), true) = (opt(values, "customer"), d.points_earned > d.points_taken) {
+        let gone = (d.points_earned * d.refunded.min(d.total)) / d.total.max(1);
+        let balance = match tx.maybe(customers::MODULE, customer).await? {
+            Some(c) => int(c.values(), "points"),
+            None => 0,
+        };
+        let take = (gone - d.points_taken).clamp(0, balance);
+        if take > 0 {
+            let number = s(values, "number").to_owned();
+            let note = "Earned on money that was given back";
+            customers::points(tx, customer, "taken-back", -take, Some(&number), note).await?;
+            d.points_taken += take;
+        }
+    }
+    record(
+        tx,
+        order,
+        "refund",
+        amount,
+        &input.method,
+        &input.reference,
+        &input.note,
+    )
+    .await
+}
+
+/// Records money given back to the customer.
+pub async fn refund(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Refund,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    method(records, org, &input.method)?;
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        let mut d: Detail = before.detail()?;
+        let values = before.values().clone();
+        let amount = input.amount.map_or(d.paid - d.refunded, |m| m.0);
+        give_back(tx, &before, &values, &mut d, amount, input).await?;
+        keep(tx, &before, values, &d).await
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Cancel {
+    /// The version read before changing it.
+    pub version: Option<i64>,
+    /// A value of the organization's "Cancel reasons" list.
+    pub why: Option<String>,
+    pub note: String,
+    /// Put the products back in stock. Left out: as the shop settings say.
+    pub restock: Option<bool>,
+    /// Give back what was paid, this way. Left out: nothing is given back now.
+    pub refund: Option<Refund>,
+}
+
+/// Cancels an order that was not sent yet: stock and points go back, and the money too when asked.
+pub async fn cancel(
+    records: &Records,
+    org: &str,
+    id: &str,
+    input: &Cancel,
+    actor: &Actor,
+) -> ApiResult<Stored> {
+    if let Some(r) = &input.refund {
+        method(records, org, &r.method)?;
+    }
+    let note = clean(&input.note, 1000, "note")?;
+    let settings = Settings::of(records, org).await?;
+    let restock = input.restock.unwrap_or(settings.restock_on_cancel);
+    in_tx!(records, org, actor, |tx| {
+        let before = tx.live(MODULE, id, MISSING).await?;
+        same_version(&before, input.version)?;
+        let mut d: Detail = before.detail()?;
+        let mut values = before.values().clone();
+        match s(&values, "status") {
+            "cancelled" => return Err(conflict("This order is already cancelled.")),
+            "shipped" | "delivered" => {
+                return Err(conflict(
+                    "The order was already sent. Make a return instead.",
+                ));
+            }
+            _ => {}
+        }
+        let number = s(&values, "number").to_owned();
+        let back: Vec<stock::Change> = d
+            .lines
+            .iter()
+            .map(|l| {
+                let mut c = l.change(l.quantity);
+                if !restock {
+                    c.pieces = 0;
+                }
+                c
+            })
+            .collect();
+        let why = Why {
+            kind: "cancelled",
+            order: Some(&number),
+            ..Why::default()
+        };
+        stock::shift(tx, &back, &why, &settings).await?;
+        if let (Some(c), true) = (opt(&values, "customer"), d.points_used > 0)
+            && tx.maybe(customers::MODULE, c).await?.is_some()
+        {
+            let note = "The order was cancelled";
+            customers::points(tx, c, "given-back", d.points_used, Some(&number), note).await?;
+        }
+        d.event(
+            tx,
+            "cancelled",
+            if restock {
+                "Cancelled, back in stock"
+            } else {
+                "Cancelled"
+            },
+            &note,
+        );
+        values.insert("status".into(), json!("cancelled"));
+        values.insert("cancelledAt".into(), json!(now_iso()));
+        values.insert("cancelReason".into(), json!(input.why));
+        if let Some(r) = input.refund.as_ref().filter(|_| d.paid > d.refunded) {
+            let amount = r.amount.map_or(d.paid - d.refunded, |m| m.0);
+            give_back(tx, &before, &values, &mut d, amount, r).await?;
+        }
+        keep(tx, &before, values, &d).await
+    })
+}

@@ -9,6 +9,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { recordTitle } from '../fields.ts';
 import { tokens } from '../theme.ts';
 import type { BoardColumn, Module, PortalRecord, SessionApp } from '../types.ts';
@@ -41,7 +42,7 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
             {column.items.map((record) => (
               <Card key={record.id} sx={{ position: 'relative' }}>
                 <CardActionArea onClick={() => onOpen(record)} sx={{ p: 1, pr: 4 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{recordTitle(module.titleField, record, `Untitled ${module.singular.toLowerCase()}`)}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{recordTitle(module.titleField, record, t('Untitled {{record}}', { record: module.singular.toLowerCase() }))}</Typography>
                   {record.source && <Box sx={{ ml: -0.75, mt: 0.25 }}><SourceChip source={record.source} apps={apps} /></Box>}
                   {details.map((field) => (
                     <Stack key={field.key} direction="row" spacing={0.75} sx={{ alignItems: 'center', mt: 0.25, fontSize: 12, minWidth: 0 }}>
@@ -51,21 +52,21 @@ export function RecordBoard({ module, columns, apps, onOpen, onMove }: Props) {
                   ))}
                 </CardActionArea>
                 {onMove && <IconButton
-                  aria-label={`Move ${recordTitle(module.titleField, record, module.singular)}`} onClick={(event) => setMenu({ anchor: event.currentTarget, record })}
+                  aria-label={t('Move {{record}}', { record: recordTitle(module.titleField, record, module.singular) })} onClick={(event) => setMenu({ anchor: event.currentTarget, record })}
                   sx={{ position: 'absolute', top: 4, right: 4 }}
                 >
                   <MoreVert fontSize="small" />
                 </IconButton>}
               </Card>
             ))}
-            {column.total > column.items.length && <Typography variant="caption" sx={{ px: 0.5 }}>{column.total - column.items.length} more; use the table to see all.</Typography>}
-            {column.total === 0 && <Typography variant="caption" sx={{ px: 0.5 }}>Nothing here.</Typography>}
+            {column.total > column.items.length && <Typography variant="caption" sx={{ px: 0.5 }}>{t('{{count}} more; use the table to see all.', { count: column.total - column.items.length })}</Typography>}
+            {column.total === 0 && <Typography variant="caption" sx={{ px: 0.5 }}>{t('Nothing here.')}</Typography>}
           </Stack>
         </Box>
       ))}
       {menu && onMove && (
         <Menu anchorEl={menu.anchor} open onClose={() => setMenu(null)}>
-          <MenuItem disabled>Move to</MenuItem>
+          <MenuItem disabled>{t('Move to')}</MenuItem>
           {columns.filter((column) => column.value !== '' && column.value !== current).map((column) => (
             <MenuItem key={column.value} onClick={() => { onMove(menu.record, column.value); setMenu(null); }}>{column.label}</MenuItem>
           ))}

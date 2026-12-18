@@ -5,6 +5,7 @@ import Skeleton from '@mui/material/Skeleton';
 import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
 import { useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { ApiError, boardQuery, errorMessage, listQuery, moduleApi, recordApi, request, useApi, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
 import { recordTitle } from '../fields.ts';
@@ -61,11 +62,11 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
 
   const restore = (record: PortalRecord) => run(async () => {
     await request(`${recordApi(org.slug, module.id, record.id)}/restore`, { method: 'POST' });
-    setNotice({ message: `Restored “${name(record)}”.` });
+    setNotice({ message: t('Restored “{{record}}”.', { record: name(record) }) });
   });
   const remove = (record: PortalRecord) => run(async () => {
     await request(withQuery(recordApi(org.slug, module.id, record.id), `version=${record.version}`), { method: 'DELETE' });
-    setNotice({ message: `Deleted “${name(record)}”.`, undo: record });
+    setNotice({ message: t('Deleted “{{record}}”.', { record: name(record) }), undo: record });
   });
   const undo = notice?.undo;
   const move = (record: PortalRecord, value: string) => run(() => request(recordApi(org.slug, module.id, record.id), {
@@ -84,12 +85,12 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
         view={view} onView={setView} onCreate={writable || createUrl ? () => setEditing('new') : undefined}
       />
       {problem && (
-        <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>Reload</Button> : undefined}>
-          {problem.conflict ? 'Someone else changed this record. Reload to see the latest version.' : problem.message}
+        <Alert severity={problem.conflict ? 'warning' : 'error'} onClose={() => setProblem(null)} action={problem.conflict ? <Button color="inherit" onClick={() => { setProblem(null); reload(); }}>{t('Reload')}</Button> : undefined}>
+          {problem.conflict ? t('Someone else changed this record. Reload to see the latest version.') : problem.message}
         </Alert>
       )}
-      {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>Retry</Button>}>{active.error.message}</Alert>}
-      {active.loading && active.data && <LinearProgress aria-label={`Loading ${module.name}`} sx={{ height: 2 }} />}
+      {active.error && <Alert severity="error" action={<Button color="inherit" onClick={reload}>{t('Retry')}</Button>}>{active.error.message}</Alert>}
+      {active.loading && active.data && <LinearProgress aria-label={t('Loading {{module}}', { module: module.name })} sx={{ height: 2 }} />}
       {!active.data && !active.error && <Skeleton variant="rounded" height={280} />}
       {!board && table.data && (
         <RecordTable
@@ -104,14 +105,14 @@ export function ModuleSection({ module, title, createUrl }: Readonly<{ module: M
         <RecordDialog
           org={org.slug} module={module} record={editing === 'new' ? null : editing} apps={session.apps} createUrl={createUrl}
           onClose={() => setEditing(null)}
-          onSaved={(saved) => { setEditing(null); setNotice({ message: `Saved “${name(saved)}”.` }); reload(); }}
+          onSaved={(saved) => { setEditing(null); setNotice({ message: t('Saved “{{record}}”.', { record: name(saved) }) }); reload(); }}
         />
       )}
       <Snackbar
         open={!!notice} autoHideDuration={undo ? 8000 : 4000} onClose={(_, reason) => reason !== 'clickaway' && setNotice(null)}
         message={notice?.message}
         action={undo ? (
-          <Button size="small" sx={{ color: (t) => palettes[t.palette.mode === 'dark' ? 'light' : 'dark'].accentText }} onClick={() => { setNotice(null); void restore(undo); }}>Undo</Button>
+          <Button size="small" sx={{ color: (theme) => palettes[theme.palette.mode === 'dark' ? 'light' : 'dark'].accentText }} onClick={() => { setNotice(null); void restore(undo); }}>{t('Undo')}</Button>
         ) : undefined}
       />
     </Stack>

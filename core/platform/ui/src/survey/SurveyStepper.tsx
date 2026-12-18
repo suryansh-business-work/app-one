@@ -18,6 +18,7 @@ import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
 import { useRef, useState } from 'react';
+import { t } from '../i18n/texts.ts';
 
 export type SurveyQuestion = {
   key: string;
@@ -36,7 +37,7 @@ const answered = (value: string | string[] | undefined) => (Array.isArray(value)
 
 /** "Please answer <label>" for each required question of a section left empty, keyed by question. */
 export function missingAnswers(section: SurveySection, answers: SurveyAnswers): Record<string, string> {
-  return Object.fromEntries(section.questions.filter((q) => q.required && !answered(answers[q.key])).map((q) => [q.key, `Please answer ${q.label}`]));
+  return Object.fromEntries(section.questions.filter((q) => q.required && !answered(answers[q.key])).map((q) => [q.key, t('Please answer {{question}}', { question: q.label })]));
 }
 
 export type SurveyStepperProps = Readonly<{
@@ -52,7 +53,7 @@ export type SurveyStepperProps = Readonly<{
  * A questionnaire one section per step: text, long text, one-choice and many-choice questions. Next checks the
  * step's required questions ("Please answer …") before moving on; steps already reached can be revisited.
  */
-export function SurveyStepper({ sections, answers, onChange, onSubmit, submitLabel = 'Submit', disabled }: SurveyStepperProps) {
+export function SurveyStepper({ sections, answers, onChange, onSubmit, submitLabel = t('Submit'), disabled }: SurveyStepperProps) {
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('sm'));
   const [active, setActive] = useState(0);
@@ -140,12 +141,12 @@ export function SurveyStepper({ sections, answers, onChange, onSubmit, submitLab
       </Stepper>
       <Typography ref={heading} tabIndex={-1} variant="h6" component="h2" sx={{ outline: 'none' }}>{section.title}</Typography>
       {section.description && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{section.description}</Typography>}
-      <Typography variant="caption" color="text.secondary">Step {active + 1} of {sections.length}</Typography>
+      <Typography variant="caption" color="text.secondary">{t('Step {{step}} of {{count}}', { step: active + 1, count: sections.length })}</Typography>
       <Stack spacing={2.5} sx={{ mt: 2 }}>{section.questions.map(field)}</Stack>
       {failure && <Alert severity="error" sx={{ mt: 2 }}>{failure}</Alert>}
       <Stack direction="row" sx={{ mt: 3, gap: 1, justifyContent: 'space-between' }}>
-        <Button color="inherit" disabled={active === 0 || busy} onClick={() => goTo(active - 1)}>Back</Button>
-        <Button variant="contained" disabled={busy || disabled} onClick={() => void next()}>{last ? (busy ? 'Submitting…' : submitLabel) : 'Next'}</Button>
+        <Button color="inherit" disabled={active === 0 || busy} onClick={() => goTo(active - 1)}>{t('Back')}</Button>
+        <Button variant="contained" disabled={busy || disabled} onClick={() => void next()}>{last ? (busy ? t('Submitting…') : submitLabel) : t('Next')}</Button>
       </Stack>
     </Box>
   );

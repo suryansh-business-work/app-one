@@ -11,6 +11,7 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type FrameMode = 'normal' | 'minimized' | 'maximized';
@@ -151,30 +152,30 @@ export function FloatingWindow({ title, icon, onClose, minimized, width = 440, h
         sx={{ alignItems: 'center', px: 1, py: 0.5, bgcolor: tokens.button, color: tokens.onButton, cursor: isMax ? 'default' : 'move', userSelect: 'none', touchAction: 'none', flexShrink: 0 }}
       >
         {!isMax && (
-          <Tooltip title="Move window (arrow keys; Shift+arrows resize)">
-            <IconButton data-move-handle aria-label="Move window" aria-describedby={hintId} onKeyDown={frame.onMoveKey} sx={{ color: 'inherit', cursor: 'move' }}>
+          <Tooltip title={t('Move window (arrow keys; Shift+arrows resize)')}>
+            <IconButton data-move-handle aria-label={t('Move window')} aria-describedby={hintId} onKeyDown={frame.onMoveKey} sx={{ color: 'inherit', cursor: 'move' }}>
               <DragIndicator fontSize="small" />
             </IconButton>
           </Tooltip>
         )}
-        <Box id={hintId} sx={{ display: 'none' }}>Use the arrow keys to move the window, and Shift with the arrow keys to resize it.</Box>
+        <Box id={hintId} sx={{ display: 'none' }}>{t('Use the arrow keys to move the window, and Shift with the arrow keys to resize it.')}</Box>
         {icon}
         <Typography id={titleId} component="h2" variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{title}</Typography>
         {titleActions}
-        <Tooltip title={isMin ? 'Restore' : 'Minimise'}>
-          <IconButton aria-label={isMin ? 'Restore' : 'Minimise'} onClick={frame.toggleMinimize} sx={{ color: 'inherit' }}>
+        <Tooltip title={isMin ? t('Restore') : t('Minimise')}>
+          <IconButton aria-label={isMin ? t('Restore') : t('Minimise')} onClick={frame.toggleMinimize} sx={{ color: 'inherit' }}>
             {isMin ? <OpenInFull fontSize="small" /> : <Minimize fontSize="small" />}
           </IconButton>
         </Tooltip>
         {!isMin && (
-          <Tooltip title={isMax ? 'Restore' : 'Maximise'}>
-            <IconButton aria-label={isMax ? 'Restore size' : 'Maximise'} onClick={frame.toggleMaximize} sx={{ color: 'inherit' }}>
+          <Tooltip title={isMax ? t('Restore') : t('Maximise')}>
+            <IconButton aria-label={isMax ? t('Restore size') : t('Maximise')} onClick={frame.toggleMaximize} sx={{ color: 'inherit' }}>
               {isMax ? <FilterNone fontSize="small" /> : <CropSquare fontSize="small" />}
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Close">
-          <IconButton aria-label="Close" onClick={onClose} sx={{ color: 'inherit' }}><Close fontSize="small" /></IconButton>
+        <Tooltip title={t('Close')}>
+          <IconButton aria-label={t('Close')} onClick={onClose} sx={{ color: 'inherit' }}><Close fontSize="small" /></IconButton>
         </Tooltip>
       </Stack>
       {isMin && minimized && <Box sx={{ px: 1.5, py: 0.75 }}>{minimized}</Box>}

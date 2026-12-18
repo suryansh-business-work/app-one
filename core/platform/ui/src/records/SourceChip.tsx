@@ -1,4 +1,5 @@
 import Chip from '@mui/material/Chip';
+import { t } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 import type { SessionApp } from '../types.ts';
 
@@ -12,7 +13,7 @@ export function SourceChip({ source, apps }: Readonly<{ source: string | null; a
   if (!source) return null;
   return (
     <Chip
-      label={`from ${sourceName(source, apps)}`} title={source}
+      label={t('from {{portal}}', { portal: t(sourceName(source, apps)) })} title={source}
       sx={{ height: 18, fontSize: '0.6875rem', bgcolor: tokens.violetSoft, color: tokens.violet, ml: 0.75, verticalAlign: 'middle' }}
     />
   );

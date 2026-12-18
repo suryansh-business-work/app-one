@@ -15,6 +15,7 @@ mod file_events;
 pub mod files;
 pub mod geo;
 pub mod http;
+pub mod i18n;
 #[cfg(test)]
 mod it;
 pub mod jobs;
@@ -23,6 +24,7 @@ pub mod live;
 pub mod lookups;
 pub mod mail;
 pub mod mcp;
+pub mod mcp_access;
 pub mod media;
 pub mod money;
 pub mod ratelimit;
@@ -45,10 +47,7 @@ pub mod vault;
 pub mod views;
 
 use auth::Auth;
-use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
-use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::middleware;
 use config::Config;
 use def::PortalDef;
 use events::EventStatus;
@@ -154,12 +153,16 @@ pub async fn serve(
     if let Some(url) = cfg.amqp_url.clone() {
         status.set("down");
         tokio::spawn(events::run(records.clone(), url, status.clone()));
+        if let Err(e) = mcp_access::tell_tools(&records).await {
+            tracing::warn!(error = %e, "telling the MCP portal about this portal's tools failed");
+        }
     }
     tokio::spawn(sweep_files(records.clone()));
     tokio::spawn(jobs::run(records.clone()));
     tokio::spawn(schedule::run(records.clone()));
     tokio::spawn(setup::watch(records.clone()));
     tokio::spawn(live::relay(records.live.clone()));
+    tokio::spawn(tell_texts(records.clone(), cfg.static_dir.clone()));
     let app = router(records, Arc::new(cfg.clone()), auth, status);
     let listener = tokio::net::TcpListener::bind(cfg.bind)
         .await
@@ -190,6 +193,13 @@ async fn sweep_files(records: Records) {
             Ok(n) => tracing::info!(files = n, "told other portals about stored files"),
             Err(e) => tracing::warn!(error = %e, "telling about stored files failed"),
         }
+    }
+}
+
+/// Tells the Localization portal which texts this portal shows (`i18n::announce`).
+async fn tell_texts(records: Records, web: std::path::PathBuf) {
+    if let Err(e) = i18n::announce(&records, &web).await {
+        tracing::warn!(error = %e, "telling which texts the portal shows failed");
     }
 }
 
@@ -250,6 +260,7 @@ pub async fn connect(
             links::ensure_indexes(&db).await?;
             media::ensure_indexes(&db).await?;
             geo::ensure_indexes(&records).await?;
+            mcp_access::ensure_indexes(&db).await?;
             schedule::ensure(&records).await?;
             setup::load(&records).await?;
             Ok::<bool, mongodb::error::Error>(hello.get_str("setName").is_ok())
@@ -283,10 +294,7 @@ pub async fn connect(
     Ok((Some(records), auth))
 }
 
-#[derive(Clone)]
-struct McpGate(Arc<str>);
-
-/// The full app: API, web, and `/mcp` when `MCP_TOKEN` is set.
+/// The full app: API, web, and `/mcp` for signed-in people's AI apps and the operator (`MCP_TOKEN`).
 pub fn router(
     records: Records,
     cfg: Arc<Config>,
@@ -305,38 +313,18 @@ pub fn router(
 /// [`router`] from a ready state, which the API, the extension's routes and its MCP tools all share.
 pub fn app(state: http::AppState) -> axum::Router {
     let cfg = state.cfg.clone();
-    let mut app = http::router(state.clone());
-    if let Some(token) = &cfg.mcp_token {
-        match mcp::service(state, &cfg.public_host()) {
-            Ok(service) => {
-                let mcp = axum::Router::new().nest_service("/mcp", service).layer(
-                    middleware::from_fn_with_state(McpGate(token.as_str().into()), require_token),
-                );
-                app = mcp.merge(app);
-            }
-            // `connect` refuses to start with such tools, so only an app built without it gets here.
-            Err(e) => {
-                tracing::error!(error = %e, "MCP is off: the extension's tools are not valid")
-            }
+    let app = http::router(state.clone());
+    match mcp::service(state.clone(), &cfg.public_host()) {
+        Ok(service) => axum::Router::new()
+            .nest_service("/mcp", service)
+            .layer(middleware::from_fn_with_state(state, mcp_access::gate))
+            .merge(app),
+        // `connect` refuses to start with such tools, so only an app built without it gets here.
+        Err(e) => {
+            tracing::error!(error = %e, "MCP is off: the extension's tools are not valid");
+            app
         }
     }
-    app
-}
-
-async fn require_token(State(gate): State<McpGate>, req: Request, next: Next) -> Response {
-    let auth = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    if token_matches(&gate.0, auth) {
-        return next.run(req).await;
-    }
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer")],
-        "unauthorized",
-    )
-        .into_response()
 }
 
 /// Constant-time bearer-token check (over fixed-length hashes).

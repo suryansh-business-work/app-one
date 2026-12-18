@@ -13,10 +13,12 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import {
-  addDays, addMonths, addWeeks, addYears, eachDayOfInterval, endOfDay, endOfMonth, endOfWeek, endOfYear, format, isSameDay,
+  addDays, addMonths, addWeeks, addYears, eachDayOfInterval, endOfDay, endOfMonth, endOfWeek, endOfYear, isSameDay,
   isSameMonth, parseISO, startOfDay, startOfMonth, startOfWeek, startOfYear,
 } from 'date-fns';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { formatPattern } from '../i18n/formats.ts';
+import { msg, t, tn } from '../i18n/texts.ts';
 import { tokens } from '../theme.ts';
 
 export type CalendarView = 'day' | 'week' | 'month' | 'year' | 'agenda';
@@ -31,11 +33,12 @@ export type CalEvent = {
 };
 export type Urgency = 'done' | 'overdue' | 'soon' | 'later';
 
+const format = formatPattern;
 const WEEK = { weekStartsOn: 1 } as const;
 const AGENDA_DAYS = 30;
-export const VIEW_LABELS: Readonly<Record<CalendarView, string>> = { day: 'Day', week: 'Week', month: 'Month', year: 'Year', agenda: 'Upcoming' };
+export const VIEW_LABELS: Readonly<Record<CalendarView, string>> = { day: msg('Day'), week: msg('Week'), month: msg('Month'), year: msg('Year'), agenda: msg('Upcoming') };
 const URGENCY_COLOR: Readonly<Record<Urgency, string>> = { done: tokens.textMuted, overdue: tokens.error, soon: tokens.warning, later: tokens.success };
-export const URGENCY_LABEL: Readonly<Record<Urgency, string>> = { done: 'Done', overdue: 'Overdue', soon: 'Due within a day', later: 'Later' };
+export const URGENCY_LABEL: Readonly<Record<Urgency, string>> = { done: msg('Done'), overdue: msg('Overdue'), soon: msg('Due within a day'), later: msg('Later') };
 
 export const isAllDay = (e: CalEvent) => /^\d{4}-\d{2}-\d{2}$/.test(e.start);
 export const startOf = (e: CalEvent) => parseISO(e.start);
@@ -88,12 +91,12 @@ export function eventsOn(events: readonly CalEvent[], day: Date): CalEvent[] {
   return events.filter((e) => isSameDay(startOf(e), day)).sort((a, b) => Number(isAllDay(b)) - Number(isAllDay(a)) || startOf(a).getTime() - startOf(b).getTime());
 }
 
-const timeOf = (e: CalEvent) => (isAllDay(e) ? 'All day' : format(startOf(e), 'HH:mm'));
+const timeOf = (e: CalEvent) => (isAllDay(e) ? t('All day') : format(startOf(e), 'HH:mm'));
 
 function EventChip({ event, now, onOpen, dense }: Readonly<{ event: CalEvent; now: Date; onOpen: (e: CalEvent) => void; dense?: boolean }>) {
   const urgency = dueUrgency(event, now);
   return (
-    <Box component="button" type="button" onClick={() => onOpen(event)} aria-label={`${event.title}, ${timeOf(event)}, ${URGENCY_LABEL[urgency]}`}
+    <Box component="button" type="button" onClick={() => onOpen(event)} aria-label={`${event.title}, ${timeOf(event)}, ${t(URGENCY_LABEL[urgency])}`}
       sx={{ all: 'unset', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 0.5, width: '100%', cursor: 'pointer', borderRadius: 0.5, px: 0.5, py: dense ? 0 : 0.5, fontSize: 12, lineHeight: 1.5,
         borderLeft: `3px solid ${URGENCY_COLOR[urgency]}`, bgcolor: tokens.raised, color: urgency === 'done' ? tokens.textMuted : tokens.text, textDecoration: urgency === 'done' ? 'line-through' : 'none',
         '&:hover': { bgcolor: tokens.hover }, '&:focus-visible': { outline: `2px solid ${tokens.focus}` } }}>
@@ -103,7 +106,7 @@ function EventChip({ event, now, onOpen, dense }: Readonly<{ event: CalEvent; no
   );
 }
 
-function DayList({ events, now, onOpen, empty = 'Nothing scheduled.' }: Readonly<{ events: readonly CalEvent[]; now: Date; onOpen: (e: CalEvent) => void; empty?: string }>) {
+function DayList({ events, now, onOpen, empty = t('Nothing scheduled.') }: Readonly<{ events: readonly CalEvent[]; now: Date; onOpen: (e: CalEvent) => void; empty?: string }>) {
   if (events.length === 0) return <Typography variant="body2" color="text.secondary">{empty}</Typography>;
   return <Stack spacing={0.5}>{events.map((e) => <EventChip key={e.id} event={e} now={now} onOpen={onOpen} />)}</Stack>;
 }
@@ -112,7 +115,7 @@ function DayList({ events, now, onOpen, empty = 'Nothing scheduled.' }: Readonly
 export function EventDrawer({ event, onClose, now = new Date(), actions, children }: Readonly<{ event: CalEvent | null; onClose: () => void; now?: Date; actions?: ReactNode; children?: ReactNode }>) {
   const urgency = event ? dueUrgency(event, now) : 'later';
   return (
-    <Drawer anchor="right" open={Boolean(event)} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 420 } }, role: 'dialog', 'aria-label': event?.title ?? 'Event' } }}>
+    <Drawer anchor="right" open={Boolean(event)} onClose={onClose} slotProps={{ paper: { sx: { width: { xs: '100%', sm: 420 } }, role: 'dialog', 'aria-label': event?.title ?? t('Event') } }}>
       {event && (
         <Stack spacing={2} sx={{ p: 2.5 }}>
           <Stack direction="row" sx={{ alignItems: 'flex-start', gap: 1 }}>
@@ -120,11 +123,11 @@ export function EventDrawer({ event, onClose, now = new Date(), actions, childre
               <Typography variant="h6" component="h2">{event.title}</Typography>
               {event.subtitle && <Typography variant="body2" color="text.secondary">{event.subtitle}</Typography>}
             </Box>
-            <IconButton aria-label="Close" onClick={onClose}><Close /></IconButton>
+            <IconButton aria-label={t('Close')} onClick={onClose}><Close /></IconButton>
           </Stack>
           <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Typography variant="body2">{isAllDay(event) ? `${format(startOf(event), 'EEE d MMM yyyy')}, all day` : format(startOf(event), 'EEE d MMM yyyy, HH:mm')}</Typography>
-            <Chip size="small" label={URGENCY_LABEL[urgency]} sx={{ bgcolor: URGENCY_COLOR[urgency], color: tokens.onAccent }} />
+            <Typography variant="body2">{isAllDay(event) ? t('{{date}}, all day', { date: format(startOf(event), 'EEE d MMM yyyy') }) : format(startOf(event), 'EEE d MMM yyyy, HH:mm')}</Typography>
+            <Chip size="small" label={t(URGENCY_LABEL[urgency])} sx={{ bgcolor: URGENCY_COLOR[urgency], color: tokens.onAccent }} />
           </Stack>
           {children}
           {actions && <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>{actions}</Stack>}
@@ -181,17 +184,17 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
     <Paper variant="outlined" sx={{ p: { xs: 1, sm: 1.5 } }}>
       <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 1, alignItems: { md: 'center' }, mb: 1.5 }}>
         <Stack direction="row" sx={{ gap: 0.5, alignItems: 'center' }}>
-          <IconButton aria-label="Previous" onClick={() => go(stepDate(view, date, -1))}><ChevronLeft /></IconButton>
-          <Button color="inherit" variant="outlined" size="small" onClick={() => go(startOfDay(now))}>Today</Button>
-          <IconButton aria-label="Next" onClick={() => go(stepDate(view, date, 1))}><ChevronRight /></IconButton>
+          <IconButton aria-label={t('Previous')} onClick={() => go(stepDate(view, date, -1))}><ChevronLeft /></IconButton>
+          <Button color="inherit" variant="outlined" size="small" onClick={() => go(startOfDay(now))}>{t('Today')}</Button>
+          <IconButton aria-label={t('Next')} onClick={() => go(stepDate(view, date, 1))}><ChevronRight /></IconButton>
           <Typography variant="h6" component="h2" aria-live="polite" sx={{ ml: 1 }}>{viewTitle(view, date)}</Typography>
         </Stack>
         <Box sx={{ flexGrow: 1 }} />
-        <ToggleButtonGroup exclusive size="small" value={view} onChange={(_, v: CalendarView | null) => v && show(v)} aria-label="Calendar view" sx={{ flexWrap: 'wrap' }}>
-          {views.map((v) => <ToggleButton key={v} value={v}>{VIEW_LABELS[v]}</ToggleButton>)}
+        <ToggleButtonGroup exclusive size="small" value={view} onChange={(_, v: CalendarView | null) => v && show(v)} aria-label={t('Calendar view')} sx={{ flexWrap: 'wrap' }}>
+          {views.map((v) => <ToggleButton key={v} value={v}>{t(VIEW_LABELS[v])}</ToggleButton>)}
         </ToggleButtonGroup>
       </Stack>
-      {loading && <LinearProgress aria-label="Loading events" sx={{ mb: 1 }} />}
+      {loading && <LinearProgress aria-label={t('Loading events')} sx={{ mb: 1 }} />}
 
       {view === 'month' && (
         <Box role="grid" aria-label={viewTitle(view, date)} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
@@ -204,13 +207,13 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
             return (
               <Box key={day.toISOString()} role="gridcell" aria-label={format(day, 'd MMMM yyyy')}
                 sx={{ minHeight: { xs: 64, sm: 104 }, p: 0.5, borderTop: 1, borderLeft: 1, borderColor: 'divider', bgcolor: isSameMonth(day, date) ? undefined : tokens.sunken, minWidth: 0 }}>
-                <Button size="small" onClick={() => openDay(day)} aria-label={`Open ${format(day, 'd MMMM')}`}
+                <Button size="small" onClick={() => openDay(day)} aria-label={t('Open {{name}}', { name: format(day, 'd MMMM') })}
                   sx={{ minWidth: 0, px: 0.75, py: 0, fontWeight: today ? 700 : 400, color: today ? tokens.onAccent : 'text.secondary', bgcolor: today ? tokens.accent : undefined, borderRadius: 3 }}>
                   {format(day, 'd')}
                 </Button>
                 <Stack spacing={0.25} sx={{ mt: 0.25, display: { xs: 'none', sm: 'flex' } }}>
                   {list.slice(0, perDay).map((e) => <EventChip key={e.id} event={e} now={now} onOpen={onOpen} dense />)}
-                  {list.length > perDay && <Button size="small" color="inherit" onClick={() => openDay(day)} sx={{ justifyContent: 'flex-start', px: 0.5, py: 0, fontSize: 12 }}>+{list.length - perDay} more</Button>}
+                  {list.length > perDay && <Button size="small" color="inherit" onClick={() => openDay(day)} sx={{ justifyContent: 'flex-start', px: 0.5, py: 0, fontSize: 12 }}>{t('+{{count}} more', { count: list.length - perDay })}</Button>}
                 </Stack>
                 {list.length > 0 && <Box sx={{ display: { xs: 'block', sm: 'none' }, fontSize: 11, color: tokens.textMuted }}>{list.length}</Box>}
               </Box>
@@ -234,7 +237,7 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
 
       {view === 'agenda' && (
         <Stack spacing={1.5}>
-          {inRange.length === 0 && <Typography variant="body2" color="text.secondary">Nothing in the next {AGENDA_DAYS} days.</Typography>}
+          {inRange.length === 0 && <Typography variant="body2" color="text.secondary">{t('Nothing in the next {{count}} days.', { count: AGENDA_DAYS })}</Typography>}
           {eachDayOfInterval({ start: range.from, end: range.to }).map((day) => {
             const list = eventsOn(inRange, day);
             if (list.length === 0) return null;
@@ -260,7 +263,7 @@ export function EventCalendar({ events, view: viewProp, onViewChange, date: date
                     const count = isSameMonth(day, month) ? eventsOn(inRange, day).length : 0;
                     return (
                       <Box key={day.toISOString()} component="button" type="button" disabled={!isSameMonth(day, month)} onClick={() => openDay(day)}
-                        aria-label={`${format(day, 'd MMMM')}${count ? `, ${count} ${count === 1 ? 'event' : 'events'}` : ''}`}
+                        aria-label={`${format(day, 'd MMMM')}${count ? `, ${tn(count, '{{count}} event', '{{count}} events')}` : ''}`}
                         sx={{ all: 'unset', textAlign: 'center', fontSize: 11, lineHeight: '20px', borderRadius: 0.5, cursor: 'pointer', visibility: isSameMonth(day, month) ? 'visible' : 'hidden',
                           fontWeight: count ? 700 : 400, color: count ? tokens.accentText : tokens.textSecondary, bgcolor: count ? tokens.accentSoft : undefined, '&:focus-visible': { outline: `2px solid ${tokens.focus}` } }}>
                         {format(day, 'd')}

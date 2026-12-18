@@ -7,6 +7,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
+import { t } from '../i18n/texts.ts';
 import { formatValue } from '../format.ts';
 import { tokens } from '../theme.ts';
 
@@ -69,7 +70,7 @@ export function Stat({ label, value, hint }: Readonly<{ label: string; value: Re
 }
 
 /** A page or panel still loading. */
-export function Loading({ label = 'Loading' }: Readonly<{ label?: string }>) {
+export function Loading({ label = t('Loading') }: Readonly<{ label?: string }>) {
   return (
     <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
       <CircularProgress size={28} aria-label={label} />
@@ -80,8 +81,8 @@ export function Loading({ label = 'Loading' }: Readonly<{ label?: string }>) {
 /** A load that failed, with a way to try again. */
 export function Problem({ error, retry }: Readonly<{ error: Error; retry?: () => void }>) {
   return (
-    <Alert severity="error" action={retry && <Button color="inherit" size="small" onClick={retry}>Try again</Button>}>
-      {error.message || 'This could not be loaded. Try again.'}
+    <Alert severity="error" action={retry && <Button color="inherit" size="small" onClick={retry}>{t('Try again')}</Button>}>
+      {error.message || t('This could not be loaded. Try again.')}
     </Alert>
   );
 }

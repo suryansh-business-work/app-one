@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { t } from '../i18n/texts.ts';
 import { listQuery, moduleApi, request, withQuery } from '../api.ts';
 import { usePortal } from '../context.ts';
 import { isNumericField } from '../fields.ts';
@@ -37,7 +38,7 @@ export function moduleColumns(module: Module): DataColumn<PortalRecord>[] {
       render: (record) => <FieldValue field={field} value={record.values[field.key]} link={record.refs?.[field.key]} />,
     };
   });
-  return [...columns, { field: 'updatedAt', header: 'Updated', type: 'datetime', value: (record) => record.updatedAt, filterable: false }];
+  return [...columns, { field: 'updatedAt', header: t('Updated'), type: 'datetime', value: (record) => record.updatedAt, filterable: false }];
 }
 
 /** The engine's list query for a DataTable query: `q`, `f.<field>=` for one-value filters, sort and paging. */

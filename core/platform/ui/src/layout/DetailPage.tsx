@@ -8,6 +8,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { t } from '../i18n/texts.ts';
 import { Loading, Problem } from '../kit/display.tsx';
 import { tokens } from '../theme.ts';
 import { UrlTabs, type TabItem } from './UrlTabs.tsx';
@@ -121,7 +122,7 @@ export type DetailPageProps = Readonly<{
  * The page of one record: a Back button, the hero card, tabs in the URL (only the active one rendered) and an
  * optional side panel. Extra content (`children`) goes under the tabs.
  */
-export function DetailPage({ backTo, backLabel = 'Back', hero, tabs, tabsLabel = 'Sections', defaultTab, renderTab, side, loading, error, onRetry, children }: DetailPageProps) {
+export function DetailPage({ backTo, backLabel = t('Back'), hero, tabs, tabsLabel = t('Sections'), defaultTab, renderTab, side, loading, error, onRetry, children }: DetailPageProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const back = () => {
@@ -146,7 +147,7 @@ export function DetailPage({ backTo, backLabel = 'Back', hero, tabs, tabsLabel =
               {tabs && tabs.length > 0 && <UrlTabs items={tabs} label={tabsLabel} fallback={defaultTab}>{renderTab}</UrlTabs>}
               {children}
             </Stack>
-            {side && <Stack component="aside" aria-label="Details" spacing={1.5} sx={{ minWidth: 0 }}>{side}</Stack>}
+            {side && <Stack component="aside" aria-label={t('Details')} spacing={1.5} sx={{ minWidth: 0 }}>{side}</Stack>}
           </Box>
         </>
       )}

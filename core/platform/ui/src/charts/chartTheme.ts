@@ -1,3 +1,4 @@
+import { t } from '../i18n/texts.ts';
 import { formatDate, formatValue } from '../format.ts';
 import type { ChartSpec } from '../types.ts';
 
@@ -25,15 +26,17 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 export function summarize(spec: ChartSpec): string {
   const totals = spec.labels.map((_, i) => sum(spec.series.map((series) => series.data[i] ?? 0)));
   const total = sum(totals);
-  if (total === 0) return 'No data yet.';
+  if (total === 0) return t('No data yet.');
   const fmt = (value: number) => formatValue(value, spec.format, spec.currency);
   const peak = totals.indexOf(Math.max(...totals));
   const peakLabel = axisLabel(spec, spec.labels[peak] ?? '');
   // Percentages do not add up across categories, so only name the highest.
-  if (spec.format === 'percent') return `Highest: ${peakLabel} at ${fmt(totals[peak] ?? 0)}.`;
-  if (spec.axis === 'date') return `${fmt(total)} in ${spec.labels.length} days; busiest day ${peakLabel} with ${fmt(totals[peak] ?? 0)}.`;
+  if (spec.format === 'percent') return t('Highest: {{label}} at {{value}}.', { label: peakLabel, value: fmt(totals[peak] ?? 0) });
+  if (spec.axis === 'date') {
+    return t('{{total}} in {{count}} days; busiest day {{label}} with {{value}}.', { total: fmt(total), count: spec.labels.length, label: peakLabel, value: fmt(totals[peak] ?? 0) });
+  }
   const top = totals[peak] ?? 0;
   const ties = totals.filter((value) => value === top).length;
-  if (ties > 1) return `${ties} categories tie for the most, with ${fmt(top)} each (${fmt(total)} in total).`;
-  return `${peakLabel} has the most: ${fmt(top)} of ${fmt(total)} (${Math.round((top / total) * 100)}%).`;
+  if (ties > 1) return t('{{count}} categories tie for the most, with {{value}} each ({{total}} in total).', { count: ties, value: fmt(top), total: fmt(total) });
+  return t('{{label}} has the most: {{value}} of {{total}} ({{share}}%).', { label: peakLabel, value: fmt(top), total: fmt(total), share: Math.round((top / total) * 100) });
 }

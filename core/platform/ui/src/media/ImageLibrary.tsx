@@ -16,6 +16,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState } from 'react';
+import { t, tn } from '../i18n/texts.ts';
 import { useConfirmOrNative } from '../feedback/confirm.tsx';
 import { notifyError, notifySuccess } from '../feedback/notify.tsx';
 import { FormDialog } from '../kit/FormDialog.tsx';
@@ -32,11 +33,13 @@ export function fileSize(bytes: number): string {
   return `${Math.round(bytes / (1024 * 102.4)) / 10} MB`;
 }
 
+const typeNames = (types: readonly string[]) => types.map((type) => type.replace('image/', '').toUpperCase()).join(', ');
+
 /** Why a file cannot be uploaded (wrong type, too big), or null when it can. */
 export function uploadProblem(file: File, accept: string, maxSizeMb: number): string | null {
-  const types = accept.split(',').map((t) => t.trim());
-  if (!types.includes(file.type)) return `${file.name} is not a supported image (${types.map((t) => t.replace('image/', '').toUpperCase()).join(', ')}).`;
-  if (file.size > maxSizeMb * 1024 * 1024) return `${file.name} is larger than ${maxSizeMb} MB.`;
+  const types = accept.split(',').map((type) => type.trim());
+  if (!types.includes(file.type)) return t('{{file}} is not a supported image ({{types}}).', { file: file.name, types: typeNames(types) });
+  if (file.size > maxSizeMb * 1024 * 1024) return t('{{file}} is larger than {{max}} MB.', { file: file.name, max: maxSizeMb });
   return null;
 }
 
@@ -84,7 +87,7 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
 
   const upload = async (files: File[]) => {
     const room = limit === undefined ? files.length : Math.max(0, limit - images.length - uploads.length);
-    if (files.length > room) notifyError(`Only ${room} more image${room === 1 ? '' : 's'} fit in the library (limit ${limit}).`);
+    if (files.length > room) notifyError(tn(room, 'Only {{count}} more image fit in the library (limit {{limit}}).', 'Only {{count}} more images fit in the library (limit {{limit}}).', { limit: limit! }));
     for (const file of files.slice(0, room)) {
       const problem = uploadProblem(file, accept, maxSizeMb);
       if (problem) { notifyError(problem); continue; }
@@ -92,9 +95,9 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
       setUploads((u) => [...u, { key, name: file.name, progress: 0 }]);
       try {
         await onUpload!(file, group || null, (progress) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, progress } : x))));
-        notifySuccess(`Uploaded ${file.name}`);
+        notifySuccess(t('Uploaded {{file}}', { file: file.name }));
       } catch (err) {
-        notifyError(`Could not upload ${file.name}: ${(err as Error).message}`);
+        notifyError(t('Could not upload {{file}}: {{message}}', { file: file.name, message: (err as Error).message }));
       } finally {
         setUploads((u) => u.filter((x) => x.key !== key));
       }
@@ -115,37 +118,37 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
     <Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1, mb: 1.5, alignItems: { sm: 'center' } }}>
         {groups.length > 0 && (
-          <TextField select label="Folder" value={group} onChange={(e) => setGroup(e.target.value)} sx={{ minWidth: 180 }}>
-            <MenuItem value="">All images</MenuItem>
+          <TextField select label={t('Folder')} value={group} onChange={(e) => setGroup(e.target.value)} sx={{ minWidth: 180 }}>
+            <MenuItem value="">{t('All images')}</MenuItem>
             {groups.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
           </TextField>
         )}
-        <TextField label="Search images" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ flexGrow: 1 }} />
+        <TextField label={t('Search images')} value={query} onChange={(e) => setQuery(e.target.value)} sx={{ flexGrow: 1 }} />
         {limit !== undefined && <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{images.length} / {limit}</Typography>}
         {onUpload && (
           <>
-            <Button variant="contained" startIcon={<CloudUpload />} disabled={full} onClick={() => uploadInput.current!.click()}>Upload</Button>
+            <Button variant="contained" startIcon={<CloudUpload />} disabled={full} onClick={() => uploadInput.current!.click()}>{t('Upload')}</Button>
             <input ref={uploadInput} type="file" accept={accept} multiple hidden data-testid="image-upload"
               onChange={(e) => { const files = [...e.target.files!]; e.target.value = ''; void upload(files); }} />
           </>
         )}
       </Stack>
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
-        {accept.split(',').map((t) => t.replace('image/', '').toUpperCase()).join(', ')} up to {maxSizeMb} MB each.
+        {t('{{types}} up to {{max}} MB each.', { types: typeNames(accept.split(',')), max: maxSizeMb })}
       </Typography>
       {uploads.map((u) => (
         <Box key={u.key} sx={{ mb: 1 }}>
-          <Typography variant="caption">Uploading {u.name}…</Typography>
-          <LinearProgress variant="determinate" value={u.progress * 100} aria-label={`Uploading ${u.name}`} />
+          <Typography variant="caption">{t('Uploading {{file}}…', { file: u.name })}</Typography>
+          <LinearProgress variant="determinate" value={u.progress * 100} aria-label={t('Uploading {{file}}', { file: u.name })} />
         </Box>
       ))}
-      {loading && <LinearProgress aria-label="Loading images" sx={{ mb: 1 }} />}
+      {loading && <LinearProgress aria-label={t('Loading images')} sx={{ mb: 1 }} />}
       {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
-      {!loading && shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>{images.length ? 'No images match.' : 'No images yet.'}</Typography>}
-      <Box component="ul" aria-label="Images" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))', gap: 1.5 }}>
+      {!loading && shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>{images.length ? t('No images match.') : t('No images yet.')}</Typography>}
+      <Box component="ul" aria-label={t('Images')} sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))', gap: 1.5 }}>
         {shown.map((img) => (
           <Paper key={img.id} component="li" variant="outlined" sx={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-            <Box component="button" type="button" onClick={() => setPreview(img)} aria-label={`Preview ${img.name}`}
+            <Box component="button" type="button" onClick={() => setPreview(img)} aria-label={t('Preview {{image}}', { image: img.name })}
               sx={{ all: 'unset', cursor: 'zoom-in', aspectRatio: '4 / 3', bgcolor: tokens.sunken, display: 'grid', placeItems: 'center', '&:focus-visible': { outline: `2px solid ${tokens.focus}`, outlineOffset: -2 } }}>
               <Box component="img" src={img.url} alt={img.name} loading="lazy" sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }} />
             </Box>
@@ -154,26 +157,26 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
                 <Typography variant="body2" noWrap title={img.name}>{img.name}</Typography>
                 {img.size !== undefined && <Typography variant="caption" color="text.secondary">{fileSize(img.size)}</Typography>}
               </Box>
-              {onSelect && <Button size="small" onClick={() => onSelect(img)}>Use</Button>}
-              <IconButton size="small" aria-label={`${img.name} actions`} onClick={(e) => setMenu({ image: img, anchor: e.currentTarget })}><MoreVert fontSize="small" /></IconButton>
+              {onSelect && <Button size="small" onClick={() => onSelect(img)}>{t('Use')}</Button>}
+              <IconButton size="small" aria-label={t('{{image}} actions', { image: img.name })} onClick={(e) => setMenu({ image: img, anchor: e.currentTarget })}><MoreVert fontSize="small" /></IconButton>
             </Stack>
           </Paper>
         ))}
       </Box>
 
       <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={close}>
-        <MenuItem onClick={() => { setPreview(image!); close(); }}>Preview</MenuItem>
-        <MenuItem onClick={() => { void act('Link copied', () => navigator.clipboard.writeText(image!.url)); close(); }}>Copy link</MenuItem>
-        {onRename && <MenuItem onClick={() => { setRenaming({ image: image!, name: image!.name }); close(); }}>Rename</MenuItem>}
-        {onMove && groups.length > 0 && <MenuItem onClick={() => { setMoving({ image: image!, group: image!.group ?? '' }); close(); }}>Move to folder</MenuItem>}
-        {onReplace && <MenuItem onClick={() => { replacing.current = image!; close(); replaceInput.current!.click(); }}>Replace</MenuItem>}
+        <MenuItem onClick={() => { setPreview(image!); close(); }}>{t('Preview')}</MenuItem>
+        <MenuItem onClick={() => { void act(t('Link copied'), () => navigator.clipboard.writeText(image!.url)); close(); }}>{t('Copy link')}</MenuItem>
+        {onRename && <MenuItem onClick={() => { setRenaming({ image: image!, name: image!.name }); close(); }}>{t('Rename')}</MenuItem>}
+        {onMove && groups.length > 0 && <MenuItem onClick={() => { setMoving({ image: image!, group: image!.group ?? '' }); close(); }}>{t('Move to folder')}</MenuItem>}
+        {onReplace && <MenuItem onClick={() => { replacing.current = image!; close(); replaceInput.current!.click(); }}>{t('Replace')}</MenuItem>}
         {onDelete && (
           <MenuItem sx={{ color: 'error.main' }} onClick={() => {
             const target = image!;
             close();
-            void confirm({ title: `Delete ${target.name}?`, message: 'Pages and emails that use this image will show a broken image.', confirmLabel: 'Delete', destructive: true })
-              .then((yes) => { if (yes) void act(`Deleted ${target.name}`, () => onDelete(target)); });
-          }}>Delete</MenuItem>
+            void confirm({ title: t('Delete {{image}}?', { image: target.name }), message: t('Pages and emails that use this image will show a broken image.'), confirmLabel: t('Delete'), destructive: true })
+              .then((yes) => { if (yes) void act(t('Deleted {{image}}', { image: target.name }), () => onDelete(target)); });
+          }}>{t('Delete')}</MenuItem>
         )}
       </Menu>
       <input ref={replaceInput} type="file" accept={accept} hidden data-testid="image-replace"
@@ -183,7 +186,7 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
           const target = replacing.current!;
           const problem = uploadProblem(file, accept, maxSizeMb);
           if (problem) { notifyError(problem); return; }
-          void act(`Replaced ${target.name}`, () => onReplace!(target, file));
+          void act(t('Replaced {{image}}', { image: target.name }), () => onReplace!(target, file));
         }} />
 
       <Dialog open={Boolean(preview)} onClose={() => setPreview(null)} maxWidth="md" fullWidth aria-labelledby="image-preview-title">
@@ -191,7 +194,7 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
           <>
             <DialogTitle id="image-preview-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Box component="span" sx={{ flexGrow: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{preview.name}</Box>
-              <IconButton aria-label="Close preview" onClick={() => setPreview(null)}><Close /></IconButton>
+              <IconButton aria-label={t('Close preview')} onClick={() => setPreview(null)}><Close /></IconButton>
             </DialogTitle>
             <DialogContent>
               <Box component="img" src={preview.url} alt={preview.name} sx={{ display: 'block', maxWidth: '100%', maxHeight: '70vh', mx: 'auto', bgcolor: tokens.sunken }} />
@@ -204,26 +207,26 @@ export function ImageLibrary({ images, groups = [], loading, error, onUpload, on
       </Dialog>
 
       {renaming && (
-        <FormDialog title="Rename image" submitLabel="Rename" onClose={() => setRenaming(null)}
+        <FormDialog title={t('Rename image')} submitLabel={t('Rename')} onClose={() => setRenaming(null)}
           onSubmit={async () => {
             const name = renaming.name.trim();
-            if (!name) throw new Error('Enter a name.');
+            if (!name) throw new Error(t('Enter a name.'));
             await onRename!(renaming.image, name);
-            notifySuccess('Image renamed');
+            notifySuccess(t('Image renamed'));
             setRenaming(null);
           }}>
-          <TextField autoFocus label="Name" value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} slotProps={{ htmlInput: { maxLength: 120 } }} fullWidth />
+          <TextField autoFocus label={t('Name')} value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} slotProps={{ htmlInput: { maxLength: 120 } }} fullWidth />
         </FormDialog>
       )}
       {moving && (
-        <FormDialog title={`Move ${moving.image.name}`} submitLabel="Move" onClose={() => setMoving(null)}
+        <FormDialog title={t('Move {{image}}', { image: moving.image.name })} submitLabel={t('Move')} onClose={() => setMoving(null)}
           onSubmit={async () => {
             await onMove!(moving.image, moving.group || null);
-            notifySuccess('Image moved');
+            notifySuccess(t('Image moved'));
             setMoving(null);
           }}>
-          <TextField select label="Folder" value={moving.group} onChange={(e) => setMoving({ ...moving, group: e.target.value })} fullWidth>
-            <MenuItem value="">No folder</MenuItem>
+          <TextField select label={t('Folder')} value={moving.group} onChange={(e) => setMoving({ ...moving, group: e.target.value })} fullWidth>
+            <MenuItem value="">{t('No folder')}</MenuItem>
             {groups.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
           </TextField>
         </FormDialog>

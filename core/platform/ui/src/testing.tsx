@@ -12,6 +12,9 @@ import { ColorModeProvider, type ColorChoice } from './colorMode.tsx';
 import { ConfirmProvider } from './feedback/confirm.tsx';
 import { ToastHost } from './feedback/notify.tsx';
 import { definition as sampleDefinition, jsonResponse, record, session as sampleSession } from './test/fixtures.ts';
+import { translateDefinition } from './i18n/definition.ts';
+import { LanguageTheme } from './i18n/LanguageTheme.tsx';
+import { NO_TEXTS, setUiLanguage, type UiLanguage } from './i18n/texts.ts';
 import { applySetup, withSetup } from './setup.ts';
 import type { OrgRole, PortalDefinition, Session } from './types.ts';
 
@@ -28,20 +31,26 @@ export function sessionAs(portal: string, role: OrgRole = 'admin', email = 'asha
   };
 }
 
-type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice; reload?: () => void };
+type Options = { definition?: PortalDefinition; session?: Session; path?: string; mode?: ColorChoice; reload?: () => void; language?: Partial<UiLanguage> | null };
 
-/** Renders `ui` inside the theme, a router and the organization "acme" of `session`. */
-export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light', reload }: Options = {}) {
+/**
+ * Renders `ui` inside the theme, a router and the organization "acme" of `session`. `language` shows it as someone
+ * who reads another language (`{ code: 'hi', texts: { Save: 'सहेजें' } }`).
+ */
+export function renderPage(ui: ReactElement, { definition = sampleDefinition, session = sampleSession, path = '/o/acme', mode = 'light', reload, language = null }: Options = {}) {
   const org = session.orgs[0]!;
   applySetup(org.setup);
+  setUiLanguage(language && { code: 'en', rtl: false, dateFormat: null, timeFormat: null, ...NO_TEXTS, ...language });
   return render(
     <ColorModeProvider initial={mode}>
-      <ConfirmProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <PortalContext.Provider value={{ definition: withSetup(definition, org.setup), session, org, reload }}>{ui}</PortalContext.Provider>
-        </MemoryRouter>
-        <ToastHost />
-      </ConfirmProvider>
+      <LanguageTheme>
+        <ConfirmProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <PortalContext.Provider value={{ definition: translateDefinition(withSetup(definition, org.setup)), session, org, reload }}>{ui}</PortalContext.Provider>
+          </MemoryRouter>
+          <ToastHost />
+        </ConfirmProvider>
+      </LanguageTheme>
     </ColorModeProvider>,
   );
 }

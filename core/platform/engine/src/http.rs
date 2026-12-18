@@ -83,14 +83,7 @@ impl AppState {
         module: &str,
     ) -> ApiResult<(User, OrgAccess, Option<String>)> {
         let (user, access) = self.org(headers, slug).await?;
-        let m = self.records.module(module)?;
-        if !user.admin && self.records.def.admin_only(module) {
-            return Err(ApiError::forbidden(format!(
-                "{} are for the platform team only.",
-                m.name
-            )));
-        }
-        let owner = (m.owner.is_some() && limited(&user, &access)).then(|| user.email.clone());
+        let owner = module_owner(&self.records, &user, &access, module)?;
         Ok((user, access, owner))
     }
 
@@ -108,14 +101,31 @@ pub fn limited(user: &User, access: &OrgAccess) -> bool {
     !user.admin && access.role == "member"
 }
 
+/// May the person open `module`? Answers the email their view of it is limited to (see [`AppState::scoped`]).
+pub(crate) fn module_owner(
+    records: &Records,
+    user: &User,
+    access: &OrgAccess,
+    module: &str,
+) -> ApiResult<Option<String>> {
+    let m = records.module(module)?;
+    if !user.admin && records.def.admin_only(module) {
+        return Err(ApiError::forbidden(format!(
+            "{} are for the platform team only.",
+            m.name
+        )));
+    }
+    Ok((m.owner.is_some() && limited(user, access)).then(|| user.email.clone()))
+}
+
 /// Puts the viewer's email in the module's owner field (members cannot write records for someone else).
-fn stamp_owner(
-    s: &AppState,
+pub(crate) fn stamp_owner(
+    records: &Records,
     module: &str,
     owner: Option<&str>,
     values: &mut Map<String, Value>,
 ) -> ApiResult<()> {
-    if let (Some(field), Some(email)) = (&s.records.module(module)?.owner, owner) {
+    if let (Some(field), Some(email)) = (&records.module(module)?.owner, owner) {
         values.insert(field.clone(), Value::String(email.to_owned()));
     }
     Ok(())
@@ -176,16 +186,21 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sender::routes())
         .merge(crate::links::routes())
         .merge(crate::media::routes())
-        .merge(crate::setup::routes());
+        .merge(crate::setup::routes())
+        .merge(crate::i18n::routes());
     let csp = state
         .records
         .ext
         .as_ref()
         .and_then(|e| e.csp())
         .unwrap_or(CSP);
-    let (api, public) = match state.records.ext.clone() {
-        Some(ext) => (api.merge(ext.clone().routes()), ext.public_routes()),
-        None => (api, Router::new()),
+    let (api, public, at_root) = match state.records.ext.clone() {
+        Some(ext) => (
+            api.merge(ext.clone().routes()),
+            ext.clone().public_routes(),
+            ext.root_routes(),
+        ),
+        None => (api, Router::new(), Router::new()),
     };
     // Public write routes: no write guard (they never use the session), CORS for every origin.
     let public = public
@@ -208,6 +223,8 @@ pub fn router(state: AppState) -> Router {
     let web = ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html")));
     Router::new()
         .route("/health", get(health))
+        .merge(crate::mcp_access::routes())
+        .merge(at_root)
         .nest("/api", api)
         .with_state(state)
         .fallback_service(web)
@@ -304,12 +321,15 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
 async fn session(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let user = s.user(&headers)?;
     crate::staff::remember(&s.records, &user).await;
-    let orgs: Vec<Value> = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals())
-        .await?
+    let orgs = tenancy::orgs_for(&s.records.db, &user, &s.records.def.id, &s.portals()).await?;
+    let slugs: Vec<String> = orgs.iter().map(|o| o.slug.clone()).collect();
+    let languages = crate::i18n::for_session(&s.records, &user, &slugs).await?;
+    let orgs: Vec<Value> = orgs
         .iter()
         .map(|o| {
             let mut v = json!(o);
             v["setup"] = crate::setup::for_session(&s.records, &o.slug);
+            v["i18n"] = json!(languages.get(&o.slug));
             v
         })
         .collect();
@@ -464,7 +484,7 @@ async fn create(
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
     let mut values = body.values;
-    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    stamp_owner(&s.records, &module, owner.as_deref(), &mut values)?;
     let values = s
         .records
         .prepare(Draft {
@@ -531,7 +551,7 @@ async fn update(
         .await?
         .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
     let mut values = body.values;
-    stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    stamp_owner(&s.records, &module, owner.as_deref(), &mut values)?;
     // A stale form is a conflict, whatever the extension would say about it.
     if current.version == version {
         values = s

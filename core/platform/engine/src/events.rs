@@ -103,6 +103,8 @@ pub fn bindings(records: &Records) -> Vec<String> {
     keys.extend(crate::lookups::bindings(records));
     keys.extend(crate::record_actions::bindings(records));
     keys.extend(crate::file_events::bindings(records));
+    keys.extend(crate::mcp_access::bindings(records));
+    keys.extend(crate::i18n::bindings(records));
     // What an organization made its own (`setup`): its currency, and the lists this portal shares with others.
     keys.push("admin.app-settings.*".to_owned());
     if !records.def.option_lists.is_empty() {
@@ -443,11 +445,14 @@ pub async fn handle(records: &Records, ev: &Envelope) -> Result<(), String> {
     crate::lookups::on_event(records, ev).await?;
     crate::record_actions::on_event(records, ev).await?;
     crate::file_events::on_event(records, ev).await?;
+    crate::mcp_access::on_event(records, ev).await?;
+    crate::i18n::on_event(records, ev).await?;
     if let Some(ext) = &records.ext {
         ext.on_event(records, ev).await?;
     }
-    // An answer to a portal that just started: nothing happened in the organization.
-    if ev.kind.ends_with(".snapshot") {
+    // An answer to a portal that just started: nothing happened in the organization. AI apps' calls (reads too) have
+    // their own log in the MCP portal.
+    if ev.kind.ends_with(".snapshot") || ev.kind.ends_with(".mcp-calls.created") {
         return Ok(());
     }
     match records.def.store {

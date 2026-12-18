@@ -5,6 +5,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useMemo, useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { useOrgSlug } from '../engine/org.ts';
 import { staffByEmails, useStaffSearch, type StaffMember } from '../engine/staff.ts';
 import { initials } from '../layout/DetailPage.tsx';
@@ -65,7 +66,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
     return () => controller.abort();
   }, [value, options, org, current]);
 
-  const hint = helperText ?? (legacy ? `Previously: ${legacy}` : ' ');
+  const hint = helperText ?? (legacy ? t('Previously: {{name}}', { name: legacy }) : ' ');
   const shown: Shown | null = current ?? (value ? { email: value, name: value, role: 'member' } : null);
 
   return (
@@ -83,7 +84,7 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
       isOptionEqualToValue={(a, b) => sameEmail(a.email, b.email)}
       loading={!options && search.loading}
       disabled={disabled}
-      noOptionsText={input ? 'Nobody matches' : 'No staff yet'}
+      noOptionsText={input ? t('Nobody matches') : t('No staff yet')}
       renderOption={(props, member) => {
         const { key, ...rest } = props as typeof props & { key: string };
         return (
@@ -103,14 +104,14 @@ export function StaffPicker({ label: fieldLabel, value, onChange, name, required
           name={name}
           required={required}
           error={error || Boolean(search.error)}
-          helperText={search.error ? `Staff could not be loaded: ${search.error.message}` : hint}
+          helperText={search.error ? t('Staff could not be loaded: {{message}}', { message: search.error.message }) : hint}
           slotProps={{
             ...params.slotProps,
             input: {
               ...params.slotProps.input,
               endAdornment: (
                 <>
-                  {!options && search.loading && open ? <CircularProgress size={16} aria-label="Searching staff" /> : null}
+                  {!options && search.loading && open ? <CircularProgress size={16} aria-label={t('Searching staff')} /> : null}
                   {params.slotProps.input.endAdornment}
                 </>
               ),

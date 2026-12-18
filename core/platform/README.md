@@ -210,7 +210,8 @@ JSON bodies are limited to 256 KB and uploads to 25 MB (413 beyond). A value alr
 | PUT | `/api/o/:org/lists/:list` `{ options: [{ value?, label, hidden? }], version }` (admin) | the list; 409 on a stale version, 422 when an option is missing, repeated or in use |
 | GET | `/api/o/:org/events?q=&type=&source=&page=&pageSize=` (logs) | `{ items: EventRow[], total, page, pageSize }` |
 | GET | `/api/o/:org/activity?days=30` (analytics) | `{ charts: ChartSpec[], totals: [{ source, name, count }] }` |
-| POST | `/mcp` | MCP (streamable HTTP), `Authorization: Bearer <MCP_TOKEN>` |
+| POST | `/mcp` | MCP (streamable HTTP) with a person's access token, a personal access token or the operator's `MCP_TOKEN` (see MCP) |
+| GET | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | public: where an AI app signs people in for this portal's `/mcp` (RFC 9728) |
 
 `:org` is the organization's slug. `page` starts at 1; `pageSize` is 10, 25, 50 or 100.
 
@@ -244,12 +245,39 @@ type EventRow = { id: string; type: string; source: string; actor: string; occur
 
 ## MCP (`/mcp`)
 
-With `MCP_TOKEN` set, every portal serves MCP (streamable HTTP) at `/mcp` for operators' AI clients
-(`Authorization: Bearer <MCP_TOKEN>`). The engine's tools work on any organization of the portal: `list_organizations`,
+Every portal serves MCP (streamable HTTP, no sessions) at `/mcp`. The engine's tools are `whoami`, `list_organizations`,
 `describe_portal` (modules, fields, and the portal's own tools), `list_records`, `get_record`, `create_record`,
-`update_record`, `delete_record`, `summary`, `get_org_lists` and `save_org_list` (`engine/src/mcp.rs`). Writes need a `reason` (3 to 500 characters) and
-the record's version, and modules with `"writes": "extension"` refuse them. They are written to `_mcp_audit` in the
-portal's database (tool, organization, reason, outcome, time).
+`update_record`, `delete_record`, `summary`, `get_org_lists` and `save_org_list` (`engine/src/mcp.rs`). Writes need a
+`reason` (3 to 500 characters) and the record's version, and modules with `"writes": "extension"` refuse them. They are
+written to `_mcp_audit` in the portal's database (who, tool, organization, reason, outcome, time).
+
+**Who calls** (`engine/src/mcp_access.rs`). Every request to `/mcp` carries a bearer token:
+
+| Token | Made in | Works as |
+| --- | --- | --- |
+| Access token (signed, 10 minutes) | an AI app signs the person in at the MCP portal (OAuth 2.1, PKCE) | the person, in the one organization and portal they chose |
+| Personal access token (`dash_pat_…`) | the MCP portal, shown once | the person, in one organization and the portals they picked |
+| `MCP_TOKEN` of the portal's server | `deploy.sh` | the operator `mcp@<portal>`, in any organization |
+
+A request without a good token answers 401 with `WWW-Authenticate: Bearer resource_metadata="…"`, which is how an AI app
+finds the sign-in. A person's call is never allowed more than the web app allows them, and may be allowed less:
+
+- The token holds no role. Each call looks the person up in this portal's own members, so a removed member, a portal
+  taken away and a suspended organization stop working at once. Being a platform admin does not count over MCP.
+- The organization's settings (saved in the MCP portal) come on top: AI apps on or off, read only, which portals, who
+  (owners and admins, or everyone), tools that are switched off, and how many calls per person, portal and hour.
+- A connection that may only read is not offered the tools that change data, and is refused them.
+- A plain member sees and changes only their own records in an `owner` module, and no admin-only module. A tool of the
+  portal's extension is for owners and admins unless it is marked `.for_members()`.
+- Writes go through `Extension::prepare` as `Via::Api` (the person's own rules, also the `adminOnly` ones), and the
+  record's history names the person.
+- `delete_record` and `.confirmed()` tools need `confirm: true`.
+
+The MCP portal tells the others its public keys, the settings and the connections (a personal token only as its SHA-256
+hash) with `mcp.access.snapshot`; only that portal may publish `mcp.*`. Every portal answers `mcp.tool-requests.created`
+(and its own start) with `<portal>.mcp-tools.snapshot`, the list for the MCP portal's catalogue, and tells each call with
+`<portal>.mcp-calls.created`: who, app, tool, module, reason, ok or the error, and how long it took, never the arguments
+or the answer. Without RabbitMQ (`AMQP_URL`) only the operator's token works outside the MCP portal.
 
 **Portal tools.** A portal's extension adds tools of its own features (a payroll run, a lead score, a refund) with
 `Extension::mcp_tools`, the way Duncit's MCP gateway has one tool per feature. An `McpTool` has a snake_case name, a
@@ -258,8 +286,10 @@ description, a JSON Schema of its arguments, whether it writes, and an async han
 `McpTool::raw` from a hand-written schema and the raw arguments.
 - The engine adds `org` to every portal tool's arguments and `reason` to every write tool's, and checks them like its
   own tools: the organization must exist, the reason must be 3 to 500 characters. Then it calls the handler with a
-  `ToolCall` (`org`, `actor` = `mcp@<portal>`, `reason`, and `state`, the `AppState` the extension's routes get) and
-  the parsed arguments.
+  `ToolCall` (`org`, `actor` = the person, or `mcp@<portal>` for the operator, `person` with their role, `reason`, and
+  `state`, the `AppState` the extension's routes get) and the parsed arguments.
+- Only owners, admins and the operator may call a portal tool, until it is marked `.for_members()`. Mark it only when the
+  handler itself holds a plain member (`call.person` with `!person.manages()`) to what the portal's own pages show them.
 - The handler answers JSON, or an `ApiError` that MCP answers like the engine's tools answer one (its message, then
   its `fields` or `current`). Arguments that do not parse come back as a tool result marked `isError`, as for the
   engine's tools.
@@ -302,7 +332,8 @@ impl Extension for Hr {
 ```
 
 Tests: `Harness::mcp()` (`testing` feature) is an MCP client of the portal's tools over an in-memory connection
-(`tools()`, `call(name, args)`, `request(method, params)`); `engine/src/it/mcp.rs` shows it.
+(`tools()`, `call(name, args)`, `request(method, params)`); `engine/src/it/mcp.rs` shows it. `Harness::mcp_as(org, email,
+write)` is the same client for a signed-in person, who must be a member (`engine/src/it/mcp_people.rs`).
 
 ## Files
 
@@ -341,6 +372,8 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Public token pages (no sign-in, rate limited) | `links.rs` | `Extension::public_pages` | `/api/t/:token`, `/api/o/:org/links…` |
 | Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
 | MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
+| MCP for signed-in people, calls log, tools list | `mcp_access.rs` | always (`McpTool::for_members` for a portal's own tools) | `/mcp`, `/.well-known/oauth-protected-resource` |
+| Public routes outside `/api` (discovery documents) | `extension.rs` | `Extension::root_routes` | the extension's own paths |
 
 ### HTTP contracts
 

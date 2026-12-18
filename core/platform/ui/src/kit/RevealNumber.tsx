@@ -3,6 +3,7 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { t } from '../i18n/texts.ts';
 import { errorMessage } from '../api.ts';
 import { canManage, usePortal } from '../context.ts';
 
@@ -15,7 +16,7 @@ type Props = Readonly<{
   hint?: string;
 }>;
 
-export function RevealNumber({ masked, reveal, hint = 'Shows the full number; who looked is recorded' }: Props) {
+export function RevealNumber({ masked, reveal, hint = t('Shows the full number; who looked is recorded') }: Props) {
   const { session, org } = usePortal();
   const [shown, setShown] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,8 +35,8 @@ export function RevealNumber({ masked, reveal, hint = 'Shows the full number; wh
   return (
     <Stack component="span" direction="row" sx={{ alignItems: 'center', gap: 1, display: 'inline-flex' }}>
       <span>{shown ?? masked}</span>
-      {shown === null && masked && canManage(session, org) && <Button size="small" disabled={busy} onClick={() => void show()} title={hint}>Reveal</Button>}
-      {shown !== null && <Button size="small" onClick={() => setShown(null)}>Hide</Button>}
+      {shown === null && masked && canManage(session, org) && <Button size="small" disabled={busy} onClick={() => void show()} title={hint}>{t('Reveal')}</Button>}
+      {shown !== null && <Button size="small" onClick={() => setShown(null)}>{t('Hide')}</Button>}
       {error && <Typography component="span" variant="caption" color="error">{error}</Typography>}
     </Stack>
   );

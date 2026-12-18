@@ -6,6 +6,7 @@ import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import { t } from '../i18n/texts.ts';
 import { formatMonth, monthGrid, monthOf, shiftMonth, todayKey, weekdayNames, weekdayOf } from '../dates.ts';
 import { tokens } from '../theme.ts';
 
@@ -39,10 +40,10 @@ export function MonthCalendar({ month, onMonth, events, weeklyOffs = [], perDay 
   return (
     <Stack spacing={1}>
       <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-        <IconButton aria-label="Previous month" onClick={() => onMonth(shiftMonth(month, -1))}><ChevronLeft fontSize="small" /></IconButton>
+        <IconButton aria-label={t('Previous month')} onClick={() => onMonth(shiftMonth(month, -1))}><ChevronLeft fontSize="small" /></IconButton>
         <Typography variant="h2" component="h2" aria-live="polite" sx={{ minWidth: 150, textAlign: 'center' }}>{formatMonth(month)}</Typography>
-        <IconButton aria-label="Next month" onClick={() => onMonth(shiftMonth(month, 1))}><ChevronRight fontSize="small" /></IconButton>
-        {month !== monthOf(today) && <Button size="small" color="inherit" onClick={() => onMonth(monthOf(today))}>Today</Button>}
+        <IconButton aria-label={t('Next month')} onClick={() => onMonth(shiftMonth(month, 1))}><ChevronRight fontSize="small" /></IconButton>
+        {month !== monthOf(today) && <Button size="small" color="inherit" onClick={() => onMonth(monthOf(today))}>{t('Today')}</Button>}
       </Stack>
       <Box role="grid" aria-label={formatMonth(month)} sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
         {weekdayNames().map((name) => (
@@ -64,7 +65,7 @@ export function MonthCalendar({ month, onMonth, events, weeklyOffs = [], perDay 
                     </Tooltip>
                   );
                 })}
-                {items.length > perDay && <Typography variant="caption" color="text.secondary">+{items.length - perDay} more</Typography>}
+                {items.length > perDay && <Typography variant="caption" color="text.secondary">{t('+{{count}} more', { count: items.length - perDay })}</Typography>}
               </Stack>
             </Box>
           );

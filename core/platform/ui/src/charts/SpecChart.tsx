@@ -12,6 +12,7 @@ import Typography from '@mui/material/Typography';
 import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip } from 'chart.js';
 import { useState } from 'react';
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
+import { t } from '../i18n/texts.ts';
 import { formatValue } from '../format.ts';
 import { useTheme } from '@mui/material/styles';
 import { paletteOf, tokens } from '../theme.ts';
@@ -33,7 +34,7 @@ export function SpecChart({ spec, height = 200 }: Props) {
   const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
   const c = paletteOf(theme);
   const summary = summarize(spec);
-  const empty = summary === 'No data yet.';
+  const empty = summary === t('No data yet.');
   // A doughnut is only for up to six parts of a whole; otherwise bars read better.
   const type = spec.type === 'doughnut' && spec.labels.length > 6 ? 'bar' : spec.type;
   const fmt = (value: number) => formatValue(value, spec.format, spec.currency);
@@ -69,12 +70,12 @@ export function SpecChart({ spec, height = 200 }: Props) {
             <Typography variant="h3">{spec.title}</Typography>
             <Typography variant="caption" component="p">{spec.description}</Typography>
           </Box>
-          {!empty && <Button size="small" color="inherit" onClick={() => setAsTable(!asTable)}>{asTable ? 'Chart' : 'Table'}</Button>}
+          {!empty && <Button size="small" color="inherit" onClick={() => setAsTable(!asTable)}>{asTable ? t('Chart') : t('Table')}</Button>}
         </Stack>
         <Typography variant="body2" sx={{ my: 0.75, fontWeight: 500 }}>{summary}</Typography>
         {empty && (
           <Box sx={{ height: height / 2, display: 'grid', placeItems: 'center', border: 1, borderColor: 'divider', borderStyle: 'dashed', borderRadius: 1 }}>
-            <Typography variant="caption">Add records to see this chart.</Typography>
+            <Typography variant="caption">{t('Add records to see this chart.')}</Typography>
           </Box>
         )}
         {!empty && !asTable && (
@@ -89,7 +90,7 @@ export function SpecChart({ spec, height = 200 }: Props) {
             <Table stickyHeader>
               <TableHead>
                 <TableRow>
-                  <TableCell>{spec.axis === 'date' ? 'Date' : 'Category'}</TableCell>
+                  <TableCell>{spec.axis === 'date' ? t('Date') : t('Category')}</TableCell>
                   {spec.series.map((s) => <TableCell key={s.key} align="right">{s.label}</TableCell>)}
                 </TableRow>
               </TableHead>
