@@ -3,17 +3,20 @@
 //! delivery whose `source` is the request; the requesting portal's reaction copies the result back.
 
 use crate::Integrations;
-use crate::adapters::{self, Choice, Outbound, Sent};
+use crate::adapters::{Choice, Options, Outbound};
 use crate::ai::{self, Answer, Ask};
 use crate::lookups::{self, Fault};
 use crate::oauth::value_str;
 use crate::providers;
+use crate::push;
+use crate::sends;
 use crate::store::{self, Status};
+use crate::template_shape::given;
 use mongodb::bson::{Document, doc};
 use portal_engine::catalog::catalog;
 use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::reactions::source_ref;
-use portal_engine::records::{Actor, Outcome, Records};
+use portal_engine::records::{Actor, Records};
 use serde_json::{Map, Value, json};
 
 pub const MODULE: &str = "deliveries";
@@ -46,7 +49,7 @@ const LOOKUP_STALE_MS: i64 = 65_000;
 pub fn bindings() -> Vec<String> {
     REQUESTS
         .iter()
-        .flat_map(|(p, m)| [format!("{p}.{m}.created"), format!("{p}.{m}.updated")])
+        .flat_map(|(p, m)| ["created", "updated", "deleted"].map(|a| format!("{p}.{m}.{a}")))
         .chain([
             AI_REQUESTS.to_owned(),
             LOOKUPS.to_owned(),
@@ -87,6 +90,84 @@ fn lines(text: &str) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Email addresses in a list, or in a text with commas, semicolons or lines between them.
+fn addresses(values: &Map<String, Value>, key: &str, what: &str) -> Result<Vec<String>, String> {
+    let given: Vec<String> = match values.get(key) {
+        Some(Value::Array(a)) => a.iter().map(value_str).collect(),
+        Some(v) => value_str(v)
+            .split([',', ';', '\n'])
+            .map(str::to_owned)
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for a in given.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+        // "Asha <asha@example.com>" is the address inside.
+        let address = a
+            .rsplit_once('<')
+            .map_or(a, |(_, r)| r.trim_end_matches('>'))
+            .trim();
+        let good = address.len() <= 254
+            && address
+                .split_once('@')
+                .is_some_and(|(l, d)| !l.is_empty() && d.contains('.') && !d.contains('@'))
+            && !address
+                .contains(|c: char| c.is_whitespace() || c.is_control() || "<>,\"".contains(c));
+        if !good {
+            return Err(format!("{what}: \"{a}\" is not an email address."));
+        }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(address)) {
+            out.push(address.to_owned());
+        }
+    }
+    if out.len() > 50 {
+        return Err(format!("{what} takes at most 50 addresses."));
+    }
+    Ok(out)
+}
+
+/// The addresses of the files to attach: a list (of addresses, or of objects with a `url`), the same as JSON text,
+/// or one per line.
+fn links(v: Option<&Value>) -> Vec<String> {
+    let read = |v: &Value| match v {
+        Value::Object(o) => o.get("url").map(value_str).unwrap_or_default(),
+        v => value_str(v),
+    };
+    let list = match v {
+        Some(Value::Array(a)) => a.iter().map(read).collect(),
+        Some(Value::String(t)) => match serde_json::from_str(t) {
+            Ok(Value::Array(a)) => a.iter().map(read).collect(),
+            _ => lines(t),
+        },
+        _ => Vec::new(),
+    };
+    list.into_iter()
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn email_options(values: &Map<String, Value>) -> Result<Options, String> {
+    let unsubscribe = s(values, "unsubscribeUrl");
+    if !unsubscribe.is_empty()
+        && !url::Url::parse(&unsubscribe).is_ok_and(|u| u.scheme() == "https")
+    {
+        return Err("The unsubscribe address must start with https://.".into());
+    }
+    let mut reply_to = addresses(values, "replyTo", "Reply to")?;
+    if reply_to.len() > 1 {
+        return Err("Reply to takes one address.".into());
+    }
+    Ok(Options {
+        cc: addresses(values, "cc", "CC")?,
+        bcc: addresses(values, "bcc", "BCC")?,
+        reply_to: reply_to.pop().unwrap_or_default(),
+        links: links(values.get("attachments")),
+        unsubscribe,
+        ..Options::default()
+    })
 }
 
 /// A WhatsApp message with buttons, a list or a file, when the request has one.
@@ -159,11 +240,27 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     outbound: rich,
                 });
             }
-            let params = if template.is_some() {
-                lines(&body)
-            } else {
-                Vec::new()
+            let mut options = match channel {
+                "email" => email_options(values)?,
+                "whatsapp" => Options {
+                    language: s(values, "templateLanguage"),
+                    media_url: Some(s(values, "mediaUrl")).filter(|u| !u.is_empty()),
+                    ..Options::default()
+                },
+                _ => Options::default(),
             };
+            let mut params = Vec::new();
+            if template.is_some() {
+                // Values given one by one, else one per line of the text.
+                let given = given(values.get("variables"));
+                params = given.list;
+                if channel == "whatsapp" {
+                    options.named = given.named;
+                }
+                if params.is_empty() && options.named.is_empty() {
+                    params = lines(&body);
+                }
+            }
             Ok(Plan {
                 channel,
                 slot: channel,
@@ -179,6 +276,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body,
                     template,
                     params,
+                    options,
                 },
             })
         }
@@ -206,6 +304,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body,
                     template: None,
                     params: Vec::new(),
+                    options: Options::default(),
                 },
             })
         }
@@ -225,6 +324,7 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
                     body: String::new(),
                     template: None,
                     params: Vec::new(),
+                    options: Options::default(),
                 },
             })
         }
@@ -274,8 +374,9 @@ pub fn plan(portal: &str, module: &str, values: &Map<String, Value>) -> Result<P
     }
 }
 
-/// The one connection that sends for a slot: its default, when it is switched on, working and shared with the
-/// requesting portal. Anything else is an error the person can act on; no other connection stands in.
+/// The one connection that sends for a slot: one kept for the requesting portal alone, when the organization chose
+/// portals for it, else the slot's default. It must be switched on and working; anything else is an error the
+/// person can act on, and no other connection stands in.
 pub async fn pick(
     records: &Records,
     org: &str,
@@ -284,6 +385,15 @@ pub async fn pick(
     slot: &str,
 ) -> Result<Document, String> {
     let name = providers::slot_name(slot);
+    let own = store::coll(&records.db)
+        .find_one(doc! { "org": org, "slot": slot, "portals": portal, "active": { "$ne": false } })
+        .sort(doc! { "isDefault": -1, "createdAt": 1, "_id": 1 })
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(d) = own {
+        usable(&d, portal, requester, &name)?;
+        return Ok(d);
+    }
     let d = store::coll(&records.db)
         .find_one(doc! { "org": org, "slot": slot, "isDefault": true })
         .await
@@ -294,7 +404,7 @@ pub async fn pick(
 }
 
 /// The connection a request names (an answer goes out from the number it was written to), under the same conditions.
-async fn pick_named(
+pub async fn pick_named(
     records: &Records,
     org: &str,
     portal: &str,
@@ -346,22 +456,16 @@ pub fn now_iso() -> String {
         .unwrap_or_default()
 }
 
-/// Sends through one stored connection and keeps refreshed tokens.
-pub async fn send_with(
-    ext: &Integrations,
-    records: &Records,
-    doc: &Document,
-    out: &Outbound,
-) -> Result<(Sent, String, String), String> {
-    let mut conn = store::open(&ext.vault, doc)?;
-    let before = conn.secrets.clone();
-    let result = adapters::send(&ext.ctx, &mut conn, out).await;
-    if conn.secrets != before {
-        store::save_secrets(&records.db, &ext.vault, &conn)
-            .await
-            .map_err(|e| e.to_string())?;
+/// What a delivery of a module is, before its request was read.
+pub fn channel_of(module: &str) -> &'static str {
+    match module {
+        "calls" => "call",
+        "posts" => "post",
+        "slack-messages" => "slack",
+        "otp-logs" => "otp",
+        "customer-notifications" => "push",
+        _ => "email",
     }
-    result.map(|sent| (sent, conn.provider.name.clone(), conn.name.clone()))
 }
 
 pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
@@ -370,121 +474,60 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     else {
         return Ok(());
     };
-    if !REQUESTS.contains(&(portal, module)) || !matches!(action, "created" | "updated") {
+    let push = (portal, module, action) == ("marketing", push::MODULE, "created");
+    if !push && !REQUESTS.contains(&(portal, module)) {
         return Ok(());
     }
+    let source = source_ref(ev).ok_or("the event has no record id")?;
+    let org = ev.org_id.as_str();
     let values = ev
         .data
         .get("values")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    if s(&values, "status") != "queued" {
+    if push && !push::has_device(records, org, &values).await? {
         return Ok(());
     }
-    if action == "updated"
-        && !ev
-            .data
-            .get("changed")
-            .and_then(Value::as_array)
-            .is_some_and(|c| c.iter().any(|k| k == "status"))
-    {
-        return Ok(());
+    let queued = push || s(&values, "status") == "queued";
+    let changed = ev
+        .data
+        .get("changed")
+        .and_then(Value::as_array)
+        .is_some_and(|c| c.iter().any(|k| k == "status"));
+    match action {
+        "created" if queued => {}
+        "updated" if queued && changed => {}
+        "deleted" => return sends::cancel(records, org, &source).await,
+        "updated" if changed => return sends::cancel(records, org, &source).await,
+        _ => return Ok(()),
     }
-    let source = source_ref(ev).ok_or("the event has no record id")?;
-    let org = ev.org_id.as_str();
     let existing = records
         .find_by_source(org, MODULE, &source)
         .await
         .map_err(|e| e.message)?;
-    if existing
-        .as_ref()
-        .is_some_and(|d| d.values.get("status").and_then(Value::as_str) != Some("failed"))
-    {
-        return Ok(()); // already sent
+    if existing.as_ref().is_some_and(|d| {
+        !matches!(
+            d.values.get("status").and_then(Value::as_str),
+            Some("failed" | "cancelled")
+        )
+    }) {
+        return Ok(()); // already sent, or waiting for its next try
     }
-    let requester = catalog()
-        .apps
-        .iter()
-        .find(|a| a.id == portal)
-        .map_or(portal.to_owned(), |a| a.name.clone());
-    let mut delivery = Map::new();
-    delivery.insert("requestedBy".into(), json!(requester));
-    let outcome: Result<(Sent, String, String), String> = match plan(portal, module, &values) {
-        Err(e) => Err(e),
-        Ok(p) => {
-            delivery.insert(
-                "summary".into(),
-                json!(if p.summary.is_empty() {
-                    "(empty)".to_owned()
-                } else {
-                    p.summary.clone()
-                }),
-            );
-            delivery.insert("channel".into(), json!(p.channel));
-            delivery.insert("recipient".into(), json!(p.recipient));
-            let named = s(&values, "connection");
-            let found = if named.is_empty() || module != "messages" {
-                pick(records, org, portal, &requester, p.slot).await
-            } else {
-                pick_named(records, org, portal, &requester, p.slot, &named).await
-            };
-            match found {
-                Err(e) => Err(e),
-                Ok(doc) => send_with(ext, records, &doc, &p.outbound).await,
-            }
-        }
+    let job = sends::Job {
+        id: ev.id.clone(),
+        org: org.to_owned(),
+        portal: portal.to_owned(),
+        module: module.to_owned(),
+        source,
+        hops: ev.hops,
+        values,
+        attempt: 1,
     };
-    delivery.entry("summary").or_insert(json!("Request"));
-    delivery.entry("channel").or_insert(json!(match module {
-        "calls" => "call",
-        "posts" => "post",
-        "slack-messages" => "slack",
-        "otp-logs" => "otp",
-        _ => "email",
-    }));
-    match outcome {
-        Ok((sent, provider, connection)) => {
-            delivery.insert("status".into(), json!(sent.status));
-            delivery.insert("provider".into(), json!(provider));
-            delivery.insert("connection".into(), json!(connection));
-            delivery.insert("reference".into(), json!(sent.reference));
-            delivery.insert("sentAt".into(), json!(now_iso()));
-            delivery.insert("error".into(), json!(""));
-            if let Some(l) = sent.link {
-                delivery.insert("link".into(), json!(l));
-            }
-        }
-        Err(e) => {
-            tracing::warn!(org, source = %source, error = %e, "send failed");
-            delivery.insert("status".into(), json!("failed"));
-            delivery.insert("error".into(), json!(crate::http::truncate(&e, 400)));
-        }
+    if push {
+        return sends::aside(ext, records, job).await;
     }
-    let actor = Actor {
-        email: "integrations@events".into(),
-        hops: ev.hops + 1,
-    };
-    match existing {
-        None => {
-            records
-                .create(org, MODULE, &delivery, Some(source), &actor)
-                .await
-                .map_err(|e| format!("{}: {:?}", e.message, e.extra))?;
-        }
-        Some(d) => {
-            let mut values = d.values.clone();
-            values.extend(delivery);
-            if let Outcome::Conflict(_) = records
-                .update(org, MODULE, &d.id, &values, d.version, &actor)
-                .await
-                .map_err(|e| e.message)?
-            {
-                return Err("the delivery changed meanwhile".into());
-            }
-        }
-    }
-    Ok(())
+    sends::first(ext, records, job).await
 }
 
 /// Sends an answer back to the portal that asked: `source` is its question.
@@ -770,7 +813,8 @@ mod tests {
                 subject: String::new(),
                 body: "Asha\n\n#1234".into(),
                 template: Some("order_update".into()),
-                params: vec!["Asha".into(), "#1234".into()]
+                params: vec!["Asha".into(), "#1234".into()],
+                options: Options::default(),
             }
         );
         assert!(
@@ -816,8 +860,61 @@ mod tests {
                 subject: "New ticket".into(),
                 body: "Ticket 42 is waiting\nhttps://example.com/t/42".into(),
                 template: None,
-                params: vec![]
+                params: vec![],
+                options: Options::default(),
             }
+        );
+        let mail = plan(
+            "communications",
+            "messages",
+            &v(json!({ "channel": "email", "recipient": "a@example.com", "subject": "Hi", "body": "Text",
+                "cc": "Asha <b@example.com>; c@example.com, B@example.com", "bcc": ["d@example.com"],
+                "replyTo": "help@example.com", "unsubscribeUrl": "https://example.com/u/1",
+                "attachments": "[{\"url\":\"https://x.example/api/a\"},\"https://x.example/api/b\"]" })),
+        )
+        .unwrap();
+        let Outbound::Message { options, .. } = mail.outbound else {
+            panic!("a message")
+        };
+        assert_eq!(options.cc, ["b@example.com", "c@example.com"]);
+        assert_eq!(options.bcc, ["d@example.com"]);
+        assert_eq!(options.reply_to, "help@example.com");
+        assert_eq!(options.unsubscribe, "https://example.com/u/1");
+        assert_eq!(
+            options.links,
+            ["https://x.example/api/a", "https://x.example/api/b"]
+        );
+        for bad in [
+            json!({ "channel": "email", "cc": "nobody" }),
+            json!({ "channel": "email", "cc": "a@example.com\rBcc: x@example.com" }),
+            json!({ "channel": "email", "replyTo": "a@example.com,b@example.com" }),
+            json!({ "channel": "email", "unsubscribeUrl": "http://example.com" }),
+            json!({ "channel": "email", "bcc": (0..51).map(|n| format!("a{n}@example.com")).collect::<Vec<_>>() }),
+        ] {
+            assert!(
+                plan("workflows", "messages", &v(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        let template = plan(
+            "communications",
+            "messages",
+            &v(json!({ "channel": "whatsapp", "recipient": "+91", "template": "offer", "templateLanguage": "hi",
+                "mediaUrl": "https://example.com/a.png", "variables": { "name": "Asha" } })),
+        )
+        .unwrap();
+        let Outbound::Message {
+            params, options, ..
+        } = template.outbound
+        else {
+            panic!("a message")
+        };
+        assert!(params.is_empty());
+        assert_eq!(options.language, "hi");
+        assert_eq!(options.named, [("name".to_owned(), "Asha".to_owned())]);
+        assert_eq!(
+            options.media_url.as_deref(),
+            Some("https://example.com/a.png")
         );
         let otp = plan(
             "communications",
@@ -828,6 +925,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 17);
+        assert_eq!(bindings().len(), 24);
     }
 }

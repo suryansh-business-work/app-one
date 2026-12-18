@@ -22,7 +22,7 @@ fn one(provider: &str, config: Value, post: Value) -> Message {
     all.remove(0)
 }
 
-fn from_meta(message: Value) -> Value {
+pub fn from_meta(message: Value) -> Value {
     json!({ "object": "whatsapp_business_account", "entry": [{ "changes": [{ "field": "messages", "value": {
         "metadata": { "display_phone_number": "91 98000 00000", "phone_number_id": "77" },
         "contacts": [{ "profile": { "name": "Asha" }, "wa_id": "919876543210" }],
@@ -203,7 +203,12 @@ fn reads_the_other_providers_messages() {
     );
 }
 
-async fn harness(ctx: crate::http::Ctx) -> Harness {
+pub async fn harness(ctx: crate::http::Ctx) -> Harness {
+    harness_with(ctx).await.0
+}
+
+/// The portal and its parts, for tests that run a schedule themselves.
+pub async fn harness_with(ctx: crate::http::Ctx) -> (Harness, Arc<Integrations>) {
     use base64::Engine;
     let vault =
         Vault::from_base64(&base64::engine::general_purpose::STANDARD.encode([3_u8; 32])).unwrap();
@@ -211,11 +216,14 @@ async fn harness(ctx: crate::http::Ctx) -> Harness {
         vault,
         ctx,
         asking: Arc::new(tokio::sync::Semaphore::new(2)),
+        pushing: Arc::new(tokio::sync::Semaphore::new(1)),
+        origin: "https://integrations.example".into(),
     });
-    Harness::with_ext(crate::DEFINITION, false, true, Some(ext)).await
+    let h = Harness::with_ext(crate::DEFINITION, false, true, Some(ext.clone())).await;
+    (h, ext)
 }
 
-async fn sent(h: &Harness, kind: &str) -> Vec<Value> {
+pub async fn sent(h: &Harness, kind: &str) -> Vec<Value> {
     let rows: Vec<Document> = h
         .records
         .db
@@ -233,7 +241,7 @@ async fn sent(h: &Harness, kind: &str) -> Vec<Value> {
 }
 
 /// Adds a Meta connection that passed its test.
-async fn connect(h: &Harness, name: &str) -> String {
+pub async fn connect(h: &Harness, name: &str) -> String {
     let (s, c) = h
         .post(
             "/api/o/demo/connections",
@@ -251,7 +259,7 @@ async fn connect(h: &Harness, name: &str) -> String {
 }
 
 /// A post from outside: no session and no portal header.
-async fn outside(
+pub async fn outside(
     h: &Harness,
     method: Method,
     path: &str,
@@ -274,7 +282,7 @@ async fn outside(
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn sign(body: &str) -> String {
+pub fn sign(body: &str) -> String {
     use hmac::{Hmac, KeyInit, Mac};
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(b"shh").unwrap();
     mac.update(body.as_bytes());
@@ -283,7 +291,7 @@ fn sign(body: &str) -> String {
 
 const NUMBER: &str = "/v27.0/77";
 
-fn number_reply() -> (&'static str, crate::mock_tests::Reply) {
+pub fn number_reply() -> (&'static str, crate::mock_tests::Reply) {
     (
         NUMBER,
         ok(

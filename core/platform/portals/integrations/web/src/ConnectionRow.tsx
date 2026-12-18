@@ -1,11 +1,38 @@
+import { formatMoney } from '@dashapp/platform-ui';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { Box, Button, Chip, CircularProgress, IconButton, Menu, MenuItem, Stack, Switch, Tooltip, Typography } from '@mui/material';
 import { useState } from 'react';
 import { ProviderIcon } from './ProviderIcon.tsx';
-import type { Connection, Provider } from './types.ts';
+import type { Ability, Connection, Provider } from './types.ts';
 
 /** What a row asks the page to do with its connection. */
-export type RowAction = 'test' | 'authorize' | 'send' | 'upload' | 'edit' | 'remove' | 'default' | 'on' | 'off' | 'log' | 'download' | 'receive';
+export type RowAction =
+  | 'test'
+  | 'authorize'
+  | 'send'
+  | 'upload'
+  | 'edit'
+  | 'remove'
+  | 'default'
+  | 'on'
+  | 'off'
+  | 'log'
+  | 'download'
+  | 'receive'
+  | 'diagnostics'
+  | 'webhooks'
+  | 'calls'
+  | 'balance'
+  | 'records'
+  | 'templates';
+
+/** The menu's extra lines, each for providers that can do it. */
+const EXTRAS: { action: RowAction; label: string; needs: Ability[] }[] = [
+  { action: 'templates', label: 'Read templates now', needs: ['templates'] },
+  { action: 'balance', label: 'Check credit', needs: ['balance'] },
+  { action: 'records', label: 'Call records', needs: ['records'] },
+  { action: 'webhooks', label: 'Webhook log', needs: ['messages', 'reports'] },
+];
 
 const STATUS: Record<Connection['status'], { label: string; color: 'success' | 'warning' | 'error' }> = {
   connected: { label: 'Connected', color: 'success' },
@@ -30,6 +57,11 @@ function accountLabel(c: Connection): string | null {
   return (pick as string | undefined) ?? null;
 }
 
+/** "₹120.00", or the plain number for providers that count in credits. */
+export const creditText = (b: { amount: number; currency: string }): string => (b.currency ? formatMoney(b.amount, b.currency) : `${b.amount} credits`);
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 /** Why a default is not what the portals use. */
 function notInUse(c: Connection): string {
   if (!c.active) return 'Default, but switched off: nothing in this slot sends.';
@@ -44,6 +76,9 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
   const primary = c.status === 'connected' ? primaryAction(provider) : null;
   const detail = c.statusMessage ?? c.lastTest?.message ?? null;
   const pick = (action: RowAction) => () => act(action);
+  const can = (...what: Ability[]) => what.some((w) => provider.can?.includes(w));
+  // Not the default, but the portals it is kept for send through it all the same.
+  const kept = !c.inUse && c.active && c.status === 'connected' ? c.portals.length : 0;
   return (
     <Stack direction="row" sx={{ alignItems: 'center', gap: 1.25, px: 1.5, py: 1, opacity: c.active ? 1 : 0.7, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
       <ProviderIcon provider={provider} />
@@ -61,15 +96,24 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
               </Tooltip>
             )
           )}
+          {kept > 0 && <Chip size="small" label={`In use by ${count(kept, 'portal')}`} color="success" variant="outlined" sx={{ height: 20 }} />}
+          {c.balance?.low && <Chip size="small" label="Low credit" color="warning" sx={{ height: 20 }} />}
           {c.status !== 'connected' && <Chip size="small" label={status.label} color={status.color} variant="outlined" sx={{ height: 20 }} />}
           {!c.active && <Chip size="small" label="Off" variant="outlined" sx={{ height: 20 }} />}
         </Stack>
         <Typography variant="body2" color="text.secondary" noWrap title={detail ?? undefined}>
           {provider.name}
           {account && ` · ${account}`}
-          {c.portals.length > 0 ? ` · ${c.portals.length} portal${c.portals.length === 1 ? '' : 's'}` : ' · every portal'}
+          {c.portals.length > 0 ? ` · ${count(c.portals.length, 'portal')}` : ' · every portal'}
+          {c.templates && ` · ${count(c.templates.count, 'template')}`}
+          {c.balance && ` · ${creditText(c.balance)} left`}
           {detail && c.status !== 'connected' && ` · ${detail}`}
         </Typography>
+        {c.notes && (
+          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }} title={c.notes}>
+            {c.notes}
+          </Typography>
+        )}
       </Box>
       {busy && <CircularProgress size={16} />}
       {canManage && (
@@ -103,9 +147,16 @@ export function ConnectionRow({ c, provider, canManage, busy, act }: Readonly<{ 
             <MenuItem onClick={pick('edit')}>Edit</MenuItem>
             {!c.isDefault && <MenuItem onClick={pick('default')}>Make default</MenuItem>}
             {primary && <MenuItem onClick={pick(primary.action)}>{primary.label}</MenuItem>}
-            {provider.category === 'whatsapp' && <MenuItem onClick={pick('receive')}>Receive messages</MenuItem>}
+            {can('messages', 'reports') && <MenuItem onClick={pick('receive')}>{can('messages') ? 'Receive messages and reports' : 'Receive reports'}</MenuItem>}
+            {EXTRAS.filter((e) => can(...e.needs)).map((e) => (
+              <MenuItem key={e.action} onClick={pick(e.action)}>
+                {e.label}
+              </MenuItem>
+            ))}
             {provider.auth === 'oauth' && !needsAuth && <MenuItem onClick={pick('authorize')}>Authorize again</MenuItem>}
+            <MenuItem onClick={pick('diagnostics')}>Diagnostics</MenuItem>
             <MenuItem onClick={pick('log')}>Test log</MenuItem>
+            <MenuItem onClick={pick('calls')}>Provider calls</MenuItem>
             <MenuItem onClick={pick('download')}>Download</MenuItem>
             <MenuItem onClick={pick('remove')} sx={{ color: 'error.main' }}>
               Remove

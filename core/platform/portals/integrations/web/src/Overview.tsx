@@ -24,7 +24,7 @@ export function Overview({ groups, slots, providers, connections, onOpen }: Prop
           In use
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {ready} of {total} set up. Each line is used by every portal; pick one to change it.
+          {ready} of {total} set up. Portals use these unless a connection is kept for them; pick a line to change it.
         </Typography>
       </Box>
       {groups.map((g) => (

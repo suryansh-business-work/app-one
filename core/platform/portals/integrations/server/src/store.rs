@@ -39,6 +39,10 @@ pub struct Conn {
     pub secrets: Map<String, Value>,
     /// The connected account (email, page, channel), set after authorization or a test.
     pub account: Map<String, Value>,
+    /// Where the provider reports what becomes of this one message, for providers told with each.
+    pub report_to: String,
+    /// The same for every try of one message: providers that know it send only once.
+    pub key: String,
 }
 
 impl Conn {
@@ -303,6 +307,8 @@ pub fn open(vault: &Vault, d: &Document) -> Result<Conn, String> {
             .ok()
             .and_then(|c| bson::from_document::<Map<String, Value>>(c.clone()).ok())
             .unwrap_or_default(),
+        report_to: String::new(),
+        key: String::new(),
     })
 }
 
@@ -327,6 +333,19 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
             .map(|x| bson::from_document::<Value>(x.clone()).unwrap_or(Value::Null))
             .unwrap_or(Value::Null)
     };
+    // What was last read of it, with its time as a number.
+    let last = |k: &str| {
+        let mut v = json_of(k);
+        if v.is_object() {
+            let at = d
+                .get_document(k)
+                .ok()
+                .and_then(|x| x.get_datetime("at").ok());
+            v["at"] = json!(at.map(|t| t.timestamp_millis()));
+        }
+        v
+    };
+    let templates = last("templates");
     let provider = d.get_str("provider").unwrap_or_default();
     let slot = d.get_str("slot").ok().map_or_else(
         || providers::provider(provider).map_or_else(String::new, |p| p.slot().to_owned()),
@@ -343,6 +362,7 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
         "config": json_of("config"),
         "secretKeys": secret_keys,
         "portals": d.get_array("portals").map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default(),
+        "notes": d.get_str("notes").unwrap_or_default(),
         "isDefault": is_default,
         "active": active,
         // What sends: the default of its slot, switched on, working.
@@ -352,6 +372,10 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
         "account": json_of("account"),
         "tokenExpiresAt": date("tokenExpiresAt"),
         "lastTest": json_of("lastTest"),
+        "balance": last("balance"),
+        "templates": if templates.is_null() { Value::Null } else {
+            json!({ "count": templates["count"], "at": templates["at"], "error": templates["error"] })
+        },
         "createdBy": d.get_str("createdBy").unwrap_or_default(),
         "createdAt": date("createdAt"),
         "updatedAt": date("updatedAt"),
@@ -380,6 +404,10 @@ pub fn split(
         };
         if f.secret {
             if !raw.is_empty() {
+                if let Some(why) = problem(f, &raw) {
+                    errors.insert(f.key.clone(), json!(why));
+                    continue;
+                }
                 secrets.insert(f.key.clone(), Value::String(raw));
             }
             if f.required && secrets.get(&f.key).is_none_or(|v| v.as_str() == Some("")) {
@@ -400,14 +428,8 @@ pub fn split(
             );
             continue;
         }
-        if f.kind.as_deref() == Some("number") && raw.parse::<u32>().is_err() {
-            errors.insert(f.key.clone(), json!("Enter a whole number."));
-            continue;
-        }
-        if f.kind.as_deref() == Some("url")
-            && !(raw.starts_with("https://") || raw.starts_with("http://"))
-        {
-            errors.insert(f.key.clone(), json!("Enter a URL starting with https://."));
+        if let Some(why) = problem(f, &raw) {
+            errors.insert(f.key.clone(), json!(why));
             continue;
         }
         if let Some(p) = &f.pattern
@@ -428,6 +450,54 @@ pub fn split(
     }
 }
 
+/// What is wrong with a value for its kind of field, if anything.
+fn problem(f: &providers::Field, raw: &str) -> Option<&'static str> {
+    let host = |h: &str| {
+        h.len() <= 253
+            && h.split('.').count() > 1
+            && h.split('.').all(|p| {
+                !p.is_empty()
+                    && p.len() <= 63
+                    && !p.starts_with('-')
+                    && !p.ends_with('-')
+                    && p.chars().all(|c| c.is_alphanumeric() || c == '-')
+            })
+    };
+    let bad = match f.kind.as_deref() {
+        Some("number") => raw.parse::<u32>().is_err(),
+        Some("url") => !url::Url::parse(raw)
+            .is_ok_and(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some()),
+        Some("email") => {
+            // "Acme <hi@acme.com>" is fine too.
+            let address = raw
+                .rsplit_once('<')
+                .map_or(raw, |(_, r)| r.trim_end_matches('>'))
+                .trim();
+            !address.rsplit_once('@').is_some_and(|(l, d)| {
+                !l.is_empty() && !l.contains(|c: char| c.is_whitespace() || c == '@') && host(d)
+            })
+        }
+        Some("phone") => {
+            let digits = raw.chars().filter(char::is_ascii_digit).count();
+            !(7..=15).contains(&digits)
+                || raw.contains(|c: char| !c.is_ascii_digit() && !"+-() ".contains(c))
+        }
+        Some("host") => {
+            !host(raw) && raw != "localhost" && raw.parse::<std::net::IpAddr>().is_err()
+        }
+        Some("json") => !serde_json::from_str::<Value>(raw).is_ok_and(|v| v.is_object()),
+        _ => false,
+    };
+    bad.then_some(match f.kind.as_deref() {
+        Some("number") => "Enter a whole number.",
+        Some("url") => "Enter a URL starting with https://.",
+        Some("email") => "Enter an email address.",
+        Some("phone") => "Enter a phone number with its country code.",
+        Some("host") => "Enter a server name like mail.example.com, without https://.",
+        _ => "Paste the whole JSON file.",
+    })
+}
+
 /// The only patterns in providers.json are prefixes like `^pk\.`.
 fn regex_lite_match(pattern: &str, value: &str) -> bool {
     match pattern.strip_prefix('^') {
@@ -443,6 +513,7 @@ pub struct Draft<'a> {
     pub name: &'a str,
     pub config: &'a Map<String, Value>,
     pub portals: &'a [String],
+    pub notes: &'a str,
     pub active: bool,
     pub by: &'a str,
 }
@@ -460,7 +531,7 @@ pub fn draft_doc(
     let now = now();
     Ok(doc! {
         "_id": &id, "org": draft.org, "provider": &draft.provider.id, "slot": draft.provider.slot(), "name": draft.name,
-        "config": bson::to_document(draft.config).unwrap_or_default(), "secret": binary(sealed), "portals": draft.portals,
+        "config": bson::to_document(draft.config).unwrap_or_default(), "secret": binary(sealed), "portals": draft.portals, "notes": draft.notes,
         "isDefault": false, "active": draft.active, "status": status.as_str(),
         "statusMessage": if status == Status::NeedsAuthorization { Bson::String("Press Authorize to sign in to the provider.".into()) } else { Bson::Null },
         "account": {}, "tokenExpiresAt": Bson::Null, "lastTest": Bson::Null, "createdBy": draft.by, "createdAt": now, "updatedAt": now, "version": 1_i64,
@@ -551,6 +622,8 @@ mod tests {
             config: Map::new(),
             secrets: input(json!({ "api_key": "re_1" })),
             account: Map::new(),
+            report_to: String::new(),
+            key: String::new(),
         };
         let (_, sec) = split(
             resend,

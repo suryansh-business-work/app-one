@@ -83,6 +83,67 @@ describe('Send a test', () => {
   });
 });
 
+describe('A sign-in code', () => {
+  const CODE = 'POST /api/o/acme/connections/c1/code';
+
+  it('is checked and sent again after it went out', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Sent (sent).', reference: 'req-1' }, [CODE]: { ok: false, message: 'MSG91: OTP not match' } });
+    const onSent = open(provider('msg91-otp', 'sms'));
+    expect(screen.getByText('This really goes out, and your provider may charge for it.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/To \(phone\)/), { target: { value: '+911' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const code = await screen.findByLabelText(/Code they received/);
+    expect(onSent).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/This really goes out/)).not.toBeInTheDocument();
+    await userEvent.type(code, '1234 ');
+    await userEvent.click(screen.getByRole('button', { name: 'Check code' }));
+    expect(await screen.findByText(/OTP not match/)).toBeInTheDocument();
+
+    api.set(CODE, { ok: true, message: 'Sent again.' });
+    await userEvent.click(screen.getByRole('combobox', { name: 'Send again by' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Call' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send again' }));
+    expect(await screen.findByText(/Sent again\./)).toBeInTheDocument();
+    expect(api.to(CODE).map((c) => c.body)).toEqual([
+      { step: 'check', reference: 'req-1', code: '1234', channel: '' },
+      { step: 'resend', reference: 'req-1', code: '1234', channel: 'voice' },
+    ]);
+    expect(api.to(SEND)).toHaveLength(1);
+  });
+
+  it('shows "Checking…" while it checks', async () => {
+    mockApi({ [SEND]: { ok: true, message: 'Sent.', reference: 'req-1' } });
+    open(provider('msg91-otp', 'sms'));
+    fireEvent.change(screen.getByLabelText(/To \(phone\)/), { target: { value: '+911' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.change(await screen.findByLabelText(/Code they received/), { target: { value: '1234' } });
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => undefined));
+    await userEvent.click(screen.getByRole('button', { name: 'Check code' }));
+    expect(await screen.findByRole('button', { name: 'Checking…' })).toBeDisabled();
+  });
+});
+
+describe('A push notification', () => {
+  it('goes to one device, with a title and text', async () => {
+    const api = mockApi({ [SEND]: { ok: true, message: 'Sent.' } });
+    open(provider('fcm', 'push'));
+    fireEvent.change(screen.getByLabelText(/Device token/), { target: { value: 'tok' } });
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Hi' } });
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'Your order is ready' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/Sent\./)).toBeInTheDocument();
+    expect(api.to(SEND)[0]?.body).toEqual({ to: 'tok', title: 'Hi', body: 'Your order is ready' });
+  });
+
+  it('asks a browser only for its subscription', () => {
+    mockApi({});
+    open(provider('web-push', 'push'));
+    expect(screen.getByLabelText(/Browser subscription/).tagName).toBe('TEXTAREA');
+    expect(screen.queryByLabelText('Title')).not.toBeInTheDocument();
+    expect(screen.getByText(/gets a push without content/)).toBeInTheDocument();
+  });
+});
+
 describe('Try a prompt', () => {
   it("asks an AI connection's model and shows its answer", async () => {
     const api = mockApi({ [SEND]: { ok: true, message: 'claude-opus-5-5 answered in 1.2 s.', answer: 'Hello from the model.' } });
@@ -209,9 +270,11 @@ describe('Send a test, by channel', () => {
     fireEvent.change(screen.getByLabelText(/^Template/), { target: { value: 'order_ready' } });
     const variables = screen.getByLabelText(/Template variables/);
     expect(variables).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText('Template language'), { target: { value: 'hi' } });
+    fireEvent.change(screen.getByLabelText(/Header image/), { target: { value: 'https://acme.com/a.jpg' } });
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText(/Sent\./)).toBeInTheDocument();
-    expect(api.to(SEND)[0]?.body).toEqual({ to: '+911', template: 'order_ready' });
+    expect(api.to(SEND)[0]?.body).toEqual({ to: '+911', template: 'order_ready', language: 'hi', mediaUrl: 'https://acme.com/a.jpg' });
   });
 
   it('shows a failed request, and Close closes', async () => {

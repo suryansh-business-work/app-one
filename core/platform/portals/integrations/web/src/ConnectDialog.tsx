@@ -50,6 +50,36 @@ function initialValues(provider: Provider, connection?: Connection): Record<stri
   return values;
 }
 
+/** "mail.example.com": no scheme, path or space. */
+const HOST = /^(?=.{1,253}$)([\p{L}\p{N}]([\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}\p{N}]([\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$/u;
+
+function isJsonObject(v: string): boolean {
+  try {
+    const data: unknown = JSON.parse(v);
+    return typeof data === 'object' && data !== null && !Array.isArray(data);
+  } catch {
+    return false;
+  }
+}
+
+/** What a kind of field takes, in the server's words (store.rs), so a slip shows before anything is sent. */
+const KINDS: Record<string, { ok: (v: string) => boolean; say: string } | undefined> = {
+  email: {
+    // "Acme <hi@acme.com>" is fine too.
+    ok: (v) => {
+      const [user, host, more] = v.replace(/^.*<(.*)>$/, '$1').trim().split('@');
+      return !!user && !/\s/.test(user) && more === undefined && HOST.test(host ?? '');
+    },
+    say: 'Enter an email address.',
+  },
+  phone: { ok: (v) => /^[\d+\-() ]+$/.test(v) && /^\d{7,15}$/.test(v.replace(/\D/g, '')), say: 'Enter a phone number with its country code.' },
+  host: { ok: (v) => v === 'localhost' || HOST.test(v) || /^[\da-f:]*:[\da-f:.]*$/i.test(v), say: 'Enter a server name like mail.example.com, without https://.' },
+  json: { ok: isJsonObject, say: 'Paste the whole JSON file.' },
+};
+
+/** The keyboard a field opens on phones, and the browser's own check. "Name <address>" is not a plain email input. */
+const INPUT_TYPE: Record<string, string | undefined> = { number: 'number', url: 'url', phone: 'tel' };
+
 /**
  * The problem with a provider field's value, if any. A provider `pattern` (`^pk\.`) is a JavaScript RegExp tested
  * against the value, like the server does; the HTML `pattern` attribute would demand a whole-value match instead.
@@ -57,7 +87,10 @@ function initialValues(provider: Provider, connection?: Connection): Record<stri
  */
 export function fieldProblem(field: ProviderField, value: string): string | undefined {
   const v = value.trim();
-  if (!v || !field.pattern) return undefined;
+  if (!v) return undefined;
+  const shape = KINDS[field.type ?? ''];
+  if (shape && !shape.ok(v)) return shape.say;
+  if (!field.pattern) return undefined;
   let re: RegExp;
   try {
     re = new RegExp(field.pattern);
@@ -86,13 +119,32 @@ function FieldInput({
       </TextField>
     );
   }
+  if (field.type === 'json') {
+    // A key file is pasted whole: one line of dots would hide that half of it is missing.
+    return (
+      <TextField
+        label={field.label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required={field.required && !saved}
+        multiline
+        minRows={3}
+        maxRows={8}
+        placeholder={saved ? '••••••••' : field.placeholder}
+        error={!!error}
+        helperText={help}
+        slotProps={{ htmlInput: { spellCheck: false, autoComplete: 'off' } }}
+        fullWidth
+      />
+    );
+  }
   return (
     <TextField
       label={field.label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       required={field.required && !saved}
-      type={field.secret ? 'password' : field.type === 'number' ? 'number' : field.type === 'url' ? 'url' : 'text'}
+      type={field.secret ? 'password' : (INPUT_TYPE[field.type ?? ''] ?? 'text')}
       placeholder={saved ? '••••••••' : field.placeholder}
       autoComplete={field.secret ? 'new-password' : 'off'}
       error={!!error}
@@ -108,6 +160,7 @@ export function ConnectDialog({ org, provider, slot, redirectUri, connection, on
   const [name, setName] = useState(connection?.name ?? provider.name);
   const [values, setValues] = useState(() => initialValues(provider, connection));
   const [portals, setPortals] = useState<string[]>(connection?.portals ?? []);
+  const [notes, setNotes] = useState(connection?.notes ?? '');
   const [isDefault, setIsDefault] = useState(connection?.isDefault ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +182,7 @@ export function ConnectDialog({ org, provider, slot, redirectUri, connection, on
     setSaving(true);
     // Blank secrets are left out, so the server keeps the saved ones.
     const sent = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== '' || !provider.fields.find((f) => f.key === key)?.secret));
-    const body = { provider: provider.id, name: name.trim(), values: sent, portals, isDefault, version: connection?.version };
+    const body = { provider: provider.id, name: name.trim(), values: sent, portals, isDefault, notes: notes.trim(), version: connection?.version };
     try {
       const saved = connection ? await updateConnection(org, connection.id, body) : await createConnection(org, body);
       onSaved(saved);
@@ -215,15 +268,17 @@ export function ConnectDialog({ org, provider, slot, redirectUri, connection, on
                 Default for {slot?.name ?? 'this slot'}
                 <Typography component="span" variant="body2" color="text.secondary">
                   {' '}
-                  · the one portals use; the slot's current default stops being it
+                  · the one portals use, unless another is kept for them below; the slot's current default stops being it
                 </Typography>
               </Typography>
             }
           />
           <Box>
-            <Typography variant="subtitle2">Portals that may use it</Typography>
+            <Typography variant="subtitle2">Keep it for some portals</Typography>
             <Typography variant="body2" color="text.secondary">
-              {portals.length === 0 ? 'Every portal. Tick some to limit it.' : `Only the ${portals.length} ticked.`}
+              {portals.length === 0
+                ? 'None ticked: every portal may use it, when it is the default.'
+                : `The ${portals.length} ticked send through it instead of the default; the others never do.`}
             </Typography>
             {errors.portals && (
               <Typography variant="body2" color="error">
@@ -241,6 +296,17 @@ export function ConnectDialog({ org, provider, slot, redirectUri, connection, on
               ))}
             </Box>
           </Box>
+          <TextField
+            label="Notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            multiline
+            minRows={2}
+            error={!!errors.notes}
+            helperText={errors.notes ?? 'For your team: who owns the account, when the key is changed. Never put a key here.'}
+            slotProps={{ htmlInput: { maxLength: 1000 } }}
+            fullWidth
+          />
         </Stack>
       </DialogContent>
       <DialogActions>

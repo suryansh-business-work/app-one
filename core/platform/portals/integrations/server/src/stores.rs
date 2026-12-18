@@ -64,7 +64,7 @@ pub fn app_store_token(conn: &Conn, now: u64) -> Result<String, String> {
 }
 
 /// The service account's JSON key, checked.
-fn service_account(conn: &Conn) -> Result<Value, String> {
+pub fn service_account(conn: &Conn) -> Result<Value, String> {
     let v: Value = serde_json::from_str(conn.secret("service_account_json").trim())
         .map_err(|_| "Paste the whole service account JSON key.".to_owned())?;
     if v["type"] != "service_account"
@@ -92,12 +92,9 @@ pub fn google_assertion(account: &Value, scope: &str, now: u64) -> Result<String
     encode(&header, &claims, &key).map_err(|e| format!("Could not sign the assertion: {e}"))
 }
 
-async fn google_token(ctx: &Ctx, account: &Value) -> Result<String, String> {
-    let assertion = google_assertion(
-        account,
-        "https://www.googleapis.com/auth/androidpublisher",
-        unix_now(),
-    )?;
+/// An access token for one Google API, traded for the service account's assertion.
+pub async fn google_token(ctx: &Ctx, account: &Value, scope: &str) -> Result<String, String> {
+    let assertion = google_assertion(account, scope, unix_now())?;
     let v = json_or_error(
         ctx.http
             .post(ctx.url("https://oauth2.googleapis.com/token"))
@@ -140,7 +137,12 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         }
         "google-play" => {
             let account = service_account(conn)?;
-            let token = google_token(ctx, &account).await?;
+            let token = google_token(
+                ctx,
+                &account,
+                "https://www.googleapis.com/auth/androidpublisher",
+            )
+            .await?;
             let package = conn.cfg("package_name");
             // Read-only: an edit would close one a release pipeline has open.
             json_or_error(

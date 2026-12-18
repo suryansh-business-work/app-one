@@ -20,15 +20,38 @@ pub struct Seen {
     pub path: String,
     pub query: String,
     pub auth: String,
+    pub headers: HeaderMap,
     pub body: String,
 }
 
+impl Seen {
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    }
+}
+
 pub type Reply = (u16, Value, Vec<(&'static str, &'static str)>);
+/// What the mock answers, by path; a test may change it as it goes.
+pub type Replies = Arc<Mutex<Vec<(&'static str, Reply)>>>;
+
+/// Puts another answer in place of the one at `path`.
+pub fn answer(replies: &Replies, path: &'static str, reply: Reply) {
+    let mut all = replies.lock().unwrap();
+    all.retain(|(p, _)| *p != path);
+    all.push((path, reply));
+}
 
 #[derive(Clone, Default)]
 struct Mock {
     seen: Arc<Mutex<Vec<Seen>>>,
-    replies: Arc<Vec<(&'static str, Reply)>>,
+    replies: Replies,
 }
 
 async fn record(
@@ -48,17 +71,21 @@ async fn record(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned(),
+        headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     });
-    match m.replies.iter().find(|(p, _)| *p == path) {
+    let reply = m
+        .replies
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(p, _)| *p == path)
+        .cloned();
+    match reply {
         Some((_, (status, body, headers))) => {
-            let mut res = (
-                StatusCode::from_u16(*status).unwrap(),
-                axum::Json(body.clone()),
-            )
-                .into_response();
+            let mut res = (StatusCode::from_u16(status).unwrap(), axum::Json(body)).into_response();
             for (k, v) in headers {
-                res.headers_mut().insert(*k, v.parse().unwrap());
+                res.headers_mut().insert(k, v.parse().unwrap());
             }
             res
         }
@@ -72,18 +99,26 @@ async fn record(
 
 /// Starts a mock that answers `replies` by path; returns the context and what it saw.
 pub async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>>) {
+    let (ctx, seen, _) = mock_live(replies).await;
+    (ctx, seen)
+}
+
+/// The same, with answers that can be changed while the test runs.
+pub async fn mock_live(
+    replies: Vec<(&'static str, Reply)>,
+) -> (Ctx, Arc<Mutex<Vec<Seen>>>, Replies) {
     let m = Mock {
         seen: Arc::default(),
-        replies: Arc::new(replies),
+        replies: Arc::new(Mutex::new(replies)),
     };
-    let seen = m.seen.clone();
+    let (seen, live) = (m.seen.clone(), m.replies.clone());
     let app = Router::new().fallback(record).with_state(m);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let mut ctx = Ctx::new();
     ctx.base = Some(format!("http://{addr}"));
-    (ctx, seen)
+    (ctx, seen, live)
 }
 
 pub fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
@@ -96,6 +131,8 @@ pub fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
         config: obj(config),
         secrets: obj(secrets),
         account: Map::new(),
+        report_to: String::new(),
+        key: String::new(),
     }
 }
 
@@ -106,6 +143,7 @@ fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
         body: "Hi there".into(),
         template: template.map(str::to_owned),
         params: params.iter().map(|p| (*p).to_owned()).collect(),
+        options: adapters::Options::default(),
     }
 }
 
@@ -466,6 +504,7 @@ async fn an_html_body_is_sent_as_html() {
         body: "<p>Hi Asha</p>".into(),
         template: None,
         params: vec![],
+        options: adapters::Options::default(),
     };
     adapters::send(&ctx, &mut c, &html).await.unwrap();
     adapters::send(&ctx, &mut c, &message("asha@example.com", None, &[]))

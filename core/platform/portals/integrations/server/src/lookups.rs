@@ -40,7 +40,7 @@ impl From<String> for Fault {
 }
 
 /// The JSON body, or the provider's reason with its status.
-async fn read(who: &str, req: reqwest::RequestBuilder) -> Result<Value, Fault> {
+async fn read(who: &str, req: crate::http::Req) -> Result<Value, Fault> {
     // Two of these providers take the key in the address, so an error must not show the address.
     let res = req
         .send()

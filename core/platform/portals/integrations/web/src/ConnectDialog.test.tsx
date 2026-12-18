@@ -1,5 +1,5 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectDialog, fieldProblem } from './ConnectDialog.tsx';
@@ -112,6 +112,54 @@ describe('Provider field patterns', () => {
   });
 });
 
+describe('Kinds of field', () => {
+  const of = (type: ProviderField['type']) => ({ ...token, pattern: undefined, type });
+  const good = (type: ProviderField['type'], ...values: string[]) => values.map((v) => [v, fieldProblem(of(type), v)]).filter(([, p]) => p);
+
+  it('take an email address, also with a name', () => {
+    expect(good('email', 'hi@acme.com', 'Acme Shop <hi@mail.acme.com>')).toEqual([]);
+    for (const bad of ['acme.com', '@acme.com', 'a b@acme.com', 'a@b@acme.com', 'a@acme']) expect(fieldProblem(of('email'), bad)).toBe('Enter an email address.');
+  });
+
+  it('take a phone number, a server name and a JSON file', () => {
+    expect(good('phone', '+91 98765 43210', '(555) 010-9999')).toEqual([]);
+    for (const bad of ['12345', 'call me', '+1234567890123456']) expect(fieldProblem(of('phone'), bad)).toBe('Enter a phone number with its country code.');
+    expect(good('host', 'mail.example.com', 'localhost', '10.0.0.1', '2001:db8::1')).toEqual([]);
+    for (const bad of ['https://mail.example.com', 'mail', '-a.com']) expect(fieldProblem(of('host'), bad)).toBe('Enter a server name like mail.example.com, without https://.');
+    expect(good('json', '{"type":"service_account"}')).toEqual([]);
+    for (const bad of ['{"type":', '[1]', 'null', '3']) expect(fieldProblem(of('json'), bad)).toBe('Paste the whole JSON file.');
+  });
+
+  it('leave numbers and addresses to the browser and the server', () => {
+    expect(fieldProblem(of('url'), 'https://acme.com')).toBeUndefined();
+  });
+
+  it('paste a key file into a box, and keep the saved one when it is left blank', async () => {
+    const fcm: Provider = { ...mapbox, id: 'fcm', name: 'Firebase', category: 'push', fields: [{ key: 'service_account_json', label: 'Service account', secret: true, required: true, type: 'json', placeholder: '{ … }' }, { key: 'number', label: 'Number', secret: false, required: false, type: 'phone' }] };
+    const api = mockApi({ [CREATE]: { id: 'c1' }, [UPDATE]: { id: 'c1' } });
+    const first = open(fcm);
+    const box = screen.getByLabelText(/Service account/);
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box).toHaveAttribute('placeholder', '{ … }');
+    expect(screen.getByLabelText(/^Number/)).toHaveAttribute('type', 'tel');
+    fireEvent.change(box, { target: { value: '{"half"' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText('Paste the whole JSON file.')).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: '{"a":1}' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await vi.waitFor(() => expect(first.onSaved).toHaveBeenCalledOnce());
+    cleanup();
+
+    const again = open(fcm, { connection: { ...saved, provider: 'fcm', secretKeys: ['service_account_json'], notes: 'Owned by the app team' } });
+    expect(screen.getByLabelText(/Service account/)).toHaveAttribute('placeholder', '••••••••');
+    expect(screen.getByLabelText(/Service account/)).not.toBeRequired();
+    expect(screen.getByLabelText('Notes')).toHaveValue('Owned by the app team');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() => expect(again.onSaved).toHaveBeenCalledOnce());
+    expect((api.to(UPDATE)[0]?.body as { values: object }).values).toEqual({ number: '' });
+  });
+});
+
 describe('Connect dialog', () => {
   it('shows the setup steps and every kind of field, and sends a new connection limited to the ticked portals', async () => {
     const api = mockApi({ [CREATE]: { ...saved, id: 'c9' } });
@@ -127,7 +175,7 @@ describe('Connect dialog', () => {
     expect(screen.getByLabelText(/Phone number ID/)).toHaveAttribute('placeholder', '1234');
     expect(screen.getByLabelText(/Webhook URL/)).toHaveAttribute('type', 'url');
     expect(screen.getByText(/Default for WhatsApp/)).toBeInTheDocument();
-    expect(screen.getByText('Every portal. Tick some to limit it.')).toBeInTheDocument();
+    expect(screen.getByText('None ticked: every portal may use it, when it is the default.')).toBeInTheDocument();
     // The select starts on the provider's default.
     expect(screen.getByRole('combobox', { name: /Region/ })).toHaveTextContent('eu');
     await userEvent.click(screen.getByRole('combobox', { name: /Region/ }));
@@ -138,11 +186,13 @@ describe('Connect dialog', () => {
     fireEvent.change(screen.getByLabelText(/Phone number ID/), { target: { value: '42' } });
     await userEvent.click(screen.getByRole('checkbox', { name: 'CRM' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'HR' }));
-    expect(screen.getByText('Only the 2 ticked.')).toBeInTheDocument();
+    expect(screen.getByText('The 2 ticked send through it instead of the default; the others never do.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'HR' }));
-    expect(screen.getByText('Only the 1 ticked.')).toBeInTheDocument();
+    expect(screen.getByText('The 1 ticked send through it instead of the default; the others never do.')).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Integrations' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('switch'));
+    expect(screen.getByText(/Never put a key here/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: ' Key changes in May ' } });
 
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'c9' })));
@@ -152,6 +202,7 @@ describe('Connect dialog', () => {
       values: { access_token: 'EAAB', phone_id: '42', region: 'us', webhook: '', kind: '' },
       portals: ['crm'],
       isDefault: true,
+      notes: 'Key changes in May',
     });
   });
 
@@ -191,13 +242,14 @@ describe('Connect dialog', () => {
   });
 
   it("puts the server's field errors on the fields", async () => {
-    mockApi({ [CREATE]: { status: 400, body: { error: 'Check the highlighted fields.', fields: { name: 'Name is taken.', portals: 'Pick a portal that exists.' } } } });
+    mockApi({ [CREATE]: { status: 400, body: { error: 'Check the highlighted fields.', fields: { name: 'Name is taken.', portals: 'Pick a portal that exists.', notes: 'Keep the notes short.' } } } });
     open(mapbox);
     fireEvent.change(screen.getByLabelText(/Public token/), { target: { value: 'pk.ok' } });
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
     expect(screen.getByText('Name is taken.')).toBeInTheDocument();
     expect(screen.getByText('Pick a portal that exists.')).toBeInTheDocument();
+    expect(screen.getByText('Keep the notes short.')).toBeInTheDocument();
   });
 
   it('shows a network failure', async () => {

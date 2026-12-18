@@ -32,6 +32,8 @@ pub enum Category {
     Search,
     /// Email address checks.
     Verify,
+    /// Notifications to phones and browsers.
+    Push,
 }
 
 impl Category {
@@ -53,6 +55,7 @@ impl Category {
             Self::Ai => "ai",
             Self::Search => "search",
             Self::Verify => "verify",
+            Self::Push => "push",
         }
     }
 }

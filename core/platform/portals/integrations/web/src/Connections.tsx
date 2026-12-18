@@ -23,9 +23,11 @@ import {
   type Theme,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
-import { authorize, connectionsPath, deleteConnection, makeDefault, setActive, testConnection } from './api.ts';
+import { attentionPath, authorize, connectionsPath, deleteConnection, makeDefault, readBalance, setActive, syncTemplates, testConnection } from './api.ts';
+import { Attention } from './Attention.tsx';
 import { ConnectDialog } from './ConnectDialog.tsx';
-import type { RowAction } from './ConnectionRow.tsx';
+import { creditText, type RowAction } from './ConnectionRow.tsx';
+import { CallRecordsDialog, CallsDialog, DiagnosticsDialog, WebhookLogDialog } from './LogDialogs.tsx';
 import { MapPreview } from './MapPreview.tsx';
 import { Overview } from './Overview.tsx';
 import { ReceiveDialog } from './ReceiveDialog.tsx';
@@ -34,15 +36,18 @@ import { SendTestDialog } from './SendTestDialog.tsx';
 import { SlotPanel } from './SlotPanel.tsx';
 import { TestLogDialog } from './TestLogDialog.tsx';
 import { ExportDialog, ImportDialog } from './TransferDialogs.tsx';
-import { slotOf, type Connection, type ConnectionList, type Group, type Provider, type Registry, type Slot } from './types.ts';
+import { slotOf, type AttentionItem, type Connection, type ConnectionList, type Group, type Provider, type Registry, type Slot } from './types.ts';
 import { UploadDialog } from './UploadDialog.tsx';
 
 const OVERVIEW = 'overview';
 
+/** Dialogs that only show one connection. */
+const LISTS = { log: TestLogDialog, receive: ReceiveDialog, diagnostics: DiagnosticsDialog, webhooks: WebhookLogDialog, calls: CallsDialog, records: CallRecordsDialog };
+
 type Dialogs =
   | { kind: 'connect'; provider: Provider; connection?: Connection }
   | { kind: 'send' | 'upload'; provider: Provider; connection: Connection }
-  | { kind: 'delete' | 'log' | 'receive'; connection: Connection }
+  | { kind: 'delete' | keyof typeof LISTS; connection: Connection }
   | { kind: 'export'; only?: Connection }
   | { kind: 'import' | 'request' }
   | null;
@@ -127,6 +132,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const registry = useApi<Registry>('/api/integrations/providers');
   const list = useApi<ConnectionList>(connectionsPath(org.slug));
+  const attention = useApi<{ items: AttentionItem[] }>(attentionPath(org.slug));
   const notice = useReturnNotice();
   const { tab, slotTab, open, setSlotTab } = useTabsInUrl();
   const [query, setQuery] = useState('');
@@ -161,6 +167,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
 
   const refresh = () => {
     list.reload();
+    attention.reload();
     setMapVersion((v) => v + 1);
   };
 
@@ -210,8 +217,22 @@ export function Connections({ title }: Readonly<{ title: string }>) {
         return setDialog({ kind: 'connect', provider, connection: c });
       case 'remove':
         return setDialog({ kind: 'delete', connection: c });
+      case 'balance':
+        return void run(c.id, async () => {
+          const { balance, low } = await readBalance(org.slug, c.id);
+          return { ok: !low, text: `${c.name} has ${creditText(balance)} left${low ? ': top it up before sends fail.' : '.'}` };
+        });
+      case 'templates':
+        return void run(c.id, async () => {
+          const { count, busy: already } = await syncTemplates(org.slug, c.id);
+          return { ok: true, text: already ? 'The templates are being read already.' : `${count} ${count === 1 ? 'template' : 'templates'} read from ${provider.name}.` };
+        });
       case 'log':
       case 'receive':
+      case 'diagnostics':
+      case 'webhooks':
+      case 'calls':
+      case 'records':
         return setDialog({ kind: action, connection: c });
       case 'download':
         return setDialog({ kind: 'export', only: c });
@@ -252,13 +273,17 @@ export function Connections({ title }: Readonly<{ title: string }>) {
     content = results.length > 0 ? <Stack spacing={3}>{results}</Stack> : <Typography color="text.secondary">Nothing matches “{query.trim()}”. Request it with the button above.</Typography>;
   } else if (!group) {
     content = (
-      <Overview
-        groups={groups}
-        slots={slots}
-        providers={providers}
-        connections={connections}
-        onOpen={(g, s) => open(g, s)}
-      />
+      <Stack spacing={2.5}>
+        {attention.error && <Alert severity="warning">What needs attention could not be read: {errorMessage(attention.error)}</Alert>}
+        <Attention items={attention.data?.items ?? []} connections={connections} canManage={canManage} busy={busy} act={act} />
+        <Overview
+          groups={groups}
+          slots={slots}
+          providers={providers}
+          connections={connections}
+          onOpen={(g, s) => open(g, s)}
+        />
+      </Stack>
     );
   } else {
     content = (
@@ -293,13 +318,14 @@ export function Connections({ title }: Readonly<{ title: string }>) {
     );
   }
 
+  const ListOf = dialog && dialog.kind in LISTS ? LISTS[dialog.kind as keyof typeof LISTS] : null;
   const editing = dialog?.kind === 'connect' ? dialog : null;
 
   return (
     <Stack spacing={2}>
       <SectionHeader
         title={title}
-        description="Connect a provider once and every portal in this organization uses it. In each slot only the default connection, switched on and working, is used."
+        description="Connect a provider once and every portal in this organization uses it. Each slot sends through its default connection, or through one kept for the asking portal."
         actions={
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             <Button startIcon={<AddCommentOutlinedIcon />} onClick={() => setDialog({ kind: 'request' })}>
@@ -378,8 +404,7 @@ export function Connections({ title }: Readonly<{ title: string }>) {
       )}
       {dialog?.kind === 'send' && <SendTestDialog org={org.slug} connection={dialog.connection} provider={dialog.provider} onClose={() => setDialog(null)} onSent={refresh} />}
       {dialog?.kind === 'upload' && <UploadDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} onDone={refresh} />}
-      {dialog?.kind === 'log' && <TestLogDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'receive' && <ReceiveDialog org={org.slug} connection={dialog.connection} onClose={() => setDialog(null)} />}
+      {ListOf && <ListOf org={org.slug} connection={(dialog as { connection: Connection }).connection} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog org={org.slug} only={dialog.only} count={connections.length} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'import' && <ImportDialog org={org.slug} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog?.kind === 'request' && <RequestDialog org={org.slug} groups={groups} initialGroup={group?.id ?? 'other'} onClose={() => setDialog(null)} />}

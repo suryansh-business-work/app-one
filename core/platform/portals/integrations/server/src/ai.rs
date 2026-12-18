@@ -69,18 +69,18 @@ pub fn supported(id: &str) -> bool {
     )
 }
 
-async fn call(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn call(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 
-fn anthropic(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+fn anthropic(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> crate::http::Req {
     ctx.http
         .request(method, ctx.url(&format!("https://api.anthropic.com{path}")))
         .header("x-api-key", conn.secret("api_key"))
         .header("anthropic-version", ANTHROPIC_VERSION)
 }
 
-fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::RequestBuilder {
+fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> crate::http::Req {
     ctx.http
         .request(
             method,
@@ -92,12 +92,7 @@ fn gemini(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> reqwest::Reques
         .header("x-goog-api-key", conn.secret("api_key"))
 }
 
-fn openai(
-    ctx: &Ctx,
-    conn: &Conn,
-    method: Method,
-    path: &str,
-) -> Result<reqwest::RequestBuilder, String> {
+fn openai(ctx: &Ctx, conn: &Conn, method: Method, path: &str) -> Result<crate::http::Req, String> {
     let (base, _) =
         openai_like(conn).ok_or_else(|| format!("{} is not an AI provider.", conn.provider.id))?;
     let mut req = ctx
@@ -310,7 +305,7 @@ pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
     let (prompt, system) = (ask.prompt.as_str(), ask.system.trim());
     let name = &conn.provider.name;
     let fail = |e: String| format!("{name}: {e}");
-    let call = |req: reqwest::RequestBuilder| call(req.timeout(ASK_TIMEOUT));
+    let call = |req: crate::http::Req| call(req.timeout(ASK_TIMEOUT));
     let (reference, answer, tokens_in, tokens_out) = match conn.provider.id.as_str() {
         "anthropic" => {
             let mut body = json!({

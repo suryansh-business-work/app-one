@@ -1,20 +1,47 @@
 //! What each provider does: test the connection, identify the account, send. Messaging providers (WhatsApp, SMS,
 //! calls) live in `messaging.rs`.
 
-use crate::http::{Ctx, json_or_error, truncate};
+use crate::attachments::File;
+use crate::email::{Mail, header_map, put};
+use crate::http::{Call, Ctx, json_or_error, note, truncate};
 use crate::oauth::{self, META, value_str};
 use crate::providers::Category;
 #[cfg(test)]
 use crate::providers::Provider;
 use crate::store::Conn;
-use crate::{ai, analytics, chat, code, domains, email, lookups, maps, messaging, storage, stores};
+use crate::{
+    ai, analytics, chat, code, domains, email, lookups, maps, messaging, push, storage, stores,
+};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use lettre::message::{Mailbox, header::ContentType};
+use lettre::message::header::{ContentType, HeaderName, HeaderValue};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// What a message may say beyond its text. Each provider takes what it knows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Options {
+    /// WhatsApp: the template's language; empty for the connection's.
+    pub language: String,
+    /// WhatsApp: the picture, video or document on top of a template.
+    pub media_url: Option<String>,
+    /// WhatsApp: the values of a template with named places, in the order of its text.
+    pub named: Vec<(String, String)>,
+    /// WhatsApp: a sign-in template, whose button copies the code.
+    pub code_button: bool,
+    /// Email
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub reply_to: String,
+    /// Addresses of the files to attach, read into `files` right before sending.
+    pub links: Vec<String>,
+    pub files: Vec<File>,
+    /// Where one click stops these emails (https).
+    pub unsubscribe: String,
+}
 
 /// What a portal asked to send.
 #[derive(Debug, Clone)]
@@ -26,6 +53,7 @@ pub enum Outbound {
         body: String,
         template: Option<String>,
         params: Vec<String>,
+        options: Options,
     },
     /// A WhatsApp message people answer with a tap: up to three buttons or a list, with or without a file. Providers
     /// without them get the choices as numbered lines.
@@ -112,6 +140,7 @@ pub fn supported(p: &Provider) -> bool {
         || domains::supported(&p.id)
         || analytics::supported(&p.id)
         || lookups::supported(&p.id)
+        || push::supported(&p.id)
 }
 
 async fn get(ctx: &Ctx, url: &str, token: &str) -> Result<Value, String> {
@@ -191,6 +220,7 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
         }
         Category::Storage => return storage::test(ctx, conn).await,
         Category::Ai => return ai::test(ctx, conn).await,
+        Category::Push => return push::test(ctx, conn).await,
         Category::Store => return stores::test(ctx, conn).await,
         Category::Code => return code::test(ctx, conn).await,
         Category::Domains => return domains::test(ctx, conn).await,
@@ -400,17 +430,57 @@ fn content_type(body: &str) -> ContentType {
     }
 }
 
-fn mime(conn: &Conn, from: &str, to: &str, subject: &str, body: &str) -> Result<Vec<u8>, String> {
-    let msg = lettre::Message::builder()
+/// The message as a mail server takes it. `keep_bcc`: Gmail reads the hidden recipients from the header and takes
+/// them out itself.
+fn mime(
+    conn: &Conn,
+    from: &str,
+    mail: &Mail,
+    subject: &str,
+    keep_bcc: bool,
+) -> Result<lettre::Message, String> {
+    let address = |what: &str, a: &str| {
+        a.parse::<Mailbox>()
+            .map_err(|e| format!("{what} address: {e}"))
+    };
+    let o = mail.options;
+    let mut b = lettre::Message::builder()
         .from(mailbox(conn, from)?)
-        .to(to
-            .parse::<Mailbox>()
-            .map_err(|e| format!("To address: {e}"))?)
-        .subject(subject)
-        .header(content_type(body))
-        .body(body.to_owned())
-        .map_err(|e| e.to_string())?;
-    Ok(msg.formatted())
+        .to(address("To", mail.to)?)
+        .subject(subject);
+    for a in &o.cc {
+        b = b.cc(address("CC", a)?);
+    }
+    for a in &o.bcc {
+        b = b.bcc(address("BCC", a)?);
+    }
+    if !o.reply_to.is_empty() {
+        b = b.reply_to(address("Reply-to", &o.reply_to)?);
+    }
+    if keep_bcc {
+        b = b.keep_bcc();
+    }
+    let text = SinglePart::builder()
+        .header(content_type(mail.body))
+        .body(mail.body.to_owned());
+    let mut msg = if o.files.is_empty() {
+        b.singlepart(text)
+    } else {
+        let mut parts = MultiPart::mixed().singlepart(text);
+        for f in &o.files {
+            let kind = ContentType::parse(&f.mime).unwrap_or(ContentType::TEXT_PLAIN);
+            parts = parts.singlepart(Attachment::new(f.name.clone()).body(f.bytes.clone(), kind));
+        }
+        b.multipart(parts)
+    }
+    .map_err(|e| e.to_string())?;
+    for (name, value) in mail.headers() {
+        msg.headers_mut().insert_raw(HeaderValue::new(
+            HeaderName::new_from_ascii_str(name),
+            value,
+        ));
+    }
+    Ok(msg)
 }
 
 fn smtp_transport(conn: &Conn) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
@@ -443,18 +513,35 @@ pub async fn send(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, St
         }
         Category::Email => match out {
             Outbound::Message {
-                to, subject, body, ..
-            } if email::supported(&conn.provider.id) => {
-                email::send(ctx, conn, to, subject, body).await
+                to,
+                subject,
+                body,
+                options,
+                ..
+            } => {
+                let mail = Mail {
+                    to,
+                    subject,
+                    body,
+                    options,
+                };
+                if email::supported(&conn.provider.id) {
+                    email::send(ctx, conn, &mail).await
+                } else {
+                    send_email(ctx, conn, &mail).await
+                }
             }
-            Outbound::Message {
-                to, subject, body, ..
-            } => send_email(ctx, conn, to, subject, body).await,
             _ => Err("Email connections only send messages.".into()),
         },
         Category::Social => match out {
             Outbound::Post { .. } => publish(ctx, conn, out).await,
             _ => Err("Social connections only publish posts.".into()),
+        },
+        Category::Push => match out {
+            Outbound::Message {
+                to, subject, body, ..
+            } => push::send(ctx, conn, to, subject, body).await,
+            _ => Err("Push connections only send notifications.".into()),
         },
         Category::Maps => Err("Maps connections do not send anything.".into()),
         Category::Chat => match out {
@@ -561,22 +648,17 @@ async fn send_slack(ctx: &Ctx, conn: &Conn, to: &str, text: &str) -> Result<Sent
     })
 }
 
-async fn send_email(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    to: &str,
-    subject: &str,
-    body: &str,
-) -> Result<Sent, String> {
-    let subject = if subject.is_empty() {
+async fn send_email(ctx: &Ctx, conn: &mut Conn, mail: &Mail<'_>) -> Result<Sent, String> {
+    let (to, body, o) = (mail.to, mail.body, mail.options);
+    let subject = if mail.subject.is_empty() {
         "(no subject)"
     } else {
-        subject
+        mail.subject
     };
     match conn.provider.id.as_str() {
         "gmail" => {
             let (token, _) = oauth::access_token(ctx, conn).await?;
-            let raw = mime(conn, &conn.account("name"), to, subject, body)?;
+            let raw = mime(conn, &conn.account("name"), mail, subject, true)?.formatted();
             let res = json_or_error(
                 ctx.http
                     .post(ctx.url("https://gmail.googleapis.com/gmail/v1/users/me/messages/send"))
@@ -591,32 +673,72 @@ async fn send_email(
         }
         "microsoft365" => {
             let (token, _) = oauth::access_token(ctx, conn).await?;
-            json_or_error(ctx.http.post(ctx.url("https://graph.microsoft.com/v1.0/me/sendMail")).bearer_auth(token).json(&json!({
-                "message": { "subject": subject, "body": { "contentType": if is_html(body) { "HTML" } else { "Text" }, "content": body }, "toRecipients": [{ "emailAddress": { "address": to } }] },
-                "saveToSentItems": true
-            })).send().await.map_err(|e| e.to_string())?).await?;
+            let people = |list: &[String]| {
+                json!(
+                    list.iter()
+                        .map(|a| json!({ "emailAddress": { "address": a } }))
+                        .collect::<Vec<_>>()
+                )
+            };
+            let mut m = json!({ "subject": subject,
+                "body": { "contentType": if is_html(body) { "HTML" } else { "Text" }, "content": body },
+                "toRecipients": people(&[to.to_owned()]) });
+            put(&mut m, "ccRecipients", people(&o.cc));
+            put(&mut m, "bccRecipients", people(&o.bcc));
+            if !o.reply_to.is_empty() {
+                m["replyTo"] = people(std::slice::from_ref(&o.reply_to));
+            }
+            // Microsoft lets an app set only headers that start with "x-", so no List-Unsubscribe here.
+            let mut files = mail.files("name", "contentType", "contentBytes");
+            for f in &mut files {
+                f["@odata.type"] = json!("#microsoft.graph.fileAttachment");
+            }
+            put(&mut m, "attachments", json!(files));
+            json_or_error(
+                ctx.http
+                    .post(ctx.url("https://graph.microsoft.com/v1.0/me/sendMail"))
+                    .bearer_auth(token)
+                    .json(&json!({ "message": m, "saveToSentItems": true }))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?,
+            )
+            .await?;
             Ok(Sent::new("", "sent"))
         }
         "smtp" => {
-            let msg = lettre::Message::builder()
-                .from(mailbox(conn, &conn.cfg("from_email"))?)
-                .to(to
-                    .parse::<Mailbox>()
-                    .map_err(|e| format!("To address: {e}"))?)
-                .subject(subject)
-                .header(content_type(body))
-                .body(body.to_owned())
-                .map_err(|e| e.to_string())?;
-            let res = smtp_transport(conn)?
-                .send(msg)
-                .await
-                .map_err(|e| e.to_string())?;
+            let msg = mime(conn, &conn.cfg("from_email"), mail, subject, false)?;
+            let started = Instant::now();
+            let sent = smtp_transport(conn)?.send(msg).await;
+            // A mail server that was never reached, or that said "not now", has not taken the email.
+            let unreached = |e: &lettre::transport::smtp::Error| {
+                e.is_tls() || e.to_string().starts_with("Connection error")
+            };
+            note(Call {
+                method: "SMTP".into(),
+                host: conn.cfg("host"),
+                status: match &sent {
+                    Ok(_) => Some(250),
+                    Err(e) => e.status().map(u16::from),
+                },
+                millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                error: sent.as_ref().err().map(ToString::to_string),
+                unreached: sent.as_ref().is_err_and(unreached),
+                busy: sent
+                    .as_ref()
+                    .is_err_and(lettre::transport::smtp::Error::is_transient),
+                ..Call::default()
+            });
+            let res = sent.map_err(|e| e.to_string())?;
             Ok(Sent::new(
                 truncate(&res.message().collect::<Vec<_>>().join(" "), 120),
                 "sent",
             ))
         }
         "mailflare" => {
+            if !(o.cc.is_empty() && o.bcc.is_empty() && o.files.is_empty()) {
+                return Err("Mailflare takes no CC, BCC or attachments.".into());
+            }
             let url = format!("{}/api/v1/send", conn.cfg("base_url").trim_end_matches('/'));
             let res = json_or_error(ctx.http.post(ctx.url(&url)).bearer_auth(conn.secret("api_key")).json(&json!({
                 "mailboxId": conn.cfg("mailbox_id"), "from": conn.cfg("from_email"), "to": [to], "subject": subject, "text": body
@@ -640,9 +762,35 @@ async fn send_email(
             if !conn.cfg("from_name").is_empty() {
                 from["name"] = json!(conn.cfg("from_name"));
             }
-            let res = ctx.http.post(ctx.url(&format!("{host}/v3/mail/send"))).bearer_auth(conn.secret("api_key")).json(&json!({
-                "personalizations": [{ "to": [{ "email": to }] }], "from": from, "subject": subject, "content": [{ "type": if is_html(body) { "text/html" } else { "text/plain" }, "value": body }]
-            })).send().await.map_err(|e| e.to_string())?;
+            let people = |list: &[String]| {
+                json!(
+                    list.iter()
+                        .map(|a| json!({ "email": a }))
+                        .collect::<Vec<_>>()
+                )
+            };
+            let mut who = json!({ "to": [{ "email": to }] });
+            put(&mut who, "cc", people(&o.cc));
+            put(&mut who, "bcc", people(&o.bcc));
+            let mut m = json!({ "personalizations": [who], "from": from, "subject": subject,
+                "content": [{ "type": if is_html(body) { "text/html" } else { "text/plain" }, "value": body }] });
+            if !o.reply_to.is_empty() {
+                m["reply_to"] = json!({ "email": o.reply_to });
+            }
+            put(&mut m, "headers", header_map(mail));
+            put(
+                &mut m,
+                "attachments",
+                json!(mail.files("filename", "type", "content")),
+            );
+            let res = ctx
+                .http
+                .post(ctx.url(&format!("{host}/v3/mail/send")))
+                .bearer_auth(conn.secret("api_key"))
+                .json(&m)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
             let id = res
                 .headers()
                 .get("x-message-id")
@@ -653,18 +801,27 @@ async fn send_email(
             Ok(Sent::new(id, "sent"))
         }
         "resend" => {
-            let res = json_or_error(
-                ctx.http
-                    .post(ctx.url("https://api.resend.com/emails"))
-                    .bearer_auth(conn.secret("api_key"))
-                    .json(&json!({
-                        "from": conn.cfg("from_email"), "to": [to], "subject": subject, (if is_html(body) { "html" } else { "text" }): body
-                    }))
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?,
-            )
-            .await?;
+            let mut m = json!({ "from": conn.cfg("from_email"), "to": [to], "subject": subject,
+                (if is_html(body) { "html" } else { "text" }): body });
+            put(&mut m, "cc", json!(o.cc));
+            put(&mut m, "bcc", json!(o.bcc));
+            put(&mut m, "reply_to", json!(o.reply_to));
+            put(&mut m, "headers", header_map(mail));
+            put(
+                &mut m,
+                "attachments",
+                json!(mail.files("filename", "content_type", "content")),
+            );
+            let mut req = ctx
+                .http
+                .post(ctx.url("https://api.resend.com/emails"))
+                .bearer_auth(conn.secret("api_key"))
+                .json(&m);
+            // Resend sends an email with the same key only once, however often it is asked.
+            if !conn.key.is_empty() {
+                req = req.header("Idempotency-Key", &conn.key);
+            }
+            let res = json_or_error(req.send().await.map_err(|e| e.to_string())?).await?;
             Ok(Sent::new(value_str(&res["id"]), "sent"))
         }
         other => Err(format!("{other} cannot send email.")),
@@ -880,7 +1037,7 @@ async fn publish(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, Str
                 .unwrap_or("application/octet-stream")
                 .to_owned();
             let init = ctx.http.post(ctx.url("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"))
-                .bearer_auth(&token).header("X-Upload-Content-Length", len).header("X-Upload-Content-Type", &kind)
+                .bearer_auth(&token).header("X-Upload-Content-Length", len.to_string()).header("X-Upload-Content-Type", &kind)
                 .json(&json!({ "snippet": { "title": if title.is_empty() { truncate(text, 90) } else { title.clone() }, "description": with_link(text), "categoryId": "22" }, "status": { "privacyStatus": "private" } }))
                 .send().await.map_err(|e| e.to_string())?;
             let session = init
@@ -894,7 +1051,7 @@ async fn publish(ctx: &Ctx, conn: &mut Conn, out: &Outbound) -> Result<Sent, Str
                 ctx.http
                     .put(session)
                     .header("Content-Type", kind)
-                    .header("Content-Length", len)
+                    .header("Content-Length", len.to_string())
                     .body(reqwest::Body::wrap_stream(src.bytes_stream()))
                     .timeout(Duration::from_secs(3600))
                     .send()

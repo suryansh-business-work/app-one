@@ -1,6 +1,6 @@
 //! Messages people send to an organization's WhatsApp number. The provider posts them to an address of the connection
-//! (`/api/inbound/<connection>/<token>`, shown under "Receive messages"); each becomes an
-//! `integrations.inbound-messages.created` event in one shape, whatever the provider's own is.
+//! (`/api/inbound/<connection>/<token>`, shown under "Receive messages and reports"; `webhooks.rs` takes the posts);
+//! each becomes an `integrations.inbound-messages.created` event in one shape, whatever the provider's own is.
 //!
 //! The portals also hear which numbers an organization has: `integrations.numbers.created`, `.updated`, `.deleted`.
 
@@ -8,14 +8,12 @@ use crate::oauth::value_str;
 use crate::providers::{self, Category};
 use crate::routes::{Ext, find, manager};
 use crate::store::{self, Conn, Status};
-use crate::{Integrations, vault};
-use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use crate::{Integrations, receipts, signatures, vault};
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::routing::post;
 use axum::{Extension, Json, Router};
 use futures::TryStreamExt;
-use hmac::{Hmac, KeyInit, Mac};
 use mongodb::bson::{DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::events::{Envelope, OUTBOX};
@@ -24,7 +22,6 @@ use portal_engine::records::Records;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A portal that starts asks for what it missed.
@@ -39,13 +36,6 @@ pub fn routes(ext: Arc<Integrations>) -> Router<AppState> {
         .layer(Extension(ext))
 }
 
-/// What providers call: no session, the address itself is the key.
-pub fn public_routes(ext: Arc<Integrations>) -> Router<AppState> {
-    Router::new()
-        .route("/inbound/{id}/{token}", get(verify).post(receive))
-        .layer(Extension(ext))
-}
-
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct AddressBody {
@@ -53,7 +43,38 @@ struct AddressBody {
     renew: bool,
 }
 
-/// The connection's address for incoming messages, made the first time it is asked for.
+/// The public address of a connection.
+pub fn url(origin: &str, id: &str, token: &str) -> String {
+    format!("{}/api/inbound/{id}/{token}", origin.trim_end_matches('/'))
+}
+
+/// The secret part of the connection's address, made the first time it is needed.
+pub async fn ensure_token(records: &Records, d: &Document, renew: bool) -> ApiResult<String> {
+    if let Some(t) = token_of(d).filter(|_| !renew) {
+        return Ok(t.to_owned());
+    }
+    let fresh = vault::token(32);
+    let id = d.get_str("_id").unwrap_or_default();
+    let mut only = doc! { "_id": id };
+    if !renew {
+        // Two messages at once make one address.
+        only.insert("inbound.token", doc! { "$exists": false });
+    }
+    let coll = store::coll(&records.db);
+    let done = coll
+        .update_one(only, doc! { "$set": { "inbound.token": &fresh } })
+        .await?;
+    if done.matched_count > 0 {
+        return Ok(fresh);
+    }
+    let now = coll.find_one(doc! { "_id": id }).await?;
+    now.as_ref()
+        .and_then(token_of)
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::not_found("No such connection."))
+}
+
+/// The connection's address for what its provider posts, made the first time it is asked for.
 async fn address(
     State(state): State<AppState>,
     Extension(ext): Ext,
@@ -64,120 +85,40 @@ async fn address(
     manager(&state, &headers, &org).await?;
     let d = find(&state, &org, &id).await?;
     let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
-    if conn.provider.category != Category::Whatsapp {
+    let messages = conn.provider.category == Category::Whatsapp;
+    let reports = receipts::supported(&conn.provider.id);
+    if !messages && !reports {
         return Err(ApiError::bad_request(
-            "This connection does not receive messages.",
+            "This provider posts neither messages nor delivery reports.",
         ));
     }
     let meta = is_meta(&conn.provider.id);
-    let kept = token_of(&d).filter(|_| !body.renew).map(str::to_owned);
-    let token = match kept {
-        Some(t) => t,
-        None => {
-            let fresh = vault::token(32);
-            store::coll(&state.records.db)
-                .update_one(
-                    doc! { "_id": &id, "org": &org },
-                    doc! { "$set": { "inbound.token": &fresh } },
-                )
-                .await?;
-            fresh
-        }
-    };
+    let token = ensure_token(&state.records, &d, body.renew).await?;
     let last = d
         .get_document("inbound")
         .ok()
         .and_then(|i| i.get_datetime("lastAt").ok())
         .and_then(|at| at.try_to_rfc3339_string().ok());
     Ok(Json(json!({
-        "url": format!("{}/api/inbound/{id}/{token}", state.cfg.public_origin.trim_end_matches('/')),
+        "url": url(&state.cfg.public_origin, &id, &token),
+        "messages": messages,
+        "reports": reports,
+        // Twilio and its like are told with each message where to report it.
+        "automatic": receipts::told_per_message(&conn.provider.id),
         // Meta asks for a verify token of its own; it is the same secret.
         "verifyToken": meta.then_some(&token),
-        // Meta can prove a message is its own once the connection knows the app secret.
-        "signed": if meta { json!(!conn.secret("app_secret").is_empty()) } else { Value::Null },
+        // Can the provider prove that a post is its own, and does the connection hold the key that checks it?
+        "signed": signatures::configured(&conn),
         "lastAt": last,
     })))
 }
 
-fn token_of(d: &Document) -> Option<&str> {
+pub fn token_of(d: &Document) -> Option<&str> {
     d.get_document("inbound").ok()?.get_str("token").ok()
 }
 
 fn is_meta(provider: &str) -> bool {
     matches!(provider, "meta-whatsapp" | "wapi")
-}
-
-fn same(a: &str, b: &str) -> bool {
-    Sha256::digest(a.as_bytes()) == Sha256::digest(b.as_bytes())
-}
-
-async fn connection(state: &AppState, id: &str, token: &str) -> ApiResult<Document> {
-    store::coll(&state.records.db)
-        .find_one(doc! { "_id": id })
-        .await?
-        .filter(|d| token_of(d).is_some_and(|t| same(t, token)))
-        .ok_or_else(|| ApiError::not_found("No such address."))
-}
-
-/// Meta checks an address before it uses it: it sends the verify token and wants its challenge back.
-async fn verify(
-    State(state): State<AppState>,
-    Path((id, token)): Path<(String, String)>,
-    Query(q): Query<HashMap<String, String>>,
-) -> ApiResult<String> {
-    connection(&state, &id, &token).await?;
-    match (q.get("hub.verify_token"), q.get("hub.challenge")) {
-        (Some(t), Some(challenge)) if same(t, &token) => Ok(challenge.clone()),
-        (None, None) => Ok("This address is ready for messages.".into()),
-        _ => Err(ApiError::forbidden("The verify token does not match.")),
-    }
-}
-
-/// Meta signs each post with the app's secret. Checked when the connection knows it.
-fn signed(secret: &str, body: &[u8], headers: &HeaderMap) -> bool {
-    let given = headers
-        .get("x-hub-signature-256")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("sha256="))
-        .and_then(|v| hex::decode(v).ok());
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
-    mac.update(body);
-    given.is_some_and(|g| mac.verify_slice(&g).is_ok())
-}
-
-async fn receive(
-    State(state): State<AppState>,
-    Extension(ext): Ext,
-    Path((id, token)): Path<(String, String)>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult<StatusCode> {
-    let d = connection(&state, &id, &token).await?;
-    let conn = store::open(&ext.vault, &d).map_err(ApiError::bad_request)?;
-    let secret = conn.secret("app_secret");
-    if is_meta(&conn.provider.id) && !secret.is_empty() && !signed(&secret, &body, &headers) {
-        return Err(ApiError::forbidden("The signature does not match."));
-    }
-    let posted: Value = serde_json::from_slice(&body)
-        .map_err(|_| ApiError::bad_request("The body is not JSON."))?;
-    // Switched off, a connection neither sends nor receives. The provider still gets its 200, or it would retry.
-    if !d.get_bool("active").unwrap_or(true) {
-        return Ok(StatusCode::OK);
-    }
-    let messages = read(&conn, &posted);
-    if messages.is_empty() {
-        return Ok(StatusCode::OK);
-    }
-    for m in &messages {
-        tell_message(&state.records, &conn, m).await?;
-    }
-    store::coll(&state.records.db)
-        .update_one(
-            doc! { "_id": &id },
-            doc! { "$set": { "inbound.lastAt": store::now() } },
-        )
-        .await?;
-    Ok(StatusCode::OK)
 }
 
 /// One message as the portals get it.
@@ -198,7 +139,7 @@ pub struct Message {
     pub at: Option<i64>,
 }
 
-async fn tell_message(records: &Records, conn: &Conn, m: &Message) -> ApiResult<()> {
+pub async fn tell_message(records: &Records, conn: &Conn, m: &Message) -> ApiResult<()> {
     if !records.events {
         return Ok(());
     }
@@ -231,7 +172,7 @@ async fn tell_message(records: &Records, conn: &Conn, m: &Message) -> ApiResult<
     queue(records, &ev).await
 }
 
-async fn queue(records: &Records, ev: &Envelope) -> ApiResult<()> {
+pub async fn queue(records: &Records, ev: &Envelope) -> ApiResult<()> {
     let outbox = records.db.collection::<Document>(OUTBOX);
     match outbox.insert_one(ev.outbox_doc()).await {
         Err(e) if !store::duplicate(&e) => return Err(e.into()),

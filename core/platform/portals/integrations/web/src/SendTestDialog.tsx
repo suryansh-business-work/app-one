@@ -1,7 +1,7 @@
 import { errorMessage } from '@dashapp/platform-ui';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Stack, TextField } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useState, type FormEvent } from 'react';
-import { sendTest, type Result, type SendInput } from './api.ts';
+import { codeStep, sendTest, type CodeChannel, type Result, type SendInput } from './api.ts';
 import type { Connection, Provider } from './types.ts';
 
 type Props = Readonly<{ org: string; connection: Connection; provider: Provider; onClose: () => void; onSent: () => void }>;
@@ -11,29 +11,56 @@ const VERB: Record<string, string> = { voice: 'Call', social: 'Publish', chat: '
 /** Providers that send one thing only: an OTP widget sends a sign-in code, never typed text. */
 const CODE_ONLY = new Set(['msg91-otp']);
 
+/** How a sign-in code can be sent again; the empty one is what the widget is set to. */
+const CODE_CHANNELS: [CodeChannel, string][] = [
+  ['', 'As the widget is set'],
+  ['sms', 'SMS'],
+  ['voice', 'Call'],
+  ['whatsapp', 'WhatsApp'],
+  ['email', 'Email'],
+];
+
 /** Sends one real message, call, post or prompt through a connection; it is logged under Deliveries like any other. */
 export function SendTestDialog({ org, connection, provider, onClose, onSent }: Props) {
   const [input, setInput] = useState<SendInput>({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  // A sign-in code that went out: what the provider calls it, and the next step with it.
+  const [sent, setSent] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [channel, setChannel] = useState<CodeChannel>('');
   const set = (key: keyof SendInput) => (event: { target: { value: string } }) => setInput((v) => ({ ...v, [key]: event.target.value }));
   const category = provider.category;
   const codeOnly = CODE_ONLY.has(provider.id);
+  const browser = provider.id === 'web-push';
   const templated = (category === 'whatsapp' || category === 'sms') && !codeOnly;
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function run(step: () => Promise<Result>) {
     setBusy(true);
     setResult(null);
     try {
-      const res = await sendTest(org, connection.id, input);
-      setResult(res);
-      if (res.ok) onSent();
+      setResult(await step());
     } catch (err) {
       setResult({ ok: false, message: errorMessage(err) });
     } finally {
       setBusy(false);
     }
+  }
+
+  const send = () =>
+    run(async () => {
+      const res = await sendTest(org, connection.id, input);
+      if (res.ok) {
+        onSent();
+        if (codeOnly && res.reference) setSent(res.reference);
+      }
+      return res;
+    });
+  const step = (what: 'resend' | 'check') => run(() => codeStep(org, connection.id, { step: what, reference: sent!, code: code.trim(), channel }));
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void (sent ? step('check') : send());
   }
 
   return (
@@ -62,13 +89,49 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
               {result.answer}
             </Box>
           )}
-          {category === 'voice' ? (
+          {sent ? (
+            <>
+              <TextField label="Code they received" value={code} onChange={(e) => setCode(e.target.value)} required slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 10 } }} />
+              <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
+                <TextField select size="small" label="Send again by" value={channel} onChange={(e) => setChannel(e.target.value as CodeChannel)} sx={{ flexGrow: 1 }}>
+                  {CODE_CHANNELS.map(([id, label]) => (
+                    <MenuItem key={id} value={id}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <Button onClick={() => void step('resend')} disabled={busy}>
+                  Send again
+                </Button>
+              </Stack>
+            </>
+          ) : category === 'voice' ? (
             <>
               <TextField label="Your phone (rings first)" value={input.agent ?? ''} onChange={set('agent')} required type="tel" placeholder="+91 98765 43210" />
               <TextField label="Customer phone" value={input.to ?? ''} onChange={set('to')} required type="tel" placeholder="+91 98765 43210" />
             </>
           ) : category === 'ai' ? (
             <TextField label="Prompt" value={input.body ?? ''} onChange={set('body')} multiline minRows={4} required helperText="Sent to the connection's model; the answer shows here." />
+          ) : category === 'push' ? (
+            <>
+              <TextField
+                label={browser ? 'Browser subscription' : 'Device token'}
+                value={input.to ?? ''}
+                onChange={set('to')}
+                required
+                multiline={browser}
+                minRows={browser ? 3 : undefined}
+                helperText={browser ? 'The JSON your site gets from pushManager.subscribe().' : 'The token your app gets from Firebase on one phone or browser.'}
+              />
+              {browser ? (
+                <Alert severity="info">A browser gets a push without content; your service worker then fetches what to show.</Alert>
+              ) : (
+                <>
+                  <TextField label="Title" value={input.title ?? ''} onChange={set('title')} placeholder="Test" />
+                  <TextField label="Message" value={input.body ?? ''} onChange={set('body')} required />
+                </>
+              )}
+            </>
           ) : category === 'chat' ? (
             <>
               {provider.id === 'slack' && (
@@ -125,7 +188,18 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
                 minRows={3}
                 required={!input.template}
               />
+              {category === 'whatsapp' && input.template && (
+                <>
+                  <TextField label="Template language" value={input.language ?? ''} onChange={set('language')} placeholder="en" helperText="Leave blank for the template language of the connection." />
+                  <TextField label="Header image, video or document URL" value={input.mediaUrl ?? ''} onChange={set('mediaUrl')} type="url" helperText="Only for templates with a media header: a public https address." />
+                </>
+              )}
             </>
+          )}
+          {category !== 'ai' && !sent && (
+            <Typography variant="caption" color="text.secondary">
+              This really goes out, and your provider may charge for it.
+            </Typography>
           )}
         </Stack>
       </DialogContent>
@@ -134,7 +208,7 @@ export function SendTestDialog({ org, connection, provider, onClose, onSent }: P
           Close
         </Button>
         <Button type="submit" variant="contained" disabled={busy}>
-          {busy ? 'Sending…' : (VERB[category] ?? 'Send')}
+          {sent ? (busy ? 'Checking…' : 'Check code') : busy ? 'Sending…' : (VERB[category] ?? 'Send')}
         </Button>
       </DialogActions>
     </Dialog>

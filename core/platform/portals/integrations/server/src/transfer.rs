@@ -114,6 +114,7 @@ pub async fn export(
             "name": conn.name,
             "config": conn.config,
             "portals": d.get_array("portals").map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default(),
+            "notes": d.get_str("notes").unwrap_or_default(),
             "isDefault": d.get_bool("isDefault").unwrap_or(false),
             "active": d.get_bool("active").unwrap_or(true),
             "account": conn.account,
@@ -153,6 +154,7 @@ struct Entry {
     name: String,
     config: Map<String, Value>,
     portals: Vec<String>,
+    notes: String,
     is_default: bool,
     active: bool,
     account: Map<String, Value>,
@@ -176,7 +178,8 @@ fn entry(v: &Value, seal: Option<&Sealer>) -> Result<Entry, String> {
                 .collect()
         })
         .unwrap_or_default();
-    if let Err(e) = check_name(&name, &portals) {
+    let notes = v["notes"].as_str().unwrap_or_default().trim().to_owned();
+    if let Err(e) = check_name(&name, &portals, &notes) {
         return Err(e
             .values()
             .filter_map(Value::as_str)
@@ -220,6 +223,7 @@ fn entry(v: &Value, seal: Option<&Sealer>) -> Result<Entry, String> {
         name,
         config,
         portals,
+        notes,
         is_default: v["isDefault"].as_bool().unwrap_or(false),
         active: v["active"].as_bool().unwrap_or(true),
         account: obj(&v["account"]),
@@ -289,7 +293,7 @@ pub async fn import(
         let id = match existing {
             Some(d) => {
                 let id = d.get_str("_id").unwrap_or_default().to_owned();
-                let mut set = doc! { "config": bson::to_document(&e.config).unwrap_or_default(), "portals": &e.portals, "active": e.active, "updatedAt": store::now() };
+                let mut set = doc! { "config": bson::to_document(&e.config).unwrap_or_default(), "portals": &e.portals, "notes": &e.notes, "active": e.active, "updatedAt": store::now() };
                 if let Some(s) = &e.secrets {
                     let mut secrets = store::open(&ext.vault, &d)
                         .map(|c| c.secrets)
@@ -324,6 +328,7 @@ pub async fn import(
                     name: &e.name,
                     config: &e.config,
                     portals: &e.portals,
+                    notes: &e.notes,
                     active: e.active,
                     by: &user.email,
                 };

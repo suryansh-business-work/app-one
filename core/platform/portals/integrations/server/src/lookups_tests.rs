@@ -350,6 +350,8 @@ async fn world() -> World {
         vault: Vault::from_base64(portal_engine::seal::DEV_KEY).unwrap(),
         ctx,
         asking: Arc::new(tokio::sync::Semaphore::new(1)),
+        pushing: Arc::new(tokio::sync::Semaphore::new(1)),
+        origin: "https://integrations.example".into(),
     };
     let h = Harness::with_ext(crate::DEFINITION, true, true, Some(Arc::new(ext))).await;
     h.send(org_event(ORG, 1, "Acme")).await;

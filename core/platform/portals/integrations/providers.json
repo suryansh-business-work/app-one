@@ -30,14 +30,16 @@
     {
       "id": "communications",
       "name": "Communications",
-      "summary": "Team chat, email, SMS, sign-in codes, WhatsApp and calls.",
+      "summary": "Team chat, email, SMS, sign-in codes, WhatsApp, calls and push.",
       "slots": [
         "chat",
         "email",
         "sms",
         "otp",
         "whatsapp",
-        "voice"
+        "voice",
+        "push",
+        "web-push"
       ]
     },
     {
@@ -85,7 +87,15 @@
         "ai"
       ]
     },
-    { "id": "lookups", "name": "Search and checks", "summary": "Where portals look up a business and check an email address.", "slots": ["search", "verify"] }
+    {
+      "id": "lookups",
+      "name": "Search and checks",
+      "summary": "Where portals look up a business and check an email address.",
+      "slots": [
+        "search",
+        "verify"
+      ]
+    }
   ],
   "slots": [
     {
@@ -144,6 +154,16 @@
       "summary": "Click-to-call: ring your agent, then the customer."
     },
     {
+      "id": "push",
+      "name": "App push",
+      "summary": "Notifications to the phones and browsers your app registered."
+    },
+    {
+      "id": "web-push",
+      "name": "Browser push",
+      "summary": "Notifications to browsers that subscribed on your site."
+    },
+    {
       "id": "maps",
       "name": "Maps",
       "summary": "Map tiles, address search and directions."
@@ -193,8 +213,16 @@
       "name": "AI models",
       "summary": "The model portals ask for text."
     },
-    { "id": "search", "name": "Web search", "summary": "Web and places search portals look facts up with." },
-    { "id": "verify", "name": "Email checks", "summary": "Checks whether an email address can receive mail." }
+    {
+      "id": "search",
+      "name": "Web search",
+      "summary": "Web and places search portals look facts up with."
+    },
+    {
+      "id": "verify",
+      "name": "Email checks",
+      "summary": "Checks whether an email address can receive mail."
+    }
   ],
   "providers": [
     {
@@ -419,7 +447,8 @@
           "label": "Service account key (JSON)",
           "secret": true,
           "required": true,
-          "help": "Google Cloud → IAM → Service accounts → Keys → Add key → JSON. Paste the whole file."
+          "help": "Google Cloud → IAM → Service accounts → Keys → Add key → JSON. Paste the whole file.",
+          "type": "json"
         },
         {
           "key": "package_name",
@@ -761,7 +790,8 @@
           "label": "SMTP host",
           "secret": false,
           "required": true,
-          "placeholder": "smtp.example.com"
+          "placeholder": "smtp.example.com",
+          "type": "host"
         },
         {
           "key": "port",
@@ -800,7 +830,8 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
@@ -850,7 +881,8 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         }
       ],
       "setup": [
@@ -892,16 +924,26 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A verified sender or an address on an authenticated domain."
+          "help": "A verified sender or an address on an authenticated domain.",
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "webhook_key",
+          "label": "Event webhook verification key",
+          "secret": false,
+          "required": false,
+          "help": "Settings → Mail settings → Event webhooks → your webhook → Signed event webhook. With it, delivery reports are checked to really come from SendGrid."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for processed, delivered, opened, bounced and dropped events."
+      ]
     },
     {
       "id": "resend",
@@ -925,10 +967,20 @@
           "label": "From",
           "secret": false,
           "required": true,
-          "help": "An address on a verified domain, e.g. Acme <hi@acme.com>."
+          "help": "An address on a verified domain, e.g. Acme <hi@acme.com>.",
+          "type": "email"
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook signing secret",
+          "secret": true,
+          "required": false,
+          "help": "Resend → Webhooks → your webhook → Signing secret (whsec_…). With it, delivery reports are checked to really come from Resend."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for email.delivered, email.opened, email.bounced and email.failed."
+      ]
     },
     {
       "id": "postal",
@@ -960,16 +1012,26 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "webhook_key",
+          "label": "Webhook public key",
+          "secret": false,
+          "required": false,
+          "help": "What \"postal default-dkim-record\" shows after p=. With it, delivery reports are checked to really come from your server."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for every event of the mail server."
+      ]
     },
     {
       "id": "mailgun",
@@ -993,7 +1055,8 @@
           "label": "Sending domain",
           "secret": false,
           "required": true,
-          "placeholder": "mg.example.com"
+          "placeholder": "mg.example.com",
+          "type": "host"
         },
         {
           "key": "region",
@@ -1011,16 +1074,26 @@
           "key": "from_email",
           "label": "From address",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "email"
         },
         {
           "key": "from_name",
           "label": "From name",
           "secret": false,
           "required": false
+        },
+        {
+          "key": "webhook_signing_key",
+          "label": "HTTP webhook signing key",
+          "secret": true,
+          "required": false,
+          "help": "Account → API Security → HTTP webhook signing key. With it, delivery reports are checked to really come from Mailgun."
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivered, opened and permanent failure."
+      ]
     },
     {
       "id": "brevo",
@@ -1044,7 +1117,8 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A sender or domain verified in Brevo."
+          "help": "A sender or domain verified in Brevo.",
+          "type": "email"
         },
         {
           "key": "from_name",
@@ -1054,7 +1128,8 @@
         }
       ],
       "setup": [
-        "Brevo refuses API calls from unknown IP addresses: add this server's address under Security → Authorized IPs."
+        "Brevo refuses API calls from unknown IP addresses: add this server's address under Security → Authorized IPs.",
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivered, opened, hard bounce, blocked and invalid email (Transactional → Settings → Webhook)."
       ]
     },
     {
@@ -1087,7 +1162,8 @@
           "label": "From address",
           "secret": false,
           "required": true,
-          "help": "A confirmed sender signature or an address on a verified domain."
+          "help": "A confirmed sender signature or an address on a verified domain.",
+          "type": "email"
         },
         {
           "key": "from_name",
@@ -1096,7 +1172,9 @@
           "required": false
         }
       ],
-      "setup": []
+      "setup": [
+        "Delivery reports: add the address of \"Receive reports\" as a webhook for delivery, bounce and open (your server → the message stream → Webhooks)."
+      ]
     },
     {
       "id": "twilio-sms",
@@ -1129,6 +1207,14 @@
           "secret": false,
           "required": true,
           "help": "E.164 number you own, or MG… SID."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1161,7 +1247,8 @@
         }
       ],
       "setup": [
-        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable."
+        "Each line of the message fills VAR1, VAR2 …; write name=value to fill a named variable.",
+        "Delivery reports: add the address of \"Receive reports\" in MSG91 → SMS → Webhook."
       ]
     },
     {
@@ -1194,6 +1281,14 @@
           "secret": false,
           "required": true,
           "help": "The approved Message ID from DLT Manager."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1228,6 +1323,21 @@
           "label": "From (number or sender ID)",
           "secret": false,
           "required": true
+        },
+        {
+          "key": "signature_secret",
+          "label": "Signature secret",
+          "secret": true,
+          "required": false,
+          "help": "Vonage dashboard → API settings, method SHA-256 HMAC. With it, delivery reports are checked to really come from Vonage."
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1262,6 +1372,14 @@
           "label": "Sender number or ID",
           "secret": false,
           "required": true
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1342,10 +1460,18 @@
           "secret": false,
           "required": false,
           "default": "v27.0"
+        },
+        {
+          "key": "business_account_id",
+          "label": "WhatsApp Business account ID",
+          "secret": false,
+          "required": false,
+          "help": "WhatsApp Manager → Account tools, or Business settings → WhatsApp accounts. With it, your approved templates are read from Meta. The token needs whatsapp_business_management."
         }
       ],
       "setup": [
-        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …).",
+        "Delivery reports and incoming messages: in the app's WhatsApp → Configuration, set the address of \"Receive messages and reports\" and subscribe to messages and message_template_status_update."
       ]
     },
     {
@@ -1372,6 +1498,27 @@
           "secret": false,
           "required": true,
           "help": "A Live API campaign; each one is tied to one approved template."
+        },
+        {
+          "key": "project_id",
+          "label": "Project ID",
+          "secret": false,
+          "required": false,
+          "help": "AiSensy → Developer. Together with the project API password, your approved templates are read."
+        },
+        {
+          "key": "project_key",
+          "label": "Project API password",
+          "secret": true,
+          "required": false,
+          "help": "AiSensy → Developer → Project API."
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Shown when you add the webhook in AiSensy. With it, every post is checked to really come from AiSensy."
         }
       ],
       "setup": [
@@ -1450,7 +1597,8 @@
           "label": "WhatsApp number",
           "secret": false,
           "required": true,
-          "help": "With country code, e.g. 917834811114."
+          "help": "With country code, e.g. 917834811114.",
+          "type": "phone"
         }
       ],
       "setup": [
@@ -1481,6 +1629,13 @@
           "secret": false,
           "required": false,
           "default": "en"
+        },
+        {
+          "key": "webhook_secret",
+          "label": "Webhook secret",
+          "secret": true,
+          "required": false,
+          "help": "Interakt → Developer settings → Webhook → Secret key. With it, every post is checked to really come from Interakt."
         }
       ],
       "setup": [
@@ -1533,11 +1688,19 @@
           "secret": false,
           "required": false,
           "default": "v27.0"
+        },
+        {
+          "key": "business_account_id",
+          "label": "WhatsApp Business account ID",
+          "secret": false,
+          "required": false,
+          "help": "WhatsApp Manager → Account tools, or Business settings → WhatsApp accounts. With it, your approved templates are read from Meta. The token needs whatsapp_business_management."
         }
       ],
       "setup": [
         "Wapi puts your number on Meta's WhatsApp Cloud API. Connect the same WhatsApp Business account here: a permanent system-user token and the phone number ID from Meta's WhatsApp Manager.",
-        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …)."
+        "Free text works only within 24 hours of the customer's last message; otherwise send an approved template (Message → Template = its name; each line of the message fills {{1}}, {{2}} …).",
+        "Delivery reports and incoming messages: in the app's WhatsApp → Configuration, set the address of \"Receive messages and reports\" and subscribe to messages and message_template_status_update."
       ]
     },
     {
@@ -1570,7 +1733,16 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Twilio voice number or a verified caller ID (E.164)."
+          "help": "A Twilio voice number or a verified caller ID (E.164).",
+          "type": "phone"
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": []
@@ -1604,7 +1776,16 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Vobiz number, e.g. 91XXXXXXXXXX."
+          "help": "A Vobiz number, e.g. 91XXXXXXXXXX.",
+          "type": "phone"
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -1658,7 +1839,8 @@
           "key": "caller_id",
           "label": "ExoPhone (caller ID)",
           "secret": false,
-          "required": true
+          "required": true,
+          "type": "phone"
         }
       ],
       "setup": []
@@ -1693,7 +1875,16 @@
           "label": "Caller ID",
           "secret": false,
           "required": true,
-          "help": "A Plivo voice number."
+          "help": "A Plivo voice number.",
+          "type": "phone"
+        },
+        {
+          "key": "low_balance",
+          "label": "Warn when the credit is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In the currency of the account. Checked once a day."
         }
       ],
       "setup": [
@@ -2903,6 +3094,71 @@
         }
       ],
       "setup": []
+    },
+    {
+      "id": "fcm",
+      "name": "Firebase Cloud Messaging",
+      "category": "push",
+      "slot": "push",
+      "color": "#DD2C00",
+      "icon": null,
+      "monogram": "FC",
+      "auth": "key",
+      "summary": "Notifications to your Android, iOS and web apps through Google's FCM.",
+      "docs": "https://firebase.google.com/docs/cloud-messaging/send/v1-api",
+      "fields": [
+        {
+          "key": "service_account_json",
+          "label": "Service account key (JSON)",
+          "secret": true,
+          "required": true,
+          "help": "Firebase console → Project settings → Service accounts → Generate new private key. Paste the whole file.",
+          "type": "json"
+        }
+      ],
+      "setup": [
+        "Turn on the Firebase Cloud Messaging API (V1) in the same Google Cloud project.",
+        "For iPhones, add your APNs key in Project settings → Cloud Messaging.",
+        "Devices are kept by the Marketing portal when your app registers them; a customer's notification there goes to each of their devices."
+      ]
+    },
+    {
+      "id": "web-push",
+      "name": "Web push",
+      "category": "push",
+      "slot": "web-push",
+      "color": "#5B5BD6",
+      "icon": null,
+      "monogram": "WP",
+      "auth": "key",
+      "summary": "Notifications to browsers with your own VAPID keys, without another company's account.",
+      "docs": "https://datatracker.ietf.org/doc/html/rfc8292",
+      "fields": [
+        {
+          "key": "public_key",
+          "label": "VAPID public key",
+          "secret": false,
+          "required": true,
+          "help": "The key your site subscribes with: npx web-push generate-vapid-keys."
+        },
+        {
+          "key": "private_key",
+          "label": "VAPID private key",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "contact",
+          "label": "Contact",
+          "secret": false,
+          "required": true,
+          "placeholder": "mailto:team@example.com",
+          "help": "A mailto: or https:// address the browser companies can reach you at."
+        }
+      ],
+      "setup": [
+        "The browser gets a push without content: your service worker then shows the newest notification of the customer from the Marketing portal."
+      ]
     }
   ]
 }

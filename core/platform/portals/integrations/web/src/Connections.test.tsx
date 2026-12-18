@@ -2,15 +2,16 @@ import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { primaryAction } from './ConnectionRow.tsx';
+import { creditText, primaryAction } from './ConnectionRow.tsx';
 import { Connections } from './Connections.tsx';
 import { custom } from './custom.tsx';
 import { Guide } from './Guide.tsx';
-import type { Connection, Provider, Registry } from './types.ts';
+import type { AttentionItem, Connection, Provider, Registry } from './types.ts';
 
 const REGISTRY = 'GET /api/integrations/providers';
 const LIST = 'GET /api/o/acme/connections';
 const MAPS = 'GET /api/o/acme/maps';
+const ATTENTION = 'GET /api/o/acme/attention';
 const one = (id: string, tail = '') => `/api/o/acme/connections/${id}${tail}`;
 
 const provider = (p: Partial<Provider> & Pick<Provider, 'id' | 'name' | 'category'>): Provider => ({
@@ -85,7 +86,7 @@ const claude = conn({ id: 'c8', provider: 'anthropic', slot: 'ai', name: 'Claude
 const all = [files, ops, signIn, maps, gone, support, otp, hook, claude];
 
 function routes(extra: Record<string, unknown> = {}) {
-  return mockApi({ [REGISTRY]: registry, [LIST]: { connections: all, canManage: true }, [MAPS]: { map: null }, ...extra });
+  return mockApi({ [REGISTRY]: registry, [LIST]: { connections: all, canManage: true }, [MAPS]: { map: null }, [ATTENTION]: { items: [] }, ...extra });
 }
 
 const row = (name: string) => screen.getByText(name).closest<HTMLElement>('.MuiStack-root')!.parentElement!.parentElement!;
@@ -115,7 +116,7 @@ describe('Connections: groups and slots', () => {
     expect(groupTab(/^AI, 0 of 1 in use$/)).toBeInTheDocument();
 
     // One line per slot: what it uses, or why nothing.
-    expect(screen.getByText('3 of 7 set up. Each line is used by every portal; pick one to change it.')).toBeInTheDocument();
+    expect(screen.getByText('3 of 7 set up. Portals use these unless a connection is kept for them; pick a line to change it.')).toBeInTheDocument();
     expect(screen.getByText('Bunny files · Bunny Storage')).toBeInTheDocument();
     expect(screen.getByText('Ops mail · Resend')).toBeInTheDocument();
     expect(screen.getByText('Company map · Mapbox')).toBeInTheDocument();
@@ -472,17 +473,17 @@ describe('Connections: actions', () => {
   });
 
   it('shows where a WhatsApp provider posts incoming messages', async () => {
-    const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms' });
+    const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms', can: ['messages', 'reports', 'templates'] });
     const line = conn({ id: 'c9', provider: 'wati', slot: 'sms', name: 'Main line' });
     routes({
       [REGISTRY]: { ...registry, providers: [...registry.providers, wati] },
       [LIST]: { connections: [line], canManage: true },
-      [`POST ${one('c9', '/inbound')}`]: { url: 'https://x.example/in', verifyToken: null, signed: null, lastAt: null },
+      [`POST ${one('c9', '/inbound')}`]: { url: 'https://x.example/in', verifyToken: null, signed: null, lastAt: null, messages: true, reports: true, automatic: false },
     });
     renderPage(<Connections title="Connections" />);
     await openGroup(/^Communications/, /^SMS/);
     await userEvent.click(within(row('Main line')).getByRole('button', { name: /^More/ }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Receive messages' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Receive messages and reports' }));
     expect(await screen.findByLabelText('Address')).toHaveValue('https://x.example/in');
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await vi.waitFor(() => expect(screen.queryByLabelText('Address')).not.toBeInTheDocument());
@@ -511,6 +512,119 @@ describe('Connections: actions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByText('MSG91 refused the key.')).toBeInTheDocument();
     expect(api.to(`POST ${one('c9', '/test')}`)).toHaveLength(1);
+  });
+});
+
+describe('Connections: what a provider can do', () => {
+  const wati = provider({ id: 'wati', name: 'WATI', category: 'whatsapp', slot: 'sms', can: ['messages', 'reports', 'templates'] });
+  const twilio = provider({ id: 'twilio-voice', name: 'Twilio', category: 'voice', slot: 'sms', can: ['reports', 'balance', 'records'] });
+  const line = conn({ id: 'w1', provider: 'wati', slot: 'sms', name: 'Main line', portals: ['crm', 'hr'], templates: { count: 1, at: 1, error: null }, notes: 'Asha owns it' });
+  const calls = conn({ id: 't1', provider: 'twilio-voice', slot: 'sms', name: 'Phone', balance: { amount: 2.5, currency: 'USD', low: true, at: 1 } });
+  const setup = (extra: Record<string, unknown> = {}) => routes({ [REGISTRY]: { ...registry, providers: [...registry.providers, wati, twilio] }, [LIST]: { connections: [line, calls], canManage: true }, ...extra });
+
+  async function choose(name: string, item: string) {
+    await userEvent.click(screen.getByRole('button', { name: `More for ${name}` }));
+    await userEvent.click(screen.getByRole('menuitem', { name: item }));
+  }
+
+  it('shows notes, templates, credit and the portals a connection is kept for', async () => {
+    setup();
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    expect(screen.getByText('WATI · 2 portals · 1 template')).toBeInTheDocument();
+    expect(screen.getByText('In use by 2 portals')).toBeInTheDocument();
+    expect(screen.getByText('Asha owns it')).toBeInTheDocument();
+    expect(screen.getByText(/^Twilio · every portal · .*2\.50 left$/)).toBeInTheDocument();
+    expect(screen.getByText('Low credit')).toBeInTheDocument();
+    // Each menu offers only what the provider can do.
+    await userEvent.click(screen.getByRole('button', { name: 'More for Phone' }));
+    expect(screen.getByRole('menuitem', { name: 'Receive reports' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Call records' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Read templates now' })).not.toBeInTheDocument();
+  });
+
+  it('counts credits that are not money', () => {
+    expect(creditText({ amount: 120, currency: '' })).toBe('120 credits');
+  });
+
+  it('reads the templates and the credit now', async () => {
+    const api = setup({ [`POST ${one('w1', '/templates/sync')}`]: { count: 12, busy: false }, [`GET ${one('t1', '/balance')}`]: { balance: { amount: 2, currency: '' }, low: true } });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    await choose('Main line', 'Read templates now');
+    expect(await screen.findByText('12 templates read from WATI.')).toBeInTheDocument();
+    api.set(`POST ${one('w1', '/templates/sync')}`, { count: 1, busy: false });
+    await choose('Main line', 'Read templates now');
+    expect(await screen.findByText('1 template read from WATI.')).toBeInTheDocument();
+    api.set(`POST ${one('w1', '/templates/sync')}`, { count: null, busy: true });
+    await choose('Main line', 'Read templates now');
+    expect(await screen.findByText('The templates are being read already.')).toBeInTheDocument();
+
+    await choose('Phone', 'Check credit');
+    expect((await screen.findByText('Phone has 2 credits left: top it up before sends fail.')).closest('.MuiAlert-root')).toHaveClass('MuiAlert-colorError');
+    api.set(`GET ${one('t1', '/balance')}`, { balance: { amount: 900, currency: '' }, low: false });
+    await choose('Phone', 'Check credit');
+    expect(await screen.findByText('Phone has 900 credits left.')).toBeInTheDocument();
+  });
+
+  it('opens the diagnostics, the webhook log, the provider calls and the call records', async () => {
+    setup({
+      [`GET ${one('w1', '/diagnostics')}`]: { checks: [] },
+      'GET /api/o/acme/webhooks': { webhooks: [] },
+      'GET /api/o/acme/calls': { calls: [] },
+      [`GET ${one('t1', '/call-records')}`]: { records: [], page: 0, more: false },
+    });
+    renderPage(<Connections title="Connections" />);
+    await openGroup(/^Communications/, /^SMS/);
+    for (const [name, item, title] of [
+      ['Main line', 'Diagnostics', 'Diagnostics · Main line'],
+      ['Main line', 'Webhook log', 'Webhook log · Main line'],
+      ['Main line', 'Provider calls', 'Provider calls · Main line'],
+      ['Phone', 'Call records', 'Call records · Phone'],
+    ] as const) {
+      await choose(name, item);
+      expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await vi.waitFor(() => expect(screen.queryByRole('heading', { name: title })).not.toBeInTheDocument());
+    }
+  });
+});
+
+describe('Connections: needs attention', () => {
+  const item = (a: Partial<AttentionItem> & Pick<AttentionItem, 'connection' | 'name' | 'text' | 'action'>): AttentionItem => ({ provider: 'resend', slot: 'email', reason: a.action, level: 'warning', isDefault: true, ...a });
+  const items = [
+    item({ connection: 'c8', name: 'Claude', text: 'It is the default for Models, but switched off: nothing is sent.', action: 'on', level: 'error' }),
+    item({ connection: 'c5', name: 'Support Gmail', text: 'Its sign-in ends on 2026-12-24.', action: 'authorize' }),
+    item({ connection: 'c4', name: 'Old provider', text: 'It was never tested.', action: 'test' }),
+  ];
+
+  it('lists what stopped working first, each with the button that helps', async () => {
+    const api = routes({ [ATTENTION]: { items }, [`PUT ${one('c8', '/active')}`]: { connections: all, canManage: true } });
+    renderPage(<Connections title="Connections" />);
+    const box = await screen.findByRole('region', { name: 'Needs attention' });
+    expect(within(box).getByText('Its sign-in ends on 2026-12-24.')).toBeInTheDocument();
+    expect(within(box).getByTitle('Not working')).toBeInTheDocument();
+    expect(within(box).getByRole('button', { name: 'Authorize: Support Gmail' })).toBeInTheDocument();
+    // A connection this page does not show has no button.
+    expect(within(box).queryByRole('button', { name: 'Test: Old provider' })).not.toBeInTheDocument();
+    api.set(ATTENTION, { items: [] });
+    await userEvent.click(within(box).getByRole('button', { name: 'Switch on: Claude' }));
+    expect(await screen.findByText('Claude switched on.')).toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument());
+  });
+
+  it('shows a member the list without buttons', async () => {
+    routes({ [ATTENTION]: { items }, [LIST]: { connections: all, canManage: false } });
+    renderPage(<Connections title="Connections" />);
+    const box = await screen.findByRole('region', { name: 'Needs attention' });
+    expect(within(box).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says when the list could not be read, and still shows the rest', async () => {
+    routes({ [ATTENTION]: { status: 500, body: { error: 'Down' } } });
+    renderPage(<Connections title="Connections" />);
+    expect(await screen.findByText('What needs attention could not be read: Down')).toBeInTheDocument();
+    expect(screen.getByText('Ops mail · Resend')).toBeInTheDocument();
   });
 });
 
@@ -645,7 +759,7 @@ describe('Guide', () => {
   it('explains how the other portals use the connections', () => {
     renderPage(<Guide title="How it works" />);
     expect(screen.getByRole('heading', { name: 'How it works' })).toBeInTheDocument();
-    for (const step of ['Connect', 'Test', 'Choose', 'Move', 'Ask']) expect(screen.getByText(step)).toBeInTheDocument();
+    for (const step of ['Connect', 'Test', 'Choose', 'Receive', 'Watch', 'Move', 'Ask']) expect(screen.getByText(step)).toBeInTheDocument();
     expect(screen.getByText('Social posts')).toBeInTheDocument();
     expect(screen.getByText(/Every send, upload and prompt is logged under Deliveries/)).toBeInTheDocument();
   });

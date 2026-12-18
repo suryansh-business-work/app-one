@@ -1,5 +1,5 @@
 import { orgApi, request, uploadFile } from '@dashapp/platform-ui';
-import type { Connection, ConnectionList, MapConfig } from './types.ts';
+import type { Connection, ConnectionList, MapConfig, WebhookEntry, WebhookResult } from './types.ts';
 
 export type ConnectionInput = {
   provider?: string;
@@ -7,6 +7,7 @@ export type ConnectionInput = {
   values: Record<string, string>;
   portals: string[];
   isDefault: boolean;
+  notes?: string;
   version?: number;
 };
 
@@ -15,13 +16,15 @@ export type SendInput = {
   subject?: string;
   body?: string;
   template?: string;
+  /** WhatsApp: the language of the template. */
+  language?: string;
   agent?: string;
   title?: string;
   mediaUrl?: string;
   link?: string;
 };
 
-export type Result = { ok: boolean; message: string; link?: string | null; answer?: string | null };
+export type Result = { ok: boolean; message: string; link?: string | null; answer?: string | null; reference?: string | null };
 
 /** What an import did. `secrets`: restored with the passphrase, left out of the file, or needing the passphrase. */
 export type ImportResult = {
@@ -51,9 +54,36 @@ export const setActive = (org: string, id: string, active: boolean) =>
 export const testConnection = (org: string, id: string) => request<Result & { connection: Connection }>(`${one(org, id)}/test`, { method: 'POST' });
 export const sendTest = (org: string, id: string, body: SendInput) => request<Result>(`${one(org, id)}/send`, { method: 'POST', body });
 
-/** Where a provider posts incoming messages. `signed`: whether Meta's signature is checked (null for other providers). */
-export type InboundAddress = { url: string; verifyToken: string | null; signed: boolean | null; lastAt: string | null };
+/**
+ * Where a provider posts messages and delivery reports. `signed`: whether its signature is checked (null when it has
+ * none); `automatic`: the provider is told the address with each message, so nothing has to be entered there.
+ */
+export type InboundAddress = {
+  url: string;
+  verifyToken: string | null;
+  signed: boolean | null;
+  lastAt: string | null;
+  messages: boolean;
+  reports: boolean;
+  automatic: boolean;
+};
 export const inboundAddress = (org: string, id: string, renew: boolean) => request<InboundAddress>(`${one(org, id)}/inbound`, { method: 'POST', body: { renew } });
+
+export const attentionPath = (org: string) => `${orgApi(org)}/attention`;
+export const diagnosticsPath = (org: string, id: string) => `${one(org, id)}/diagnostics`;
+export const webhooksPath = (org: string, connection: string, result: WebhookResult | '') => `${orgApi(org)}/webhooks?${new URLSearchParams({ connection, result, limit: '100' })}`;
+export const callsPath = (org: string, connection: string, failed: boolean) => `${orgApi(org)}/calls?${new URLSearchParams({ connection, failed: String(failed), limit: '100' })}`;
+export const callRecordsPath = (org: string, id: string, page: number, number: string) => `${one(org, id)}/call-records?${new URLSearchParams({ page: String(page), number })}`;
+
+/** Reads a kept post of the provider again, as if it had just arrived. */
+export const replayWebhook = (org: string, id: string) => request<WebhookEntry>(`${orgApi(org)}/webhooks/${encodeURIComponent(id)}/replay`, { method: 'POST' });
+export const readBalance = (org: string, id: string) => request<{ balance: { amount: number; currency: string }; low: boolean }>(`${one(org, id)}/balance`);
+/** Reads the approved templates from the provider now; `busy`: it is already being done. */
+export const syncTemplates = (org: string, id: string) => request<{ count: number | null; busy: boolean }>(`${one(org, id)}/templates/sync`, { method: 'POST' });
+export type CodeChannel = '' | 'sms' | 'voice' | 'email' | 'whatsapp';
+/** The steps after a sign-in code was sent: send it again, or check what the person typed. */
+export const codeStep = (org: string, id: string, body: { step: 'resend' | 'check'; reference: string; code: string; channel: CodeChannel }) =>
+  request<Result>(`${one(org, id)}/code`, { method: 'POST', body });
 
 /** The download file: the named connections (all when empty), with their secrets sealed by the passphrase if given. */
 export const exportConnections = (org: string, ids: string[], passphrase: string) =>

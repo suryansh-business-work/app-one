@@ -6,11 +6,21 @@ mod ai;
 #[cfg(test)]
 mod ai_tests;
 mod analytics;
+mod attachments;
+mod calls;
+mod carrier;
+#[cfg(test)]
+mod carrier_tests;
 mod chat;
 mod code;
 mod dispatch;
 mod domains;
 mod email;
+#[cfg(test)]
+mod email_tests;
+mod health;
+#[cfg(test)]
+mod health_tests;
 mod http;
 mod inbound;
 #[cfg(test)]
@@ -24,20 +34,39 @@ mod messaging;
 mod mock_tests;
 mod oauth;
 mod providers;
+mod push;
+#[cfg(test)]
+mod push_tests;
+mod receipts;
+#[cfg(test)]
+mod receipts_tests;
 mod requests;
 mod routes;
+mod sends;
+#[cfg(test)]
+mod sends_tests;
+mod signatures;
 mod storage;
 mod store;
 mod stores;
+mod template_shape;
+mod templates;
+#[cfg(test)]
+mod templates_tests;
+mod tools;
 mod transfer;
 mod vault;
 mod voice;
+mod webhooks;
 
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
+use portal_engine::schedule::Schedule;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Integrations {
@@ -45,20 +74,36 @@ pub struct Integrations {
     pub ctx: http::Ctx,
     /// How many questions to models and lookups run at once; the rest wait their turn.
     pub asking: Arc<tokio::sync::Semaphore>,
+    /// How many customers' notifications go to their devices at once.
+    pub pushing: Arc<tokio::sync::Semaphore>,
+    /// This portal's public address: where providers report what becomes of a message.
+    pub origin: String,
 }
 
 /// Questions to models answered at the same time.
 pub const ASKING: usize = 32;
+/// Customers notified at the same time.
+const PUSHING: usize = 8;
 
 impl Extension for Integrations {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { store::init(&records.db).await.map_err(|e| e.to_string()) })
+        Box::pin(async move {
+            let db = &records.db;
+            store::init(db).await.map_err(|e| e.to_string())?;
+            receipts::init(db).await.map_err(|e| e.to_string())?;
+            webhooks::init(db).await.map_err(|e| e.to_string())?;
+            calls::init(db).await.map_err(|e| e.to_string())?;
+            push::init(db).await.map_err(|e| e.to_string())?;
+            sends::init(db).await.map_err(|e| e.to_string())
+        })
     }
 
     /// Send requests from other portals. The super admin's answers to integration requests (`superadmin.#`) come
     /// to every portal already.
     fn bindings(&self) -> Vec<String> {
-        dispatch::bindings()
+        let mut all = dispatch::bindings();
+        all.extend(push::bindings());
+        all
     }
 
     fn on_event<'a>(
@@ -68,10 +113,14 @@ impl Extension for Integrations {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             if ev.kind == inbound::SNAPSHOT {
-                return inbound::on_snapshot(self, records, ev).await;
+                inbound::on_snapshot(self, records, ev).await?;
+                return templates::on_snapshot(records, ev).await;
             }
             if ev.kind == requests::ANSWER {
                 return requests::answer(records, ev).await;
+            }
+            if ev.kind.starts_with("marketing.push-devices.") {
+                return push::on_device(self, records, ev).await;
             }
             if dispatch::is_ai_request(ev) {
                 // A model takes up to two minutes: answer on the side, so codes and messages are not held up.
@@ -104,12 +153,45 @@ impl Extension for Integrations {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self.clone()).merge(inbound::routes(self))
+        routes::router(self.clone())
+            .merge(inbound::routes(self.clone()))
+            .merge(webhooks::routes(self.clone()))
+            .merge(templates::routes(self.clone()))
+            .merge(calls::routes(self.clone()))
+            .merge(carrier::routes(self.clone()))
+            .merge(health::routes(self))
     }
 
-    /// Where WhatsApp providers post the messages people send.
+    /// Where providers post the messages people send and what became of ours.
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        inbound::public_routes(self)
+        webhooks::public_routes(self)
+    }
+
+    fn mcp_tools(self: Arc<Self>) -> Vec<McpTool> {
+        tools::tools(&self)
+    }
+
+    fn schedules(self: Arc<Self>) -> Vec<Schedule> {
+        let (sending, reading, testing) = (self.clone(), self.clone(), self);
+        vec![
+            Schedule::every("sends.retry", Duration::from_secs(20), move |records| {
+                let ext = sending.clone();
+                async move { sends::sweep(&ext, &records).await }
+            }),
+            Schedule::every("templates.sync", Duration::from_secs(300), move |records| {
+                let ext = reading.clone();
+                async move { templates::sweep(&ext, &records).await }
+            }),
+            Schedule::every(
+                "connections.retest",
+                Duration::from_secs(600),
+                move |records| {
+                    let ext = testing.clone();
+                    async move { health::sweep(&ext, &records).await }
+                },
+            )
+            .lease(Duration::from_secs(1800)),
+        ]
     }
 }
 
@@ -152,6 +234,8 @@ fn main() -> ExitCode {
             vault,
             ctx: http::Ctx::new(),
             asking: Arc::new(tokio::sync::Semaphore::new(ASKING)),
+            pushing: Arc::new(tokio::sync::Semaphore::new(PUSHING)),
+            origin,
         })),
     )
 }

@@ -10,7 +10,7 @@ pub fn supported(id: &str) -> bool {
     matches!(id, "discord" | "telegram")
 }
 
-async fn send_json(req: reqwest::RequestBuilder) -> Result<Value, String> {
+async fn send_json(req: crate::http::Req) -> Result<Value, String> {
     json_or_error(req.send().await.map_err(|e| e.to_string())?).await
 }
 
