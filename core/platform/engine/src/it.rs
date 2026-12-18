@@ -4,6 +4,7 @@
 mod blocks;
 mod blocks_data;
 mod blocks_send;
+mod guards;
 mod mcp;
 mod portals;
 

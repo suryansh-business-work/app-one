@@ -5,6 +5,7 @@ use crate::Logs;
 use crate::routes::today;
 use axum::http::{Method, StatusCode};
 use portal_engine::events::Envelope;
+use portal_engine::extension::Extension;
 use portal_engine::records::Actor;
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
@@ -210,5 +211,42 @@ async fn deliveries_from_integrations_fill_the_message_log() {
     assert_eq!(page["total"], 1, "the update changes the same log: {page}");
     assert_eq!(page["items"][0]["values"]["status"], "read");
     assert_eq!(page["items"][0]["values"]["provider"], "AiSensy");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_event_log_never_keeps_a_full_account_number() {
+    let w = world().await;
+    let coll =
+        w.h.records
+            .db
+            .collection::<mongodb::bson::Document>(portal_engine::events::AUDIT);
+    // Kept in full by an earlier version, then one that arrives now.
+    coll.insert_one(mongodb::bson::doc! { "_id": "old", "orgId": ORG, "data": { "values": { "accountNumber": "999988887777" } } })
+        .await
+        .unwrap();
+    Logs.init(&w.h.records).await.unwrap();
+    let ev = Envelope::new(
+        "finance.transfers.created",
+        "finance",
+        ORG,
+        "priya@acme.com",
+        0,
+        json!({ "id": "t1", "title": "Ravi", "values": { "accountNumber": "123456789012" } }),
+    );
+    let id = ev.id.clone();
+    w.h.send(ev).await;
+    for (id, tail) in [("old".to_owned(), "•••• 7777"), (id, "•••• 9012")] {
+        let row = coll
+            .find_one(mongodb::bson::doc! { "_id": &id })
+            .await
+            .unwrap()
+            .unwrap();
+        let values = row
+            .get_document("data")
+            .and_then(|d| d.get_document("values"))
+            .unwrap();
+        assert_eq!(values.get_str("accountNumber").unwrap(), tail);
+    }
     w.h.drop().await;
 }

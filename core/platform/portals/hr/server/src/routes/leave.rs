@@ -1,6 +1,6 @@
 //! Leave decisions, balances and adjustments, and decisions on bank-account changes.
 
-use super::desk_user;
+use super::{desk_user, not_own};
 use crate::rules::input::{
     BankInput, Decision, LeaveAdjustInput, bank_values, check_decision, check_leave_adjustment,
     clean,
@@ -86,6 +86,14 @@ pub async fn adjust(
     }
     c.done()?;
     let emp = emp.ok_or_else(|| ApiError::not_found("No such employee."))?;
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&emp.values, "email"),
+        "change your own leave balance",
+    )
+    .await?;
     let mut v = Map::new();
     v.insert(
         "note".into(),
@@ -115,11 +123,14 @@ pub async fn decide(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     let leave = store::live(records, &org, "leave", &id, "No such leave request.").await?;
-    if s(&leave.values, "employee").eq_ignore_ascii_case(&actor.email) {
-        return Err(ApiError::forbidden(
-            "You cannot decide your own leave request",
-        ));
-    }
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&leave.values, "employee"),
+        "decide your own leave request",
+    )
+    .await?;
     if s(&leave.values, "status") != "pending" {
         return Err(conflict("This request has already been decided"));
     }
@@ -155,6 +166,14 @@ pub async fn bank_decision(
     if s(&req.values, "status") != "pending" {
         return Err(conflict("This request has already been decided"));
     }
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&req.values, "employee"),
+        "decide your own bank change",
+    )
+    .await?;
     check_decision(&d, "Say why the request is rejected").done()?;
     let emp = employee_by_email(records, &org, s(&req.values, "employee")).await?;
     if d.approve {

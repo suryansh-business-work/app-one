@@ -3,6 +3,8 @@
 
 mod adapters;
 mod ai;
+#[cfg(test)]
+mod ai_tests;
 mod analytics;
 mod chat;
 mod code;
@@ -31,10 +33,16 @@ use portal_engine::records::Records;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct Integrations {
     pub vault: vault::Vault,
     pub ctx: http::Ctx,
+    /// How many questions to models run at once; the rest wait their turn.
+    pub asking: Arc<tokio::sync::Semaphore>,
 }
+
+/// Questions to models answered at the same time.
+pub const ASKING: usize = 32;
 
 impl Extension for Integrations {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
@@ -55,6 +63,17 @@ impl Extension for Integrations {
         Box::pin(async move {
             if ev.kind == requests::ANSWER {
                 return requests::answer(records, ev).await;
+            }
+            if dispatch::is_ai_request(ev) {
+                // A model takes up to two minutes: answer on the side, so codes and messages are not held up.
+                let (ext, records, ev) = (self.clone(), records.clone(), ev.clone());
+                tokio::spawn(async move {
+                    let _turn = ext.asking.clone().acquire_owned().await;
+                    if let Err(e) = dispatch::answer(&ext, &records, &ev).await {
+                        tracing::error!(org = %ev.org_id, request = %ev.id, error = %e, "answering an AI request failed");
+                    }
+                });
+                return Ok(());
             }
             dispatch::handle(self, records, ev).await
         })
@@ -108,6 +127,7 @@ fn main() -> ExitCode {
         Some(Arc::new(Integrations {
             vault,
             ctx: http::Ctx::new(),
+            asking: Arc::new(tokio::sync::Semaphore::new(ASKING)),
         })),
     )
 }

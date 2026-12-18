@@ -10,33 +10,22 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use futures::TryStreamExt;
-use mongodb::bson::spec::BinarySubtype;
-use mongodb::bson::{Binary, Bson, DateTime, Document, doc};
+use mongodb::bson::{Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, Records};
-use portal_engine::seal::Sealer;
+use portal_engine::seal::{Sealer, bank_transit_place, is_plain_number as is_plain};
+use portal_engine::vault;
 use serde_json::{Map, Value, json};
 
 /// The environment variable holding the sealing key (32 random bytes, base64).
 pub const KEY_VAR: &str = "HR_SEAL_KEY";
-pub const VAULT: &str = "_bank_vault";
-pub const REVEALS: &str = "_bank_reveals";
 /// The Employee portal's bank changes; a reaction turns each into a `bank-requests` record.
 pub const CHANGE_EVENT: &str = "employee.bank-changes.created";
 
-fn place(org: &str, module: &str, id: &str) -> String {
-    format!("{org}|{module}|{id}")
-}
-
 fn sealing_failed(e: &str) -> ApiError {
     ApiError::internal(&format!("bank details: {e}"))
-}
-
-/// A full account number (digits), not a masked one.
-pub fn is_plain(number: &str) -> bool {
-    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Seals `number` for the record `id` of `module`, replacing what was sealed before.
@@ -48,23 +37,7 @@ pub async fn put(
     id: &str,
     number: &str,
 ) -> ApiResult<()> {
-    let key = place(org, module, id);
-    let mut secret = Map::new();
-    secret.insert("accountNumber".into(), json!(number));
-    let sealed = sealer.seal(&secret, &key).map_err(|e| sealing_failed(&e))?;
-    records
-        .db
-        .collection::<Document>(VAULT)
-        .update_one(
-            doc! { "_id": &key },
-            doc! { "$set": {
-                "orgId": org, "module": module, "record": id, "updatedAt": DateTime::now(),
-                "sealed": Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes: sealed }),
-            } },
-        )
-        .upsert(true)
-        .await?;
-    Ok(())
+    vault::put(&records.db, sealer, org, module, id, number).await
 }
 
 /// The full account number sealed for the record, if any.
@@ -75,29 +48,17 @@ pub async fn number(
     module: &str,
     id: &str,
 ) -> ApiResult<Option<String>> {
-    let key = place(org, module, id);
-    let Some(d) = records
-        .db
-        .collection::<Document>(VAULT)
-        .find_one(doc! { "_id": &key })
-        .await?
-    else {
-        return Ok(None);
-    };
-    let Some(Bson::Binary(b)) = d.get("sealed") else {
-        return Err(sealing_failed("the sealed value is missing"));
-    };
-    let open = sealer
-        .open(&b.bytes, &key)
-        .map_err(|e| sealing_failed(&e))?;
-    Ok(open
-        .get("accountNumber")
-        .and_then(Value::as_str)
-        .map(str::to_owned))
+    vault::number(&records.db, sealer, org, module, id).await
 }
 
-/// After the reaction saved a new bank change with the number in plain text: seal it, keep the masked tail.
-pub async fn on_change(records: &Records, sealer: &Sealer, ev: &Envelope) -> ApiResult<()> {
+/// After the reaction saved a new bank change (the masked number): opens the number the Employee portal sealed for HR
+/// and keeps it in the vault. A change sent in plain text by an earlier version is sealed and masked here.
+pub async fn on_change(
+    records: &Records,
+    sealer: &Sealer,
+    transit: &Sealer,
+    ev: &Envelope,
+) -> ApiResult<()> {
     let Some(src) = ev.data.get("id").and_then(Value::as_str) else {
         return Ok(());
     };
@@ -108,6 +69,27 @@ pub async fn on_change(records: &Records, sealer: &Sealer, ev: &Envelope) -> Api
     else {
         return Ok(());
     };
+    let sent = |k: &str| {
+        ev.data
+            .pointer(&format!("/values/{k}"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let sealed = sent("accountSealed");
+    if !sealed.is_empty() {
+        let plain = transit
+            .open_text(sealed, &bank_transit_place(&ev.org_id, sent("employee")))
+            .map_err(|e| sealing_failed(&e))?;
+        return put(
+            records,
+            sealer,
+            &ev.org_id,
+            "bank-requests",
+            &req.id,
+            &plain,
+        )
+        .await;
+    }
     let plain = s(&req.values, "accountNumber").to_owned();
     if !is_plain(&plain) {
         return Ok(());
@@ -236,14 +218,7 @@ async fn audit(
     employee_id: Option<&str>,
     actor: &Actor,
 ) -> ApiResult<()> {
-    records
-        .db
-        .collection::<Document>(REVEALS)
-        .insert_one(doc! {
-            "orgId": org, "module": module, "record": id, "by": &actor.email, "at": DateTime::now(),
-        })
-        .await?;
-    tracing::info!(org, module, record = id, by = %actor.email, "bank account number revealed");
+    vault::revealed(&records.db, org, module, id, &actor.email).await?;
     if let Some(emp) = employee_id {
         let what = if module == "employees" {
             "the account on file"
@@ -309,17 +284,4 @@ pub async fn reveal_request(
     )
     .await?;
     Ok(Json(json!({ "accountNumber": number })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tells_plain_numbers_from_masked_ones() {
-        assert!(is_plain("123456789012"));
-        assert!(!is_plain("•••• 9012"));
-        assert!(!is_plain(""));
-        assert_eq!(place("acme", "employees", "e1"), "acme|employees|e1");
-    }
 }

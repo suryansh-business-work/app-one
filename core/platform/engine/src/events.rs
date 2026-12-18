@@ -453,6 +453,54 @@ pub fn title(ev: &Envelope) -> String {
     }
 }
 
+/// Fields that hold a bank account number: the audit log keeps only their last four digits, whatever was sent.
+const ACCOUNT_FIELDS: [&str; 2] = ["accountNumber", "bankAccountNumber"];
+
+/// Masks full account numbers in an event's values; true when something changed.
+fn mask_accounts(data: &mut Value) -> bool {
+    let mut changed = false;
+    for key in ACCOUNT_FIELDS {
+        if let Some(v) = data.pointer_mut(&format!("/values/{key}"))
+            && let Some(plain) = v.as_str().filter(|n| crate::seal::is_plain_number(n))
+        {
+            *v = json!(crate::seal::mask(plain));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Masks account numbers that the audit log kept in full before portals sealed them. Answers how many it changed.
+pub async fn mask_audit(db: &Database) -> Result<usize, mongodb::error::Error> {
+    let digits = doc! { "$regex": "^[0-9]+$" };
+    let coll = db.collection::<Document>(AUDIT);
+    let mut masked = 0;
+    for key in ACCOUNT_FIELDS {
+        let field = format!("data.values.{key}");
+        let rows: Vec<Document> = coll
+            .find(doc! { &field: digits.clone() })
+            .projection(doc! { &field: 1 })
+            .await?
+            .try_collect()
+            .await?;
+        for row in &rows {
+            let plain = row
+                .get_document("data")
+                .and_then(|d| d.get_document("values"))
+                .and_then(|v| v.get_str(key))
+                .unwrap_or_default();
+            let Some(id) = row.get("_id") else { continue };
+            coll.update_one(
+                doc! { "_id": id },
+                doc! { "$set": { &field: crate::seal::mask(plain) } },
+            )
+            .await?;
+            masked += 1;
+        }
+    }
+    Ok(masked)
+}
+
 async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error::Error> {
     if ev.org_id.is_empty() {
         return Ok(());
@@ -461,6 +509,7 @@ async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
     if let Some(logo) = data.get_mut("logo").filter(|l| !l.is_null()) {
         *logo = json!({ "mime": logo.get("mime"), "data": "(image)" });
     }
+    mask_accounts(&mut data);
     let at = DateTime::parse_rfc3339_str(&ev.occurred_at).unwrap_or_else(|_| DateTime::now());
     let row = doc! {
         "_id": &ev.id, "orgId": &ev.org_id, "type": &ev.kind, "source": &ev.source, "actor": &ev.actor,
@@ -490,6 +539,17 @@ async fn store_stats(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audit_log_keeps_only_the_tail_of_an_account_number() {
+        let mut data = json!({ "id": "w1", "values": { "accountNumber": "123456789012", "bankAccountNumber": "•••• 5544", "payee": "Asha" } });
+        assert!(mask_accounts(&mut data));
+        assert_eq!(data["values"]["accountNumber"], "•••• 9012");
+        assert_eq!(data["values"]["bankAccountNumber"], "•••• 5544");
+        assert_eq!(data["values"]["payee"], "Asha");
+        assert!(!mask_accounts(&mut data));
+        assert!(!mask_accounts(&mut json!({ "name": "Acme" })));
+    }
 
     #[test]
     fn envelopes_round_trip() {

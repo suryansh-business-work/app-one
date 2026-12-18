@@ -75,7 +75,7 @@ describe('Mail preferences', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${API}/preferences`)[0]?.body).toEqual({
-      email: 'ravi@acme.com', name: '', category: 'marketing', channel: 'email', subscribed: false, origin: 'portal', reason: 'too-many', ref: '', note: '',
+      email: 'ravi@acme.com', phone: '', name: '', category: 'marketing', channel: 'email', subscribed: false, origin: 'portal', reason: 'too-many', ref: '', note: '',
     });
     await waitFor(() => expect(api.to(`GET ${SUMMARY}`).length).toBeGreaterThan(1));
   });
@@ -137,6 +137,22 @@ describe('Mail preferences', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${API}/preferences`)[0]?.body).toMatchObject({ email: 'ravi@acme.com', subscribed: true, reason: '' });
+  });
+
+  it('asks for the number when the change is about WhatsApp', async () => {
+    const api = mockApi({ ...routes, [`POST ${API}/preferences`]: { status: 201, body: change } });
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'WhatsApp' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Record a change' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText(/Email/), 'ravi@acme.com');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Enter the WhatsApp number this is about')).toBeInTheDocument();
+    expect(api.to(`POST ${API}/preferences`)).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText(/WhatsApp number/), '+91 98765 43210');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`POST ${API}/preferences`)[0]?.body).toMatchObject({ channel: 'whatsapp', phone: '+91 98765 43210', subscribed: false });
   });
 
   it('closes the change form on Cancel without saving', async () => {

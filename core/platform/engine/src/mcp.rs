@@ -5,7 +5,7 @@
 use crate::aggregate::{self, utc_today};
 use crate::def::{Field, FieldType};
 use crate::error::{ApiError, ApiResult};
-use crate::extension::{BoxFuture, Extension};
+use crate::extension::{BoxFuture, Draft, Extension, Via, WriteKind};
 use crate::files;
 use crate::http::AppState;
 use crate::records::{Actor, ListQuery, Outcome, RecordView};
@@ -532,6 +532,30 @@ impl PortalMcp {
         }
     }
 
+    /// What the portal's extension lets a generic write save.
+    async fn prepare(
+        &self,
+        org: &str,
+        module: &str,
+        kind: WriteKind,
+        current: Option<RecordView>,
+        values: Map<String, Value>,
+    ) -> Result<Map<String, Value>, McpError> {
+        self.state
+            .records
+            .prepare(Draft {
+                org: org.to_owned(),
+                module: module.to_owned(),
+                via: Via::Mcp,
+                kind,
+                actor: self.actor().email,
+                current,
+                values,
+            })
+            .await
+            .map_err(api)
+    }
+
     async fn known_org(&self, org: &str) -> Result<(), McpError> {
         let found = self
             .state
@@ -663,10 +687,13 @@ impl PortalMcp {
         let why = reason(&a.reason)?.to_owned();
         crate::http::generic_write(&self.state.records, &a.module).map_err(api)?;
         self.known_org(&a.org).await?;
+        let values = self
+            .prepare(&a.org, &a.module, WriteKind::Create, None, a.values)
+            .await?;
         let r = self
             .state
             .records
-            .create(&a.org, &a.module, &a.values, None, &self.actor())
+            .create(&a.org, &a.module, &values, None, &self.actor())
             .await
             .map_err(api)?;
         self.audit(
@@ -694,8 +721,13 @@ impl PortalMcp {
             .await
             .map_err(api)?
             .ok_or_else(|| McpError::resource_not_found("No such record.".to_owned(), None))?;
-        let mut values = current.values;
+        let mut values = current.values.clone();
         values.extend(a.values);
+        if current.version == a.expected_version {
+            values = self
+                .prepare(&a.org, &a.module, WriteKind::Update, Some(current), values)
+                .await?;
+        }
         let r = outcome(
             self.state
                 .records
@@ -728,6 +760,17 @@ impl PortalMcp {
     ) -> Result<CallToolResult, McpError> {
         let why = reason(&a.reason)?.to_owned();
         crate::http::generic_write(&self.state.records, &a.module).map_err(api)?;
+        if let Some(current) = self
+            .state
+            .records
+            .get(&a.org, &a.module, &a.id)
+            .await
+            .map_err(api)?
+        {
+            let values = current.values.clone();
+            self.prepare(&a.org, &a.module, WriteKind::Delete, Some(current), values)
+                .await?;
+        }
         outcome(
             self.state
                 .records
@@ -759,7 +802,7 @@ impl PortalMcp {
         Parameters(a): Parameters<OrgArgs>,
     ) -> Result<CallToolResult, McpError> {
         self.known_org(&a.org).await?;
-        let s = aggregate::summary(&self.state.records, &a.org, "UTC", &utc_today(), None)
+        let s = aggregate::summary(&self.state.records, &a.org, "UTC", &utc_today(), None, true)
             .await
             .map_err(api)?;
         json_result(&s)

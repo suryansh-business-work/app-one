@@ -738,7 +738,12 @@ async fn board(
     Query(q): Query<PeriodQuery>,
     Query(s): Query<SuiteQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
+    let (user, _) = state.org(&headers, &org).await?;
+    if area == "testing" && !user.admin {
+        return Err(ApiError::forbidden(
+            "Test runs are for dashapp's platform team.",
+        ));
+    }
     let (w, _) = scope(&q)?;
     let db = &state.records.db;
     let now = store::now();

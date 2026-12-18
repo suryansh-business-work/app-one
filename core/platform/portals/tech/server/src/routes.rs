@@ -128,6 +128,16 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
     Ok(user)
 }
 
+/// What dashapp runs for everyone (servers, backups, rate limits, certificates, builds): the platform team's alone.
+async fn platform(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<User> {
+    let (user, _) = state.org(headers, org).await?;
+    if user.admin {
+        Ok(user)
+    } else {
+        Err(ApiError::forbidden("This is for dashapp's platform team."))
+    }
+}
+
 async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
     records.all(org, module, &Map::new()).await
 }
@@ -511,7 +521,7 @@ async fn expiry(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    let (user, _) = member(&state, &headers, &org).await?;
     let today = today();
     let row = |r: &RecordView, title: &str, t: dns::Thresholds| {
         let days = days_left(&r.values, "expiresOn", &today);
@@ -536,8 +546,12 @@ async fn expiry(
         .iter()
         .map(|r| row(r, "domain", DOMAIN))
         .collect();
-    let mut certificates: Vec<Value> = every(&state.records, &org, "ssl-certificates")
-        .await?
+    let held = if user.admin {
+        every(&state.records, &org, "ssl-certificates").await?
+    } else {
+        Vec::new()
+    };
+    let mut certificates: Vec<Value> = held
         .iter()
         .map(|r| row(r, "hostname", CERTIFICATE))
         .collect();
@@ -569,7 +583,7 @@ async fn staging(
     Path(org): Path<String>,
     Query(q): Query<DomainQuery>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let domains = every(&state.records, &org, "domains").await?;
     let list: Vec<Value> = domains
         .iter()
@@ -608,7 +622,7 @@ async fn sync_staging(
     Path(org): Path<String>,
     Json(input): Json<SyncInput>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let records = &state.records;
     let d = one(records, &org, "domains", &input.domain, "Domain not found").await?;
     let all = domain_records(records, &org, &d.id).await?;
@@ -667,7 +681,7 @@ async fn port_map(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let names: BTreeMap<String, String> = every(&state.records, &org, "domains")
         .await?
         .iter()
@@ -695,7 +709,7 @@ async fn create_rule(
     Path(org): Path<String>,
     Json(input): Json<RuleInput>,
 ) -> ApiResult<Response> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let values = ratelimit::check_rule(&input).map_err(ApiError::invalid)?;
     let made = state
         .records
@@ -710,7 +724,7 @@ async fn update_rule(
     Path((org, id)): Path<(String, String)>,
     Json(body): Json<Versioned<RuleInput>>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let current = one(&state.records, &org, RULES, &id, "Rule not found").await?;
     let values = ratelimit::check_rule(&body.input).map_err(ApiError::invalid)?;
     let saved = write(
@@ -732,7 +746,7 @@ async fn test_request(
     Path(org): Path<String>,
     Json(req): Json<Request>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let global = settings::global(&all_settings(&state, &org).await?);
     let rules = rules_of(&state.records, &org).await?;
     Ok(Json(ratelimit::decide(&global, &rules, &req)))
@@ -753,7 +767,7 @@ async fn simulate(
     Path(org): Path<String>,
     Json(input): Json<SimulateInput>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     if input.offsets.is_empty() || input.offsets.len() > MAX_STEPS {
         return Err(field_error(
             "offsets",
@@ -794,7 +808,7 @@ async fn systems(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let rules = rules_of(&state.records, &org).await?;
     let blocked = every(&state.records, &org, "blocked-clients").await?;
     Ok(Json(
@@ -807,7 +821,7 @@ async fn lift_block(
     headers: HeaderMap,
     Path((org, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let r = one(
         &state.records,
         &org,
@@ -837,6 +851,13 @@ async fn lift_block(
 
 // ---- Settings ----
 
+/// The settings `user` sees: the platform team's sections are left out for everyone else.
+async fn shown_settings(state: &AppState, org: &str, user: &User) -> ApiResult<Map<String, Value>> {
+    let mut all = all_settings(state, org).await?;
+    all.retain(|section, _| user.admin || !settings::PLATFORM.contains(&section.as_str()));
+    Ok(all)
+}
+
 async fn get_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -844,7 +865,7 @@ async fn get_settings(
 ) -> ApiResult<Json<Value>> {
     let (user, access) = member(&state, &headers, &org).await?;
     Ok(Json(
-        json!({ "settings": all_settings(&state, &org).await?, "canManage": can_manage(&user, &access) }),
+        json!({ "settings": shown_settings(&state, &org, &user).await?, "canManage": can_manage(&user, &access) }),
     ))
 }
 
@@ -858,10 +879,15 @@ async fn put_settings(
     if !settings::SECTIONS.contains(&section.as_str()) {
         return Err(ApiError::not_found("There is no such settings section."));
     }
+    if !user.admin && settings::PLATFORM.contains(&section.as_str()) {
+        return Err(ApiError::forbidden(
+            "Only dashapp's platform team changes these settings.",
+        ));
+    }
     let value = settings::check(&section, &input).map_err(ApiError::invalid)?;
     store::save_section(&state.records.db, &org, &section, &value, &user.email).await?;
     Ok(Json(
-        json!({ "settings": all_settings(&state, &org).await? }),
+        json!({ "settings": shown_settings(&state, &org, &user).await? }),
     ))
 }
 
@@ -1022,7 +1048,7 @@ async fn backup_summary(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let (user, access) = member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let (sched, keep) = settings::backup_schedule(&all_settings(&state, &org).await?);
     let backups = every(&state.records, &org, BACKUPS).await?;
     let now = now_ms();
@@ -1052,7 +1078,7 @@ async fn backup_summary(
         "toExpire": to_expire(&backups, keep).len(),
         "byStatus": by_status,
         "completedSizeMb": size,
-        "canManage": can_manage(&user, &access),
+        "canManage": true,
     })))
 }
 
@@ -1062,7 +1088,7 @@ async fn prune_backups(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let user = manager(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let (_, keep) = settings::backup_schedule(&all_settings(&state, &org).await?);
     let backups = every(&state.records, &org, BACKUPS).await?;
     let ids = to_expire(&backups, keep);
@@ -1089,7 +1115,7 @@ async fn runtime_health(
     Path(org): Path<String>,
     Query(q): Query<HoursQuery>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let hours = runtime::clamp_hours(q.hours.as_deref());
     let events: Vec<Event> = every(&state.records, &org, "runtime-errors")
         .await?
@@ -1116,7 +1142,7 @@ async fn package_report(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let rs = every(&state.records, &org, PACKAGES).await?;
     let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
     let mut projects: BTreeMap<String, (i64, i64, i64)> = BTreeMap::new();
@@ -1152,7 +1178,7 @@ async fn refresh_packages(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let (user, _) = member(&state, &headers, &org).await?;
+    let user = platform(&state, &headers, &org).await?;
     let rs = every(&state.records, &org, PACKAGES).await?;
     let now = format(now_ms());
     let mut changed = 0;
@@ -1181,7 +1207,7 @@ async fn check_package(
     Path(org): Path<String>,
     Json(input): Json<CheckInput>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let g = packages::update_type(&input.range, input.latest.as_deref());
     Ok(Json(
         json!({ "updateType": g.value(), "registry": packages::is_registry_range(input.range.trim()) }),
@@ -1329,7 +1355,7 @@ async fn environments(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    member(&state, &headers, &org).await?;
+    platform(&state, &headers, &org).await?;
     let keys = every(&state.records, &org, "env-keys").await?;
     Ok(Json(environment_matrix(&keys)))
 }
@@ -1404,6 +1430,9 @@ async fn table_api(
     .map_err(|e| ApiError::internal(&e))?
     .ok_or_else(denied)?;
     let m = state.records.module(&module)?;
+    if state.records.def.admin_only(&module) {
+        return Err(ApiError::forbidden("This is for dashapp's platform team."));
+    }
     let mut lq = list_query(&q)?;
     if m.owner.is_some() && limited(&user, &access) {
         lq.owner = Some(email);

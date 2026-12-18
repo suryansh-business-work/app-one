@@ -3,7 +3,8 @@
 
 use crate::def::{Action, CondOp, Condition, Reaction};
 use crate::events::{Envelope, MAX_HOPS};
-use crate::records::{Actor, Outcome, Records};
+use crate::extension::{Draft, Via, WriteKind};
+use crate::records::{Actor, Outcome, RecordView, Records};
 use serde_json::{Map, Value};
 
 /// Do the event's values meet every condition?
@@ -91,6 +92,30 @@ pub async fn react(records: &Records, ev: &Envelope) -> Result<(), String> {
     Ok(())
 }
 
+/// The values to save once the portal's extension has seen them.
+async fn prepare(
+    records: &Records,
+    r: &Reaction,
+    org: &str,
+    actor: &Actor,
+    kind: WriteKind,
+    current: Option<RecordView>,
+    values: Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    records
+        .prepare(Draft {
+            org: org.to_owned(),
+            module: r.module.clone(),
+            via: Via::Reaction,
+            kind,
+            actor: actor.email.clone(),
+            current,
+            values,
+        })
+        .await
+        .map_err(|e| e.message)
+}
+
 async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), String> {
     let org = &ev.org_id;
     let source = source_ref(ev).ok_or("event without a record id")?;
@@ -125,6 +150,7 @@ async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), Str
     }
     match (target, r.action) {
         (None, Action::Create) => {
+            let set = prepare(records, r, org, &actor, WriteKind::Create, None, set).await?;
             records
                 .create(org, &r.module, &set, Some(source), &actor)
                 .await
@@ -140,8 +166,19 @@ async fn apply(records: &Records, r: &Reaction, ev: &Envelope) -> Result<(), Str
                     .ok_or("record vanished")?;
                 let mut values = current.values.clone();
                 values.extend(set.clone());
+                let version = current.version;
+                let values = prepare(
+                    records,
+                    r,
+                    org,
+                    &actor,
+                    WriteKind::Update,
+                    Some(current),
+                    values,
+                )
+                .await?;
                 match records
-                    .update(org, &r.module, &t.id, &values, current.version, &actor)
+                    .update(org, &r.module, &t.id, &values, version, &actor)
                     .await
                     .map_err(|e| format!("{}: {:?}", e.message, e.extra))?
                 {

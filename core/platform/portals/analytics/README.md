@@ -62,6 +62,8 @@ browsing before sign-in is not a second person; a device nobody signed in on is 
 | Users | `GET users?q=`, `GET users/<id>` |
 | Growth, Revenue, Costs, Testing | `GET board/<growth\|revenue\|costs\|testing>` (`suite=` for testing) |
 
+Testing shows dashapp's own CI runs, so only platform admins see it (403 for everyone else).
+
 Every view takes `days` (7–365) or `from`/`to` (at most a year), `offset` (the viewer's minutes east of UTC, so days
 are cut where they live) and, for product views, `platform`. Each figure is compared with the period of the same
 length just before.

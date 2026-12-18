@@ -1,7 +1,7 @@
 //! People: hire, the profile, job changes, personal and bank details, exits, rehires and pay revisions. Every
 //! change is saved on the employee record and written to its history.
 
-use super::desk_user;
+use super::{desk_user, not_own};
 use crate::rules::employee::{
     Totals, can_cancel_exit, can_rehire, can_schedule_exit, compensation_totals, effective_on,
     exit_status_for, format_employee_code, is_editable, lines_of, status_on_joining,
@@ -431,6 +431,14 @@ pub async fn bank(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     let emp = employee(records, &org, &id).await?;
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&emp.values, "email"),
+        "change your own bank account",
+    )
+    .await?;
     if !is_editable(s(&emp.values, "status")) {
         return Err(frozen());
     }
@@ -659,6 +667,14 @@ pub async fn add_compensation(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     let emp = employee(records, &org, &id).await?;
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&emp.values, "email"),
+        "change your own pay",
+    )
+    .await?;
     if !is_editable(s(&emp.values, "status")) {
         return Err(frozen());
     }
@@ -690,6 +706,15 @@ pub async fn remove_compensation(
     let rec = store::live(records, &org, "compensation", &id, "No such pay revision.").await?;
     let from = s(&rec.values, "effectiveFrom").to_owned();
     let emp_id = s(&rec.values, "employee").to_owned();
+    let emp = employee(records, &org, &emp_id).await?;
+    not_own(
+        &st,
+        &org,
+        &actor,
+        s(&emp.values, "email"),
+        "change your own pay",
+    )
+    .await?;
     let mut of_employee = Map::new();
     of_employee.insert("employee".into(), json!(emp_id));
     let paid = records

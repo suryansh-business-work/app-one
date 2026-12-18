@@ -4,11 +4,12 @@
 
 use crate::Integrations;
 use crate::adapters::{self, Outbound, Sent};
+use crate::ai::{self, Answer, Ask};
 use crate::providers;
 use crate::store::{self, Status};
 use mongodb::bson::{Document, doc};
 use portal_engine::catalog::catalog;
-use portal_engine::events::Envelope;
+use portal_engine::events::{Envelope, OUTBOX};
 use portal_engine::reactions::source_ref;
 use portal_engine::records::{Actor, Outcome, Records};
 use serde_json::{Map, Value, json};
@@ -24,10 +25,19 @@ pub const REQUESTS: [(&str, &str); 5] = [
     ("marketing", "posts"),
 ];
 
+/// Every portal's questions to a model (`portal_engine::ai`).
+pub const AI_REQUESTS: &str = "*.ai-requests.created";
+/// The answer to one, for the portal that asked.
+pub const AI_ANSWER: &str = "integrations.ai-answers.created";
+/// No portal waits longer than this for an answer, so an older question (the portal or the queue was down) is not
+/// asked any more: it would cost money and nobody would read it.
+const AI_STALE_MS: i64 = 120_000;
+
 pub fn bindings() -> Vec<String> {
     REQUESTS
         .iter()
         .flat_map(|(p, m)| [format!("{p}.{m}.created"), format!("{p}.{m}.updated")])
+        .chain([AI_REQUESTS.to_owned()])
         .collect()
 }
 
@@ -373,6 +383,138 @@ pub async fn handle(ext: &Integrations, records: &Records, ev: &Envelope) -> Res
     Ok(())
 }
 
+/// Is the event a portal's question to a model?
+pub fn is_ai_request(ev: &Envelope) -> bool {
+    ev.kind == format!("{}.ai-requests.created", ev.source)
+}
+
+/// The question in the request's values.
+pub fn question(values: &Map<String, Value>) -> Result<Ask, String> {
+    let ask = Ask {
+        system: s(values, "system"),
+        prompt: s(values, "prompt"),
+        model: s(values, "model"),
+        max_tokens: values
+            .get("maxTokens")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok()),
+    };
+    if ask.prompt.is_empty() {
+        return Err("The question is empty.".into());
+    }
+    Ok(ask)
+}
+
+fn age_ms(ev: &Envelope) -> i64 {
+    mongodb::bson::DateTime::parse_rfc3339_str(&ev.occurred_at).map_or(0, |at| {
+        mongodb::bson::DateTime::now().timestamp_millis() - at.timestamp_millis()
+    })
+}
+
+/// Answers one question on the organization's default AI connection. The answer goes back in its own event and is
+/// not stored here; the delivery keeps who asked, which model answered and the tokens it took.
+pub async fn answer(ext: &Integrations, records: &Records, ev: &Envelope) -> Result<(), String> {
+    let values = ev
+        .data
+        .get("values")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let source = source_ref(ev).ok_or("the event has no record id")?;
+    let org = ev.org_id.as_str();
+    if s(&values, "status") != "queued"
+        || records
+            .find_by_source(org, MODULE, &source)
+            .await
+            .map_err(|e| e.message)?
+            .is_some()
+    {
+        return Ok(());
+    }
+    let requester = catalog()
+        .apps
+        .iter()
+        .find(|a| a.id == ev.source)
+        .map_or(ev.source.clone(), |a| a.name.clone());
+    let started = std::time::Instant::now();
+    let mut via = (String::new(), String::new());
+    let outcome: Result<Answer, String> = async {
+        if age_ms(ev) > AI_STALE_MS {
+            return Err("the question waited too long and was not asked. Try again.".into());
+        }
+        let ask = question(&values)?;
+        let doc = pick(records, org, &ev.source, &requester, "ai").await?;
+        let conn = store::open(&ext.vault, &doc)?;
+        via = (conn.provider.name.clone(), conn.name.clone());
+        ai::ask(&ext.ctx, &conn, &ask).await
+    }
+    .await;
+    let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let feature = s(&values, "feature");
+    let mut delivery = Map::new();
+    let mut put = |k: &str, v: Value| delivery.insert(k.to_owned(), v);
+    put(
+        "summary",
+        json!(if feature.is_empty() {
+            "Question"
+        } else {
+            &feature
+        }),
+    );
+    put("channel", json!("ai"));
+    put("feature", json!(feature));
+    put("person", json!(s(&values, "person")));
+    put("requestedBy", json!(requester));
+    put("provider", json!(via.0));
+    put("connection", json!(via.1));
+    put("durationMs", json!(took));
+    put("sentAt", json!(now_iso()));
+    let back = match &outcome {
+        Ok(a) => {
+            put("status", json!("completed"));
+            put("recipient", json!(a.model));
+            put("model", json!(a.model));
+            put("reference", json!(a.reference));
+            put("tokensIn", json!(a.tokens_in));
+            put("tokensOut", json!(a.tokens_out));
+            json!({ "channel": "ai", "status": "completed", "answer": a.text, "model": a.model,
+                "tokensIn": a.tokens_in, "tokensOut": a.tokens_out })
+        }
+        Err(e) => {
+            tracing::warn!(org, source = %source, error = %e, "an AI request failed");
+            let why = crate::http::truncate(e, 400);
+            put("status", json!("failed"));
+            put("error", json!(why));
+            json!({ "channel": "ai", "status": "failed", "error": why })
+        }
+    };
+    // The answer first: the person is waiting for it, the log entry is not.
+    let reply = Envelope::new(
+        AI_ANSWER,
+        "integrations",
+        org,
+        "integrations@events",
+        ev.hops + 1,
+        json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": feature, "values": back, "changed": [], "source": source }),
+    );
+    records
+        .db
+        .collection::<Document>(OUTBOX)
+        .insert_one(reply.outbox_doc())
+        .await
+        .map_err(|e| e.to_string())?;
+    records.outbox_ready.notify_one();
+    let actor = Actor {
+        email: "integrations@events".into(),
+        hops: ev.hops + 1,
+    };
+    records
+        .create(org, MODULE, &delivery, Some(source), &actor)
+        .await
+        .map_err(|e| format!("{}: {:?}", e.message, e.extra))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,6 +592,6 @@ mod tests {
         assert_eq!((otp.channel, otp.slot), ("otp", "otp"));
         assert_eq!(otp.recipient, "+91 98765 43210");
         assert!(plan("communications", "otp-logs", &v(json!({}))).is_err());
-        assert_eq!(bindings().len(), 10);
+        assert_eq!(bindings().len(), 11);
     }
 }

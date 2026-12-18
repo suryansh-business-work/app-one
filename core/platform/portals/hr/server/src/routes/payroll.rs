@@ -1,7 +1,7 @@
 //! Payroll runs: a month drafted into one salary line per person, checked (issues, adjustments, holds), approved,
 //! sent back or released. Releasing publishes the payable lines, which become payslips on the Employee portal.
 
-use super::desk_user;
+use super::{desk_user, not_own};
 use crate::rules::employee::{Kind, lines_of};
 use crate::rules::input::{
     Check, LineAdjustmentInput, Said, check_line_adjustment, clean, is_month,
@@ -652,13 +652,27 @@ pub async fn delete_run(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The line and its run, when the run is still a draft.
-async fn draft_line(records: &Records, org: &str, id: &str) -> ApiResult<(RecordView, RecordView)> {
+/// The line and its run, when the run is still a draft and the line is not the actor's own salary.
+async fn draft_line(
+    st: &AppState,
+    org: &str,
+    id: &str,
+    actor: &Actor,
+) -> ApiResult<(RecordView, RecordView)> {
+    let records = &st.records;
     let line = store::live(records, org, "payroll-lines", id, "No such salary line.").await?;
     let run = run_of(records, org, s(&line.values, "run")).await?;
     if !can_edit_run(s(&run.values, "status")) {
         return Err(not_draft());
     }
+    not_own(
+        st,
+        org,
+        actor,
+        s(&line.values, "employeeEmail"),
+        "change your own salary line",
+    )
+    .await?;
     Ok((line, run))
 }
 
@@ -703,7 +717,7 @@ pub async fn add_adjustment(
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
     check_line_adjustment(&a).done()?;
-    let (line, run) = draft_line(records, &org, &id).await?;
+    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
     let mut list = adjustments_list(&line);
     let mut item = json!({ "label": a.label.trim(), "kind": a.kind, "amount": a.amount, "by": actor.email, "at": now() });
     if let Some(note) = clean(a.note.as_ref()) {
@@ -730,7 +744,7 @@ pub async fn remove_adjustment(
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
-    let (line, run) = draft_line(records, &org, &id).await?;
+    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
     let mut list = adjustments_list(&line);
     if index >= list.len() {
         return Err(ApiError::not_found("No such adjustment."));
@@ -766,7 +780,7 @@ pub async fn hold(
         NOTE_MAX,
     );
     c.done()?;
-    let (line, run) = draft_line(records, &org, &id).await?;
+    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
     let reason = clean(body.reason.as_ref()).unwrap_or_default();
     let mut patch = Map::new();
     patch.insert("held".into(), json!(true));
@@ -790,7 +804,7 @@ pub async fn unhold(
 ) -> ApiResult<Json<Value>> {
     let actor = desk_user(&st, &headers, &org).await?;
     let records = &st.records;
-    let (line, run) = draft_line(records, &org, &id).await?;
+    let (line, run) = draft_line(&st, &org, &id, &actor).await?;
     let mut patch = Map::new();
     patch.insert("held".into(), json!(false));
     patch.insert("holdReason".into(), Value::Null);

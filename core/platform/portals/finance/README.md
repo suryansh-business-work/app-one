@@ -43,6 +43,15 @@ Reading is open to every member of the portal. Decisions that move money and eve
 the organization, or a platform admin. Adding a ledger expense and saving a profit scenario are open to all
 members.
 
+Nobody decides their own money: an expense claim they submitted, or a payment release or withdrawal paid to their own
+email, needs another owner or admin (403). When the organization has no other owner or admin, they may.
+
+**Account numbers.** Withdrawals and transfers keep only the last four digits (`•••• 9012`). The full number is sealed
+with `FINANCE_SEAL_KEY` (32 random bytes, base64; `deploy.sh` creates it, the portal does not start without it, and
+losing it loses the stored numbers) in `_bank_vault`. Owners and admins open one with
+`POST finance/{withdrawals,transfers}/{id}/account`, the Reveal button in the payout dialogs; every look is written to
+`_bank_reveals`. Numbers kept in full by earlier versions are sealed at start.
+
 ## Calculations
 
 - **Round-off:** a bill is rounded up to the next whole rupee in paise. `118.00000000000001` stays 118.

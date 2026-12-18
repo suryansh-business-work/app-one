@@ -21,7 +21,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { decideWithdrawal, jsonList, num, settleWithdrawal, str } from './api.ts';
-import { Empty, Log, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { Empty, Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
 import { minimumsSchema, withdrawalSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
@@ -119,6 +119,7 @@ export function DecideDialog({ withdrawal, onClose, onDone }: Readonly<{ withdra
       }}
     >
       {!verified && <Alert severity="warning">This account is not verified.</Alert>}
+      <PaysTo record={withdrawal} module="withdrawals" />
       <TextField select label="Decision" value={draft.decision} onChange={(e) => setDraft((d) => ({ ...d, decision: e.target.value as typeof d.decision }))} size="small" fullWidth>
         <MenuItem value="approve">Approve in full</MenuItem>
         <MenuItem value="partial">Approve part</MenuItem>
@@ -159,6 +160,7 @@ function SettleDialog({ withdrawal, onClose, onDone }: Readonly<{ withdrawal: Po
         onDone();
       }}
     >
+      <PaysTo record={withdrawal} module="withdrawals" />
       <TextField select label="Outcome" value={draft.outcome} onChange={(e) => setDraft((d) => ({ ...d, outcome: e.target.value }))} size="small" fullWidth>
         <MenuItem value="processing">Sent to the bank</MenuItem>
         <MenuItem value="paid">Paid</MenuItem>

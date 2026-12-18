@@ -246,7 +246,7 @@
         { "key": "approvedAmount", "label": "Approved", "type": "currency", "currency": "INR", "list": true },
         { "key": "method", "label": "Pay by", "type": "select", "required": true, "defaultValue": "imps", "filter": true, "options": [{ "value": "upi", "label": "UPI" }, { "value": "imps", "label": "IMPS" }, { "value": "neft", "label": "NEFT" }] },
         { "key": "accountHolder", "label": "Account holder", "type": "text" },
-        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^\\d{6,18}$", "patternMessage": "An account number is 6 to 18 digits." },
+        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^(\\d{6,18}|•••• \\d{4})$", "patternMessage": "An account number is 6 to 18 digits.", "help": "Only the last four digits stay in the record; the full number is kept encrypted." },
         { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (HDFC0001234)." },
         { "key": "upiId", "label": "UPI ID", "type": "text" },
         { "key": "accountVerified", "label": "Account verified", "type": "boolean", "filter": true },
@@ -276,7 +276,7 @@
         { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
         { "key": "method", "label": "Pay by", "type": "select", "required": true, "defaultValue": "imps", "filter": true, "options": [{ "value": "upi", "label": "UPI" }, { "value": "imps", "label": "IMPS" }, { "value": "neft", "label": "NEFT" }] },
         { "key": "accountHolder", "label": "Account holder", "type": "text" },
-        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^\\d{6,18}$", "patternMessage": "An account number is 6 to 18 digits." },
+        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^(\\d{6,18}|•••• \\d{4})$", "patternMessage": "An account number is 6 to 18 digits.", "help": "Only the last four digits stay in the record; the full number is kept encrypted." },
         { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (HDFC0001234)." },
         { "key": "upiId", "label": "UPI ID", "type": "text" },
         { "key": "customAccount", "label": "Typed-in account", "type": "boolean", "help": "The account was typed in rather than taken from a verified record." },
@@ -487,7 +487,7 @@
         "category": "$values.category",
         "date": "$values.date",
         "status": "submitted",
-        "submittedBy": "$actor",
+        "submittedBy": "$values.employee",
         "receipt": "$values.receipt",
         "notes": "$values.notes"
       }
@@ -503,7 +503,7 @@
         "category": "$values.category",
         "date": "$values.date",
         "status": "submitted",
-        "submittedBy": "$actor",
+        "submittedBy": "$values.employee",
         "receipt": "$values.receipt",
         "notes": "$values.notes"
       }

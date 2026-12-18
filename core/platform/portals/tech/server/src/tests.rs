@@ -17,6 +17,8 @@ struct World {
     h: Harness,
     owner: String,
     dev: String,
+    /// dashapp's platform team.
+    root: String,
 }
 
 impl World {
@@ -54,6 +56,7 @@ async fn world() -> World {
         h,
         owner: sso("olga@acme.com", false),
         dev: sso("dev@acme.com", false),
+        root: sso("root@dashapp.cloud", true),
     }
 }
 
@@ -247,6 +250,21 @@ async fn settings_belong_to_owners_and_admins() {
         .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(saved["settings"]["deletions"]["retentionDays"], 10);
+    // What dashapp runs for everyone is the platform team's, even for an owner.
+    for section in ["rate-limits", "authentication", "backups"] {
+        assert!(saved["settings"].get(section).is_none(), "{section}");
+        let (s, _) = w
+            .call(
+                &w.owner,
+                Method::PUT,
+                &format!("/settings/{section}"),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{section}");
+    }
+    let (_, all) = w.call(&w.root, Method::GET, "/settings", None).await;
+    assert_eq!(all["settings"].as_object().unwrap().len(), 4);
     let (s, _) = w
         .call(&w.owner, Method::PUT, "/settings/nope", Some(json!({})))
         .await;
@@ -407,7 +425,7 @@ async fn staging_hosts_sync_and_expiry() {
     }
     let (s, c) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::GET,
             &format!("/dns/staging?domain={d}"),
             None,
@@ -419,7 +437,7 @@ async fn staging_hosts_sync_and_expiry() {
     assert_eq!(c["compare"]["inSync"], false);
     let (s, r) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/dns/staging/sync",
             Some(json!({ "domain": d, "type": "A", "name": "app" })),
@@ -435,7 +453,7 @@ async fn staging_hosts_sync_and_expiry() {
         (Some(1), Some(1), Some(0))
     );
     w.call(
-        &w.dev,
+        &w.root,
         Method::POST,
         "/dns/staging/sync",
         Some(json!({ "domain": d, "type": "A", "name": "api" })),
@@ -443,21 +461,28 @@ async fn staging_hosts_sync_and_expiry() {
     .await;
     let (_, c) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::GET,
             &format!("/dns/staging?domain={d}"),
             None,
         )
         .await;
     assert_eq!(c["compare"]["inSync"], true, "{c}");
-    let (_, routes) = w.call(&w.dev, Method::GET, "/dns/routes", None).await;
+    let (_, routes) = w.call(&w.root, Method::GET, "/dns/routes", None).await;
     assert_eq!(routes["routes"][0]["domain"], "api.example.com");
     assert_eq!(routes["routes"][0]["port"], 4000);
-    let (_, e) = w.call(&w.dev, Method::GET, "/expiry", None).await;
+    let (_, e) = w.call(&w.root, Method::GET, "/expiry", None).await;
     assert_eq!(e["domains"][0]["daysLeft"], 10);
     assert_eq!(e["domains"][0]["level"], "critical");
     assert_eq!(e["domains"][0]["renewWarning"], true);
     assert_eq!(e["certificates"][0]["level"], "expired");
+    let (_, e) = w.call(&w.owner, Method::GET, "/expiry", None).await;
+    assert_eq!(e["domains"][0]["daysLeft"], 10, "an owner's own domains");
+    assert_eq!(
+        e["certificates"],
+        json!([]),
+        "certificates are the platform team's"
+    );
     w.h.drop().await;
 }
 
@@ -474,7 +499,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
     let mut bad = rule("ab");
     bad["burst"] = json!(5);
     let (s, e) = w
-        .call(&w.dev, Method::POST, "/rate-limits/rules", Some(bad))
+        .call(&w.root, Method::POST, "/rate-limits/rules", Some(bad))
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -487,7 +512,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
     );
     let (s, r) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/rate-limits/rules",
             Some(rule("Login")),
@@ -497,7 +522,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
     let id = r["rule"]["id"].as_str().unwrap().to_owned();
     let (_, t) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/rate-limits/test",
             Some(
@@ -508,7 +533,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
     assert_eq!(t["outcome"], "counted", "{t}");
     let (_, sim) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/rate-limits/simulate",
             Some(json!({ "ruleId": id, "offsets": [0, 1000, 2000, 61000] })),
@@ -516,10 +541,10 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
         .await;
     assert_eq!(sim["allowed"], 3, "{sim}");
     assert_eq!(sim["steps"][2]["allowed"], false);
-    // Rate limiting switched off by the owner: everything passes.
+    // Rate limiting switched off: everything passes.
     let (s, _) = w
         .call(
-            &w.owner,
+            &w.root,
             Method::PUT,
             "/settings/rate-limits",
             Some(json!({ "enabled": false, "defaultMessage": "Slow down" })),
@@ -528,7 +553,7 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
     assert_eq!(s, StatusCode::OK);
     let (_, t) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/rate-limits/test",
             Some(json!({ "ip": "10.0.0.1" })),
@@ -539,16 +564,16 @@ async fn rate_limit_rules_tester_simulator_and_systems() {
         .seed("blocked-clients", json!({ "client": "10.0.0.1", "keyBy": "ip", "surface": "website", "app": "shop", "rule": id, "status": "blocked", "blockedAt": format(now_ms()) }))
         .await;
     let (_, sys) = w
-        .call(&w.dev, Method::GET, "/rate-limits/systems", None)
+        .call(&w.root, Method::GET, "/rate-limits/systems", None)
         .await;
     assert_eq!(sys["systems"][0]["blocked"], 1, "{sys}");
     let (s, l) = w
-        .call(&w.dev, Method::POST, &format!("/blocked/{b}/lift"), None)
+        .call(&w.root, Method::POST, &format!("/blocked/{b}/lift"), None)
         .await;
     assert_eq!(s, StatusCode::OK, "{l}");
     assert_eq!(l["client"]["values"]["status"], "lifted");
     let (s, _) = w
-        .call(&w.dev, Method::POST, &format!("/blocked/{b}/lift"), None)
+        .call(&w.root, Method::POST, &format!("/blocked/{b}/lift"), None)
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
     w.h.drop().await;
@@ -560,11 +585,13 @@ async fn runtime_packages_backups_and_environments() {
     let now = now_ms();
     w.seed("runtime-errors", json!({ "message": "boom", "level": "error", "crash": true, "app": "shop", "page": "/cart", "occurredAt": format(now - 60_000) })).await;
     w.seed("runtime-errors", json!({ "message": "old", "level": "error", "app": "shop", "occurredAt": format(now - 3 * 86_400_000) })).await;
-    let (_, rt) = w.call(&w.dev, Method::GET, "/runtime?hours=24", None).await;
+    let (_, rt) = w
+        .call(&w.root, Method::GET, "/runtime?hours=24", None)
+        .await;
     assert_eq!(rt["totals"]["errors"], 1, "{rt}");
     assert_eq!(rt["totals"]["crashes"], 1);
     let (_, rt) = w
-        .call(&w.dev, Method::GET, "/runtime?hours=99999", None)
+        .call(&w.root, Method::GET, "/runtime?hours=99999", None)
         .await;
     assert_eq!(rt["hours"], 720);
     assert_eq!(rt["trend"]["bucket"], "day");
@@ -580,16 +607,16 @@ async fn runtime_packages_backups_and_environments() {
     )
     .await;
     let (_, r) = w
-        .call(&w.dev, Method::POST, "/packages/refresh", None)
+        .call(&w.root, Method::POST, "/packages/refresh", None)
         .await;
     assert_eq!(r["changed"], 2, "{r}");
-    let (_, rep) = w.call(&w.dev, Method::GET, "/packages", None).await;
+    let (_, rep) = w.call(&w.root, Method::GET, "/packages", None).await;
     assert_eq!(rep["counts"]["major"], 1);
     assert_eq!(rep["counts"]["internal"], 1);
     assert_eq!(rep["projects"][0]["outdated"], 1);
     let (_, c) = w
         .call(
-            &w.dev,
+            &w.root,
             Method::POST,
             "/packages/check",
             Some(json!({ "range": ">=5", "latest": "9.4.0" })),
@@ -601,17 +628,15 @@ async fn runtime_packages_backups_and_environments() {
         w.seed("backups", json!({ "name": format!("nightly {day}"), "kind": "scheduled", "status": "completed", "startedAt": format!("2026-11-0{day}T03:00:00Z") })).await;
     }
     w.seed("backups", json!({ "name": "before migration", "kind": "manual", "status": "completed", "startedAt": "2026-10-01T03:00:00Z" })).await;
-    w.call(&w.owner, Method::PUT, "/settings/backups", Some(json!({ "enabled": true, "frequency": "daily", "timeOfDay": "03:00", "weekday": 0, "keepLast": 1, "utcOffset": "+05:30" }))).await;
-    let (_, sum) = w.call(&w.dev, Method::GET, "/backups/summary", None).await;
+    w.call(&w.root, Method::PUT, "/settings/backups", Some(json!({ "enabled": true, "frequency": "daily", "timeOfDay": "03:00", "weekday": 0, "keepLast": 1, "utcOffset": "+05:30" }))).await;
+    let (_, sum) = w.call(&w.root, Method::GET, "/backups/summary", None).await;
     assert_eq!(sum["toExpire"], 2, "{sum}");
     assert_eq!(sum["due"], true);
-    let (s, _) = w.call(&w.dev, Method::POST, "/backups/prune", None).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    let (_, p) = w.call(&w.owner, Method::POST, "/backups/prune", None).await;
+    let (_, p) = w.call(&w.root, Method::POST, "/backups/prune", None).await;
     assert_eq!(p["expired"], 2);
 
     w.seed("env-keys", json!({ "name": "DATABASE_URL", "environment": "staging", "service": "api", "required": true, "present": false })).await;
-    let (_, env) = w.call(&w.dev, Method::GET, "/environments", None).await;
+    let (_, env) = w.call(&w.root, Method::GET, "/environments", None).await;
     assert_eq!(env["missing"], 1);
     assert_eq!(env["rows"][0]["cells"]["staging"]["present"], false);
     w.h.drop().await;
@@ -637,6 +662,12 @@ async fn the_table_token_reads_as_its_owner() {
     let (s, page) = w.h.get(&url(&token)).await;
     assert_eq!(s, StatusCode::OK, "{page}");
     assert_eq!(page["total"], 1);
+    let (s, _) = w.h.get(&url(&token).replace("/issues?", "/backups?")).await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "a token opens no more than its owner"
+    );
     let (s, _) = w.h.get(&url("tt_wrong")).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     let (s, _) =
@@ -853,4 +884,80 @@ async fn payments_need_the_payments_key() {
     let (s, _) = h.call(Method::PUT, &url, Some(body), Some(&root)).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     h.drop().await;
+}
+
+/// Servers, builds, limits, certificates and backups are dashapp's: an owner of an organization gets 403 from the
+/// pages' own routes and from the records alike.
+#[tokio::test]
+async fn the_platforms_own_pages_are_closed_to_organizations() {
+    let w = world().await;
+    for (method, path) in [
+        (Method::GET, "/dns/staging"),
+        (Method::POST, "/dns/staging/sync"),
+        (Method::GET, "/dns/routes"),
+        (Method::POST, "/rate-limits/rules"),
+        (Method::PUT, "/rate-limits/rules/r1"),
+        (Method::POST, "/rate-limits/test"),
+        (Method::POST, "/rate-limits/simulate"),
+        (Method::GET, "/rate-limits/systems"),
+        (Method::POST, "/blocked/b1/lift"),
+        (Method::GET, "/backups/summary"),
+        (Method::POST, "/backups/prune"),
+        (Method::GET, "/runtime"),
+        (Method::GET, "/packages"),
+        (Method::POST, "/packages/refresh"),
+        (Method::POST, "/packages/check"),
+        (Method::GET, "/environments"),
+        (Method::GET, "/secrets"),
+        (Method::GET, "/payments"),
+    ] {
+        let body = match path {
+            "/dns/staging/sync" => Some(json!({ "domain": "d", "type": "A", "name": "app" })),
+            "/rate-limits/simulate" => Some(json!({ "ruleId": "r1", "offsets": [0] })),
+            "/packages/check" => Some(json!({ "range": "1", "latest": "1" })),
+            "/rate-limits/rules" => Some(rule("Login")),
+            "/rate-limits/rules/r1" => {
+                let mut r = rule("Login");
+                r["version"] = json!(1);
+                Some(r)
+            }
+            "/rate-limits/test" => Some(json!({ "ip": "10.0.0.1" })),
+            _ => None,
+        };
+        let (s, r) = w.call(&w.owner, method.clone(), path, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{method} {path}: {r}");
+    }
+    for module in [
+        "runtime-errors",
+        "package-updates",
+        "env-keys",
+        "ssl-certificates",
+        "rate-limit-rules",
+        "blocked-clients",
+        "backups",
+        "payment-gateways",
+    ] {
+        let (s, _) =
+            w.h.call(
+                Method::GET,
+                &format!("/api/o/{ORG}/m/{module}"),
+                None,
+                Some(&w.owner),
+            )
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{module}");
+    }
+    // An organization's own technical records stay open.
+    for module in ["issues", "incidents", "domains", "dns-records"] {
+        let (s, _) =
+            w.h.call(
+                Method::GET,
+                &format!("/api/o/{ORG}/m/{module}"),
+                None,
+                Some(&w.dev),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{module}");
+    }
+    w.h.drop().await;
 }

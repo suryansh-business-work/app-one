@@ -29,14 +29,14 @@ const REASONS: Record<string, string> = {
 const ORIGINS: Record<string, string> = { app: 'App', website: 'Website', portal: 'Portal', email: 'Email link', whatsapp: 'WhatsApp', import: 'Import', unrecorded: 'Not recorded' };
 
 function ChangeDialog({ org, channel, initialEmail, onClose, onSaved }: Readonly<{ org: string; channel: 'email' | 'whatsapp'; initialEmail: string; onClose: () => void; onSaved: () => void }>) {
-  const [draft, setDraft] = useState<PreferenceInput>({ email: initialEmail, name: '', category: 'marketing', channel, subscribed: false, origin: 'portal', reason: '', ref: '', note: '' });
+  const [draft, setDraft] = useState<PreferenceInput>({ email: initialEmail, phone: '', name: '', category: 'marketing', channel, subscribed: false, origin: 'portal', reason: '', ref: '', note: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (k: keyof PreferenceInput) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [k]: e.target.value }));
   const submit = async () => {
     const c = check(preferenceSchema, draft);
     setErrors(c.errors);
     if (!c.ok) return;
-    await recordChange(org, { ...draft, email: c.value.email, note: c.value.note, reason: draft.subscribed ? '' : draft.reason });
+    await recordChange(org, { ...draft, email: c.value.email, phone: c.value.phone, note: c.value.note, reason: draft.subscribed ? '' : draft.reason });
     onSaved();
   };
   return (
@@ -48,6 +48,7 @@ function ChangeDialog({ org, channel, initialEmail, onClose, onSaved }: Readonly
       onClose={onClose}
     >
       <TextField label="Email" type="email" value={draft.email} onChange={set('email')} required error={!!errors.email} helperText={errors.email} />
+      {channel === 'whatsapp' && <TextField label="WhatsApp number" type="tel" value={draft.phone} onChange={set('phone')} required error={!!errors.phone} helperText={errors.phone ?? 'WhatsApp messages to this number obey the change.'} />}
       <TextField label="Name" value={draft.name} onChange={set('name')} />
       <TextField select label="Category" value={draft.category} onChange={set('category')} error={!!errors.category} helperText={errors.category}>
         {[...OPTIONAL, ...REQUIRED].map((c) => <MenuItem key={c} value={c}>{categoryLabel(c)}{(REQUIRED as readonly string[]).includes(c) ? ' (always sent)' : ''}</MenuItem>)}

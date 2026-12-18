@@ -8,13 +8,24 @@ mod routes;
 #[cfg(test)]
 mod tests;
 
-use portal_engine::extension::Extension;
+use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::records::Records;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 pub struct Logs;
 
 impl Extension for Logs {
+    /// Account numbers the log kept in full before the portals sealed them: only the last four digits stay.
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            portal_engine::events::mask_audit(&records.db)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         routes::router(self)
     }

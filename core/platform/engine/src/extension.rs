@@ -10,6 +10,7 @@
 
 use crate::ai::PromptDef;
 use crate::def::PortalDef;
+use crate::error::ApiResult;
 use crate::events::Envelope;
 use crate::http::AppState;
 use crate::jobs::JobKind;
@@ -17,15 +18,70 @@ use crate::links::PublicPage;
 use crate::mail::MailOutbox;
 use crate::mcp::McpTool;
 use crate::media::MediaSpec;
-use crate::records::Records;
+use crate::records::{RecordView, Records};
 use crate::schedule::Schedule;
 use crate::sender::SenderKind;
 use axum::Router;
+use serde_json::{Map, Value};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Where a write that [`Extension::before_write`] looks at came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The generic module API: a person in the portal.
+    Api,
+    /// The generic MCP write tools: an operator's AI client.
+    Mcp,
+    /// A reaction to another portal's event.
+    Reaction,
+}
+
+/// What the write does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteKind {
+    Create,
+    Update,
+    Delete,
+    Restore,
+}
+
+/// A write about to happen outside the extension's own routes.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub org: String,
+    pub module: String,
+    pub via: Via,
+    pub kind: WriteKind,
+    /// Who writes.
+    pub actor: String,
+    /// The record as it is now (None when it is created).
+    pub current: Option<RecordView>,
+    /// What will be saved, before it is checked; change it to save something else (create and update only).
+    pub values: Map<String, Value>,
+}
+
+impl Draft {
+    /// The text of a value about to be saved ("" when absent).
+    pub fn text(&self, key: &str) -> &str {
+        self.values
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    /// The text of a value as it is now ("" when absent or created).
+    pub fn was(&self, key: &str) -> &str {
+        self.current
+            .as_ref()
+            .and_then(|c| c.values.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+}
 
 pub trait Extension: Send + Sync + 'static {
     /// Runs once MongoDB is ready (indexes, migrations).
@@ -36,6 +92,17 @@ pub trait Extension: Send + Sync + 'static {
     /// More routing keys for this portal's queue.
     fn bindings(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Every write of the generic module API, the generic MCP tools and the reactions, before it is checked and
+    /// saved: change `draft.values`, or answer an error to refuse it (a reaction logs the reason and skips).
+    /// The extension's own calls to [`Records`] do not come through here.
+    fn before_write<'a>(
+        &'a self,
+        _records: &'a Records,
+        _draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// Every event, after tenancy and reactions. An error sends the event to the dead-letter queue.

@@ -15,15 +15,15 @@ use std::sync::{Arc, Mutex};
 
 /// One request the mock received.
 #[derive(Debug, Clone)]
-struct Seen {
-    method: String,
-    path: String,
-    query: String,
-    auth: String,
-    body: String,
+pub struct Seen {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub auth: String,
+    pub body: String,
 }
 
-type Reply = (u16, Value, Vec<(&'static str, &'static str)>);
+pub type Reply = (u16, Value, Vec<(&'static str, &'static str)>);
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -71,7 +71,7 @@ async fn record(
 }
 
 /// Starts a mock that answers `replies` by path; returns the context and what it saw.
-async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>>) {
+pub async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>>) {
     let m = Mock {
         seen: Arc::default(),
         replies: Arc::new(replies),
@@ -86,7 +86,7 @@ async fn mock(replies: Vec<(&'static str, Reply)>) -> (Ctx, Arc<Mutex<Vec<Seen>>
     (ctx, seen)
 }
 
-fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
+pub fn conn(provider: &str, config: Value, secrets: Value) -> Conn {
     let obj = |v: Value| -> Map<String, Value> { v.as_object().cloned().unwrap_or_default() };
     Conn {
         id: "c1".into(),
@@ -109,7 +109,7 @@ fn message(to: &str, template: Option<&str>, params: &[&str]) -> Outbound {
     }
 }
 
-fn ok(body: Value) -> Reply {
+pub fn ok(body: Value) -> Reply {
     (200, body, vec![])
 }
 

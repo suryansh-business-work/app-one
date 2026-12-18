@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::def::{ChartType, Dir, Format, SectionKind};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{AUDIT, EventStatus, STATS};
+use crate::extension::{Draft, Via, WriteKind};
 use crate::files;
 use crate::records::{Actor, ListQuery, Outcome, RecordView, Records};
 use crate::tenancy::{self, OrgAccess};
@@ -83,6 +84,12 @@ impl AppState {
     ) -> ApiResult<(User, OrgAccess, Option<String>)> {
         let (user, access) = self.org(headers, slug).await?;
         let m = self.records.module(module)?;
+        if !user.admin && self.records.def.admin_only(module) {
+            return Err(ApiError::forbidden(format!(
+                "{} are for the platform team only.",
+                m.name
+            )));
+        }
         let owner = (m.owner.is_some() && limited(&user, &access)).then(|| user.email.clone());
         Ok((user, access, owner))
     }
@@ -353,7 +360,7 @@ async fn summary(
     let today = q.today.unwrap_or_else(utc_today);
     let viewer = limited(&user, &access).then_some(user.email.as_str());
     Ok(Json(
-        aggregate::summary(&s.records, &org, &tz, &today, viewer).await?,
+        aggregate::summary(&s.records, &org, &tz, &today, viewer, user.admin).await?,
     ))
 }
 
@@ -448,6 +455,18 @@ async fn create(
     generic_write(&s.records, &module)?;
     let mut values = body.values;
     stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    let values = s
+        .records
+        .prepare(Draft {
+            org: org.clone(),
+            module: module.clone(),
+            via: Via::Api,
+            kind: WriteKind::Create,
+            actor: user.email.clone(),
+            current: None,
+            values,
+        })
+        .await?;
     let view = s
         .records
         .create(&org, &module, &values, None, &Actor::person(&user.email))
@@ -498,14 +517,26 @@ async fn update(
     let version = body
         .version
         .ok_or_else(|| ApiError::bad_request("version is required."))?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
     let mut values = body.values;
     stamp_owner(&s, &module, owner.as_deref(), &mut values)?;
+    // A stale form is a conflict, whatever the extension would say about it.
+    if current.version == version {
+        values = s
+            .records
+            .prepare(Draft {
+                org: org.clone(),
+                module: module.clone(),
+                via: Via::Api,
+                kind: WriteKind::Update,
+                actor: user.email.clone(),
+                current: Some(current),
+                values,
+            })
+            .await?;
+    }
     let o = s
         .records
         .update(
@@ -518,6 +549,29 @@ async fn update(
         )
         .await?;
     outcome(&s, &org, &module, o).await
+}
+
+/// Asks the extension about a delete or restore.
+async fn may_delete(
+    s: &AppState,
+    org: &str,
+    module: &str,
+    kind: WriteKind,
+    actor: &str,
+    current: RecordView,
+) -> ApiResult<()> {
+    s.records
+        .prepare(Draft {
+            org: org.to_owned(),
+            module: module.to_owned(),
+            via: Via::Api,
+            kind,
+            actor: actor.to_owned(),
+            values: current.values.clone(),
+            current: Some(current),
+        })
+        .await
+        .map(|_| ())
 }
 
 #[derive(Deserialize)]
@@ -533,12 +587,10 @@ async fn remove(
 ) -> ApiResult<Response> {
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
+    may_delete(&s, &org, &module, WriteKind::Delete, &user.email, current).await?;
     match s
         .records
         .set_deleted(
@@ -565,12 +617,10 @@ async fn restore(
 ) -> ApiResult<Json<Value>> {
     let (user, _, owner) = s.scoped(&headers, &org, &module).await?;
     generic_write(&s.records, &module)?;
-    if visible(&s, &org, &module, &id, owner.as_deref())
+    let current = visible(&s, &org, &module, &id, owner.as_deref())
         .await?
-        .is_none()
-    {
-        return Err(ApiError::not_found("This record does not exist."));
-    }
+        .ok_or_else(|| ApiError::not_found("This record does not exist."))?;
+    may_delete(&s, &org, &module, WriteKind::Restore, &user.email, current).await?;
     let o = s
         .records
         .set_deleted(&org, &module, &id, false, None, &Actor::person(&user.email))

@@ -243,7 +243,7 @@
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "slack", "label": "Slack" }, { "value": "whatsapp", "label": "WhatsApp" }, { "value": "sms", "label": "SMS" }] },
         { "key": "to", "label": "To", "type": "text", "required": true, "list": true, "search": true },
         { "key": "body", "label": "Message", "type": "longtext", "search": true },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "failed", "label": "Failed" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "sent", "label": "Sent" }, { "value": "skipped", "label": "Skipped" }, { "value": "failed", "label": "Failed" }] },
         { "key": "sentAt", "label": "Sent", "type": "datetime", "list": true },
         { "key": "error", "label": "Error", "type": "text" },
         { "key": "event", "label": "Alert for", "type": "select", "filter": true, "options": [{ "value": "ticket-created", "label": "New ticket" }, { "value": "ticket-reopened", "label": "Ticket reopened" }, { "value": "low-rating", "label": "Low rating" }, { "value": "callback-requested", "label": "Callback requested" }, { "value": "chat-started", "label": "Chat started" }, { "value": "faq-submitted", "label": "FAQ question" }, { "value": "problem-reported", "label": "Problem reported" }] },
@@ -413,10 +413,17 @@
     },
     {
       "on": "communications.messages.updated",
-      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed"] }],
+      "when": [{ "field": "status", "op": "in", "value": ["sent", "failed", "skipped"] }],
       "action": "update",
       "module": "outbox",
       "set": { "status": "$values.status", "sentAt": "$values.sentAt", "error": "$values.error" }
+    },
+    {
+      "on": "communications.messages.created",
+      "when": [{ "field": "status", "op": "eq", "value": "skipped" }],
+      "action": "update",
+      "module": "outbox",
+      "set": { "status": "$values.status", "error": "$values.error" }
     },
     {
       "on": "communications.slack-messages.updated",

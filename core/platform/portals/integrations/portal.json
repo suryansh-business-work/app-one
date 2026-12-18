@@ -23,7 +23,13 @@
         { "key": "reference", "label": "Provider reference", "type": "text", "search": true, "help": "The provider's id for the message, call or post." },
         { "key": "link", "label": "Link", "type": "url" },
         { "key": "sentAt", "label": "Sent at", "type": "datetime", "list": true },
-        { "key": "answer", "label": "Answer", "type": "longtext", "help": "What an AI model answered." },
+        { "key": "feature", "label": "AI feature", "type": "text", "search": true, "help": "Which AI feature of the portal asked." },
+        { "key": "person", "label": "Asked by", "type": "text", "search": true },
+        { "key": "model", "label": "Model", "type": "text", "search": true },
+        { "key": "tokensIn", "label": "Tokens in", "type": "number" },
+        { "key": "tokensOut", "label": "Tokens out", "type": "number" },
+        { "key": "durationMs", "label": "Took (ms)", "type": "number" },
+        { "key": "answer", "label": "Answer", "type": "longtext", "help": "What an AI model answered a test prompt. Answers to other portals are kept only by the portal that asked." },
         { "key": "error", "label": "Error", "type": "text", "help": "The provider's reason when it failed." }
       ]
     },

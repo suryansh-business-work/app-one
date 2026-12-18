@@ -20,6 +20,11 @@ Engineering issues, releases and incidents, plus the technical records an organi
 | `deletion-requests` | Account deletions, each waiting the organization's retention days. |
 | `backups` | Database backups: when each ran, its size and where it is kept. |
 
+**The server itself is for dashapp's platform admins only.** Runtime health, package updates, environments, staging
+hosts, port mapping, certificates, rate limits (with systems and blocked clients), backups and server keys describe the
+one server every organization shares, so an organization's owners and admins do not see those sections and get 403 from
+their routes and records. Of the settings they see and change only their own (deletions).
+
 ## Extension API (`/api/o/{org}/tech/...`)
 
 | Route | Does |
@@ -47,7 +52,7 @@ Settings live in `tech_settings` (one document per organization) and tokens in `
 ## Server keys
 
 Every password, key and token `deploy.sh` generated (database and RabbitMQ passwords, MCP tokens, `INTEGRATIONS_KEY`, `PAYMENTS_KEY`,
-`HR_SEAL_KEY`, the sign-in signing key) for dashapp's platform admins. The keys belong to the whole server, so
+`HR_SEAL_KEY`, `FINANCE_SEAL_KEY`, `BANK_TRANSIT_KEY`, the sign-in signing key) for dashapp's platform admins. The keys belong to the whole server, so
 organization owners and admins get 403. `deploy.sh` rewrites them on every deploy into `platform/tech-secrets.list`
 (mode 400, owned by the container's user), mounted read-only at `TECH_SECRETS_FILE`. Values are read from that file
 only when revealed and are never stored in the database; each reveal is logged in `_secret_reveals` and shown on the

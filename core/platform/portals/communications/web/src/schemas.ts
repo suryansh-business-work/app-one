@@ -52,6 +52,8 @@ export const REQUIRED = ['authentication', 'billing', 'legal', 'transactional'] 
 export const preferenceSchema = z
   .object({
     email: z.string().trim().refine((v) => !/[,;]/.test(v) && EMAIL.test(v), 'Enter one valid email address'),
+    channel: z.enum(['email', 'whatsapp']),
+    phone: z.string().trim(),
     category: z.string().min(1, 'Choose a category'),
     subscribed: z.boolean(),
     note: z.string().trim().max(2000, tooLong(2000)),
@@ -59,7 +61,8 @@ export const preferenceSchema = z
   .refine((v) => v.subscribed || (OPTIONAL as readonly string[]).includes(v.category), {
     message: 'This kind of email is sent whatever the preference says, so it cannot be switched off',
     path: ['category'],
-  });
+  })
+  .refine((v) => v.channel === 'email' || /^0*[1-9]\d{6,14}$/.test(v.phone.replace(/\D/g, '')), { message: 'Enter the WhatsApp number this is about', path: ['phone'] });
 
 /** The widest OTP analytics window, in days after the first. */
 export const OTP_MAX_DAYS = 31;

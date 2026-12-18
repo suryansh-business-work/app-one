@@ -48,6 +48,18 @@ describe('Withdrawals', () => {
     expect(api.to(`POST ${FIN}/withdrawals/w1/decide`)[0]?.body).toEqual({ decision: 'partial', approvedAmount: '1500', reason: 'Half now', acknowledgeUnverifiedAccount: true });
   });
 
+  it('reveals the full account number to a manager who is deciding', async () => {
+    const masked = record({ ...pending.values, accountNumber: '•••• 9012' }, { id: 'w1' });
+    const api = mockApi(routes({ [`GET ${M('withdrawals')}`]: byStatus({ pending: [masked] }), [`POST ${FIN}/withdrawals/w1/account`]: { accountNumber: '123456789012' } }));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('•••• 9012')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+    expect(await within(dialog).findByText('123456789012')).toBeInTheDocument();
+    expect(api.to(`POST ${FIN}/withdrawals/w1/account`)).toHaveLength(1);
+  });
+
   it('shows the log and records a failed payout with its reason', async () => {
     const api = mockApi(routes({ [`POST ${FIN}/withdrawals/w2/settle`]: { record: approved } }));
     page();

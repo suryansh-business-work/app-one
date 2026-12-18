@@ -103,6 +103,12 @@ fn note_of(name: &str) -> Option<&'static str> {
         "HR_SEAL_KEY" => {
             Some("Seals bank account numbers in HR. Lost: the sealed numbers cannot be read again.")
         }
+        "FINANCE_SEAL_KEY" => Some(
+            "Seals the account numbers Finance pays into. Lost: the sealed numbers cannot be read again.",
+        ),
+        "BANK_TRANSIT_KEY" => Some(
+            "Seals a new bank account number on its way from the Employee portal to HR; both hold it.",
+        ),
         "INTEGRATIONS_KEY" => Some(
             "Seals provider keys in Integrations. Lost: every provider must be connected again.",
         ),

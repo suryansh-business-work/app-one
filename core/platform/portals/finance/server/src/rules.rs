@@ -23,6 +23,11 @@ static TIME: LazyLock<Regex> =
 
 const SECONDS_A_DAY: u64 = 86_400;
 
+/// A full bank account number: 6 to 18 digits.
+pub fn is_account(number: &str) -> bool {
+    ACCOUNT.is_match(number)
+}
+
 fn since_epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -492,7 +497,7 @@ fn custom_account(t: &TransferInput, e: &mut FieldErrors) -> Account {
         e.insert("accountHolder".into(), too_long(120));
     }
     let number = t.account_number.trim();
-    if !ACCOUNT.is_match(number) {
+    if !is_account(number) {
         e.insert(
             "accountNumber".into(),
             "An account number is 6 to 18 digits.".into(),

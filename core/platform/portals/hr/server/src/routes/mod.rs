@@ -100,6 +100,18 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .layer(axum::Extension(ext.sealer.clone()))
 }
 
+/// Refuses what `actor` would decide about themselves (`employee` is the work email it is about), unless no other
+/// owner or admin could do it. `what` finishes "You cannot …".
+pub async fn not_own(
+    state: &AppState,
+    org: &str,
+    actor: &Actor,
+    employee: &str,
+    what: &str,
+) -> ApiResult<()> {
+    portal_engine::tenancy::not_your_own(&state.records.db, org, &actor.email, employee, what).await
+}
+
 /// The signed-in HR person (owner or admin of the organization), as the actor of what they change.
 pub async fn desk_user(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<Actor> {
     let (user, access) = state.org(headers, org).await?;

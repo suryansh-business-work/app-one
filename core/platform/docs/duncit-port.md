@@ -44,6 +44,5 @@ Duncit routes are relative to the Duncit portal. Every row is ported (✓); each
 
 ## Open items
 
-- Employee `bank-changes` still carries the full account number to HR, where it is sealed on arrival; sealing it at the source needs a way to pass sealed values between portals.
-- Some modules still take generic writes because their screens save through the generic API: Employee `expense-claims`, Marketing `tasks` and `posts`, Support `mailboxes`, AI `flows`, `features` and `checks`, Communications `messages`, `otp-logs` and `call-events`, Website `applications`, `submissions` and `subscribers`. Each needs an extension route before it can be marked `"writes": "extension"`.
+- Some modules still take generic writes because their screens save through the generic API: Marketing `tasks` and `posts`, Support `mailboxes`, AI `flows`, `features` and `checks`, Communications `messages`, `otp-logs` and `call-events`, Website `applications`, `submissions` and `subscribers`. Each needs an extension route before it can be marked `"writes": "extension"`.
 - If Finance releases a payroll run before HR approves it, the run is marked released but its payslips are not published.

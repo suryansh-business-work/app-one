@@ -67,6 +67,23 @@ core/platform/
   write. The generic screens show such modules read-only (a portal may pass `createUrl` to `ModuleSection` to create
   through its own route), and MCP's `describe_portal` reports `writable: false`.
 
+- `admin`: `true` marks a *section* for dashapp's platform admins only (the server itself: backups, certificates, rate
+  limits). When every section of a module is `admin`, the module is too: its records, figures and widgets answer 403 to
+  an organization's people, owners included.
+
+**Rules on generic writes.** An extension that lets a module keep the generic API but must check each write implements
+`Extension::before_write(records, &mut Draft)`. It runs for every create, update, delete and restore of the module API,
+the MCP tools and the reactions (`draft.via` says which), before the values are checked: change `draft.values` to save
+something else, or answer an error to refuse it. Communications uses it to skip people who opted out, Employee to lock
+an expense claim that Finance decided.
+
+**Decisions about oneself.** `tenancy::not_your_own(db, org, actor, owner, "approve your own …")` refuses a decision by
+the person it is about, unless the organization has no other owner or admin.
+
+**Bank account numbers** never stay in a record: `portal_engine::vault` seals them per record (HR and Finance, each with
+its own key) and logs every look, and the record keeps `•••• 9012`. The event log masks one that still arrives in full.
+The shared web component is `RevealNumber`.
+
 **Field** `{ key, label, type, help?, required?, options?, pattern?, patternMessage?, defaultValue?, list?, search?, filter?, currency?, module?, accept?, maxSizeMb?, multiple? }`
 - `key` camelCase; not `id orgId createdAt updatedAt createdBy updatedBy version deletedAt values source`.
 - `type`: `text longtext email phone url number currency date datetime select multiselect tags boolean ref file`.
@@ -369,11 +386,11 @@ the JSON asked for 502, a portal running without events 503.
 `<portal>.ai-requests.created` with `data = { id, title, values, changed: [], source: null }`, where `values` is
 `{ status: 'queued', channel: 'ai', feature: <prompt key>, system: <system text>, prompt: <user text>,
 responseFormat: 'text' | 'json_schema', schema: <JSON Schema as text> | null, model: <model or "">, maxTokens,
-person }`. Integrations answers with its `deliveries` record of that request (`integrations.deliveries.created` or
-`.updated`) whose `source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`,
-`tokensIn` and `tokensOut`, or `status: 'failed'` and `error`. The waiting call takes the answer (polling every
-250 ms up to `timeoutSeconds`), and the tokens are added to the usage. Integrations' side of this contract (reacting
-to `*.ai-requests.created` with the organization's AI provider) belongs to `portals/integrations`.
+person }`. Integrations asks the organization's AI provider and answers with the event `integrations.ai-answers.created`, whose
+`source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`, `tokensIn` and
+`tokensOut`, or `status: 'failed'` and `error`; its own `deliveries` log keeps the call (feature, model, tokens,
+outcome) without the text. The waiting call takes the answer (polling every 250 ms up to `timeoutSeconds`), and the
+tokens are added to the usage.
 
 **Staff directory.** `GET /api/o/:org/staff?q=&emails=a@x.com,b@x.com&limit=20` (any member): `{ items: Staff[] }`,
 the organization's members who may open this portal, sorted by name, matched by name or email (`limit` 1 to 50,

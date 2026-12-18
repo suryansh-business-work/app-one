@@ -125,6 +125,19 @@ fi
 if ! grep -q '^HR_SEAL_KEY=' platform/hr.env; then
   printf 'HR_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/hr.env
 fi
+# Finance seals the account numbers it pays into the same way, under its own key.
+if ! grep -q '^FINANCE_SEAL_KEY=' platform/finance.env; then
+  printf 'FINANCE_SEAL_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/finance.env
+fi
+# Employee seals a new bank account number with BANK_TRANSIT_KEY and HR opens it: the same line in both files, nowhere
+# else, so the number crosses RabbitMQ and the event log as ciphertext. Losing it only affects changes still on the way.
+if ! grep -q '^BANK_TRANSIT_KEY=' platform/employee.env; then
+  printf 'BANK_TRANSIT_KEY=%s\n' "$(openssl rand -base64 32)" >> platform/employee.env
+fi
+grep -v '^BANK_TRANSIT_KEY=' platform/hr.env > platform/hr.env.tmp || true
+grep '^BANK_TRANSIT_KEY=' platform/employee.env >> platform/hr.env.tmp
+install -m 600 platform/hr.env.tmp platform/hr.env
+rm -f platform/hr.env.tmp
 # Tech seals the Razorpay secrets with PAYMENTS_KEY and Client opens them: the same line in both files, nowhere else.
 # Losing it means pasting the Razorpay secrets into Tech → Payments again.
 if ! grep -q '^PAYMENTS_KEY=' platform/tech.env; then

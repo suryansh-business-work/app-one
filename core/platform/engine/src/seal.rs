@@ -82,6 +82,20 @@ impl Sealer {
             .map_err(|_| "the sealed value cannot be opened (wrong key or moved data)".into())
     }
 
+    /// Seals a short text for a record or event field: URL-safe base64 of the sealed bytes.
+    pub fn seal_text(&self, plain: &str, aad: &str) -> Result<String, String> {
+        Ok(URL_SAFE_NO_PAD.encode(self.seal_bytes(plain.as_bytes(), aad)?))
+    }
+
+    /// Opens a text sealed with [`Sealer::seal_text`] under the same `aad`.
+    pub fn open_text(&self, sealed: &str, aad: &str) -> Result<String, String> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(sealed.trim())
+            .map_err(|_| "the sealed value is damaged")?;
+        String::from_utf8(self.open_bytes(&bytes, aad)?)
+            .map_err(|_| "the sealed value is damaged".into())
+    }
+
     /// Seals a JSON object.
     pub fn seal(&self, values: &Map<String, Value>, aad: &str) -> Result<Vec<u8>, String> {
         let plain = serde_json::to_vec(values).map_err(|e| e.to_string())?;
@@ -107,6 +121,20 @@ pub fn mask(value: &str) -> String {
     let chars: Vec<char> = value.trim().chars().collect();
     let tail: String = chars[chars.len().saturating_sub(4)..].iter().collect();
     format!("•••• {tail}")
+}
+
+/// The environment variable of the key the Employee portal seals a bank change's account number with and the HR
+/// portal opens it with, so the number crosses the event bus as ciphertext.
+pub const BANK_TRANSIT_VAR: &str = "BANK_TRANSIT_KEY";
+
+/// What a bank change's account number is bound to on its way from Employee to HR.
+pub fn bank_transit_place(org: &str, employee: &str) -> String {
+    format!("{org}|bank-change|{employee}")
+}
+
+/// Only digits: a full account number, not a masked one.
+pub fn is_plain_number(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -144,6 +172,14 @@ mod tests {
             s.seal_bytes(b"x", "a").unwrap(),
             "a fresh nonce every time"
         );
+        let text = s.seal_text("123456789012", "acme|bank").unwrap();
+        assert!(!text.contains("123456789012"));
+        assert_eq!(s.open_text(&text, "acme|bank").unwrap(), "123456789012");
+        assert!(s.open_text(&text, "globex|bank").is_err(), "another org");
+        assert!(s.open_text("not base64!", "acme|bank").is_err());
+        assert!(is_plain_number("123456789012"));
+        assert!(!is_plain_number("•••• 9012"));
+        assert!(!is_plain_number(""));
         assert!(!String::from_utf8_lossy(&sealed).contains("123456789012"));
         let other = Sealer::from_base64(&STANDARD.encode([8_u8; 32]), "K").unwrap();
         assert!(

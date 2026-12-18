@@ -19,6 +19,13 @@ Every module except `expense-claims` and `requests` is `"writes": "extension"`: 
 refuse to write them (403). People change them only through the routes below, and HR's records arrive through
 reactions, so a member cannot forge a payslip, a leave decision or a bank change.
 
+An expense claim is its owner's only until Finance decides: nobody sets its status here, and a claim that Finance
+approved, rejected or paid cannot be edited or deleted (409).
+
+A new bank account number is not kept here. The record holds its last four digits (`•••• 7777`) and `accountSealed`, the
+number encrypted with `BANK_TRANSIT_KEY` (32 random bytes, base64), which only this portal and HR hold; `deploy.sh`
+creates it. The portal does not start without it; `PORTAL_DEV=1` uses a development key.
+
 ## Extension API (`server/`, under `/api/o/{org}`)
 
 | Route | What it does |

@@ -14,7 +14,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { accountsPath, num, sendMoney, settleTransfer, str, type Account } from './api.ts';
-import { Log, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
 import { TRANSFER_CATEGORIES, transferSchema } from './schemas.ts';
 
 const COLUMNS: Column[] = [
@@ -176,6 +176,7 @@ function SettleDialog({ transfer, onClose, onDone }: Readonly<{ transfer: Portal
         onDone();
       }}
     >
+      <PaysTo record={transfer} module="transfers" />
       <TextField select label="Outcome" value={draft.outcome} onChange={(e) => setDraft((d) => ({ ...d, outcome: e.target.value }))} size="small" fullWidth>
         {str(transfer.values.status) === 'queued' && <MenuItem value="processing">Sent to the bank</MenuItem>}
         <MenuItem value="paid">Paid</MenuItem>

@@ -139,7 +139,8 @@ export type AuthSettings = { jwtExpiresIn: string | null; jwtNoExpiry: boolean }
 export type DeletionSettings = { retentionDays: number };
 export type BackupSettings = { enabled: boolean; frequency: 'daily' | 'weekly'; timeOfDay: string; weekday: number; keepLast: number; utcOffset: string };
 export type Settings = { 'rate-limits': RateLimitSettings; authentication: AuthSettings; deletions: DeletionSettings; backups: BackupSettings };
-export type SettingsAnswer = { settings: Settings; canManage: boolean };
+/** The sections the person may see: an organization gets its own, the platform team all of them. */
+export type SettingsAnswer = { settings: Partial<Settings>; canManage: boolean };
 export const settingsPath = (org: string) => at(org, '/settings');
 export const saveSettings = <K extends keyof Settings>(org: string, section: K, body: Settings[K]) =>
   request<{ settings: Settings }>(`${settingsPath(org)}/${section}`, { method: 'PUT', body });

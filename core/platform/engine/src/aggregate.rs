@@ -368,6 +368,7 @@ pub async fn summary(
     tz: &str,
     today: &str,
     viewer: Option<&str>,
+    platform: bool,
 ) -> ApiResult<Value> {
     if !valid_tz(tz) {
         return Err(ApiError::bad_request("Unknown time zone."));
@@ -376,9 +377,11 @@ pub async fn summary(
         return Err(ApiError::bad_request("today must be YYYY-MM-DD."));
     }
     let def = records.def.clone();
-    let mut kpis: Vec<&Kpi> = def.kpis.iter().collect();
+    // Numbers of a module only the platform team may open stay with the platform team.
+    let shown = |module: &str| platform || !def.admin_only(module);
+    let mut kpis: Vec<&Kpi> = def.kpis.iter().filter(|k| shown(&k.module)).collect();
     kpis.sort_by_key(|k| !k.featured);
-    let mut widgets: Vec<&Widget> = def.widgets.iter().collect();
+    let mut widgets: Vec<&Widget> = def.widgets.iter().filter(|w| shown(&w.module)).collect();
     widgets.sort_by_key(|w| !w.featured);
     let mut kv = Vec::new();
     for k in kpis {

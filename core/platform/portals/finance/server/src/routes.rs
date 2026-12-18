@@ -2,6 +2,7 @@
 //! every decision that moves money, and every setting, needs an owner or admin of the organization.
 
 use crate::Finance;
+use crate::bank;
 use crate::dashboard::{self, Entry};
 use crate::money::{self, ProfitInputs, RentalOutcome, RentalRules, round2};
 use crate::rules::{
@@ -12,17 +13,19 @@ use crate::startup::{self, Constants, Pay, Spend};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::seal::Sealer;
 use portal_engine::values::FieldErrors;
+use portal_engine::{tenancy, vault};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
+pub fn router(ext: Arc<Finance>) -> Router<AppState> {
     Router::new()
         .route(
             "/o/{org}/finance/settings",
@@ -66,6 +69,14 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
             "/o/{org}/finance/withdrawals/{id}/settle",
             post(withdrawal_settle),
         )
+        .route(
+            "/o/{org}/finance/withdrawals/{id}/account",
+            post(withdrawal_account),
+        )
+        .route(
+            "/o/{org}/finance/transfers/{id}/account",
+            post(transfer_account),
+        )
         .route("/o/{org}/finance/accounts", get(accounts))
         .route("/o/{org}/finance/transfers", post(transfer_create))
         .route(
@@ -81,6 +92,8 @@ pub fn router(_ext: Arc<Finance>) -> Router<AppState> {
         .route("/o/{org}/finance/profit/calculate", post(profit_calculate))
         .route("/o/{org}/finance/profit-scenarios", post(profit_save))
         .route("/o/{org}/finance/new/{module}", post(intake))
+        // Seals and opens the account numbers money goes to.
+        .layer(Extension(ext.sealer.clone()))
 }
 
 // ---- Shared ----
@@ -117,6 +130,19 @@ async fn manager(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<
         ));
     }
     Ok(user.email)
+}
+
+/// Refuses a decision on the actor's own money unless nobody else in the organization could decide it.
+async fn not_own(
+    state: &AppState,
+    org: &str,
+    email: &str,
+    current: &RecordView,
+    owner: &str,
+    what: &str,
+) -> ApiResult<()> {
+    let owner = text(&current.values, owner).unwrap_or_default();
+    tenancy::not_your_own(&state.records.db, org, email, &owner, what).await
 }
 
 async fn every(records: &Records, org: &str, module: &str) -> ApiResult<Vec<RecordView>> {
@@ -291,6 +317,7 @@ struct NewBody {
 /// be set by hand.
 async fn intake(
     State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
     headers: HeaderMap,
     Path((org, module)): Path<(String, String)>,
     Json(body): Json<NewBody>,
@@ -299,10 +326,14 @@ async fn intake(
     let manager = user.admin || access.role != "member";
     let values = intake_values(&module, body.values, manager)
         .ok_or_else(|| ApiError::not_found("New requests are not taken for this module."))?;
-    let saved = state
-        .records
-        .create(&org, &module, &values, None, &Actor::person(&user.email))
-        .await?;
+    if text(&values, "accountNumber").is_some_and(|n| !rules::is_account(&n)) {
+        return Err(one_error(
+            "accountNumber",
+            "An account number is 6 to 18 digits.",
+        ));
+    }
+    let actor = Actor::person(&user.email);
+    let saved = bank::create(&state.records, &sealer, &org, &module, values, &actor).await?;
     Ok((StatusCode::CREATED, Json(view(&saved))))
 }
 
@@ -635,6 +666,8 @@ async fn expense_review(
     if status_of(&current) != "submitted" {
         return Err(refuse("Only a submitted claim can be reviewed."));
     }
+    let what = "decide your own expense claim";
+    not_own(&state, &org, &email, &current, "submittedBy", what).await?;
     if !matches!(d.decision.as_str(), "approved" | "rejected") {
         return Err(one_error("decision", "Choose approve or reject."));
     }
@@ -672,6 +705,8 @@ async fn expense_paid(
     if status_of(&current) != "approved" {
         return Err(refuse("Only an approved claim can be paid."));
     }
+    let what = "pay your own expense claim";
+    not_own(&state, &org, &email, &current, "submittedBy", what).await?;
     if !rules::is_day(p.paid_on.trim()) {
         return Err(one_error("paidOn", "Pick the day it was paid."));
     }
@@ -940,6 +975,8 @@ async fn release_review(
     if status_of(&current) != "pending" {
         return Err(refuse("This release is already reviewed."));
     }
+    let what = "approve a release to yourself";
+    not_own(&state, &org, &email, &current, "payeeEmail", what).await?;
     let requested = number(&current.values, "amountRequested");
     let approved = if r.status == "approved" && r.approval_type == "partial" {
         r.approved_amount.unwrap_or(0.0)
@@ -974,6 +1011,8 @@ async fn release_paid(
     if status_of(&current) != "approved" {
         return Err(refuse("Only an approved release can be paid."));
     }
+    let what = "pay a release to yourself";
+    not_own(&state, &org, &email, &current, "payeeEmail", what).await?;
     let failed = s.outcome == "failed";
     if !failed && s.reference.trim().is_empty() {
         return Err(one_error("reference", "Enter the bank reference (UTR)."));
@@ -1013,6 +1052,8 @@ async fn withdrawal_decide(
     if status_of(&current) != "pending" {
         return Err(refuse("This withdrawal is already decided."));
     }
+    let what = "decide your own withdrawal";
+    not_own(&state, &org, &email, &current, "payeeEmail", what).await?;
     let requested = number(&current.values, "amountRequested");
     let verified = flag(&current.values, "accountVerified") == Some(true);
     let mut set = rules::check_withdrawal(&d, requested, verified).map_err(ApiError::invalid)?;
@@ -1052,6 +1093,8 @@ async fn withdrawal_settle(
     ) {
         return Err(refuse("Only an approved withdrawal can be settled."));
     }
+    let what = "pay your own withdrawal";
+    not_own(&state, &org, &email, &current, "payeeEmail", what).await?;
     let set = match s.outcome.as_str() {
         "paid" if s.reference.trim().is_empty() => {
             return Err(one_error("reference", "Enter the bank reference (UTR)."));
@@ -1089,13 +1132,45 @@ fn account_of(r: &RecordView) -> rules::Account {
     }
 }
 
-fn masked(number: &str) -> String {
-    let n = number.chars().count();
-    let tail: String = number.chars().skip(n.saturating_sub(4)).collect();
-    format!("••••{tail}")
+/// Shows an owner or admin the full account number of a withdrawal or transfer, and writes down that they saw it.
+async fn show_account(
+    state: &AppState,
+    sealer: &Sealer,
+    headers: &HeaderMap,
+    org: &str,
+    module: &str,
+    id: &str,
+) -> ApiResult<Json<Value>> {
+    let email = manager(state, headers, org).await?;
+    one(&state.records, org, module, id).await?;
+    let db = &state.records.db;
+    let number = vault::number(db, sealer, org, module, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No bank account number is on file."))?;
+    vault::revealed(db, org, module, id, &email).await?;
+    Ok(Json(json!({ "accountNumber": number })))
 }
 
-/// Verified payout accounts (from withdrawals whose account is verified), one per payee and account.
+async fn withdrawal_account(
+    State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    show_account(&state, &sealer, &headers, &org, "withdrawals", &id).await
+}
+
+async fn transfer_account(
+    State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    show_account(&state, &sealer, &headers, &org, "transfers", &id).await
+}
+
+/// Verified payout accounts (from withdrawals whose account is verified), one per payee and account. Their numbers
+/// are masked; [`with_number`] opens one.
 async fn verified_accounts(
     records: &Records,
     org: &str,
@@ -1110,6 +1185,7 @@ async fn verified_accounts(
         let key = (
             text(&r.values, "payee").unwrap_or_default(),
             a.number.clone(),
+            a.ifsc.clone(),
             a.upi.clone(),
         );
         if (a.number.is_empty() && a.upi.is_empty()) || !seen.insert(key) {
@@ -1118,6 +1194,26 @@ async fn verified_accounts(
         out.push((r, a));
     }
     Ok(out)
+}
+
+/// A verified account with its full number, to pay into.
+async fn with_number(
+    records: &Records,
+    sealer: &Sealer,
+    org: &str,
+    (from, mut account): (RecordView, rules::Account),
+) -> ApiResult<rules::Account> {
+    if account.method != "upi" {
+        account.number = vault::number(&records.db, sealer, org, "withdrawals", &from.id)
+            .await?
+            .ok_or_else(|| {
+                one_error(
+                    "accountId",
+                    "The full number of that account is not on file. Type the account in instead.",
+                )
+            })?;
+    }
+    Ok(account)
 }
 
 async fn accounts(
@@ -1132,7 +1228,7 @@ async fn accounts(
         .map(|(r, a)| {
             json!({
                 "id": r.id, "payee": r.values.get("payee"), "payeeEmail": r.values.get("payeeEmail"), "method": a.method,
-                "holder": a.holder, "account": if a.upi.is_empty() { masked(&a.number) } else { a.upi.clone() }, "ifsc": a.ifsc,
+                "holder": a.holder, "account": if a.upi.is_empty() { a.number.clone() } else { a.upi.clone() }, "ifsc": a.ifsc,
             })
         })
         .collect();
@@ -1143,6 +1239,7 @@ async fn accounts(
 
 async fn transfer_create(
     State(state): State<AppState>,
+    Extension(sealer): Extension<Sealer>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(t): Json<TransferInput>,
@@ -1166,11 +1263,14 @@ async fn transfer_create(
     let verified = if account_id.is_empty() {
         None
     } else {
-        verified_accounts(records, &org)
+        let found = verified_accounts(records, &org)
             .await?
             .into_iter()
-            .find(|(r, _)| r.id == account_id)
-            .map(|(_, a)| a)
+            .find(|(r, _)| r.id == account_id);
+        match found {
+            Some(account) => Some(with_number(records, &sealer, &org, account).await?),
+            None => None,
+        }
     };
     let mut values = rules::check_transfer(&t, verified.as_ref()).map_err(ApiError::invalid)?;
     if let Some(a) = &verified {
@@ -1182,9 +1282,8 @@ async fn transfer_create(
         }
     }
     values.insert("initiatedBy".into(), json!(email));
-    let saved = records
-        .create(&org, "transfers", &values, None, &Actor::person(&email))
-        .await?;
+    let actor = Actor::person(&email);
+    let saved = bank::create(records, &sealer, &org, "transfers", values, &actor).await?;
     Ok(Json(json!({ "record": view(&saved), "repeated": false })))
 }
 

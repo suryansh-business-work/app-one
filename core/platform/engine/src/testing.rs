@@ -291,7 +291,7 @@ impl Harness {
     }
 
     /// Answers the newest waiting AI request of `org` as Integrations would: `Ok(text)` with
-    /// `tokens` used, or `Err(why)` as a failed delivery. Waits up to five seconds for the request; its id.
+    /// `tokens` used, or `Err(why)` as a failure. Waits up to five seconds for the request; its id.
     pub async fn ai_reply(&self, org: &str, answer: Result<&str, &str>, tokens: u64) -> String {
         use mongodb::bson::{Document, doc};
         let coll = self.records.db.collection::<Document>(crate::ai::REQUESTS);
@@ -320,10 +320,10 @@ impl Harness {
             Err(why) => json!({ "channel": "ai", "status": "failed", "error": why }),
         };
         let ev = Envelope::new(
-            "integrations.deliveries.created",
+            "integrations.ai-answers.created",
             "integrations",
             org,
-            "integrations@dashapp.cloud",
+            "integrations@events",
             1,
             json!({ "id": uuid::Uuid::new_v4().simple().to_string(), "title": "AI", "values": values, "changed": [],
                 "source": format!("{}.ai-requests:{id}", self.records.def.id) }),

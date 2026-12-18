@@ -4,8 +4,9 @@
 //! Portals never hold provider keys. A call goes the way every outgoing message goes: the portal queues an
 //! `<portal>.ai-requests.created` event (record-shaped, `values.channel = "ai"`), the Integrations portal runs it on
 //! the organization's default AI connection and records a delivery whose `source` is
-//! `<portal>.ai-requests:<request id>`; the portal reads the answer from that delivery's
-//! `integrations.deliveries.created` / `.updated` event (`values.answer`, or `values.error` with status `failed`).
+//! `<portal>.ai-requests:<request id>`; the portal reads the answer from the `integrations.ai-answers.created` event
+//! with the same `source` (`values.answer`, or `values.error` with status `failed`). The answer itself is not kept
+//! in Integrations: its delivery only says which model answered, for whom and how many tokens it took.
 //! See README "AI requests (contract for Integrations)".
 //!
 //! ```ignore
@@ -923,6 +924,7 @@ pub(crate) fn bindings(records: &Records) -> Vec<String> {
         return Vec::new();
     }
     vec![
+        "integrations.ai-answers.created".into(),
         "integrations.deliveries.created".into(),
         "integrations.deliveries.updated".into(),
     ]
@@ -930,7 +932,9 @@ pub(crate) fn bindings(records: &Records) -> Vec<String> {
 
 /// Stores an answer (or failure) from Integrations for one of this portal's requests.
 pub(crate) async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
-    if ev.source != "integrations" || !ev.kind.starts_with("integrations.deliveries.") {
+    let answers = ev.kind == "integrations.ai-answers.created"
+        || ev.kind.starts_with("integrations.deliveries.");
+    if ev.source != "integrations" || !answers {
         return Ok(());
     }
     let prefix = format!("{}.ai-requests:", records.def.id);

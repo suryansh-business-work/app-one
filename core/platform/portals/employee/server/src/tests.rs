@@ -5,13 +5,23 @@ use crate::Employee;
 use crate::rules::today;
 use axum::http::{Method, StatusCode};
 use portal_engine::calendar::add_days;
+use portal_engine::events::Envelope;
+use portal_engine::extension::Extension;
 use portal_engine::records::Actor;
+use portal_engine::seal::{BANK_TRANSIT_VAR, DEV_KEY, Sealer, bank_transit_place};
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 const DEFINITION: &str = include_str!("../../portal.json");
 const ORG: &str = "acme";
+
+/// The extension with the transit key that the HR portal would hold too.
+fn test_employee() -> Employee {
+    Employee {
+        transit: Sealer::from_base64(DEV_KEY, BANK_TRANSIT_VAR).unwrap(),
+    }
+}
 
 struct World {
     h: Harness,
@@ -47,7 +57,7 @@ impl World {
 
 /// Asha reports to Meera, Ravi too; Saturdays and Sundays off; casual leave with 2 days left, unpaid leave.
 async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(Employee))).await;
+    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_employee()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [
         ("asha@acme.com", "member"),
@@ -63,7 +73,9 @@ async fn world() -> World {
         ravi: sso("ravi@acme.com", false),
         meera: sso("meera@acme.com", false),
     };
-    let year = &today()[..4];
+    // The balances are of the leave year that the tests ask leave in.
+    let monday = next_monday();
+    let year = &monday[..4];
     let balances = json!({ "year": year.parse::<i64>().unwrap(), "from": format!("{year}-01-01"), "to": format!("{year}-12-31"), "balances": [
         { "code": "casual", "name": "Casual", "paid": true, "granted": 12, "carried": 0, "adjusted": 0, "taken": 10, "pending": 0, "available": 2, "closing": 2 },
         { "code": "unpaid", "name": "Unpaid", "paid": false, "granted": 0, "carried": 0, "adjusted": 0, "taken": 0, "pending": 0, "available": null, "closing": 0 }
@@ -79,10 +91,11 @@ async fn world() -> World {
     w
 }
 
-/// The next Monday at least a week away (so the backdate window and weekends never get in the way).
+/// The next Monday at least a week away (so the backdate window and weekends never get in the way), in a week that
+/// does not run into the next leave year.
 fn next_monday() -> String {
     let mut d = add_days(&today(), 7);
-    while portal_engine::calendar::weekday(&d) != Some(1) {
+    while portal_engine::calendar::weekday(&d) != Some(1) || add_days(&d, 8)[..4] != d[..4] {
         d = add_days(&d, 1);
     }
     d
@@ -498,5 +511,122 @@ async fn own_records_come_back_for_any_role_in_their_order() {
         .call(&w.asha, Method::GET, "/me/records/requests", None)
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND, "requests have no owner");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_bank_change_keeps_the_tail_and_seals_the_number_for_hr() {
+    let w = world().await;
+    let png = [
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+    ];
+    let (s, file) =
+        w.h.upload(
+            &format!("/api/o/{ORG}/files?module=bank-changes&field=proof"),
+            "cheque.png",
+            &png,
+            Some(&w.asha),
+        )
+        .await;
+    assert!(s.is_success(), "{file}");
+    let proof = if file["file"].is_object() {
+        file["file"].clone()
+    } else {
+        file
+    };
+    let (s, made) = w
+        .call(&w.asha, Method::POST, "/me/bank-changes", Some(json!({ "accountName": "Asha Rao", "accountNumber": "999988887777", "ifsc": "ICIC0004321", "proof": proof })))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    assert!(!made.to_string().contains("999988887777"));
+    assert_eq!(made["change"]["values"]["accountNumber"], "•••• 7777");
+    let sealed = made["change"]["values"]["accountSealed"].as_str().unwrap();
+    let key = test_employee().transit;
+    let place = bank_transit_place(ORG, "asha@acme.com");
+    assert_eq!(key.open_text(sealed, &place).unwrap(), "999988887777");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn numbers_kept_in_full_by_earlier_versions_are_masked_at_start() {
+    let w = world().await;
+    let id = w.seed("bank-changes", json!({ "accountName": "Asha Rao", "employee": "asha@acme.com", "accountNumber": "999988887777", "ifsc": "ICIC0004321", "status": "approved" })).await;
+    test_employee().init(&w.h.records).await.unwrap();
+    let r =
+        w.h.records
+            .get(ORG, "bank-changes", &id)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(r.values["accountNumber"], "•••• 7777");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn an_expense_claim_is_the_employees_only_until_finance_decides() {
+    let w = world().await;
+    let claim = |status: &str, amount: i64| json!({ "description": "Cab", "employee": "asha@acme.com", "amount": amount, "category": "travel", "date": "2026-12-01", "status": status });
+    let (s, _) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            "/m/expense-claims",
+            Some(json!({ "values": claim("approved", 400) })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "nobody approves their own claim");
+    let (s, made) = w
+        .call(
+            &w.asha,
+            Method::POST,
+            "/m/expense-claims",
+            Some(json!({ "values": claim("submitted", 400) })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    let path = format!("/m/expense-claims/{}", made["id"].as_str().unwrap());
+    let (s, _) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            &path,
+            Some(json!({ "values": claim("paid", 400), "version": made["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, edited) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            &path,
+            Some(json!({ "values": claim("submitted", 450), "version": made["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{edited}");
+
+    // Finance approves it: the claim follows, and is then closed to its owner.
+    w.h.send(Envelope::new(
+        "finance.expenses.updated",
+        "finance",
+        ORG,
+        "finance@acme.com",
+        0,
+        json!({ "id": "e1", "title": "Cab", "changed": ["status"],
+            "source": format!("employee.expense-claims:{}", made["id"].as_str().unwrap()), "values": { "status": "approved" } }),
+    ))
+    .await;
+    let (_, now) = w.call(&w.asha, Method::GET, &path, None).await;
+    assert_eq!(now["values"]["status"], "approved", "{now}");
+    let (s, e) = w
+        .call(
+            &w.asha,
+            Method::PUT,
+            &path,
+            Some(json!({ "values": claim("submitted", 9000), "version": now["version"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    let (s, _) = w.call(&w.asha, Method::DELETE, &path, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
     w.h.drop().await;
 }

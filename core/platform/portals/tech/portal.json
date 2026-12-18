@@ -2613,7 +2613,8 @@
       "label": "Runtime health",
       "kind": "custom",
       "module": "runtime-errors",
-      "group": "Engineering"
+      "group": "Engineering",
+      "admin": true
     },
     {
       "id": "feature-flags",
@@ -2627,14 +2628,16 @@
       "label": "Package updates",
       "kind": "custom",
       "module": "package-updates",
-      "group": "Releases"
+      "group": "Releases",
+      "admin": true
     },
     {
       "id": "environments",
       "label": "Environments",
       "kind": "custom",
       "module": "env-keys",
-      "group": "Releases"
+      "group": "Releases",
+      "admin": true
     },
     {
       "id": "domains",
@@ -2654,40 +2657,46 @@
       "id": "staging-hosts",
       "label": "Staging hosts",
       "kind": "custom",
-      "group": "Domains"
+      "group": "Domains",
+      "admin": true
     },
     {
       "id": "port-mapping",
       "label": "Port mapping",
       "kind": "custom",
-      "group": "Domains"
+      "group": "Domains",
+      "admin": true
     },
     {
       "id": "ssl-certificates",
       "label": "SSL certificates",
       "kind": "custom",
       "module": "ssl-certificates",
-      "group": "Domains"
+      "group": "Domains",
+      "admin": true
     },
     {
       "id": "rate-limits",
       "label": "Rate-limit rules",
       "kind": "custom",
       "module": "rate-limit-rules",
-      "group": "Rate limits"
+      "group": "Rate limits",
+      "admin": true
     },
     {
       "id": "rate-limit-systems",
       "label": "Systems",
       "kind": "custom",
-      "group": "Rate limits"
+      "group": "Rate limits",
+      "admin": true
     },
     {
       "id": "blocked-clients",
       "label": "Blocked clients",
       "kind": "custom",
       "module": "blocked-clients",
-      "group": "Rate limits"
+      "group": "Rate limits",
+      "admin": true
     },
     {
       "id": "login-verifications",
@@ -2708,13 +2717,15 @@
       "label": "Backups",
       "kind": "custom",
       "module": "backups",
-      "group": "Security"
+      "group": "Security",
+      "admin": true
     },
     {
       "id": "secrets",
       "label": "Server keys",
       "kind": "custom",
-      "group": "Security"
+      "group": "Security",
+      "admin": true
     },
     {
       "id": "payments",

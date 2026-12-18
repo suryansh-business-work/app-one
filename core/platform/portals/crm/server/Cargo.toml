@@ -6,11 +6,10 @@ publish.workspace = true
 description = "dashapp.cloud CRM portal: Leads, deals and contacts through the sales pipeline."
 
 [dependencies]
-# Rich text and emails: HTML sanitising (ammonia), MJML rendering (mrml), page scraping (dom_query).
+# Rich text and emails: HTML sanitising (ammonia), MJML rendering (mrml).
 ammonia = "4.2.6"
 axum = "0.8.9"
 base64 = "0.23.1"
-dom_query = "0.30.0"
 futures = "0.3.34"
 mongodb = { version = "3.11.0", default-features = false, features = ["compat-3-0-0", "rustls-tls"] }
 mrml = { version = "7.0.0", default-features = false, features = ["parse", "render"] }

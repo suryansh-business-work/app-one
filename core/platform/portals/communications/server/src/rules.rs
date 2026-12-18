@@ -372,6 +372,8 @@ pub fn clamp_preference_days(input: Option<i64>) -> i64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub email: String,
+    /// The digits of the number a WhatsApp change is about ("" when it has none).
+    pub phone: String,
     pub category: String,
     pub channel: String,
     pub subscribed: bool,
@@ -383,6 +385,7 @@ impl Change {
     pub fn from_values(values: &Map<String, Value>, at_ms: i64) -> Self {
         Self {
             email: text(values, "email").to_lowercase(),
+            phone: phone_digits(&text(values, "phone")),
             category: text(values, "category"),
             channel: {
                 let c = text(values, "channel");
@@ -420,12 +423,83 @@ pub fn opted_out_now(changes: &[Change], channel: &str) -> BTreeMap<String, Vec<
     out
 }
 
-/// May a message of `category` go to `email`? Required categories never read a preference.
-pub fn blocked(changes: &[Change], email: &str, category: &str) -> bool {
-    is_optional_category(category)
-        && opted_out_now(changes, "email")
-            .get(&email.trim().to_lowercase())
-            .is_some_and(|cats| cats.iter().any(|c| c == category))
+/// The address inside `Asha <asha@acme.com>`, or the text itself.
+fn bare_address(to: &str) -> String {
+    let inner = to
+        .rsplit_once('<')
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map_or(to, |(address, _)| address);
+    inner.trim().to_lowercase()
+}
+
+/// A phone number as its digits, without the leading zeros some write before it ("" when it is not a number).
+pub fn phone_digits(raw: &str) -> String {
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches('0');
+    if (7..=15).contains(&digits.len()) {
+        digits.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Two ways of writing one number: with or without the country code.
+fn same_phone(a: &str, b: &str) -> bool {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    !short.is_empty() && (long == short || (short.len() >= 10 && long.ends_with(short)))
+}
+
+/// Has `to` switched messages of `category` off on `channel`? Required categories never read a preference, and only
+/// email and WhatsApp have preferences.
+pub fn blocked(changes: &[Change], channel: &str, to: &str, category: &str) -> bool {
+    if !is_optional_category(category) {
+        return false;
+    }
+    let (email, phone) = (bare_address(to), phone_digits(to));
+    changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.channel == channel
+                && c.category == category
+                && match channel {
+                    "email" => c.email == email,
+                    "whatsapp" => same_phone(&c.phone, &phone),
+                    _ => false,
+                }
+        })
+        .max_by_key(|(i, c)| (c.at_ms, *i))
+        .is_some_and(|(_, c)| !c.subscribed)
+}
+
+/// Who of a message's recipients still gets it, or None when nobody switched it off (the recipients stay as written).
+pub fn still_wanted(
+    changes: &[Change],
+    channel: &str,
+    to: &str,
+    category: &str,
+) -> Option<Vec<String>> {
+    let people: Vec<&str> = to
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let kept: Vec<String> = people
+        .iter()
+        .filter(|p| !blocked(changes, channel, p, category))
+        .map(|p| (*p).to_owned())
+        .collect();
+    (kept.len() < people.len()).then_some(kept)
+}
+
+/// Why a message nobody wants is not sent.
+pub fn opted_out_reason(channel: &str, category: &str) -> String {
+    let kind = if channel == "whatsapp" {
+        "WhatsApp messages"
+    } else {
+        "email"
+    };
+    format!("Opted out of {category} {kind}")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1349,9 +1423,35 @@ mod tests {
         assert_eq!(clamp_call_days(Some(999)), 366);
     }
 
+    #[test]
+    fn whatsapp_preferences_go_by_the_number_however_it_is_written() {
+        assert_eq!(phone_digits("+91 98765-43210"), "919876543210");
+        assert_eq!(phone_digits("098765 43210"), "9876543210");
+        assert_eq!(phone_digits("asha@acme.com"), "");
+        let wa = |phone: &str, subscribed: bool, at: i64| Change {
+            phone: phone_digits(phone),
+            channel: "whatsapp".into(),
+            ..change("asha@x.com", "marketing", subscribed, at, "whatsapp")
+        };
+        let mut changes = vec![wa("98765 43210", false, 10)];
+        assert!(blocked(&changes, "whatsapp", "+919876543210", "marketing"));
+        assert!(!blocked(&changes, "whatsapp", "+919876543211", "marketing"));
+        assert!(!blocked(&changes, "whatsapp", "", "marketing"));
+        assert!(!blocked(&changes, "whatsapp", "+919876543210", "billing"));
+        assert!(!blocked(&changes, "email", "asha@x.com", "marketing"));
+        // The latest change wins, whichever way the number was written.
+        changes.push(wa("+91 98765 43210", true, 20));
+        assert!(!blocked(&changes, "whatsapp", "9876543210", "marketing"));
+        assert_eq!(
+            opted_out_reason("whatsapp", "marketing"),
+            "Opted out of marketing WhatsApp messages"
+        );
+    }
+
     fn change(email: &str, category: &str, subscribed: bool, at: i64, origin: &str) -> Change {
         Change {
             email: email.into(),
+            phone: String::new(),
             category: category.into(),
             channel: "email".into(),
             subscribed,
@@ -1374,11 +1474,27 @@ mod tests {
         let now = opted_out_now(&changes, "email");
         assert!(!now.contains_key("a@x.com"), "came back");
         assert_eq!(now["b@x.com"].len(), 4);
-        assert!(blocked(&changes, "B@x.com ", "marketing"));
-        assert!(!blocked(&changes, "a@x.com", "marketing"));
+        assert!(blocked(&changes, "email", "B@x.com ", "marketing"));
+        assert!(blocked(&changes, "email", "Bina <b@x.com>", "marketing"));
+        assert!(!blocked(&changes, "email", "a@x.com", "marketing"));
+        assert!(!blocked(&changes, "whatsapp", "b@x.com", "marketing"));
+        assert!(!blocked(&changes, "sms", "b@x.com", "marketing"));
+        assert_eq!(
+            still_wanted(&changes, "email", "a@x.com; b@x.com,z@x.com", "marketing"),
+            Some(vec!["a@x.com".to_owned(), "z@x.com".to_owned()])
+        );
+        assert_eq!(
+            still_wanted(&changes, "email", "b@x.com", "marketing"),
+            Some(vec![])
+        );
+        assert_eq!(
+            still_wanted(&changes, "email", "a@x.com", "marketing"),
+            None
+        );
+        assert_eq!(still_wanted(&changes, "email", "", "marketing"), None);
         // Required categories never read a preference.
         let otp = vec![change("d@x.com", "authentication", false, T0, "")];
-        assert!(!blocked(&otp, "d@x.com", "authentication"));
+        assert!(!blocked(&otp, "email", "d@x.com", "authentication"));
 
         let s = preference_summary(&changes, "email", 30, T0 + DAY_MS);
         assert_eq!(s.range_days, 30);

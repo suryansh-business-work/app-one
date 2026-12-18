@@ -96,6 +96,7 @@
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "email", "label": "Email", "type": "email", "required": true, "list": true, "search": true },
+        { "key": "phone", "label": "WhatsApp number", "type": "phone", "search": true, "help": "The number a WhatsApp change is about; WhatsApp messages go by it." },
         { "key": "name", "label": "Name", "type": "text", "search": true },
         { "key": "category", "label": "Category", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "transactional", "label": "Transactional" }, { "value": "authentication", "label": "Authentication" }, { "value": "marketing", "label": "Marketing" }, { "value": "service", "label": "Service" }, { "value": "notification", "label": "Notification" }, { "value": "support", "label": "Support" }, { "value": "billing", "label": "Billing" }, { "value": "legal", "label": "Legal" }] },
         { "key": "channel", "label": "Channel", "type": "select", "required": true, "defaultValue": "email", "list": true, "filter": true, "options": [{ "value": "email", "label": "Email" }, { "value": "whatsapp", "label": "WhatsApp" }] },

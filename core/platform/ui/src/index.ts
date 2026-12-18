@@ -7,6 +7,7 @@ export { useDebounced } from './hooks.ts';
 export { Card, Empty, formatMoney, KeyValues, Loading, Problem, Stat, StatusChip, type Tone } from './kit/display.tsx';
 export { ChartGrid, SpecChart } from './charts/SpecChart.tsx';
 export { FormDialog, type SubmitResult } from './kit/FormDialog.tsx';
+export { RevealNumber } from './kit/RevealNumber.tsx';
 export { MonthCalendar, type CalendarEvent } from './kit/MonthCalendar.tsx';
 export { canMove, descendants, TreeEditor, type TreeNode } from './kit/TreeEditor.tsx';
 export { check, zodErrors, type Checked } from './kit/validation.ts';

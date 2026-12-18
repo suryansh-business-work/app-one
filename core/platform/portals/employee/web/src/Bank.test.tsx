@@ -9,7 +9,7 @@ const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
 
 const proof = { key: 'acme/bank-changes/cheque.pdf', name: 'cheque.pdf', size: 1200, type: 'application/pdf' };
-const pending = record({ accountName: 'Asha Rao', accountNumber: '123456789012', ifsc: 'ICIC0000001', status: 'pending' }, { id: 'b1' });
+const pending = record({ accountName: 'Asha Rao', accountNumber: '•••• 9012', ifsc: 'ICIC0000001', status: 'pending' }, { id: 'b1' });
 const page = () => renderPage(<Bank title="Bank account" />, { session: member });
 
 describe('Bank account', () => {

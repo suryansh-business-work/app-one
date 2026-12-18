@@ -36,6 +36,7 @@ pub(crate) mod testdata;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod values;
+pub mod vault;
 pub mod views;
 
 use auth::Auth;

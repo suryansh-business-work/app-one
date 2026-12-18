@@ -47,6 +47,8 @@ export type PersonPreferences = {
 };
 export type PreferenceInput = {
   email: string;
+  /** The number a WhatsApp change is about ('' for email). */
+  phone: string;
   name: string;
   category: string;
   channel: 'email' | 'whatsapp';

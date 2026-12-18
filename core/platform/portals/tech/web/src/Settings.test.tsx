@@ -62,6 +62,13 @@ describe('Settings', () => {
     expect(api.to(`PUT ${TECH}/settings/authentication`)[0]?.body).toEqual({ jwtNoExpiry: true, jwtExpiresIn: null });
   });
 
+  it("leaves the platform team's sections out for an organization", async () => {
+    mockApi({ [`GET ${TECH}/settings`]: { settings: { deletions: settings.deletions }, canManage: true } });
+    renderPage(<Settings title="Settings" />, options());
+    expect(await screen.findByLabelText('Days before an account is deleted')).toHaveValue(30);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Account deletions', 'Table API']);
+  });
+
   it('keeps the settings read-only for members', async () => {
     mockApi({ [`GET ${TECH}/settings`]: { settings, canManage: false } });
     renderPage(<Settings title="Settings" />, options(member));

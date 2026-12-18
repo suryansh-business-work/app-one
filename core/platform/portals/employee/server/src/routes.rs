@@ -9,18 +9,19 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use portal_engine::calendar::total_days;
 use portal_engine::def::Dir;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, Outcome, RecordView, Records};
+use portal_engine::seal;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-/// The routes; the extension itself holds no state.
-pub fn router(_ext: Arc<Employee>) -> Router<AppState> {
+/// The routes; the bank change seals its account number with the extension's key.
+pub fn router(ext: Arc<Employee>) -> Router<AppState> {
     Router::new()
         .route("/o/{org}/me", get(me))
         .route("/o/{org}/me/contact", put(contact))
@@ -32,6 +33,7 @@ pub fn router(_ext: Arc<Employee>) -> Router<AppState> {
         .route("/o/{org}/me/calendar", get(calendar))
         .route("/o/{org}/me/targets/{id}/submit", post(submit_target))
         .route("/o/{org}/me/bank-changes", post(bank_change))
+        .layer(Extension(ext))
 }
 
 const NO_RECORD: &str = "HR has not added your employee record yet";
@@ -594,7 +596,7 @@ async fn submit_target(
 
 async fn bank_change(
     State(state): State<AppState>,
-
+    Extension(ext): Extension<Arc<Employee>>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(input): Json<BankInput>,
@@ -623,10 +625,15 @@ async fn bank_change(
     if rules::same_account(&profile.values, &number, &ifsc) {
         return Err(refuse("This is already your salary account"));
     }
-    values.insert(
-        "employee".into(),
-        json!(text(&profile.values, "email").unwrap_or(email.clone())),
-    );
+    let employee = text(&profile.values, "email").unwrap_or(email.clone());
+    // The record, its events and the audit log carry the masked number and one only HR can open.
+    let sealed = ext
+        .transit
+        .seal_text(&number, &seal::bank_transit_place(&org, &employee))
+        .map_err(|e| ApiError::internal(&format!("bank change: {e}")))?;
+    values.insert("accountNumber".into(), json!(seal::mask(&number)));
+    values.insert("accountSealed".into(), json!(sealed));
+    values.insert("employee".into(), json!(employee));
     values.insert("employeeName".into(), json!(text(&profile.values, "name")));
     values.insert("status".into(), json!("pending"));
     let made = records

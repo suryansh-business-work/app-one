@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member } from './fixtures.ts';
 import { SendMoney } from './SendMoney.tsx';
 
-const queued = record({ recipient: 'Studio Nine', category: 'adjustment', reason: 'Overcharged', amount: 2500, method: 'neft', status: 'queued' }, { id: 't1' });
+const queued = record({ recipient: 'Studio Nine', category: 'adjustment', reason: 'Overcharged', amount: 2500, method: 'neft', accountHolder: 'Studio Nine LLP', accountNumber: '•••• 7766', ifsc: 'SBIN0000001', status: 'queued' }, { id: 't1' });
 const account = { id: 'w9', payee: 'Studio Nine', payeeEmail: 'hello@studio9.in', method: 'neft', holder: 'Studio Nine LLP', account: '••••7766', ifsc: 'SBIN0000001' };
 const page = (session = admin) => renderPage(<SendMoney title="Send money" />, { session, definition });
 const routes = (over: Record<string, unknown> = {}) => ({
@@ -122,11 +122,13 @@ describe('SendMoney', () => {
   });
 
   it('records a queued transfer as paid only with the bank reference', async () => {
-    const api = mockApi(routes({ [`POST ${FIN}/transfers/t1/settle`]: { record: queued } }));
+    const api = mockApi(routes({ [`POST ${FIN}/transfers/t1/settle`]: { record: queued }, [`POST ${FIN}/transfers/t1/account`]: { accountNumber: '99887766' } }));
     page();
     const table = await screen.findByRole('table', { name: 'Queued' });
     await userEvent.click(within(table).getByRole('button', { name: 'Record outcome' }));
     const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+    expect(await within(dialog).findByText('99887766')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR123');

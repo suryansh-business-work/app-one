@@ -716,6 +716,18 @@ impl Records {
         bson::to_bson(values).map_err(|e| ApiError::internal(&e))
     }
 
+    /// Lets the portal's extension look at a write that does not come from its own routes
+    /// ([`crate::extension::Extension::before_write`]); answers the values to save.
+    pub(crate) async fn prepare(
+        &self,
+        mut draft: crate::extension::Draft,
+    ) -> ApiResult<Map<String, Value>> {
+        if let Some(ext) = self.ext.clone() {
+            ext.before_write(self, &mut draft).await?;
+        }
+        Ok(draft.values)
+    }
+
     pub async fn create(
         &self,
         org: &str,

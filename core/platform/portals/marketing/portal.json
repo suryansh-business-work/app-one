@@ -445,6 +445,8 @@
   ],
   "reactions": [
     {"on":"communications.messages.updated","when":[{"field":"status","op":"in","value":["sent","failed"]}],"action":"update","module":"tasks","set":{"status":"$values.status","doneAt":"$values.sentAt","note":"$values.error"}},
+    {"on":"communications.messages.updated","when":[{"field":"status","op":"eq","value":"skipped"}],"action":"update","module":"tasks","set":{"status":"cancelled","note":"$values.error"}},
+    {"on":"communications.messages.created","when":[{"field":"status","op":"eq","value":"skipped"}],"action":"update","module":"tasks","set":{"status":"cancelled","note":"$values.error"}},
     {
       "on": "integrations.deliveries.created",
       "when": [{ "field": "status", "op": "in", "value": ["published", "failed"] }],

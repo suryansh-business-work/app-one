@@ -12,7 +12,7 @@ The HR desk: people, pay, leave and payroll. Only the organization's owners and 
 | team-structures, team-seats | Org-chart editor: seats form a tree. Each seat is filled, vacant or optional and has a monthly cost. |
 | leave, leave-types, holidays, leave-adjustments | Leave requests come in from the Employee portal. HR also keeps the leave types, holidays and manual balance changes. |
 | payroll-runs, payroll-lines | One run per month. Each run has one line per employee, with breakdown, adjustments, holds, issues and published status. |
-| bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number once the extension has sealed it. |
+| bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. |
 | targets, candidates, reviews | Monthly targets, the hiring pipeline (every careers-page application from the Website portal arrives as an `applied` candidate) and reviews. |
 | settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, and the salary template. |
 
@@ -44,13 +44,15 @@ The extension also listens to the leave-request events and refreshes that person
 | Payroll runs | `GET` and `POST payroll/runs`<br>`GET` and `DELETE payroll/runs/{id}`<br>`POST payroll/runs/{id}/{recompute, approve, return, release}` |
 | Payroll lines | `POST payroll/lines/{id}/adjustments`<br>`DELETE payroll/lines/{id}/adjustments/{index}`<br>`POST payroll/lines/{id}/{hold, unhold}` |
 
+Nobody in HR decides about themselves: their own bank change or account, pay, leave, leave balance and salary line (adjustments, hold) answer 403 and wait for another owner or admin. When the organization has no other owner or admin, they may.
+
 Members get 403 on every route. Only the organization's owners and admins (and platform admins) can use the two reveal routes to see full account numbers.
 
 ### Bank account numbers
 
 - Full account numbers are sealed at rest with AES-256-GCM (`portal_engine::seal`, shared with Integrations) in the `_bank_vault` collection, bound to the organization, module and record (`<org>|employees|<id>`), so a copied value does not open anywhere else.
 - The key is `HR_SEAL_KEY`: 32 random bytes, base64 (`openssl rand -base64 32`). The portal does not start without it; `PORTAL_DEV=1` uses a fixed development key. Losing the key loses the stored numbers (HR re-enters them).
-- Records keep only the masked tail (`•••• 9012`): `employees.bankAccountMasked`, and a bank change's `accountNumber`, which the extension seals and masks as soon as the reaction has saved it.
+- Records keep only the masked tail (`•••• 9012`): `employees.bankAccountMasked`, and a bank change's `accountNumber`. The Employee portal sends that number sealed with `BANK_TRANSIT_KEY` (the same key in both portals, required here too); the extension opens it and puts it in the vault.
 - Hiring, `POST employees/{id}/bank` and approving a bank change seal the new number. At start, numbers left in plain text by earlier versions are sealed and removed from the records.
 - Every reveal is written to `_bank_reveals` (who, when, which record) and to the employee's history (`bank-revealed`), so it also reaches the Logs portal.
 - The web shows the masked number with a Reveal button for owners and admins.

@@ -11,6 +11,7 @@ use crate::oauth::value_str;
 use crate::store::Conn;
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// The Messages API version this adapter is written against.
 const ANTHROPIC_VERSION: &str = "2026-10-21";
@@ -26,6 +27,10 @@ const ANTHROPIC_FALLBACK_MODELS: [&str; 6] = [
 ];
 /// Anthropic requires a limit; thinking counts against it, so leave room.
 const ANTHROPIC_MAX_TOKENS: u32 = 8192;
+/// Added to the length a portal asks for, so thinking does not eat the answer.
+const THINKING_ROOM: u32 = 4096;
+/// A portal waits at most 120 seconds for an answer (`portal_engine::ai`), so a call gets a little less.
+const ASK_TIMEOUT: Duration = Duration::from_secs(110);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
@@ -249,18 +254,75 @@ pub async fn test(ctx: &Ctx, conn: &mut Conn) -> Result<String, String> {
     }
 }
 
+/// One question to a model.
+#[derive(Debug, Clone, Default)]
+pub struct Ask {
+    /// Rules the model follows ("" for none).
+    pub system: String,
+    pub prompt: String,
+    /// A model instead of the connection's own ("" for the connection's).
+    pub model: String,
+    /// The longest answer wanted, in tokens.
+    pub max_tokens: Option<u32>,
+}
+
+/// What the model answered and what it took.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub reference: String,
+    pub model: String,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+}
+
 /// Sends one prompt and returns the answer as the delivery's detail.
 pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String> {
-    let model = conn.cfg("model");
+    let a = ask(
+        ctx,
+        conn,
+        &Ask {
+            prompt: prompt.to_owned(),
+            ..Ask::default()
+        },
+    )
+    .await?;
+    Ok(Sent {
+        detail: Some(a.text),
+        ..Sent::new(a.reference, "completed")
+    })
+}
+
+/// The first of `keys` in the provider's usage block that is a number.
+fn tokens(usage: &Value, keys: &[&str]) -> u64 {
+    keys.iter().find_map(|k| usage[*k].as_u64()).unwrap_or(0)
+}
+
+const CUT_OFF: &str = "the answer was too long and was cut off. Ask for less at a time.";
+
+/// Asks the connection's provider and waits for the whole answer.
+pub async fn ask(ctx: &Ctx, conn: &Conn, ask: &Ask) -> Result<Answer, String> {
+    let model = if ask.model.trim().is_empty() {
+        conn.cfg("model")
+    } else {
+        ask.model.trim().to_owned()
+    };
+    let (prompt, system) = (ask.prompt.as_str(), ask.system.trim());
     let name = &conn.provider.name;
     let fail = |e: String| format!("{name}: {e}");
-    let (reference, answer) = match conn.provider.id.as_str() {
+    let call = |req: reqwest::RequestBuilder| call(req.timeout(ASK_TIMEOUT));
+    let (reference, answer, tokens_in, tokens_out) = match conn.provider.id.as_str() {
         "anthropic" => {
             let mut body = json!({
                 "model": model,
-                "max_tokens": ANTHROPIC_MAX_TOKENS,
+                "max_tokens": ask.max_tokens.map_or(ANTHROPIC_MAX_TOKENS, |n| {
+                    n.saturating_add(THINKING_ROOM).max(ANTHROPIC_MAX_TOKENS)
+                }),
                 "messages": [{ "role": "user", "content": prompt }],
             });
+            if !system.is_empty() {
+                body["system"] = json!(system);
+            }
             let mut req = anthropic(ctx, conn, Method::POST, "/v1/messages");
             if ANTHROPIC_FALLBACK_MODELS.contains(&model.as_str()) {
                 body["fallbacks"] = json!("default");
@@ -270,6 +332,9 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
             if v["stop_reason"] == "refusal" {
                 return Err(format!("{name}: the model declined this prompt."));
             }
+            if v["stop_reason"] == "max_tokens" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = v["content"]
                 .as_array()
                 .into_iter()
@@ -278,9 +343,20 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                 .map(|b| value_str(&b["text"]))
                 .collect::<Vec<_>>()
                 .join("");
-            (value_str(&v["id"]), text)
+            let usage = &v["usage"];
+            (
+                value_str(&v["id"]),
+                text,
+                tokens(usage, &["input_tokens"]),
+                tokens(usage, &["output_tokens"]),
+            )
         }
         "gemini" => {
+            let mut body =
+                json!({ "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] });
+            if !system.is_empty() {
+                body["systemInstruction"] = json!({ "parts": [{ "text": system }] });
+            }
             let v = call(
                 gemini(
                     ctx,
@@ -288,7 +364,7 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     Method::POST,
                     &format!("/models/{model}:generateContent"),
                 )
-                .json(&json!({ "contents": [{ "role": "user", "parts": [{ "text": prompt }] }] })),
+                .json(&body),
             )
             .await
             .map_err(fail)?;
@@ -299,6 +375,9 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     value_str(&v["promptFeedback"]["blockReason"])
                 ));
             }
+            if candidate["finishReason"] == "MAX_TOKENS" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = candidate["content"]["parts"]
                 .as_array()
                 .into_iter()
@@ -307,7 +386,13 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                 .map(|p| value_str(&p["text"]))
                 .collect::<Vec<_>>()
                 .join("");
-            (value_str(&v["responseId"]), text)
+            let usage = &v["usageMetadata"];
+            (
+                value_str(&v["responseId"]),
+                text,
+                tokens(usage, &["promptTokenCount"]),
+                tokens(usage, &["candidatesTokenCount"]) + tokens(usage, &["thoughtsTokenCount"]),
+            )
         }
         _ => {
             let (_, shape) = openai_like(conn)
@@ -315,6 +400,9 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
             let v = match shape {
                 Shape::Responses => {
                     let mut body = json!({ "model": model, "input": prompt });
+                    if !system.is_empty() {
+                        body["instructions"] = json!(system);
+                    }
                     if conn.provider.id == "perplexity" {
                         body["tools"] = json!([{ "type": "web_search" }]);
                     }
@@ -334,11 +422,13 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
                     .await
                 }
                 Shape::Chat => {
+                    let mut messages = vec![json!({ "role": "user", "content": prompt })];
+                    if !system.is_empty() {
+                        messages.insert(0, json!({ "role": "system", "content": system }));
+                    }
                     call(
-                        openai(ctx, conn, Method::POST, "/chat/completions")?.json(&json!({
-                            "model": model,
-                            "messages": [{ "role": "user", "content": prompt }],
-                        })),
+                        openai(ctx, conn, Method::POST, "/chat/completions")?
+                            .json(&json!({ "model": model, "messages": messages })),
                     )
                     .await
                 }
@@ -347,19 +437,31 @@ pub async fn prompt(ctx: &Ctx, conn: &Conn, prompt: &str) -> Result<Sent, String
             if let Some(e) = embedded_error(&v) {
                 return Err(format!("{name}: {e}"));
             }
+            if v["status"] == "incomplete" || v["choices"][0]["finish_reason"] == "length" {
+                return Err(format!("{name}: {CUT_OFF}"));
+            }
             let text = match shape {
                 Shape::Responses => responses_text(&v),
                 Shape::Chat => chat_text(&v),
             };
-            (value_str(&v["id"]), text)
+            let usage = &v["usage"];
+            (
+                value_str(&v["id"]),
+                text,
+                tokens(usage, &["input_tokens", "prompt_tokens"]),
+                tokens(usage, &["output_tokens", "completion_tokens"]),
+            )
         }
     };
     if answer.trim().is_empty() {
         return Err(format!("{name} returned an empty answer."));
     }
-    Ok(Sent {
-        detail: Some(answer),
-        ..Sent::new(reference, "completed")
+    Ok(Answer {
+        text: answer,
+        reference,
+        model,
+        tokens_in,
+        tokens_out,
     })
 }
 

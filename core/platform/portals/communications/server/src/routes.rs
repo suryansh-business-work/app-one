@@ -314,7 +314,7 @@ async fn send(
     if name.is_empty() {
         return Err(invalid(&[("template", "Choose a template".to_owned())]));
     }
-    let to = b.to.trim().to_owned();
+    let mut to = b.to.trim().to_owned();
     let language = if b.language.trim().is_empty() {
         "en".to_owned()
     } else {
@@ -356,7 +356,7 @@ async fn send(
             let r = rendered(&t.values, frag, &vars);
             let category = rules::message_category(&rules::text(&t.values, "category")).to_owned();
             let changes = changes(records, &org).await?;
-            let people = rules::addresses(&to);
+            let wanted = rules::still_wanted(&changes, "email", &to, &category);
             if to.is_empty() {
                 (
                     t.values.clone(),
@@ -366,17 +366,17 @@ async fn send(
                 )
             } else if let Some(e) = r.errors.first().cloned().or_else(|| too_long(&r)) {
                 (t.values.clone(), "failed", e, Some(r))
-            } else if people
-                .iter()
-                .all(|p| rules::blocked(&changes, p, &category))
-            {
+            } else if wanted.as_ref().is_some_and(Vec::is_empty) {
                 (
                     t.values.clone(),
                     "skipped",
-                    format!("Opted out of {category} email"),
+                    rules::opted_out_reason("email", &category),
                     Some(r),
                 )
             } else {
+                if let Some(kept) = wanted {
+                    to = kept.join(", ");
+                }
                 (t.values.clone(), "queued", String::new(), Some(r))
             }
         }
@@ -400,7 +400,7 @@ async fn send(
 }
 
 /// Every preference change, oldest first.
-async fn changes(records: &Records, org: &str) -> ApiResult<Vec<Change>> {
+pub async fn changes(records: &Records, org: &str) -> ApiResult<Vec<Change>> {
     Ok(every(records, org, "preference-changes")
         .await?
         .iter()
@@ -490,6 +490,8 @@ struct ChangeBody {
     #[serde(default)]
     email: String,
     #[serde(default)]
+    phone: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     category: String,
@@ -524,6 +526,12 @@ async fn change_preference(
     if email.is_none() {
         errors.push(("email", "Enter one valid email address".to_owned()));
     }
+    if b.channel == "whatsapp" && rules::phone_digits(&b.phone).is_empty() {
+        errors.push((
+            "phone",
+            "Enter the WhatsApp number this is about".to_owned(),
+        ));
+    }
     let category = b.category.trim();
     if !rules::is_preference_category(category) {
         errors.push((
@@ -551,6 +559,9 @@ async fn change_preference(
         }
     };
     put(&mut values, "name", &b.name);
+    if b.channel == "whatsapp" {
+        put(&mut values, "phone", &b.phone);
+    }
     values.insert("category".into(), json!(category));
     values.insert(
         "channel".into(),

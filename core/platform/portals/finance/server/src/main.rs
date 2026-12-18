@@ -4,6 +4,7 @@
 //! the expense dashboard and the profit calculator, and the alerts its alert rules raise.
 
 mod alerts;
+mod bank;
 mod dashboard;
 mod money;
 mod routes;
@@ -15,12 +16,28 @@ mod tests;
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::records::Records;
+use portal_engine::seal::Sealer;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-pub struct Finance;
+/// The Finance extension; `sealer` (`FINANCE_SEAL_KEY`) seals the account numbers money goes to (`bank.rs`).
+pub struct Finance {
+    pub sealer: Sealer,
+}
 
 impl Extension for Finance {
+    fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let moved = bank::migrate(records, &self.sealer)
+                .await
+                .map_err(|e| e.message)?;
+            if moved > 0 {
+                tracing::info!(moved, "sealed stored bank account numbers");
+            }
+            Ok(())
+        })
+    }
+
     /// Finance's own record events that may raise an alert (`alerts::EVENTS`).
     fn bindings(&self) -> Vec<String> {
         alerts::EVENTS.iter().map(|e| (*e).to_owned()).collect()
@@ -47,5 +64,15 @@ impl Extension for Finance {
 const DEFINITION: &str = include_str!("../../portal.json");
 
 fn main() -> ExitCode {
-    portal_engine::run_with(DEFINITION, Some(Arc::new(Finance)))
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return portal_engine::run_with(DEFINITION, None);
+    }
+    let sealer = match Sealer::from_env(bank::KEY_VAR) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    portal_engine::run_with(DEFINITION, Some(Arc::new(Finance { sealer })))
 }

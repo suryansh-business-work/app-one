@@ -399,7 +399,22 @@ async fn the_business_dashboards_read_records() {
         ),
         (json!(400.0), json!(300.0))
     );
-    let (_, testing) = w.get("/analytics/board/testing?days=7&suite=unit").await;
+    assert_eq!(
+        w.get("/analytics/board/testing?days=7").await.0,
+        StatusCode::FORBIDDEN,
+        "test runs are the platform team's"
+    );
+    let root = sso("root@dashapp.cloud", true);
+    let board = async |q: &str| {
+        w.h.call(
+            Method::GET,
+            &format!("/api/o/{ORG}/analytics/board/testing?{q}"),
+            None,
+            Some(&root),
+        )
+        .await
+    };
+    let (_, testing) = board("days=7&suite=unit").await;
     assert_eq!(tile(&testing, "testing-run-pass-rate")["value"], 50.0);
     assert_eq!(tile(&testing, "testing-test-pass-rate")["value"], 90.0);
     assert_eq!(tile(&testing, "testing-coverage")["value"], 80.0);
@@ -407,10 +422,7 @@ async fn the_business_dashboards_read_records() {
         w.get("/analytics/board/pets?days=7").await.0,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(
-        w.get("/analytics/board/testing?suite=load").await.0,
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(board("suite=load").await.0, StatusCode::BAD_REQUEST);
     w.h.drop().await;
 }
 

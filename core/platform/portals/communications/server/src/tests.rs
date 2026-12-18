@@ -307,6 +307,94 @@ async fn sends_log_what_was_not_sent_and_why() {
     w.h.drop().await;
 }
 
+/// Campaigns, sequences, retries and hand-written messages: whoever queues it, an opt-out is obeyed.
+#[tokio::test]
+async fn every_queued_message_obeys_the_opt_outs() {
+    let (w, _, _) = world().await;
+    for body in [
+        json!({ "email": "ravi@acme.com", "category": "marketing", "subscribed": false }),
+        json!({ "email": "ravi@acme.com", "phone": "+91 98765 43210", "channel": "whatsapp", "category": "marketing", "subscribed": false }),
+    ] {
+        let (s, r) = w.post("/preferences", body).await;
+        assert_eq!(s, StatusCode::CREATED, "{r}");
+    }
+    let values = |channel: &str, category: &str, to: &str, status: &str| json!({ "recipient": to, "channel": channel, "category": category, "subject": "Sale", "body": "Hello", "status": status, "origin": "manual" });
+    let post = async |v: Value| {
+        let (s, r) = w.post("/m/messages", json!({ "values": v })).await;
+        assert_eq!(s, StatusCode::CREATED, "{r}");
+        r
+    };
+    let r = post(values("email", "marketing", "ravi@acme.com", "queued")).await;
+    assert_eq!(r["values"]["status"], "skipped");
+    assert_eq!(r["values"]["error"], "Opted out of marketing email");
+    // The others still get it; Ravi is taken out.
+    let r = post(values(
+        "email",
+        "marketing",
+        "asha@acme.com, Ravi@acme.com; meera@acme.com",
+        "queued",
+    ))
+    .await;
+    assert_eq!(r["values"]["status"], "queued");
+    assert_eq!(r["values"]["recipient"], "asha@acme.com, meera@acme.com");
+    // WhatsApp goes by the number, however it is written; other numbers and required kinds are untouched.
+    let r = post(values("whatsapp", "marketing", "9876543210", "queued")).await;
+    assert_eq!(r["values"]["status"], "skipped");
+    assert_eq!(
+        r["values"]["error"],
+        "Opted out of marketing WhatsApp messages"
+    );
+    for (channel, category, to) in [
+        ("whatsapp", "marketing", "+919876500000"),
+        ("whatsapp", "billing", "+919876543210"),
+        ("email", "billing", "ravi@acme.com"),
+        ("sms", "marketing", "+919876543210"),
+    ] {
+        let r = post(values(channel, category, to, "queued")).await;
+        assert_eq!(r["values"]["status"], "queued", "{channel} {category} {to}");
+    }
+    // A draft is not a send; queuing it is.
+    let draft = post(values("email", "marketing", "ravi@acme.com", "draft")).await;
+    assert_eq!(draft["values"]["status"], "draft");
+    let (s, r) = w
+        .call(
+            Method::PUT,
+            &format!("/m/messages/{}", draft["id"].as_str().unwrap()),
+            Some(json!({ "version": draft["version"], "values": values("email", "marketing", "ravi@acme.com", "queued") })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["values"]["status"], "skipped");
+    // A campaign of another portal comes in through a reaction.
+    w.h.send(portal_engine::events::Envelope::new(
+        "crm.broadcast-messages.created",
+        "crm",
+        ORG,
+        "asha@acme.com",
+        0,
+        json!({ "id": "b1", "title": "Sale", "values": { "recipient": "ravi@acme.com", "channel": "email", "subject": "Sale", "body": "Hello", "status": "queued" } }),
+    ))
+    .await;
+    let from_crm = w
+        .messages()
+        .await
+        .into_iter()
+        .find(|m| m["source"] == "crm.broadcast-messages:b1")
+        .expect("the campaign's message is logged");
+    assert_eq!(from_crm["values"]["status"], "skipped");
+
+    // A WhatsApp change needs the number it is about.
+    let (s, r) = w
+        .post(
+            "/preferences",
+            json!({ "email": "ravi@acme.com", "channel": "whatsapp", "category": "marketing", "subscribed": false }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r["fields"]["phone"].is_string(), "{r}");
+    w.h.drop().await;
+}
+
 #[tokio::test]
 async fn records_preference_changes_and_reports_them() {
     let (w, _, _) = world().await;

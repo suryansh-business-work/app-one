@@ -9,6 +9,8 @@ use portal_engine::values::FieldErrors;
 use serde_json::{Map, Value, json};
 
 pub const SECTIONS: [&str; 4] = ["rate-limits", "authentication", "deletions", "backups"];
+/// The sections about what dashapp runs for everyone: only its platform team sees and changes them.
+pub const PLATFORM: [&str; 3] = ["rate-limits", "authentication", "backups"];
 
 pub const DEFAULT_MESSAGE: &str = "Too many requests. Please slow down and try again shortly.";
 pub const RETENTION_MIN: i64 = 1;

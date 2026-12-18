@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use mongodb::bson::{Document, doc};
 use portal_engine::events::Envelope;
 use portal_engine::records::Actor;
-use portal_engine::seal::Sealer;
+use portal_engine::seal::{BANK_TRANSIT_VAR, Sealer, bank_transit_place};
 use portal_engine::testing::{Harness, member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -23,10 +23,16 @@ struct World {
     owner: String,
 }
 
-/// The extension with a fixed test key.
+/// The key the Employee portal seals with.
+fn transit() -> Sealer {
+    Sealer::from_base64(&STANDARD.encode([5_u8; 32]), BANK_TRANSIT_VAR).unwrap()
+}
+
+/// The extension with fixed test keys.
 fn test_hr() -> Hr {
     Hr {
         sealer: Sealer::from_base64(&STANDARD.encode([9_u8; 32]), crate::bank::KEY_VAR).unwrap(),
+        transit: transit(),
     }
 }
 
@@ -393,7 +399,7 @@ async fn vault_text(w: &World) -> String {
     let rows: Vec<Document> = futures::TryStreamExt::try_collect(
         w.h.records
             .db
-            .collection::<Document>(crate::bank::VAULT)
+            .collection::<Document>(portal_engine::vault::VAULT)
             .find(doc! {})
             .await
             .unwrap(),
@@ -439,7 +445,7 @@ async fn bank_numbers_are_sealed_and_revealed_only_to_owners_and_admins() {
     let reveals =
         w.h.records
             .db
-            .collection::<Document>(crate::bank::REVEALS)
+            .collection::<Document>(portal_engine::vault::REVEALS)
             .count_documents(doc! { "orgId": ORG, "record": &asha })
             .await
             .unwrap();
@@ -542,6 +548,62 @@ async fn bank_changes_from_the_employee_portal_are_sealed_on_arrival() {
 }
 
 #[tokio::test]
+async fn a_number_the_employee_portal_sealed_opens_only_for_hr() {
+    let w = world().await;
+    w.hire("Asha Rao", "asha@acme.com", false).await;
+    let change = |id: &str, sealed: &str| {
+        Envelope::new(
+            "employee.bank-changes.created",
+            "employee",
+            ORG,
+            "asha@acme.com",
+            0,
+            json!({ "id": id, "title": "Asha Rao", "changed": [], "source": null, "values": {
+                "employee": "asha@acme.com", "employeeName": "Asha Rao", "accountName": "Asha Rao",
+                "accountNumber": "•••• 7777", "accountSealed": sealed, "ifsc": "ICIC0000001", "status": "pending" } }),
+        )
+    };
+    let sealed = transit()
+        .seal_text("999988887777", &bank_transit_place(ORG, "asha@acme.com"))
+        .unwrap();
+    w.h.send(change("bc1", &sealed)).await;
+    let req =
+        w.h.records
+            .find_by_source(ORG, "bank-requests", "employee.bank-changes:bc1")
+            .await
+            .unwrap()
+            .expect("the reaction made the request");
+    assert_eq!(req.values["accountNumber"], "•••• 7777");
+    let (s, r) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &format!("/bank-requests/{}/reveal", req.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["accountNumber"], "999988887777");
+
+    // A number sealed for someone else does not open, and nothing is put on file.
+    let other = transit()
+        .seal_text("111122223333", &bank_transit_place(ORG, "ravi@acme.com"))
+        .unwrap();
+    let hr = test_hr();
+    let moved = change("bc1", &other);
+    assert!(
+        crate::bank::on_change(&w.h.records, &hr.sealer, &hr.transit, &moved)
+            .await
+            .is_err()
+    );
+    let on_file = crate::bank::number(&w.h.records, &hr.sealer, ORG, "bank-requests", &req.id)
+        .await
+        .unwrap();
+    assert_eq!(on_file.as_deref(), Some("999988887777"));
+    w.h.drop().await;
+}
+
+#[tokio::test]
 async fn plain_numbers_from_before_sealing_are_sealed_at_start() {
     let w = world().await;
     let asha = w.hire("Asha Rao", "asha@acme.com", false).await;
@@ -603,5 +665,54 @@ async fn plain_numbers_from_before_sealing_are_sealed_at_start() {
         )
         .await;
     assert_eq!(shown["accountNumber"], "111122223333");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn hr_people_do_not_decide_about_themselves_when_someone_else_can() {
+    let w = world().await;
+    let me = w.hire("Hema Das", "hr@acme.com", true).await;
+    let bank = json!({ "accountName": "Hema Das", "accountNumber": "111122223333", "ifsc": "HDFC0001234", "reason": "New account" });
+    let pay = json!({ "effectiveFrom": "2026-01-01", "reason": "revision", "currency": "INR",
+        "lines": [{ "label": "Basic", "kind": "earning", "amount": 900000 }] });
+    let (_, run) = w.post("/payroll/runs", json!({ "month": "2024-03" })).await;
+    let line = run["lines"][0]["id"].as_str().unwrap().to_owned();
+    let request = w
+        .seed("bank-requests", json!({ "employee": "hr@acme.com", "accountName": "Hema Das", "accountNumber": "111122223333", "ifsc": "HDFC0001234", "status": "pending" }))
+        .await;
+    for (path, body) in [
+        (format!("/employees/{me}/bank"), bank.clone()),
+        (format!("/employees/{me}/compensation"), pay.clone()),
+        (
+            format!("/payroll/lines/{line}/adjustments"),
+            json!({ "label": "Bonus", "kind": "earning", "amount": 5000 }),
+        ),
+        (
+            format!("/payroll/lines/{line}/hold"),
+            json!({ "reason": "Later" }),
+        ),
+        (
+            format!("/bank-requests/{request}/decision"),
+            json!({ "approve": true }),
+        ),
+    ] {
+        let (s, e) = w.post(&path, body.clone()).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {e}");
+        assert!(
+            e["error"]
+                .as_str()
+                .unwrap()
+                .contains("Another owner or admin"),
+            "{e}"
+        );
+        // Someone else in charge may.
+        let (s, e) = w.call(&w.owner, Method::POST, &path, Some(body)).await;
+        assert!(s.is_success(), "{path}: {s} {e}");
+    }
+    // In a one-person business there is nobody else to ask.
+    w.h.send(member_event(ORG, "olga@acme.com", "member", &["hr"], 2))
+        .await;
+    let (s, e) = w.post(&format!("/employees/{me}/bank"), bank).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
     w.h.drop().await;
 }

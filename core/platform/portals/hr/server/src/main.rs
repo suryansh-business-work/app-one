@@ -14,7 +14,7 @@ use mongodb::bson::{Bson, doc};
 use portal_engine::events::Envelope;
 use portal_engine::extension::{BoxFuture, Extension};
 use portal_engine::records::{Actor, Records};
-use portal_engine::seal::Sealer;
+use portal_engine::seal::{BANK_TRANSIT_VAR, Sealer};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,9 +28,11 @@ const LEAVE_EVENTS: [&str; 2] = [
 /// Who the background work acts as.
 const SYSTEM: &str = "hr@events";
 
-/// The HR extension; `sealer` seals bank account numbers (`bank.rs`).
+/// The HR extension; `sealer` seals bank account numbers (`bank.rs`), `transit` opens the ones that the Employee
+/// portal sealed for HR (`BANK_TRANSIT_KEY`, in these two portals only).
 pub struct Hr {
     pub sealer: Sealer,
+    pub transit: Sealer,
 }
 
 impl Extension for Hr {
@@ -70,7 +72,7 @@ impl Extension for Hr {
     ) -> BoxFuture<'a, Result<(), String>> {
         async move {
             if ev.kind == bank::CHANGE_EVENT {
-                return bank::on_change(records, &self.sealer, ev)
+                return bank::on_change(records, &self.sealer, &self.transit, ev)
                     .await
                     .map_err(|e| e.message);
             }
@@ -128,12 +130,14 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         return portal_engine::run_with(DEFINITION, None);
     }
-    let sealer = match Sealer::from_env(bank::KEY_VAR) {
-        Ok(s) => s,
+    let keys = Sealer::from_env(bank::KEY_VAR)
+        .and_then(|sealer| Ok((sealer, Sealer::from_env(BANK_TRANSIT_VAR)?)));
+    let (sealer, transit) = match keys {
+        Ok(k) => k,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
-    portal_engine::run_with(DEFINITION, Some(Arc::new(Hr { sealer })))
+    portal_engine::run_with(DEFINITION, Some(Arc::new(Hr { sealer, transit })))
 }

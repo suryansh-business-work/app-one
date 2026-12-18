@@ -162,6 +162,18 @@ pub enum Writes {
     Extension,
 }
 
+impl PortalDef {
+    /// Is `module` only for platform admins? So when it has sections and every one of them is `admin`.
+    pub fn admin_only(&self, module: &str) -> bool {
+        let mut shown = self
+            .sections
+            .iter()
+            .filter(|s| s.module.as_deref() == Some(module))
+            .peekable();
+        shown.peek().is_some() && shown.all(|s| s.admin)
+    }
+}
+
 impl Module {
     /// May the generic module API and MCP create, change, delete or restore records of this module?
     pub fn generic_writes(&self) -> bool {
@@ -277,6 +289,7 @@ pub struct Section {
     /// A heading the navigation puts this section under (sections of one group sit together).
     pub group: Option<String>,
     /// Shown only to platform admins (the DashApp team): records the organization's own people never need to browse.
+    /// A module all of whose sections are `admin` is refused to everyone else by the API too ([`PortalDef::admin_only`]).
     #[serde(default)]
     pub admin: bool,
 }

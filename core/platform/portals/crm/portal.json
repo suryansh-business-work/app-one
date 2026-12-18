@@ -2631,6 +2631,22 @@
       }
     },
     {
+      "on": "communications.messages.created",
+      "when": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "skipped"
+        }
+      ],
+      "action": "update",
+      "module": "broadcast-messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error"
+      }
+    },
+    {
       "on": "communications.messages.updated",
       "when": [
         {
@@ -2640,7 +2656,8 @@
             "sent",
             "delivered",
             "read",
-            "failed"
+            "failed",
+            "skipped"
           ]
         }
       ],

@@ -64,6 +64,9 @@ export const reviewRelease = (org: string, id: string, body: object) => request<
 export const payRelease = (org: string, id: string, body: object) => request<Saved>(one(org, 'payouts', id, 'paid'), { method: 'POST', body });
 export const decideWithdrawal = (org: string, id: string, body: object) => request<Saved>(one(org, 'withdrawals', id, 'decide'), { method: 'POST', body });
 export const settleWithdrawal = (org: string, id: string, body: object) => request<Saved>(one(org, 'withdrawals', id, 'settle'), { method: 'POST', body });
+/** The full account number of a withdrawal or transfer (owners and admins; every look is recorded). */
+export const accountNumber = async (org: string, module: 'withdrawals' | 'transfers', id: string) =>
+  (await request<{ accountNumber: string }>(one(org, module, id, 'account'), { method: 'POST' })).accountNumber;
 export const sendMoney = (org: string, body: object) => request<Saved & { repeated: boolean }>(`${financeApi(org)}/transfers`, { method: 'POST', body });
 export const settleTransfer = (org: string, id: string, body: object) => request<Saved>(one(org, 'transfers', id, 'settle'), { method: 'POST', body });
 export const releasePayroll = (org: string, id: string, body: object) => request<Saved>(one(org, 'payroll', id, 'release'), { method: 'POST', body });

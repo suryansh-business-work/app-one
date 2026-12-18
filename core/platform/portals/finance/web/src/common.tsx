@@ -1,5 +1,5 @@
 /** Pieces every Finance page shares: loading and error states, status chips, a date range, the queue of records waiting for a decision and the full log of a module. */
-import { canManage, Card, dates, ModuleSection, StatusChip, useApi, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { canManage, Card, dates, ModuleSection, RevealNumber, StatusChip, useApi, usePortal, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
@@ -11,7 +11,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, type ReactNode } from 'react';
-import { financeApi, listPath, type RecordPage } from './api.ts';
+import { accountNumber, financeApi, listPath, str, type RecordPage } from './api.ts';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
 import { Empty, Loading, Problem } from '@dashapp/platform-ui';
@@ -111,6 +111,18 @@ export function Queue({ title, module, status, columns, empty, action, tick = 0 
 export const INTAKE_MODULES: readonly string[] = ['payouts', 'withdrawals', 'failed-payments', 'rentals'];
 
 /** Every record of a module (the log): search, filters, detail, edit, as the engine's module page. */
+/** Where a withdrawal or transfer pays to: the UPI ID, or the bank account with its number behind a Reveal button. */
+export function PaysTo({ record: r, module }: Readonly<{ record: PortalRecord; module: 'withdrawals' | 'transfers' }>) {
+  const { org } = usePortal();
+  const v = r.values;
+  if (str(v.method) === 'upi') return <Typography variant="body2">UPI {str(v.upiId)}</Typography>;
+  return (
+    <Typography variant="body2" component="div">
+      {str(v.accountHolder)}, {str(v.ifsc)}, account <RevealNumber masked={str(v.accountNumber)} reveal={() => accountNumber(org.slug, module, r.id)} />
+    </Typography>
+  );
+}
+
 export function Log({ module, title }: Readonly<{ module: string; title: string }>) {
   const { definition, org } = usePortal();
   const m = definition.modules.find((x) => x.id === module);

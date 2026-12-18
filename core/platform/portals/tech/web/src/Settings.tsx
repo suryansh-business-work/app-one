@@ -1,7 +1,7 @@
 /**
- * Settings, one tab per area: rate limiting as a whole, how long sign-in tokens last, how long an account deletion
- * waits, the backup schedule, and the signed-in person's own table API token. Owners and admins change the first
- * four; everyone manages their own token.
+ * Settings, one tab per area: how long an account deletion waits (owners and admins change it) and the signed-in
+ * person's own table API token. dashapp's platform team also gets what runs for everyone: rate limiting, how long
+ * sign-in tokens last and the backup schedule; the server sends those sections to nobody else.
  */
 import { Card, check, formatDateTime, SectionHeader, useApi, usePortal, z } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -29,21 +29,23 @@ type TabId = (typeof TABS)[number][0];
 export function Settings({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const data = useApi<SettingsAnswer>(settingsPath(org.slug));
-  const [tab, setTab] = useState<TabId>('rate-limits');
+  const [picked, setTab] = useState<TabId | null>(null);
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <Problem error={data.error} retry={data.reload} />;
   const { settings, canManage: manage } = data.data!;
+  const tabs = TABS.filter(([id]) => id === 'table-api' || settings[id]);
+  const tab = picked ?? tabs[0]![0];
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="How the organization's technical settings are set. Each tab saves on its own." />
       <Tabs value={tab} onChange={(_, v: TabId) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
-        {TABS.map(([id, label]) => <Tab key={id} value={id} label={label} />)}
+        {tabs.map(([id, label]) => <Tab key={id} value={id} label={label} />)}
       </Tabs>
       {tab !== 'table-api' && !manage && <Alert severity="info">Only the organization&apos;s owners and admins change these settings.</Alert>}
-      {tab === 'rate-limits' && <RateLimitForm initial={settings['rate-limits']} disabled={!manage} onSaved={data.reload} />}
-      {tab === 'authentication' && <AuthForm initial={settings.authentication} disabled={!manage} onSaved={data.reload} />}
-      {tab === 'deletions' && <DeletionForm initial={settings.deletions} disabled={!manage} onSaved={data.reload} />}
-      {tab === 'backups' && <BackupForm initial={settings.backups} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'rate-limits' && <RateLimitForm initial={settings['rate-limits']!} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'authentication' && <AuthForm initial={settings.authentication!} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'deletions' && <DeletionForm initial={settings.deletions!} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'backups' && <BackupForm initial={settings.backups!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'table-api' && <TableApi />}
     </Stack>
   );
