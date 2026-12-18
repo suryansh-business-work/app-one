@@ -16,6 +16,7 @@ const published: QualityModel = {
 };
 const draft: QualityModel = { ...published, id: 'q2', version: 2, status: 'draft', revision: 5, changeNote: '', publishedAt: null, publishedBy: null, updatedBy: 'owner@acme.com', updatedAt: '2026-12-02T10:00:00Z' };
 const answer = (canManage: boolean, withDraft = false): QualitySettingsAnswer => ({
+  leadType: null, own: true, leadTypes: [{ value: 'business', label: 'Business', own: false }, { value: 'creator', label: 'Creator', own: false }],
   published, draft: withDraft ? draft : null, versions: withDraft ? [draft, published] : [published],
   autoChecks: ['none', 'crm-uniqueness', 'has-phone', 'maps-reviews-min'], thresholdChecks: ['maps-reviews-min'],
   limits: { criteria: 30, subCriteria: 12, bands: 8, name: 80, guidance: 300, note: 300 }, canManage,

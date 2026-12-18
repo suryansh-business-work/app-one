@@ -226,7 +226,10 @@ async fn evidence_scores_the_lead_and_a_published_model_rescores() {
         .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["rescored"], 1);
-    assert_eq!(p["published"]["version"], 2);
+    assert_eq!(
+        p["published"]["version"], 1,
+        "the first version of the businesses' own model"
+    );
     let (s, a) = w
         .call(&w.member, Method::GET, "/quality/analytics", None)
         .await;

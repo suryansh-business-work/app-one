@@ -226,7 +226,7 @@ export function LeadQualityTab({ org, leadId }: Readonly<{ org: string; leadId: 
   return (
     <Stack spacing={2}>
       {!d.scored && <Alert severity="info">This lead has not been scored yet. Recalculate to score it.</Alert>}
-      {d.stale && <Alert severity="warning">Scored with model version {d.scoredVersion}; version {d.publishedVersion} is published. Recalculate to bring it up to date.</Alert>}
+      {d.stale && <Alert severity="warning">The scoring model changed since this lead was scored (version {d.scoredVersion} then, version {d.publishedVersion} now). Recalculate to bring it up to date.</Alert>}
       {skipped.length > 0 && (
         <Alert severity="warning" onClose={() => setSkipped([])}>
           Some checks were skipped:

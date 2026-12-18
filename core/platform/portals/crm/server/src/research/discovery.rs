@@ -606,10 +606,10 @@ async fn read_evidence(records: &Records, org: &str, by: &str, input: &Input) ->
         return Vec::new();
     };
     let page = format!("{}\n{}", src.title, src.text);
-    let Ok((cfg, _)) = model::current(&records.db, org).await else {
+    let Ok(m) = model::current(&records.db, org, &input.lead_type).await else {
         return Vec::new();
     };
-    let items: Vec<String> = quality::enabled_items(&cfg)
+    let items: Vec<String> = quality::enabled_items(&m.config)
         .iter()
         .map(|i| format!("- {}: {} {}", i.key, i.name, i.guidance))
         .collect();

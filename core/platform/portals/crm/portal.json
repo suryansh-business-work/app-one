@@ -143,7 +143,7 @@
           "defaultValue": "business",
           "list": true,
           "filter": true,
-          "help": "What kind of lead this is. Every type sits in the one Leads list and is scored by the one quality score model."
+          "help": "What kind of lead this is. Every type sits in the one Leads list; a type can have its own stages, fields and quality score model."
         },
         {
           "key": "email",

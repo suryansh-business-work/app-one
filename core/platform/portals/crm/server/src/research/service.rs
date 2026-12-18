@@ -199,7 +199,11 @@ pub async fn evaluate(
     leads: &[RecordView],
     emails: &HashMap<String, String>,
 ) -> ApiResult<Evaluated> {
-    let (cfg, version) = model::current(&records.db, org).await?;
+    let model::Model {
+        config: cfg,
+        version,
+        ..
+    } = model::current(&records.db, org, &c.lead_type).await?;
     let values = candidate::lead_values(c);
     let duplicates = candidate::duplicates(c, leads.iter().map(|l| (l.id.as_str(), &l.values)));
     let facts = Facts {
@@ -287,8 +291,7 @@ pub async fn save(
     }
     let types = lead_types(records, org);
     let agent = opts.origin != "manual";
-    let (cfg, _) = model::current(&records.db, org).await?;
-    let model_items = quality::enabled_items(&cfg);
+    let models = model::Models::load(&records.db, org).await?;
     let leads = live_leads(records, org).await?;
     let emails = engine::email_statuses(records, org).await?;
     let queued = candidates(records, org).await?;
@@ -318,7 +321,11 @@ pub async fn save(
         let decisions = if input.evidence.is_empty() {
             Vec::new()
         } else {
-            match engine::check_decisions(&model_items, &input.evidence, opts.via) {
+            match engine::check_decisions(
+                &quality::enabled_items(&models.of(&c.lead_type).config),
+                &input.evidence,
+                opts.via,
+            ) {
                 Ok(d) => d,
                 Err(problems) => {
                     refused.push(json!({ "name": c.name, "problems": problems }));
@@ -579,11 +586,11 @@ pub async fn verify(
     if matches!(status.as_str(), "added" | "rejected") {
         return Err(refuse(format!("Already {status}.")));
     }
-    let (cfg, _) = model::current(&records.db, org).await?;
-    let clean = engine::check_decisions(&quality::enabled_items(&cfg), decisions, via)
-        .map_err(engine::refuse_problems)?;
     let s = side(records, org, id).await?;
     let cl = clean_of(&c, &s);
+    let m = model::current(&records.db, org, &cl.lead_type).await?;
+    let clean = engine::check_decisions(&quality::enabled_items(&m.config), decisions, via)
+        .map_err(engine::refuse_problems)?;
     let items = s["items"].as_object().cloned().unwrap_or_default();
     let leads = live_leads(records, org).await?;
     let emails = engine::email_statuses(records, org).await?;

@@ -262,10 +262,6 @@ pub async fn published(db: &Database, org: &str, lead_type: &str) -> ApiResult<D
         .ok_or_else(|| ApiError::not_found("No published scoring model for this lead type."))
 }
 
-pub async fn draft(db: &Database, org: &str, lead_type: &str) -> ApiResult<Option<Document>> {
-    latest(db, org, lead_type, "draft").await
-}
-
 pub async fn versions(db: &Database, org: &str, lead_type: &str) -> ApiResult<Vec<Document>> {
     Ok(coll(db, QUALITY)
         .find(doc! { "org": org, "leadType": lead_type })

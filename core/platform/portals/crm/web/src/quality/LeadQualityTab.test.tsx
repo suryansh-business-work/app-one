@@ -83,7 +83,7 @@ describe('Lead quality tab', () => {
     mockApi(routes({ [`GET ${Q}`]: quality({ scored: false, stale: true, scoredVersion: 1, publishedVersion: 2, findings: [] }) }));
     renderPage(<LeadQualityTab org="acme" leadId="l1" />, { session: owner, definition });
     expect(await screen.findByText('This lead has not been scored yet. Recalculate to score it.')).toBeInTheDocument();
-    expect(screen.getByText(/Scored with model version 1; version 2 is published/)).toBeInTheDocument();
+    expect(screen.getByText(/The scoring model changed since this lead was scored \(version 1 then, version 2 now\)/)).toBeInTheDocument();
     expect(screen.getByText('Not scored')).toBeInTheDocument();
   });
 

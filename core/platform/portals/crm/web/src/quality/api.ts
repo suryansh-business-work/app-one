@@ -29,6 +29,11 @@ export type QualityModel = {
 };
 export type Limits = { criteria: number; subCriteria: number; bands: number; name: number; guidance: number; note: number };
 export type QualitySettingsAnswer = {
+  /** The lead type asked for; null for the shared model. */
+  leadType: string | null;
+  /** False for a lead type that uses the shared model (`published` is the shared one then). */
+  own: boolean;
+  leadTypes: Array<{ value: string; label: string; own: boolean }>;
   published: QualityModel;
   draft: QualityModel | null;
   versions: QualityModel[];
@@ -39,7 +44,7 @@ export type QualitySettingsAnswer = {
 };
 export type QualityEvent = {
   id: string;
-  kind: 'score' | 'evidence' | 'config-draft' | 'config-publish' | 'config-discard';
+  kind: 'score' | 'evidence' | 'config-draft' | 'config-publish' | 'config-discard' | 'config-share';
   lead: string | null;
   trigger: string | null;
   via: 'manual' | 'mcp' | 'system' | 'ai';
@@ -57,17 +62,20 @@ export type QualityEvent = {
 };
 export type PublishAnswer = { published: QualityModel; recalculationJobId: string | null; total: number; rescored: number };
 
-export const MODEL = 'model';
-export const modelPath = (org: string) => `${crmPath(org)}/quality/${MODEL}`;
-export const changesPath = (org: string, limit = 100) => `${modelPath(org)}/changes?limit=${limit}`;
+/** The shared scoring model, or a lead type's own (`type`). */
+export const modelPath = (org: string, type = '') => `${crmPath(org)}/quality/${type ? enc(type) : 'model'}`;
+export const changesPath = (org: string, type = '', limit = 100) => `${modelPath(org, type)}/changes?limit=${limit}`;
 export const validate = (org: string, config: QualityConfig, mode: 'draft' | 'publish') =>
   send<{ issues: Issue[]; total: number; config: QualityConfig }>(`${crmPath(org)}/quality/validate`, 'POST', { config, mode });
-export const saveDraft = (org: string, payload: { config: QualityConfig; revision?: number; changeNote: string }) =>
-  send<{ draft: QualityModel }>(`${modelPath(org)}/draft`, 'PUT', payload);
-export const discardDraft = (org: string) => send<{ discarded: number }>(`${modelPath(org)}/draft`, 'DELETE');
-export const publishModel = (org: string, payload: { revision?: number; changeNote?: string }) => send<PublishAnswer>(`${modelPath(org)}/publish`, 'POST', payload);
-export const draftFromVersion = (org: string, version: number) =>
-  send<{ draft: QualityModel; from: number }>(`${modelPath(org)}/versions/${version}/draft`, 'POST', {});
+export const saveDraft = (org: string, type: string, payload: { config: QualityConfig; revision?: number; changeNote: string }) =>
+  send<{ draft: QualityModel }>(`${modelPath(org, type)}/draft`, 'PUT', payload);
+export const discardDraft = (org: string, type: string) => send<{ discarded: number }>(`${modelPath(org, type)}/draft`, 'DELETE');
+export const publishModel = (org: string, type: string, payload: { revision?: number; changeNote?: string }) => send<PublishAnswer>(`${modelPath(org, type)}/publish`, 'POST', payload);
+/** The lead type goes back to the shared model; its leads are scored again. */
+export const shareModel = (org: string, type: string) => send<{ recalculationJobId: string | null; total: number }>(`${modelPath(org, type)}/share`, 'POST', {});
+/** `shared`: the version is one of the shared model's (how a lead type's first own model starts). */
+export const draftFromVersion = (org: string, type: string, version: number, shared = false) =>
+  send<{ draft: QualityModel; from: number }>(`${modelPath(org, type)}/versions/${version}/draft${shared ? '?shared=true' : ''}`, 'POST', {});
 
 // ---- One lead ----
 

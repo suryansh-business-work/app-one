@@ -18,11 +18,25 @@ use std::sync::Arc;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NoArgs {}
+pub struct ModelArgs {
+    /// The lead type whose own model is meant; leave out for the shared one.
+    #[serde(default)]
+    pub lead_type: Option<String>,
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct LimitArgs {
+pub struct ShareArgs {
+    /// The lead type that goes back to the shared model.
+    pub lead_type: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeLogArgs {
+    /// The lead type whose own model is meant; leave out for the shared one.
+    #[serde(default)]
+    pub lead_type: Option<String>,
     /// How many, 1 to 200 (default 50).
     #[serde(default)]
     pub limit: Option<i64>,
@@ -43,6 +57,9 @@ pub struct ValidateArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DraftArgs {
+    /// The lead type whose own model is meant; leave out for the shared one.
+    #[serde(default)]
+    pub lead_type: Option<String>,
     /// The whole model (see validate_lead_quality_model).
     pub config: Value,
     /// The draft's revision as read; a stale one is refused. Leave out to start a draft.
@@ -56,13 +73,22 @@ pub struct DraftArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VersionArgs {
+    /// The lead type whose own model is meant; leave out for the shared one.
+    #[serde(default)]
+    pub lead_type: Option<String>,
     /// The version to copy into the draft.
     pub version: i64,
+    /// The version is one of the shared model's (how a lead type's first own model starts).
+    #[serde(default)]
+    pub shared: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublishArgs {
+    /// The lead type whose own model is meant; leave out for the shared one.
+    #[serde(default)]
+    pub lead_type: Option<String>,
     /// The draft's revision as read; a stale one is refused.
     #[serde(default)]
     pub revision: Option<i64>,
@@ -108,6 +134,9 @@ pub struct PreviewArgs {
     /// Use the draft model instead of the published one.
     #[serde(default)]
     pub use_draft: bool,
+    /// Many leads: only those this lead type's own model scores (with use_draft: by its draft).
+    #[serde(default)]
+    pub lead_type: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -189,7 +218,18 @@ async fn preview_any(call: &ToolCall, a: PreviewArgs) -> portal_engine::error::A
             let l = engine::lead(&call.state.records, &call.org, &id).await?;
             preview::lead(&call.state.records, &call.org, &l, a.use_draft).await
         }
-        None => preview::bulk(&call.state.records, &call.org, a.limit, a.use_draft).await,
+        None => {
+            let scope =
+                model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+            preview::bulk(
+                &call.state.records,
+                &call.org,
+                scope.as_deref(),
+                a.limit,
+                a.use_draft,
+            )
+            .await
+        }
     }
 }
 
@@ -214,25 +254,31 @@ pub fn tools(crm: Arc<Crm>) -> Vec<McpTool> {
         // ---- The scoring model ----
         McpTool::read(
             "get_lead_quality_settings",
-            "The lead quality score model: the published version every lead is scored with, the draft (if any), every \
-             version, the automatic checks and which take a threshold, and the limits.",
-            |call: ToolCall, _a: NoArgs| async move { model::settings(&call.state.records.db, &call.org, true).await },
+            "A lead quality score model: the published version leads are scored with, the draft (if any), every \
+             version, the automatic checks and which take a threshold, and the limits. Without lead_type the shared \
+             model; leadTypes says which types have their own (a type without one shows the shared model, own false).",
+            |call: ToolCall, a: ModelArgs| async move {
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                model::settings(&call.state.records, &call.org, scope.as_deref(), true).await
+            },
         ),
         McpTool::read(
             "list_lead_quality_versions",
-            "Every version of the lead quality score model, newest first: status (draft, published, archived), \
+            "Every version of a lead quality score model (the shared one, or a lead type's own), newest first: status (draft, published, archived), \
              weightage total, who published it and when, and the change note.",
-            |call: ToolCall, _a: NoArgs| async move {
-                let v: Vec<Value> = model::versions(&call.state.records.db, &call.org).await?.iter().map(model::view).collect();
+            |call: ToolCall, a: ModelArgs| async move {
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                let v: Vec<Value> = model::versions(&call.state.records.db, &call.org, scope.as_deref()).await?.iter().map(model::view).collect();
                 Ok(json!({ "versions": v }))
             },
         ),
         McpTool::read(
             "get_lead_quality_change_log",
-            "The scoring model's change log, newest first: drafts saved, versions published and drafts discarded, with \
-             who, when, through what (manual or mcp) and the note.",
-            |call: ToolCall, a: LimitArgs| async move {
-                Ok(json!({ "events": events::change_log(&call.state.records.db, &call.org, a.limit).await? }))
+            "A scoring model's change log, newest first: drafts saved, versions published, drafts discarded and a lead \
+             type going back to the shared model, with who, when, through what (manual or mcp) and the note.",
+            |call: ToolCall, a: ChangeLogArgs| async move {
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                Ok(json!({ "events": events::change_log(&call.state.records.db, &call.org, scope.as_deref(), a.limit).await? }))
             },
         ),
         McpTool::read(
@@ -245,30 +291,48 @@ pub fn tools(crm: Arc<Crm>) -> Vec<McpTool> {
             "Saves the scoring model's draft (it may be short of 100%, never over). Read get_lead_quality_settings first \
              and pass the draft's revision; a stale one is refused.",
             |call: ToolCall, a: DraftArgs| async move {
-                model::save_draft(&call.state.records.db, &call.org, &a.config, a.revision, &a.change_note, &by(&call), Via::Mcp).await
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                model::save_draft(&call.state.records.db, &call.org, scope.as_deref(), &a.config, a.revision, &a.change_note, &by(&call), Via::Mcp).await
             },
         ),
         McpTool::write(
             "start_lead_quality_draft_from_version",
-            "Copies any version of the scoring model into the draft (noted \"Started from version N\").",
+            "Copies any version of the scoring model into the draft (noted \"Started from version N\"). To give a lead \
+             type its own model, pass lead_type with shared true and the shared model's version, change the draft, \
+             then publish it.",
             |call: ToolCall, a: VersionArgs| async move {
-                model::draft_from_version(&call.state.records.db, &call.org, a.version, &by(&call), Via::Mcp).await
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                model::draft_from_version(&call.state.records.db, &call.org, scope.as_deref(), a.version, a.shared, &by(&call), Via::Mcp).await
             },
         ),
         McpTool::write(
             "publish_lead_quality_model",
             "Publishes the draft (its weightage must add up to exactly 100). The version before it is archived and every \
-             lead is scored again in a background job (recalculationJobId; follow it with get_job_status). Show the user \
+             lead the model covers is scored again in a background job (recalculationJobId; follow it with get_job_status). Show the user \
              the change first.",
             |call: ToolCall, a: PublishArgs| async move {
-                model::publish(&call.state.records, &call.org, a.revision, a.change_note.as_deref(), &by(&call), Via::Mcp).await
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                model::publish(&call.state.records, &call.org, scope.as_deref(), a.revision, a.change_note.as_deref(), &by(&call), Via::Mcp).await
             },
         )
         .confirmed(),
         McpTool::write(
             "discard_lead_quality_draft",
             "Deletes the scoring model's draft; the published version stays in use. Ask the user first.",
-            |call: ToolCall, _a: NoArgs| async move { model::discard(&call.state.records.db, &call.org, &by(&call), Via::Mcp).await },
+            |call: ToolCall, a: ModelArgs| async move {
+                let scope = model::scope_of(&call.state.records, &call.org, a.lead_type.as_deref()).await?;
+                model::discard(&call.state.records.db, &call.org, scope.as_deref(), &by(&call), Via::Mcp).await
+            },
+        )
+        .confirmed(),
+        McpTool::write(
+            "share_lead_quality_model",
+            "Sends a lead type back to the shared scoring model: its own draft is deleted, its published version archived \
+             (it can be restored), and its leads scored again in a background job. Ask the user first.",
+            |call: ToolCall, a: ShareArgs| async move {
+                let scope = model::scope_of(&call.state.records, &call.org, Some(&a.lead_type)).await?;
+                model::share(&call.state.records, &call.org, scope.as_deref(), &by(&call), Via::Mcp).await
+            },
         )
         .confirmed(),
         // ---- Analytics and many leads ----

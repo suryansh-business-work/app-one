@@ -15,6 +15,7 @@ const published: QualityModel = {
 };
 const draft: QualityModel = { ...published, id: 'q2', version: 2, status: 'draft', revision: 5, changeNote: null, updatedAt: null, updatedBy: null };
 const answer = (over: Partial<QualitySettingsAnswer> = {}): QualitySettingsAnswer => ({
+  leadType: null, own: true, leadTypes: [{ value: 'business', label: 'Business', own: false }, { value: 'creator', label: 'Creator', own: false }],
   published, draft: null, versions: [published], autoChecks: ['none', 'crm-uniqueness', 'has-phone'],
   thresholdChecks: undefined as unknown as string[], limits: undefined as unknown as QualitySettingsAnswer['limits'], canManage: true, ...over,
 });

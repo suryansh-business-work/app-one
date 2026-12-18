@@ -15,13 +15,15 @@ Leads, deals and contacts through the sales pipeline (crm.dashapp.cloud).
   Moving a lead through the extension also sets **Status** (`stage`: new, contacted, qualified, converted, lost), the
   field other portals and the KPIs read, and records the move in the stage history the funnel uses. A lead edited in
   the generic form changes neither.
-- **Custom fields** (Settings → Custom fields) are per organization and may be limited to some lead types. Their
+- **Dynamic fields** (Settings → Dynamic fields) are per organization and may be limited to some lead types. Their
   values are stored as JSON in `customFields`.
-- **Lead quality score**: one model per lead type (draft, published, archived versions). Criteria carry a weightage
+- **Lead quality score**: a shared model for every lead type, and an own one for each type that needs it (draft,
+  published, archived versions; `quality/model.rs`). A type's own model starts as a copy of the shared one, scores its
+  leads once it is published, and can be given up again. Criteria carry a weightage
   that adds up to 100, optional sub-criteria with points, required items (gates), automatic checks, bands and a
   minimum score to qualify. Evidence is recorded per item, by hand or by the checks: not a duplicate, has a phone,
   has a social profile, email passes the verifier, website opens. The score, band and qualification are written back
-  to the lead. Publishing a model scores every lead of its type again.
+  to the lead. Publishing a model scores the leads it covers again.
 
 ## Leads model
 
@@ -97,7 +99,8 @@ from a copy of the shared stages, and can go back to them.
 | `GET/PUT settings/fields` | Dynamic lead fields, each with its lead types and own options or option list. Owners and admins. |
 | `GET/PUT settings/lead-form` | For which lead types each built-in group shows (`groups: { <id>: { every, leadTypes } }`, `revision`). Saving: owners and admins. |
 | `GET/PUT settings/email` | Sender name, reply-to, signature, footer. Owners and admins. |
-| `GET quality/:type`, `PUT/DELETE quality/:type/draft`, `POST quality/:type/publish`, `POST quality/validate` | Scoring models. |
+| `GET quality/:type`, `PUT/DELETE quality/:type/draft`, `POST quality/:type/publish`, `POST quality/:type/versions/:version/draft`, `GET quality/:type/changes`, `POST quality/validate` | A scoring model: `:type` is `model` (the shared one) or a lead type (its own; until it has one, `own: false` and the shared model). A draft copied from a version; `?shared=true`: the shared model's version. Writes: owners and admins. |
+| `POST quality/:type/share` | The lead type goes back to the shared model and its leads are scored again. Owners and admins. |
 | `GET quality/analytics` | Scores by type and band, top leads, cities, the weekly trend, missing evidence. |
 | `GET leads`, `POST leads` | The leads table (`q`, `page`, `pageSize`, `sort`, `dir`, `filters` as JSON, Nearby `lat`/`lng`/`radiusKm`) and a new lead through the lead form rules (duplicates across every lead refused). |
 | `GET leads/meta`, `GET/PUT/DELETE leads/:id/form` | The lead form: `stages` (shared) and `stagesByType` with `allowed`, dynamic fields, options and cities; save a change (version-checked, forward-only status); delete. |

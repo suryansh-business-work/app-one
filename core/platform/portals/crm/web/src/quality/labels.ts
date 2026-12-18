@@ -56,6 +56,7 @@ export const CHANGE_KINDS: Record<string, string> = {
   'config-draft': 'Draft saved',
   'config-publish': 'Published',
   'config-discard': 'Draft discarded',
+  'config-share': 'Back to the shared model',
   score: 'Scored',
   evidence: 'Evidence',
 };

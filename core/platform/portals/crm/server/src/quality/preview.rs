@@ -2,7 +2,7 @@
 //! the score its evidence and the database checks give now, with the published model or the draft.
 
 use crate::quality::engine::{self, Facts};
-use crate::quality::model;
+use crate::quality::model::{self, Model, Models};
 use crate::quality::{self, Config, Score};
 use crate::store;
 use axum::http::StatusCode;
@@ -19,15 +19,38 @@ fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
-/// The model to preview with.
-pub async fn config(records: &Records, org: &str, use_draft: bool) -> ApiResult<(Config, i64)> {
-    if use_draft {
-        let d = model::draft(&records.db, org)
-            .await?
-            .ok_or_else(|| refuse("There is no draft scoring model to preview."))?;
-        return Ok((store::config_of(&d), d.get_i64("version").unwrap_or(0)));
+/// The draft of one model.
+async fn draft(records: &Records, org: &str, scope: Option<&str>) -> ApiResult<Option<Model>> {
+    Ok(model::draft(&records.db, org, scope).await?.map(|d| Model {
+        config: store::config_of(&d),
+        version: d.get_i64("version").unwrap_or(0),
+        key: model::key(scope),
+    }))
+}
+
+fn no_draft() -> ApiError {
+    refuse("There is no draft scoring model to preview.")
+}
+
+/// The model to preview a lead of this type with: the published one, or the draft that would score it (its type's
+/// own, else the shared one when the type has no model of its own).
+async fn model_for(
+    records: &Records,
+    org: &str,
+    lead_type: &str,
+    use_draft: bool,
+) -> ApiResult<Model> {
+    let published = model::current(&records.db, org, lead_type).await?;
+    if !use_draft {
+        return Ok(published);
     }
-    model::current(&records.db, org).await
+    if let Some(d) = draft(records, org, Some(lead_type)).await? {
+        return Ok(d);
+    }
+    if published.key != model::ONE {
+        return Err(no_draft());
+    }
+    draft(records, org, None).await?.ok_or_else(no_draft)
 }
 
 fn status_of(score: &Score, key: &str) -> Option<(Value, f64)> {
@@ -112,25 +135,37 @@ pub async fn lead(
     lead: &RecordView,
     use_draft: bool,
 ) -> ApiResult<Value> {
-    let (cfg, version) = config(records, org, use_draft).await?;
+    let m = model_for(records, org, &engine::lead_type(lead), use_draft).await?;
     let stored = engine::load(&records.db, org, &lead.id).await?;
     let facts = engine::facts(records, org, lead).await?;
-    let mut v = one(lead, &cfg, &stored, &facts)?;
-    v["model"] = json!({ "version": version, "draft": use_draft });
+    let mut v = one(lead, &m.config, &stored, &facts)?;
+    v["model"] = json!({ "version": m.version, "draft": use_draft, "own": m.key != model::ONE });
     v["saved"] = json!(false);
     Ok(v)
 }
 
 /// Many leads (newest first, `limit` 1-300, default 100): how many go up, down or stay, who newly qualifies or
-/// stops qualifying, the averages before and after, and the 20 biggest changes.
+/// stops qualifying, the averages before and after, and the 20 biggest changes. Each lead by its own type's published
+/// model; with `use_draft` the draft of `scope`'s model, over the leads that model covers.
 pub async fn bulk(
     records: &Records,
     org: &str,
+    scope: Option<&str>,
     limit: Option<usize>,
     use_draft: bool,
 ) -> ApiResult<Value> {
     let limit = limit.unwrap_or(LIMIT).clamp(1, MAX_LIMIT);
-    let (cfg, version) = config(records, org, use_draft).await?;
+    let models = Models::load(&records.db, org).await?;
+    let drafted = if use_draft {
+        Some(draft(records, org, scope).await?.ok_or_else(no_draft)?)
+    } else {
+        None
+    };
+    let version = drafted
+        .as_ref()
+        .unwrap_or_else(|| scope.map_or(&models.shared, |t| models.of(t)))
+        .version;
+    let narrowed = use_draft || scope.is_some();
     let mut all: Vec<RecordView> = records
         .all(org, "leads", &Map::new())
         .await?
@@ -138,16 +173,23 @@ pub async fn bulk(
         .filter(|r| r.deleted_at.is_none())
         .collect();
     all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let covered: Vec<&RecordView> = all
+        .iter()
+        .filter(|l| !narrowed || models.covers(scope, &engine::lead_type(l)))
+        .collect();
     let emails: HashMap<String, String> = engine::email_statuses(records, org).await?;
     let stored = engine::summaries(&records.db, org).await?;
     let (mut higher, mut lower, mut same, mut newly, mut no_longer) = (0, 0, 0, 0, 0);
     let (mut sum_before, mut sum_after, mut n_before) = (0.0, 0.0, 0);
     let mut rows = Vec::new();
-    let checked: Vec<&RecordView> = all.iter().take(limit).collect();
+    let checked: Vec<&RecordView> = covered.iter().copied().take(limit).collect();
     for l in &checked {
         let rec = stored.get(&l.id).cloned().unwrap_or_default();
         let facts = engine::facts_with(l, &all, &emails);
-        let v = one(l, &cfg, &rec, &facts)?;
+        let m = drafted
+            .as_ref()
+            .unwrap_or_else(|| models.of(&engine::lead_type(l)));
+        let v = one(l, &m.config, &rec, &facts)?;
         let after = v["after"].as_f64().unwrap_or(0.0);
         sum_after += after;
         let before = v["before"].as_f64();
@@ -193,7 +235,7 @@ pub async fn bulk(
     };
     Ok(json!({
         "checked": checked.len(),
-        "total": all.len(),
+        "total": covered.len(),
         "limit": limit,
         "higher": higher,
         "lower": lower,
@@ -203,7 +245,7 @@ pub async fn bulk(
         "averageBefore": avg(sum_before, n_before),
         "averageAfter": avg(sum_after, checked.len()),
         "top": top,
-        "model": { "version": version, "draft": use_draft },
+        "model": { "leadType": scope, "version": version, "draft": use_draft },
         "saved": false,
     }))
 }
