@@ -3208,7 +3208,21 @@ dependencies = [
 name = "portal-uploads"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
