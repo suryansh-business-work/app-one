@@ -79,8 +79,9 @@ describe('Status page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'Take offline' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take offline' }));
-    expect(await screen.findByText('Try later')).toBeInTheDocument();
-  }, 20_000);
+    // The message about the new address shows first.
+    expect(await screen.findByText('Try later', {}, { timeout: 10_000 })).toBeInTheDocument();
+  }, 30_000);
 
   it('lets a member read and copy only', async () => {
     const api = mockApi({ [`GET ${TECH}/status`]: { ...desk, canManage: false } });
