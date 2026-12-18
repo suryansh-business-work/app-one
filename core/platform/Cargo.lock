@@ -3255,7 +3255,18 @@ dependencies = [
 name = "portal-workflows"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
+ "mongodb",
  "portal-engine",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

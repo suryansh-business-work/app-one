@@ -1,0 +1,104 @@
+{
+  "errorFields": [
+    {"key":"onError","type":"select","label":"When it fails","options":[{"value":"stop","label":"Stop the run"},{"value":"continue","label":"Carry on without a result"},{"value":"branch","label":"Leave by the error exit"}],"default":"stop"},
+    {"key":"retries","type":"number","label":"Try again","min":0,"max":5,"default":0,"help":"How many more times after a failure."},
+    {"key":"retryWait","type":"number","label":"Wait before trying again (seconds)","min":1,"max":3600,"default":30,"help":"Doubles after every try."}
+  ],
+  "kinds": [
+    {"kind":"start","group":"Start","label":"Start","description":"Where every run begins. The values it asks for are the run inputs.","exits":["next"],"single":true,"fields":[]},
+    {"kind":"change_record","group":"Portals","label":"Change a record","description":"Creates or updates a record in another portal, with the rights of the person the run acts for.","exits":["next"],"runs":true,"fields":[
+      {"key":"portal","type":"portal","label":"Portal","required":true},
+      {"key":"module","type":"module","label":"What","required":true},
+      {"key":"action","type":"select","label":"Do","options":[{"value":"create","label":"Create"},{"value":"update","label":"Update"}],"default":"create","required":true},
+      {"key":"record","type":"value","label":"Record id","template":true,"help":"For an update: usually {{event.id}} or an earlier step, such as {{steps.change_record_2.record}}."},
+      {"key":"title","type":"value","label":"Title","template":true,"help":"A line for the history."},
+      {"key":"values","type":"pairs","label":"Values","required":true,"template":true,"help":"The fields to set."}
+    ]},
+    {"kind":"send_message","group":"Portals","label":"Send a message","description":"Sends an email, SMS or WhatsApp message to anyone, through the organization's connection in Integrations.","exits":["next"],"runs":true,"fields":[
+      {"key":"channel","type":"select","label":"Channel","options":[{"value":"email","label":"Email"},{"value":"sms","label":"SMS"},{"value":"whatsapp","label":"WhatsApp"}],"default":"email","required":true},
+      {"key":"to","type":"value","label":"To","required":true,"template":true,"help":"An email address or a phone number, such as {{event.values.email}}."},
+      {"key":"subject","type":"value","label":"Subject","template":true},
+      {"key":"body","type":"longtext","label":"Message","required":true,"template":true},
+      {"key":"template","type":"text","label":"Provider template","help":"For WhatsApp and SMS providers that need an approved template; each line of the message fills one parameter."},
+      {"key":"wait","type":"boolean","label":"Wait until it is sent","default":true,"help":"Off: carry on at once, even if it later fails."}
+    ]},
+    {"kind":"run_workflow","group":"Portals","label":"Run a workflow","description":"Runs another live workflow and waits for its result.","exits":["next"],"runs":true,"fields":[
+      {"key":"workflow","type":"workflow","label":"Workflow","required":true},
+      {"key":"inputs","type":"pairs","label":"Its inputs","template":true}
+    ]},
+    {"kind":"ai_write","group":"AI","label":"AI writes","description":"Asks AI for a text, or for data with the fields you name.","exits":["next"],"runs":true,"fields":[
+      {"key":"prompt","type":"longtext","label":"What to write","required":true,"template":true},
+      {"key":"rules","type":"longtext","label":"Standing rules","template":true,"help":"Tone, length, what to avoid."},
+      {"key":"format","type":"select","label":"Answer","options":[{"value":"text","label":"Text"},{"value":"json","label":"Data (fields)"}],"default":"text"},
+      {"key":"shape","type":"pairs","label":"Fields of the data","help":"A name and what it holds, such as \"summary\": \"two sentences\". Read them as {{steps.<step>.data.<name>}}."},
+      {"key":"timeout","type":"number","label":"Give up after (seconds)","min":5,"max":90,"default":60}
+    ]},
+    {"kind":"ai_decide","group":"AI","label":"AI decides","description":"Picks one of your choices, with its reason and how sure it is. Every decision is kept for review, and your lessons are told to it.","exits":["@options"],"runs":true,"fields":[
+      {"key":"question","type":"longtext","label":"What must be decided","required":true,"template":true},
+      {"key":"context","type":"longtext","label":"What it should know","template":true},
+      {"key":"options","type":"options","label":"Choices","required":true,"min":2,"help":"Each choice is an exit. Say when to pick it."},
+      {"key":"minConfidence","type":"number","label":"At least this sure (%)","min":0,"max":100,"default":60},
+      {"key":"whenUnsure","type":"select","label":"When it is not sure","options":[{"value":"ask","label":"Ask a person"},{"value":"branch","label":"Leave by the \"not sure\" exit"},{"value":"stop","label":"Fail the step"}],"default":"ask"},
+      {"key":"timeout","type":"number","label":"Give up after (seconds)","min":5,"max":90,"default":60}
+    ]},
+    {"kind":"condition","group":"Logic","label":"Condition","description":"Compares values and leaves by yes or no.","exits":["yes","no"],"fields":[
+      {"key":"match","type":"select","label":"Match","options":[{"value":"all","label":"Every rule"},{"value":"any","label":"Any rule"}],"default":"all"},
+      {"key":"rules","type":"rules","label":"Rules","required":true,"template":true}
+    ]},
+    {"kind":"switch","group":"Logic","label":"Switch","description":"Leaves by the case that matches the value, or by other.","exits":["@options","other"],"fields":[
+      {"key":"value","type":"value","label":"Value","required":true,"template":true},
+      {"key":"options","type":"options","label":"Cases","required":true,"min":1,"help":"Each case is an exit; \"when\" is the value that must match."}
+    ]},
+    {"kind":"loop","group":"Logic","label":"For each","description":"Runs the steps on its \"each item\" exit once per item, one after another. {{item}} is the current one and {{index}} its number.","exits":["each","done"],"fields":[
+      {"key":"items","type":"value","label":"List","required":true,"template":true,"help":"Usually an earlier step: {{steps.http_2.body.items}}."},
+      {"key":"maxItems","type":"number","label":"At most","min":1,"max":200,"default":50},
+      {"key":"keepGoing","type":"boolean","label":"Go on when an item fails","default":false}
+    ]},
+    {"kind":"merge","group":"Logic","label":"Merge","description":"Brings branches back together.","exits":["next"],"fields":[
+      {"key":"wait","type":"select","label":"Wait for","options":[{"value":"all","label":"Every branch that runs"},{"value":"any","label":"The first one"}],"default":"all"}
+    ]},
+    {"kind":"delay","group":"Logic","label":"Wait","description":"Waits for a time, or until a moment, then carries on.","exits":["next"],"fields":[
+      {"key":"mode","type":"select","label":"Wait","options":[{"value":"for","label":"For a while"},{"value":"until","label":"Until a moment"}],"default":"for"},
+      {"key":"amount","type":"number","label":"How long","min":1,"max":1000,"default":1},
+      {"key":"unit","type":"select","label":"Unit","options":[{"value":"minutes","label":"Minutes"},{"value":"hours","label":"Hours"},{"value":"days","label":"Days"}],"default":"hours"},
+      {"key":"until","type":"value","label":"Until","template":true,"help":"A date or a date and time, such as {{event.values.dueOn}}."}
+    ]},
+    {"kind":"set_values","group":"Data","label":"Set values","description":"Keeps values for later steps, read as {{vars.name}}.","exits":["next"],"fields":[
+      {"key":"values","type":"pairs","label":"Values","required":true,"template":true}
+    ]},
+    {"kind":"change_data","group":"Data","label":"Change a list","description":"Filters, sorts, cuts, counts or picks from a list, without AI.","exits":["next"],"fields":[
+      {"key":"list","type":"value","label":"List","required":true,"template":true},
+      {"key":"operation","type":"select","label":"Do","options":[{"value":"filter","label":"Keep matching items"},{"value":"sort","label":"Sort"},{"value":"limit","label":"Keep the first"},{"value":"unique","label":"Drop repeats"},{"value":"pick","label":"Keep one field"},{"value":"count","label":"Count"}],"default":"filter","required":true},
+      {"key":"field","type":"text","label":"Field","help":"For sort, repeats and one field: such as values.email."},
+      {"key":"match","type":"select","label":"Match","options":[{"value":"all","label":"Every rule"},{"value":"any","label":"Any rule"}],"default":"all"},
+      {"key":"rules","type":"rules","label":"Rules","required":false,"template":true,"help":"For matching items: {{item}} is the item."},
+      {"key":"direction","type":"select","label":"Order","options":[{"value":"asc","label":"Smallest first"},{"value":"desc","label":"Largest first"}],"default":"asc"},
+      {"key":"limit","type":"number","label":"How many","min":1,"max":1000,"default":10}
+    ]},
+    {"kind":"http","group":"Data","label":"Web request","description":"Calls a public https address. Private addresses are refused, and keys stay in Integrations.","exits":["next"],"runs":true,"fields":[
+      {"key":"method","type":"select","label":"Method","options":[{"value":"GET","label":"GET"},{"value":"POST","label":"POST"},{"value":"PUT","label":"PUT"},{"value":"PATCH","label":"PATCH"},{"value":"DELETE","label":"DELETE"}],"default":"GET","required":true},
+      {"key":"url","type":"value","label":"Address","required":true,"template":true,"help":"https:// only."},
+      {"key":"headers","type":"pairs","label":"Headers","template":true,"help":"No keys or passwords: they belong in Integrations."},
+      {"key":"body","type":"longtext","label":"Body","template":true,"help":"Sent as JSON when it is JSON."},
+      {"key":"timeout","type":"number","label":"Give up after (seconds)","min":5,"max":90,"default":20}
+    ]},
+    {"kind":"approval","group":"People","label":"Ask a person","description":"Stops until a person chooses, or the time is up.","exits":["@options"],"fields":[
+      {"key":"title","type":"value","label":"What is asked","required":true,"template":true},
+      {"key":"message","type":"longtext","label":"What they should look at","template":true},
+      {"key":"approvers","type":"list","label":"Who may answer","help":"Email addresses of colleagues. Empty: any owner or admin."},
+      {"key":"options","type":"options","label":"Answers","required":true,"min":1,"default":[{"key":"approved","label":"Approve"},{"key":"rejected","label":"Reject"}],"help":"Each answer is an exit."},
+      {"key":"expiresHours","type":"number","label":"Time to answer (hours)","min":1,"max":720,"help":"Empty: as in Settings."},
+      {"key":"whenExpired","type":"select","label":"When the time is up","options":[{"value":"stop","label":"Fail the run"},{"value":"branch","label":"Leave by the \"expired\" exit"}],"default":"stop"}
+    ]},
+    {"kind":"notify","group":"People","label":"Tell the team","description":"Emails colleagues. Nothing waits for it.","exits":["next"],"runs":true,"fields":[
+      {"key":"to","type":"list","label":"Who","template":true,"help":"Email addresses of colleagues. Empty: the workflow's owner."},
+      {"key":"subject","type":"value","label":"Subject","required":true,"template":true},
+      {"key":"message","type":"longtext","label":"Message","required":true,"template":true}
+    ]},
+    {"kind":"finish","group":"Logic","label":"Finish","description":"Ends the run here: what it answers and whether it counts as a success.","exits":[],"fields":[
+      {"key":"status","type":"select","label":"The run","options":[{"value":"succeeded","label":"Succeeded"},{"value":"failed","label":"Failed"}],"default":"succeeded"},
+      {"key":"output","type":"value","label":"Result","template":true,"help":"Empty: the last step's result."},
+      {"key":"message","type":"value","label":"A line for the history","template":true}
+    ]}
+  ]
+}

@@ -7,13 +7,14 @@
       "id": "workflows",
       "name": "Workflows",
       "singular": "Workflow",
-      "description": "Automations and whether they are switched on.",
+      "description": "Automations and whether they are switched on. They are drawn, tested and switched on from the Workflows page.",
       "titleField": "name",
       "boardField": "status",
       "defaultSort": {
         "field": "updatedAt",
         "dir": "desc"
       },
+      "writes": "extension",
       "fields": [
         {
           "key": "name",
@@ -49,7 +50,430 @@
         {
           "key": "description",
           "label": "Description",
+          "type": "longtext",
+          "search": true
+        },
+        {
+          "key": "goal",
+          "label": "Goal",
+          "type": "text",
+          "help": "What it should achieve, in one line."
+        },
+        {
+          "key": "owner",
+          "label": "Owner",
+          "type": "email",
+          "list": true,
+          "help": "Whoever looks after it: told when it fails."
+        },
+        {
+          "key": "category",
+          "label": "Category",
+          "type": "select",
+          "optionList": "workflow-categories",
+          "list": true,
+          "filter": true
+        },
+        {
+          "key": "starts",
+          "label": "Starts",
+          "type": "multiselect",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "hand",
+              "label": "By hand"
+            },
+            {
+              "value": "event",
+              "label": "On an event"
+            }
+          ]
+        },
+        {
+          "key": "revision",
+          "label": "Latest version",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "liveRevision",
+          "label": "Live version",
+          "type": "number",
+          "help": "The version that runs. Empty until it goes live."
+        },
+        {
+          "key": "liveBy",
+          "label": "Made live by",
+          "type": "email",
+          "help": "Runs started by a schedule or an event act for this person."
+        },
+        {
+          "key": "madeWith",
+          "label": "Made with",
+          "type": "select",
+          "filter": true,
+          "options": [
+            {
+              "value": "blank",
+              "label": "Blank"
+            },
+            {
+              "value": "template",
+              "label": "A template"
+            },
+            {
+              "value": "copy",
+              "label": "A copy"
+            },
+            {
+              "value": "ai",
+              "label": "AI"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "decisions",
+      "name": "AI decisions",
+      "singular": "AI decision",
+      "description": "What AI chose in a run, why, how sure it was, and what a person later said about it.",
+      "titleField": "question",
+      "boardField": "verdict",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "owner": "person",
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "question",
+          "label": "Question",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "workflow",
+          "label": "Workflow",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "workflowId",
+          "label": "Workflow id",
+          "type": "text"
+        },
+        {
+          "key": "run",
+          "label": "Run",
+          "type": "text"
+        },
+        {
+          "key": "person",
+          "label": "For",
+          "type": "email",
+          "required": true,
+          "help": "Who the run acted for. Members see only their own."
+        },
+        {
+          "key": "step",
+          "label": "Step",
+          "type": "text"
+        },
+        {
+          "key": "options",
+          "label": "Choices",
+          "type": "longtext",
+          "help": "One per line."
+        },
+        {
+          "key": "choice",
+          "label": "Choice",
+          "type": "text",
+          "list": true
+        },
+        {
+          "key": "reason",
+          "label": "Reason",
           "type": "longtext"
+        },
+        {
+          "key": "confidence",
+          "label": "Sure (%)",
+          "type": "number",
+          "list": true
+        },
+        {
+          "key": "madeBy",
+          "label": "Made by",
+          "type": "select",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "ai",
+              "label": "AI"
+            },
+            {
+              "value": "person",
+              "label": "A person"
+            }
+          ]
+        },
+        {
+          "key": "verdict",
+          "label": "Verdict",
+          "type": "select",
+          "required": true,
+          "defaultValue": "pending",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "pending",
+              "label": "Not reviewed"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "wrong",
+              "label": "Wrong"
+            }
+          ]
+        },
+        {
+          "key": "better",
+          "label": "Better choice",
+          "type": "text"
+        },
+        {
+          "key": "reviewedBy",
+          "label": "Reviewed by",
+          "type": "email"
+        },
+        {
+          "key": "reviewedAt",
+          "label": "Reviewed at",
+          "type": "datetime"
+        }
+      ]
+    },
+    {
+      "id": "lessons",
+      "name": "Lessons",
+      "singular": "Lesson",
+      "description": "What AI should keep in mind next time. Every lesson that is on is told to the AI decisions it is about.",
+      "titleField": "text",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "text",
+          "label": "Lesson",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "One clear rule, such as \"A refund under 500 never needs a person\"."
+        },
+        {
+          "key": "workflow",
+          "label": "Workflow",
+          "type": "ref",
+          "module": "workflows",
+          "list": true,
+          "filter": true,
+          "help": "Empty: every workflow."
+        },
+        {
+          "key": "active",
+          "label": "On",
+          "type": "boolean",
+          "defaultValue": true,
+          "list": true,
+          "filter": true
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "name": "Messages",
+      "singular": "Message",
+      "description": "Email, SMS and WhatsApp messages the workflows sent. Integrations delivers them through the organization's default connection and reports back here.",
+      "titleField": "recipient",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "owner": "person",
+      "writes": "extension",
+      "fields": [
+        {
+          "key": "recipient",
+          "label": "To",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Channel",
+          "type": "select",
+          "required": true,
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "email",
+              "label": "Email"
+            },
+            {
+              "value": "sms",
+              "label": "SMS"
+            },
+            {
+              "value": "whatsapp",
+              "label": "WhatsApp"
+            }
+          ]
+        },
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext"
+        },
+        {
+          "key": "template",
+          "label": "Template",
+          "type": "text",
+          "help": "The approved template a WhatsApp or SMS provider needs; each line of the message fills one parameter."
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
+            },
+            {
+              "value": "delivered",
+              "label": "Delivered"
+            },
+            {
+              "value": "read",
+              "label": "Read"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "workflow",
+          "label": "Workflow",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "run",
+          "label": "Run",
+          "type": "text"
+        },
+        {
+          "key": "person",
+          "label": "For",
+          "type": "email",
+          "required": true,
+          "help": "Who the run acted for. Members see only their own."
+        },
+        {
+          "key": "provider",
+          "label": "Provider",
+          "type": "text"
+        },
+        {
+          "key": "reference",
+          "label": "Provider reference",
+          "type": "text"
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent at",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        }
+      ]
+    }
+  ],
+  "optionLists": [
+    {
+      "id": "workflow-categories",
+      "name": "Workflow categories",
+      "description": "How your organization sorts its workflows.",
+      "options": [
+        {
+          "value": "sales",
+          "label": "Sales"
+        },
+        {
+          "value": "support",
+          "label": "Support"
+        },
+        {
+          "value": "marketing",
+          "label": "Marketing"
+        },
+        {
+          "value": "people",
+          "label": "People"
+        },
+        {
+          "value": "finance",
+          "label": "Finance"
+        },
+        {
+          "value": "operations",
+          "label": "Operations"
+        },
+        {
+          "value": "other",
+          "label": "Other"
         }
       ]
     }
@@ -70,18 +494,128 @@
       "format": "number",
       "hint": "Switched on",
       "featured": true
+    },
+    {
+      "id": "drafts",
+      "label": "Drafts",
+      "module": "workflows",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "draft"
+        }
+      ],
+      "format": "number",
+      "hint": "Not switched on yet",
+      "featured": true
+    },
+    {
+      "id": "messages",
+      "label": "Messages sent",
+      "module": "messages",
+      "kind": "count",
+      "where": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read"
+          ]
+        }
+      ],
+      "format": "number",
+      "hint": "Delivered for workflows",
+      "featured": true
+    },
+    {
+      "id": "message-failures",
+      "label": "Messages that failed",
+      "module": "messages",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "status",
+          "op": "eq",
+          "value": "failed"
+        }
+      ],
+      "of": [
+        {
+          "field": "status",
+          "op": "ne",
+          "value": "queued"
+        }
+      ],
+      "format": "percent",
+      "hint": "Of those with a result",
+      "featured": true
+    },
+    {
+      "id": "ai-right",
+      "label": "AI decisions that were right",
+      "module": "decisions",
+      "kind": "ratio",
+      "where": [
+        {
+          "field": "verdict",
+          "op": "eq",
+          "value": "right"
+        }
+      ],
+      "of": [
+        {
+          "field": "verdict",
+          "op": "ne",
+          "value": "pending"
+        }
+      ],
+      "format": "percent",
+      "hint": "Of those a person reviewed",
+      "featured": true
     }
   ],
   "widgets": [
     {
       "id": "by-status",
-      "title": "By status",
+      "title": "Workflows by status",
       "module": "workflows",
       "kind": "group",
       "field": "status",
       "chart": "doughnut",
-      "description": "Workflows by status.",
+      "description": "Live, paused and draft workflows.",
       "featured": true
+    },
+    {
+      "id": "by-category",
+      "title": "Workflows by category",
+      "module": "workflows",
+      "kind": "group",
+      "field": "category",
+      "chart": "bar",
+      "description": "What the workflows are for.",
+      "featured": true
+    },
+    {
+      "id": "decisions-trend",
+      "title": "AI decisions per day",
+      "module": "decisions",
+      "kind": "trend",
+      "field": "createdAt",
+      "chart": "line",
+      "description": "The last 30 days."
+    },
+    {
+      "id": "messages-status",
+      "title": "Messages by status",
+      "module": "messages",
+      "kind": "group",
+      "field": "status",
+      "chart": "bar",
+      "description": "What happened to the messages workflows sent."
     }
   ],
   "sections": [
@@ -91,11 +625,118 @@
       "kind": "overview"
     },
     {
+      "id": "dashboard",
+      "label": "Dashboard",
+      "kind": "custom",
+      "group": "Automation"
+    },
+    {
       "id": "workflows",
       "label": "Workflows",
+      "kind": "custom",
+      "module": "workflows",
+      "group": "Automation"
+    },
+    {
+      "id": "runs",
+      "label": "Runs",
+      "kind": "custom",
+      "group": "Automation"
+    },
+    {
+      "id": "approvals",
+      "label": "Approvals",
+      "kind": "custom",
+      "group": "Automation"
+    },
+    {
+      "id": "schedules",
+      "label": "Schedules",
+      "kind": "custom",
+      "group": "Automation"
+    },
+    {
+      "id": "decisions",
+      "label": "AI decisions",
+      "kind": "custom",
+      "module": "decisions",
+      "group": "AI"
+    },
+    {
+      "id": "lessons",
+      "label": "Lessons",
       "kind": "module",
-      "module": "workflows"
+      "module": "lessons",
+      "group": "AI"
+    },
+    {
+      "id": "messages",
+      "label": "Messages",
+      "kind": "module",
+      "module": "messages",
+      "group": "Setup"
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "kind": "custom",
+      "group": "Setup"
+    },
+    {
+      "id": "lists",
+      "label": "Lists",
+      "kind": "lists",
+      "group": "Setup"
     }
   ],
-  "reactions": []
+  "reactions": [
+    {
+      "on": "integrations.deliveries.created",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt",
+        "provider": "$values.provider",
+        "reference": "$values.reference"
+      }
+    },
+    {
+      "on": "integrations.deliveries.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "delivered",
+            "read",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "messages",
+      "set": {
+        "status": "$values.status",
+        "error": "$values.error",
+        "sentAt": "$values.sentAt",
+        "provider": "$values.provider",
+        "reference": "$values.reference"
+      }
+    }
+  ]
 }
