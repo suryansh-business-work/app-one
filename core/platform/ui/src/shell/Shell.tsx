@@ -271,6 +271,7 @@ export function Shell({ definition, session, org, section, header, children }: S
     <Box sx={FRAME}>
       <SkipLink />
       <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} extra={header} tours={tours} />
+      <Tours tours={tours} section={section} />
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
           <Box
@@ -290,7 +291,6 @@ export function Shell({ definition, session, org, section, header, children }: S
         <Page sx={{ overflowX: 'hidden', p: { xs: 2, md: tokens.pagePadding }, ...SECTIONS }}>{children}</Page>
       </Box>
       <Footer website={session.website} />
-      <Tours tours={tours} section={section} />
     </Box>
   );
 }

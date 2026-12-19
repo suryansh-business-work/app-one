@@ -24,8 +24,9 @@ if (has('ecomm')) {
       await page.goto(`${url('products')}/new`);
       await settled(signed);
       await page.getByRole('button', { name: 'Add the product' }).click();
-      await expect(page.getByText('Some fields need another look.')).toBeVisible();
       await expect(page.getByRole('textbox', { name: /^Name/ }).first()).toHaveAttribute('aria-invalid', 'true');
+      await expect(page.getByText('Name is required')).toBeVisible();
+      await expect(page.getByRole('textbox', { name: /^Price/ })).toHaveAttribute('aria-invalid', 'true');
     });
 
     await test.step('it goes on sale with a photo and a category, three in stock', async () => {
