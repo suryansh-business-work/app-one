@@ -55,7 +55,7 @@ describe('Design system', () => {
     expect(screen.getByLabelText('Fallback')).toHaveValue('serif');
     const sample = () => screen.getByTitle('Sample page').getAttribute('srcdoc')!;
     await vi.waitFor(() => expect(sample()).toContain('--color-primary:#112233;'));
-    expect(sample()).toContain('family=Playfair+Display');
+    await vi.waitFor(() => expect(sample()).toContain('family=Playfair+Display'));
     expect(sample()).toContain('<li><span style="background:rgb(1, 2, 3)"></span>Ink</li>');
     change('Base CSS', 'a{');
     expect(screen.getByText('Line 1: the { opened here is never closed')).toBeInTheDocument();

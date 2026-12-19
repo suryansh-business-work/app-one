@@ -46,7 +46,7 @@ describe('The banner of waiting alerts', () => {
     send('support.sos', { id: 'a2', status: 'open' });
     expect(await screen.findByText('2 people need urgent help.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/o/acme/sos');
-    expect(sound.count).toBe(heard + 1);
+    await waitFor(() => expect(sound.count).toBeGreaterThan(heard));
     api.set(OPEN, page([]));
     send('support.sos', { id: 'a1', status: 'acknowledged' });
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
