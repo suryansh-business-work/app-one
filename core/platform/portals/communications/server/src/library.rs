@@ -36,7 +36,7 @@ const ROLE: (&str, &str) = ("role", "admin");
 const PORTALS: (&str, &str) = ("portals", "Finance, HR");
 
 /// What any business sends. WhatsApp and SMS variables are numbered, the way the providers want them.
-const STARTERS: [Starter; 18] = [
+const STARTERS: [Starter; 20] = [
     Starter {
         name: "welcome",
         channel: "email",
@@ -233,6 +233,36 @@ const STARTERS: [Starter; 18] = [
             ("decision", "approved"),
             ("by", "asha@example.com"),
             ("link", "https://example.com"),
+        ],
+    },
+    Starter {
+        name: "sign_in_exception",
+        channel: "email",
+        category: "internal",
+        description: "An exception for a sign-in that failed was decided.",
+        subject: "Your sign-in request was {{decision}}",
+        body: "<p>Hello {{name}},</p>\n<p>{{outcome}}</p>\n<p>{{note}}</p>",
+        vars: &[
+            ("name", "Ravi Kumar"),
+            ("decision", "approved"),
+            ("outcome", "You can sign in until 2026-12-31 08:30 UTC."),
+            ("note", "Use the office network next time."),
+        ],
+    },
+    Starter {
+        name: "account_deletion",
+        channel: "email",
+        category: "internal",
+        description: "What happens with a request to delete an account.",
+        subject: "{{subject}}",
+        body: "<p>Hello {{name}},</p>\n<p>{{message}}</p>",
+        vars: &[
+            ("name", "Ravi Kumar"),
+            ("subject", "Your account was deleted"),
+            (
+                "message",
+                "Your account and what belonged to it were deleted.",
+            ),
         ],
     },
     Starter {

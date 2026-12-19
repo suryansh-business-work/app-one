@@ -84,11 +84,13 @@ record with status `queued`; Integrations sends it, and the source portal's own 
 | `employee.notices.created` | the employee | leave, salary, bank, target, expense |
 | `admin.member-changes.created`, `.updated` | the person it is about | invited, access changed, suspended, restored, removed |
 | `admin.approvals.updated` | who asked (not when they decided it themselves) | approved or denied |
+| `tech.login-verifications.updated` | who could not sign in | an exception was approved (until when) or rejected, with the note |
+| `tech.deletion-requests.created`, `.updated` | whose account it is | the request came in, was done, refused or taken back |
 | `integrations.alerts.created` | every owner and admin | a connection stopped, works again, has a low balance or expires soon |
 
 Each is sent once. The email uses the organization's template with the kind's name (`employee_notice`, `member_invited`,
-`member_access`, `member_suspended`, `member_restored`, `member_removed`, `approval_decided`, `connection_alert`) when it has
-one, else the ready-made text; a template switched off stops it. Reasons and review notes are never in the email, nor any
+`member_access`, `member_suspended`, `member_restored`, `member_removed`, `approval_decided`, `sign_in_exception`, `account_deletion`,
+`connection_alert`) when it has one, else the ready-made text; a template switched off stops it. Reasons and review notes are never in the email, nor any
 amount the notice itself does not show.
 
 `integrations.templates.created`, `.updated` and `.deleted` keep the list of the provider's WhatsApp templates

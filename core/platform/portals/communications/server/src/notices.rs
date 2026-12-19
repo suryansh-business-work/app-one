@@ -1,5 +1,6 @@
 //! Notices the other portals publish, sent as emails: what happened to a person's leave, salary or expense, changes
-//! of who has access, what was decided on an approval, and a provider connection that needs a look. One email per
+//! of who has access, what was decided on an approval, a sign-in exception or an account deletion, and a provider
+//! connection that needs a look. One email per
 //! person and event, however often the event is delivered. The organization switches each kind off or on, and an
 //! email template of its own with the kind's name replaces the ready-made text. Reasons and remarks that were
 //! written for the people who decide are never sent.
@@ -19,12 +20,15 @@ use std::collections::{BTreeSet, HashMap};
 
 const MODULE: &str = "notice-rules";
 /// The events that become emails.
-pub const EVENTS: [&str; 5] = [
+pub const EVENTS: [&str; 8] = [
     "employee.notices.created",
     "admin.member-changes.created",
     "admin.member-changes.updated",
     "admin.approvals.updated",
     "integrations.alerts.created",
+    "tech.login-verifications.updated",
+    "tech.deletion-requests.created",
+    "tech.deletion-requests.updated",
 ];
 
 #[derive(Debug, PartialEq)]
@@ -57,7 +61,7 @@ const ACCESS: &str = "To people whose access changes";
 const ASKED: &str = "To people who asked";
 const OWNERS: &str = "To owners and admins";
 
-const KINDS: [Kind; 15] = [
+const KINDS: [Kind; 17] = [
     kind(
         "employee-leave",
         STAFF,
@@ -134,6 +138,20 @@ const KINDS: [Kind; 15] = [
         "Approval decisions",
         "A request was approved or denied.",
         "approval_decided",
+    ),
+    kind(
+        "sign-in-exception",
+        ASKED,
+        "Sign-in exceptions",
+        "Someone who could not sign in may do so for a while, or not.",
+        "sign_in_exception",
+    ),
+    kind(
+        "account-deletion",
+        ASKED,
+        "Account deletions",
+        "A request to delete an account came in, was done, refused or taken back.",
+        "account_deletion",
     ),
     kind(
         "connection-failed",
@@ -286,8 +304,81 @@ fn read(ev: &Envelope) -> Option<Notice> {
                 ("link", link_or(&t("link"), "integrations")),
             ]),
         }),
+        "tech.login-verifications.updated" => {
+            let decision = t("exceptionStatus");
+            if !matches!(decision.as_str(), "approved" | "rejected") {
+                return None;
+            }
+            let outcome = if decision == "approved" {
+                format!("You can sign in until {}.", moment(&t("validUntil")))
+            } else {
+                "You cannot sign in this way.".to_owned()
+            };
+            Some(Notice {
+                kind: find("sign-in-exception")?,
+                source: format!("tech.login-verifications:{id}:{decision}"),
+                vars: vars([
+                    ("name", or(t("name"), &t("email"))),
+                    ("decision", decision),
+                    ("outcome", outcome),
+                    ("note", t("decisionNote")),
+                ]),
+                to: To::Person(t("email")),
+            })
+        }
+        "tech.deletion-requests.created" | "tech.deletion-requests.updated" => {
+            let status = t("status");
+            let (subject, message) = deletion(&status, &t("scheduledDeleteAt"))?;
+            Some(Notice {
+                kind: find("account-deletion")?,
+                source: format!("tech.deletion-requests:{id}:{status}"),
+                vars: vars([
+                    ("name", or(t("name"), &t("email"))),
+                    ("subject", subject.to_owned()),
+                    ("message", message),
+                ]),
+                to: To::Person(t("email")),
+            })
+        }
         _ => None,
     }
+}
+
+/// A moment as everyone reads it: `2026-12-31T08:30:00Z` is 2026-12-31 08:30 UTC.
+fn moment(at: &str) -> String {
+    match at.split_once('T') {
+        Some((day, time)) => format!("{day} {} UTC", time.chars().take(5).collect::<String>()),
+        None => at.to_owned(),
+    }
+}
+
+/// What the person hears about the request to delete their account. Why it was refused stays with the team.
+fn deletion(status: &str, day: &str) -> Option<(&'static str, String)> {
+    Some(match status {
+        "pending" => (
+            "We will delete your account",
+            if day.is_empty() {
+                "We received the request to delete your account.".to_owned()
+            } else {
+                format!(
+                    "We received the request to delete your account. It will be deleted on {day}."
+                )
+            } + " If you did not ask for this, please tell us right away.",
+        ),
+        "completed" => (
+            "Your account was deleted",
+            "Your account and what belonged to it were deleted.".to_owned(),
+        ),
+        "rejected" => (
+            "Your account was not deleted",
+            "We could not delete your account. Please contact us to hear more.".to_owned(),
+        ),
+        "cancelled" => (
+            "Your account stays",
+            "The request to delete your account was taken back. Nothing was deleted.".to_owned(),
+        ),
+        _ => return None,
+    })
 }
 
 /// A value inside HTML: its signs as signs, its lines as lines, and no placeholder of its own.
@@ -570,10 +661,54 @@ mod tests {
                 json!({ "channel": "email", "kind": "lottery", "to": "a@x.com" }),
             ),
             ("integrations.alerts.created", json!({ "kind": "new" })),
+            (
+                "tech.login-verifications.updated",
+                json!({ "exceptionStatus": "pending", "email": "a@x.com" }),
+            ),
+            (
+                "tech.deletion-requests.updated",
+                json!({ "status": "odd", "email": "a@x.com" }),
+            ),
             ("crm.leads.created", json!({})),
         ] {
             assert_eq!(read(&ev(kind, values)), None, "{kind}");
         }
+    }
+
+    #[test]
+    fn tells_people_about_sign_ins_and_deletions() {
+        let sent = |kind: &str, values: Value| read(&ev(kind, values)).unwrap();
+        let n = sent(
+            "tech.login-verifications.updated",
+            json!({ "exceptionStatus": "approved", "email": "a@x.com", "validUntil": "2026-12-31T08:30:00Z", "decisionNote": "Ok" }),
+        );
+        assert_eq!(n.source, "tech.login-verifications:r1:approved");
+        assert_eq!(
+            (n.vars["outcome"].as_str(), n.vars["note"].as_str()),
+            ("You can sign in until 2026-12-31 08:30 UTC.", "Ok")
+        );
+        let n = sent(
+            "tech.login-verifications.updated",
+            json!({ "exceptionStatus": "rejected", "email": "a@x.com", "name": "Asha" }),
+        );
+        assert_eq!(n.vars["outcome"], "You cannot sign in this way.");
+        assert_eq!(n.vars["name"], "Asha");
+        for (status, day, says) in [
+            ("pending", "2027-01-02", "deleted on 2027-01-02. If you did"),
+            ("pending", "", "your account. If you did"),
+            ("completed", "", "were deleted"),
+            ("rejected", "", "could not delete"),
+            ("cancelled", "", "Nothing was deleted"),
+        ] {
+            let n = sent(
+                "tech.deletion-requests.created",
+                json!({ "status": status, "email": "a@x.com", "scheduledDeleteAt": day, "note": "secret" }),
+            );
+            assert_eq!(n.to, To::Person("a@x.com".into()));
+            assert!(n.vars["message"].contains(says), "{status}: {:?}", n.vars);
+            assert!(!n.vars.values().any(|v| v.contains("secret")));
+        }
+        assert_eq!(moment("soon"), "soon");
     }
 
     #[test]

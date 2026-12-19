@@ -208,7 +208,7 @@ async fn each_kind_has_a_switch_and_a_template_of_its_own() {
     let (s, r) = w.get("/notices").await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let items = r["items"].as_array().unwrap();
-    assert_eq!(items.len(), 15);
+    assert_eq!(items.len(), 17);
     assert!(
         items
             .iter()

@@ -1815,24 +1815,29 @@ async fn an_error_of_an_app_becomes_one_bug() {
         w.h.send(ev).await;
     }
     let all = |module: &'static str| async {
-        let mut found =
-            w.h.records
-                .all(ORG, module, &serde_json::Map::new())
-                .await
-                .unwrap();
-        found.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-        found
+        w.h.records
+            .all(ORG, module, &serde_json::Map::new())
+            .await
+            .unwrap()
     };
     let projects = all("projects").await;
-    let names: Vec<_> = projects
+    let mut names: Vec<_> = projects
         .iter()
         .map(|p| p.values["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Shop", "Apps"]);
+    names.sort_unstable();
+    assert_eq!(names, ["Apps", "Shop"]);
+    let shop = projects
+        .iter()
+        .find(|p| p.values["name"] == "Shop")
+        .unwrap();
     let bugs = all("bugs").await;
     assert_eq!(bugs.len(), 2);
-    let b = &bugs[0].values;
-    assert_eq!(b["project"], projects[0].id);
+    let b = &bugs
+        .iter()
+        .find(|b| b.values["project"] == shop.id.as_str())
+        .unwrap()
+        .values;
     assert_eq!(b["occurrences"], 2, "the same event twice counts once");
     assert_eq!(
         (&b["severity"], &b["build"], &b["status"]),

@@ -54,7 +54,7 @@ export const profile: ProfileAnswer = {
 /** Catches the files a page saves. */
 export function savedFiles(): Blob[] {
   const files: Blob[] = [];
-  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (file: Blob) => { files.push(file); return 'blob:x'; }, revokeObjectURL: () => {} }));
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (file: Blob) => { files.push(file); return 'blob:x'; }, revokeObjectURL: vi.fn() }));
   return files;
 }
 

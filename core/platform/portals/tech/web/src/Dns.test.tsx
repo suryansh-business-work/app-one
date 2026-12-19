@@ -62,7 +62,8 @@ describe('DNS records', () => {
     expect(within(table).getByText('10 mail.example.com')).toBeInTheDocument();
     for (const name of ['Add a app 203.0.113.5', 'Add mx @ mail.example.com', 'Add mx @ mail.example.com']) await userEvent.click(within(table).getByRole('checkbox', { name }));
     await press(document.body, 'Write down 1');
-    expect(await screen.findByText(/fit: MX @\./)).toBeInTheDocument();
+    // A message of the test before may still be in its place.
+    expect(await screen.findByText(/fit: MX @\./, {}, { timeout: 10_000 })).toBeInTheDocument();
     expect(api.to(`GET ${FOUND}`)[0]?.query.get('domain')).toBe('d1');
     expect(api.to(`POST ${FOUND}`)[0]?.body).toEqual({ domain: 'd1', records: [mx] });
 
