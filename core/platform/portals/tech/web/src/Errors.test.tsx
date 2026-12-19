@@ -104,7 +104,7 @@ describe('API keys', () => {
     expect(await within(dialog).findByText('Say what it is for, in at most 80 characters.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('What it is for'), 'Build server');
     await userEvent.click(within(dialog).getByLabelText('It may'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Add releases' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Add releases and app builds' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make key' }));
     expect(await screen.findByText('dtk_k3_secret')).toBeInTheDocument();
     expect(api.to(`POST ${KEYS}`)[0]?.body).toEqual({ name: 'Build server', use: 'releases' });
@@ -137,7 +137,7 @@ describe('API keys', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'New key' }));
       expect(screen.queryAllByText(/v1\/limits\/check/)).toHaveLength(admin ? 1 : 0);
       await userEvent.click(within(await screen.findByRole('dialog')).getByLabelText('It may'));
-      await screen.findByRole('option', { name: 'Add releases' });
+      await screen.findByRole('option', { name: 'Add releases and app builds' });
       expect(screen.queryAllByRole('option', { name: 'Ask the rate limiter' })).toHaveLength(admin ? 1 : 0);
       unmount();
     }
