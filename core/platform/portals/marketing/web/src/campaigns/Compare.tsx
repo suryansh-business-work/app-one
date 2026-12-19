@@ -1,5 +1,5 @@
 /** Campaigns side by side: the same figures for two to five of them, with the best one marked. */
-import { Card, listQuery, moduleApi, ScrollBox, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
+import { Card, formatValue, listQuery, moduleApi, ScrollBox, useApi, usePortal, withQuery } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -19,7 +19,7 @@ type Pick = { id: string; name: string };
 /** The rows: a count, or a rate that can be the best one. */
 const ROWS: Array<[string, (c: Compared) => string, string?]> = [
   ['Channel', (c) => channelName(c.channel)],
-  ['People reached', (c) => c.reached.toLocaleString('en-IN')],
+  ['People reached', (c) => formatValue(c.reached, 'number')],
   ['Delivered', (c) => percent(c.deliveredRate), 'deliveredRate'],
   ['Opened', (c) => percent(c.openRate), 'openRate'],
   ['Clicked', (c) => percent(c.clickRate), 'clickRate'],

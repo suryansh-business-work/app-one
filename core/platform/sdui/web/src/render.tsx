@@ -2,7 +2,7 @@
  * The React (MUI) renderer of SDUI screens, in the website theme of @dashapp/platform-ui (light and dark). One
  * component per node type, in a registry a portal can extend; unknown types render nothing.
  */
-import { errorMessage, Loading, Problem, TrendChart, tokens } from '@dashapp/platform-ui';
+import { errorMessage, formatValue, Loading, Problem, TrendChart, tokens } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -238,7 +238,7 @@ function Funnel({ node }: NodeProps) {
         <Box key={s.label} role="listitem">
           <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
             <Typography variant="body2">{s.label}</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.value.toLocaleString('en-IN')}{s.note ? <Typography component="span" variant="caption" color="text.secondary"> · {s.note}</Typography> : null}</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatValue(s.value, 'number')}{s.note ? <Typography component="span" variant="caption" color="text.secondary"> · {s.note}</Typography> : null}</Typography>
           </Stack>
           <Box sx={{ height: 10, borderRadius: 1, bgcolor: tokens.raised, overflow: 'hidden' }}>
             <Box sx={{ height: '100%', width: `${(s.value / top) * 100}%`, bgcolor: tokens.violet, transition: 'width .3s' }} />

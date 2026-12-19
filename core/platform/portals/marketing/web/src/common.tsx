@@ -1,5 +1,5 @@
 /** Pieces every Marketing page shares: loading and error states, empty text, labels and status chips. */
-import { errorMessage, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type Module, type Tone } from '@dashapp/platform-ui';
+import { errorMessage, formatValue, listQuery, moduleApi, notifyError, notifySuccess, StatusChip, useApi, usePortal, withQuery, type Module, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -83,7 +83,7 @@ export function Status({ value }: Readonly<{ value: unknown }>) {
 }
 
 /** "3 people", "1 person". */
-export const plural = (n: number, one: string, many: string): string => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string): string => `${formatValue(n, 'number')} ${n === 1 ? one : many}`;
 
 /** Today as YYYY-MM-DD on the viewer's clock. */
 export function today(now = new Date()): string {

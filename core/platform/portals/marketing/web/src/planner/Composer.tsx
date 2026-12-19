@@ -1,5 +1,5 @@
 /** Writing a post once for several networks: its own words for each, a picture, hashtags, the AI, and when it goes out. */
-import { fileUrl, formatDateTime, FormDialog, ImageLibrary, listQuery, moduleApi, useApi, usePortal, withQuery, type LibraryImage } from '@dashapp/platform-ui';
+import { fileUrl, formatDateTime, formatValue, FormDialog, ImageLibrary, listQuery, moduleApi, useApi, usePortal, withQuery, type LibraryImage } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -181,7 +181,7 @@ function Preview({ rule, form, problem, onWords }: Readonly<{ rule: NetworkRule;
       <Stack spacing={1.5}>
         <Box sx={row}>
           <Typography variant="h3" component="h3" sx={{ flexGrow: 1 }}>{rule.name}</Typography>
-          <Typography variant="body2" color={length > rule.max ? 'error' : 'text.secondary'}>{length.toLocaleString('en-IN')} of {rule.max.toLocaleString('en-IN')}</Typography>
+          <Typography variant="body2" color={length > rule.max ? 'error' : 'text.secondary'}>{formatValue(length, 'number')} of {formatValue(rule.max, 'number')}</Typography>
         </Box>
         <Shown address={form.media.trim()} />
         <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{words || 'Nothing written yet.'}</Typography>
