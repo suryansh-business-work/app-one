@@ -11,6 +11,7 @@ import { Departments, Locations, Partners, Policies, Subscribers } from './Lists
 import { LiveBoard } from './LiveBoard.tsx';
 import { Members } from './Members.tsx';
 import { Benefits, Plans } from './Membership.tsx';
+import { PartnerOnboarding } from './onboarding/PartnerOnboarding.tsx';
 import { RoleHistory } from './RoleHistory.tsx';
 import { Roles } from './Roles.tsx';
 import { ServiceAreas } from './ServiceAreas.tsx';
@@ -33,6 +34,7 @@ export const custom: CustomSections = {
   categories: Categories,
   policies: Policies,
   partners: Partners,
+  'partner-onboarding': PartnerOnboarding,
   plans: Plans,
   benefits: Benefits,
   subscribers: Subscribers,

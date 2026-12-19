@@ -18,6 +18,7 @@ mod areas;
 mod awards;
 mod health;
 mod live;
+mod onboarding;
 mod people;
 mod requests;
 mod roles;

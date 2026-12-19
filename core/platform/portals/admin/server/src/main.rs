@@ -18,6 +18,7 @@ mod health;
 mod intake;
 mod live;
 mod locations;
+mod onboarding;
 mod partners;
 mod people;
 mod people_routes;
@@ -51,7 +52,8 @@ impl Extension for Admin {
         Box::pin(async move {
             activity::ensure(records).await.map_err(|e| e.to_string())?;
             live::ensure(records).await.map_err(|e| e.to_string())?;
-            health::ensure(records).await.map_err(|e| e.to_string())
+            health::ensure(records).await.map_err(|e| e.to_string())?;
+            onboarding::ensure(records).await.map_err(|e| e.message)
         })
     }
 
@@ -96,6 +98,7 @@ impl Extension for Admin {
         all.extend(intake::bindings());
         all.extend(live::bindings());
         all.extend(health::bindings());
+        all.extend(onboarding::bindings());
         all
     }
 
@@ -105,6 +108,12 @@ impl Extension for Admin {
         ev: &'a portal_engine::events::Envelope,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if onboarding::on_event(records, ev)
+                .await
+                .map_err(|e| e.message)?
+            {
+                return Ok(());
+            }
             if ev.kind == setup::SNAPSHOT_REQUEST {
                 setup::send_settings(records).await?;
                 brand::tell_all(records).await.map_err(|e| e.message)?;

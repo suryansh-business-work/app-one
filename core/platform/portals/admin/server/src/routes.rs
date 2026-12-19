@@ -13,6 +13,7 @@ use crate::email_reports;
 use crate::health;
 use crate::live;
 use crate::locations;
+use crate::onboarding;
 use crate::partners;
 use crate::people::{self, Caller};
 use crate::people_routes;
@@ -69,6 +70,7 @@ pub fn router(ext: Arc<Admin>) -> Router<AppState> {
         .merge(health::router())
         .merge(live::router())
         .merge(partners::router())
+        .merge(onboarding::router())
         .merge(plans::router())
         .layer(Extension(ext))
 }

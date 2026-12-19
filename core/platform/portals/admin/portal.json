@@ -561,6 +561,7 @@
     { "id": "categories", "label": "Categories", "kind": "custom", "module": "categories", "group": "Organization" },
     { "id": "policies", "label": "Policies", "kind": "custom", "module": "policies", "group": "Organization" },
     { "id": "partners", "label": "Partners", "kind": "custom", "module": "partners", "group": "Organization" },
+    { "id": "partner-onboarding", "label": "Partner onboarding", "kind": "custom", "module": "partners", "group": "Organization" },
     { "id": "plans", "label": "Plans", "kind": "custom", "module": "membership-plans", "group": "Membership" },
     { "id": "benefits", "label": "Benefits", "kind": "custom", "module": "membership-benefits", "group": "Membership" },
     { "id": "subscribers", "label": "Subscribers", "kind": "custom", "module": "membership-subscribers", "group": "Membership" },
