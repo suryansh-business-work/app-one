@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortalApp } from './PortalApp.tsx';
@@ -58,7 +58,7 @@ describe('PortalApp', () => {
     expect(await screen.findByRole('button', { name: 'Acme Studio' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Acme Studio logo' })).toHaveAttribute('src', '/brand/l');
     expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://acme.com/terms');
-    expect(document.title).toBe('Acme Studio · CRM · DashApp');
+    await waitFor(() => expect(document.title).toBe('Acme Studio · CRM · DashApp'));
     expect(document.head.textContent).toContain('--dash-button:#0b5cad');
   });
 
@@ -165,7 +165,7 @@ describe('PortalApp sections and loading states', () => {
     goTo(path);
     render(<PortalApp definition={wide} />);
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
-    expect(document.title).toBe(`${title} · Acme Corp · CRM · DashApp`);
+    await waitFor(() => expect(document.title).toBe(`${title} · Acme Corp · CRM · DashApp`));
   });
 
   it('shows nothing for a section kind it does not know', async () => {
@@ -173,7 +173,7 @@ describe('PortalApp sections and loading states', () => {
     goTo('/o/acme/future');
     render(<PortalApp definition={wide} />);
     await screen.findByRole('button', { name: 'Acme Corp' });
-    expect(document.title).toBe('Future · Acme Corp · CRM · DashApp');
+    await waitFor(() => expect(document.title).toBe('Future · Acme Corp · CRM · DashApp'));
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 
@@ -191,7 +191,7 @@ describe('PortalApp sections and loading states', () => {
     mockServer();
     render(<PortalApp definition={wide} custom={{ overview: ({ title }) => <h2>{`Own ${title}`}</h2> }} />);
     expect(await screen.findByText('Own Overview')).toBeInTheDocument();
-    expect(document.title).toBe('Acme Corp · CRM · DashApp');
+    await waitFor(() => expect(document.title).toBe('Acme Corp · CRM · DashApp'));
   });
 
   it('goes to the overview for a section it does not have, and home for other paths', async () => {

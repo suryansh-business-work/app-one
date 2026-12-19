@@ -256,7 +256,7 @@ describe('In a portal', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'TV view' }));
     expect(await screen.findByRole('button', { name: 'Close the TV view' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
-    expect(document.title).toBe('Acme Corp · CRM · DashApp');
+    await waitFor(() => expect(document.title).toBe('Acme Corp · CRM · DashApp'));
     await userEvent.click(screen.getByRole('button', { name: 'Close the TV view' }));
     expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
   });
@@ -283,7 +283,7 @@ describe('A shared dashboard', () => {
     const { unmount } = open();
     expect(await screen.findByRole('heading', { name: 'Live board' })).toBeInTheDocument();
     expect(screen.getByText('Acme Corp')).toBeInTheDocument();
-    expect(document.title).toBe('Live board · Acme Corp');
+    await waitFor(() => expect(document.title).toBe('Live board · Acme Corp'));
     expect(document.querySelector('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
     await waitFor(() => expect(api.to(SHARED).length).toBeGreaterThan(1));
     expect(api.to(SHARED).filter((call) => !(call.body as { again?: boolean }).again)).toHaveLength(1);
