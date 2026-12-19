@@ -98,6 +98,11 @@ fn waiting(request: &RecordView) -> bool {
     matches!(get_text(request, "status").as_str(), "sent" | "opened")
 }
 
+/// Not answered, and not taken back: one whose time is up can still be reminded.
+pub fn unanswered(request: &RecordView) -> bool {
+    waiting(request) || get_text(request, "status") == "expired"
+}
+
 fn one(key: &str, value: Value) -> Map<String, Value> {
     Map::from_iter([(key.to_owned(), value)])
 }
@@ -128,6 +133,9 @@ pub struct AskInput {
     pub message: String,
     /// Days they have; the organization's setting when left out.
     pub expires_in_days: Option<i64>,
+    /// The record of another portal that asks (`<portal>.<module>:<id>`), for one person.
+    #[serde(skip)]
+    pub source: Option<String>,
 }
 
 /// The people asked, checked: a name and an address each, nobody twice.
@@ -177,6 +185,7 @@ struct Round<'a> {
     target: &'a RecordView,
     message: &'a str,
     days: i64,
+    source: Option<&'a String>,
 }
 
 impl Round<'_> {
@@ -201,7 +210,7 @@ impl Round<'_> {
         ]);
         let actor = Actor::person(self.by);
         let request = records
-            .create(self.org, REQUESTS, &values, None, &actor)
+            .create(self.org, REQUESTS, &values, self.source.cloned(), &actor)
             .await?;
         invite(records, self.org, &request, self.by, false).await?;
         Ok(request)
@@ -327,6 +336,7 @@ pub async fn ask(
         target: &target,
         message: &input.message,
         days,
+        source: input.source.as_ref(),
     };
     for person in &people {
         round.ask(records, person).await?;
@@ -575,7 +585,7 @@ pub async fn withdraw(
         return Ok(());
     }
     for r in requests_of(records, org, module, id).await? {
-        if waiting(&r) || get_text(&r, "status") == "expired" {
+        if unanswered(&r) {
             close(records, org, by, &r, "cancelled").await?;
         }
     }

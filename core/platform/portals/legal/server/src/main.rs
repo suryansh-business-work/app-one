@@ -7,6 +7,7 @@
 mod apikeys;
 mod apps;
 mod copies;
+mod from_hr;
 mod from_support;
 mod html;
 mod intake;
@@ -59,6 +60,7 @@ impl Extension for Legal {
                 kind if from_support::EVENTS.contains(&kind) => {
                     from_support::take(records, ev).await
                 }
+                kind if from_hr::EVENTS.contains(&kind) => from_hr::take(records, ev).await,
                 _ => Ok(()),
             };
             done.map_err(|e| format!("{e:?}"))
@@ -67,6 +69,7 @@ impl Extension for Legal {
 
     fn bindings(&self) -> Vec<String> {
         let mut all = from_support::EVENTS.to_vec();
+        all.extend(from_hr::EVENTS);
         all.push(ACCOUNT_DELETED);
         all.into_iter().map(Into::into).collect()
     }

@@ -111,6 +111,8 @@ Emails leave through `notices`. A schedule goes over each organization every hou
 
 A support ticket in the category `grievance` opens a grievance here by itself, also when an agent moves it there later: one per ticket, with the ticket number as its reference. A ticket without an email stays with Support.
 
+Papers HR wants its people to sign (`hr.legal-assignments.created`: `kind` document, contract or policy, `paper` (its id here), `signerName`, `signerEmail`, `designation`, `message`) become signature requests like any other, once each (`server/src/from_hr.rs`). HR follows `legal.signature-requests.created` and `.updated`, whose `source` is `hr.legal-assignments:<id>`. What cannot be asked (no such paper in the organization, no longer in use, signed, not published, already asked) is answered with `legal.signature-requests.refused`: HR's own id, status `cancelled` and the reason in `declineReason`; no record is made. `hr.legal-assignments.updated` with the status `cancelled` or `withdrawn`, or `.deleted`, takes a request back unless it was answered.
+
 When the Tech portal finishes deleting somebody's account (`tech.deletion-requests.updated`, status `completed`), their acceptances say since when the account is gone; they are kept as evidence.
 
 ## MCP tools
