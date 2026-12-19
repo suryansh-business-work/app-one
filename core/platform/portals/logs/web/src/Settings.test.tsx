@@ -51,6 +51,24 @@ describe('Settings', () => {
     }));
   });
 
+  it('a price can be for one kind of WhatsApp message', async () => {
+    const api = mockApi({ [`GET ${PATH}`]: { ...saved, messagePrices: [{ channel: 'whatsapp', countryCode: '', category: 'marketing', price: 2 }, { channel: 'sms', countryCode: '', price: 1 }] }, [`PUT ${PATH}`]: saved });
+    renderPage(<Settings title="Settings" />, asOwner);
+    // Only WhatsApp has kinds.
+    expect(await screen.findAllByRole('combobox', { name: 'Kind' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Kind' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Utility' }));
+    await save();
+    await waitFor(() => expect(api.to(`PUT ${PATH}`)[0]?.body).toMatchObject({ messagePrices: [{ channel: 'whatsapp', category: 'utility', price: 2 }, { channel: 'sms', category: '', price: 1 }] }));
+    await userEvent.click(screen.getAllByRole('combobox', { name: 'Channel' })[0]!);
+    await userEvent.click(screen.getByRole('option', { name: 'SMS' }));
+    expect(screen.queryByRole('combobox', { name: 'Kind' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getAllByLabelText('Calling code')[0]!, { target: { value: '1' } });
+    await save();
+    // The kind of before does not stay on an SMS.
+    await waitFor(() => expect(api.to(`PUT ${PATH}`)[1]?.body).toMatchObject({ messagePrices: [{ channel: 'sms', countryCode: '1', category: '', price: 2 }, { channel: 'sms' }] }));
+  });
+
   it('an email has no calling code', async () => {
     const api = mockApi({ [`GET ${PATH}`]: { ...saved, messagePrices: [{ channel: 'email', countryCode: '44', price: 1 }] } });
     renderPage(<Settings title="Settings" />, asOwner);

@@ -275,6 +275,49 @@ async fn a_message_log_says_what_the_message_cost() {
     w.h.drop().await;
 }
 
+/// WhatsApp bills by the kind of message: Integrations says it, at the latest with the delivery report.
+#[tokio::test]
+async fn a_whatsapp_message_costs_what_its_kind_costs() {
+    let w = world().await;
+    let (_, mut s) = w.call(&w.owner, Method::GET, "/log-settings", None).await;
+    s["messagePrices"] = json!([{ "channel": "whatsapp", "price": 1 }, { "channel": "whatsapp", "category": "marketing", "price": 4 }]);
+    let put = async |s: &Value| {
+        w.call(&w.owner, Method::PUT, "/log-settings", Some(s.clone()))
+            .await
+    };
+    assert_eq!(put(&s).await.0, StatusCode::OK);
+    let mut wrong = s.clone();
+    wrong["messagePrices"][1]["channel"] = json!("sms");
+    let (code, b) = put(&wrong).await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(b["fields"]["messagePrices.1.category"].is_string(), "{b}");
+    let tell = async |id: &str, change: &str, status: &str, category: Value| {
+        let kind = format!("integrations.deliveries.{change}");
+        let data = json!({ "id": id, "title": id, "changed": ["status"], "source": null, "values": { "summary": id,
+            "channel": "whatsapp", "recipient": "+1 212 555 0100", "status": status, "category": category } });
+        w.h.send(Envelope::new(&kind, "integrations", ORG, "", 0, data))
+            .await;
+    };
+    tell("a", "created", "sent", json!("marketing")).await;
+    tell("b", "created", "sent", Value::Null).await;
+    let seen = async |id: &str| {
+        let filter = json!({ "filters": [{ "field": "summary", "op": "eq", "value": id }] });
+        let page = w.find("message-logs", filter).await;
+        let v = &page["items"][0]["values"];
+        (v["category"].clone(), v["cost"].clone())
+    };
+    assert_eq!(seen("a").await, (json!("marketing"), json!(4)));
+    assert_eq!(seen("b").await, (Value::Null, json!(1)));
+    // The report names the kind: the price is found again, with the prices of that moment, and then it stays.
+    tell("b", "updated", "delivered", json!("marketing")).await;
+    assert_eq!(seen("b").await, (json!("marketing"), json!(4)));
+    s["messagePrices"][1]["price"] = json!(9);
+    assert_eq!(put(&s).await.0, StatusCode::OK);
+    tell("b", "updated", "read", json!("marketing")).await;
+    assert_eq!(seen("b").await.1, json!(4));
+    w.h.drop().await;
+}
+
 #[tokio::test]
 async fn the_event_log_never_keeps_a_full_account_number() {
     let w = world().await;

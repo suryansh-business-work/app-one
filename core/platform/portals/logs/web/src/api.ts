@@ -33,8 +33,8 @@ export type BlockedStats = {
 /** What the organization aims for; null where it has no target. */
 export type Targets = { errorsPerDay: number | null; deliveryRate: number | null; paymentSuccess: number | null; blockedPerDay: number | null };
 export type LogSettings = { levels: Record<string, { on: boolean; days: number }>; messageDays: number; messagePrices: MessagePrice[]; targets: Targets };
-/** What one message costs; an empty code is every country without a price of its own. */
-export type MessagePrice = { channel: string; countryCode: string; price: number };
+/** What one message costs; an empty code is every country, an empty category every kind of WhatsApp message without a price of its own. */
+export type MessagePrice = { channel: string; countryCode: string; category?: string; price: number };
 /** Errors that are the same one. */
 export type ErrorState = 'open' | 'resolved' | 'ignored';
 export type ErrorGroup = {

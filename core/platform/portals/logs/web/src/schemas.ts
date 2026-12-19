@@ -28,6 +28,7 @@ export const settingsSchema = y.object({
     channel: text(),
     countryCode: text().matches(/^\d{0,6}$/, 'Only the digits of the calling code, like 44.')
       .when('channel', { is: 'email', then: (code) => code.max(0, 'An email has no country. Leave it empty.') }),
+    category: text().when('channel', { is: (channel: string) => channel !== 'whatsapp', then: (kind) => kind.transform(() => '') }),
     price: y.number().typeError('Use 0 to 10000.').required('Use 0 to 10000.').min(0, 'Use 0 to 10000.').max(10_000, 'Use 0 to 10000.'),
   })).default([]),
   targets: y.object({ errorsPerDay: many(), deliveryRate: share(), paymentSuccess: share(), blockedPerDay: many() }),

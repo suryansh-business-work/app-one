@@ -10,7 +10,7 @@ An audit trail of every change in every portal, the apps' telemetry and errors, 
 
 - `integrations.deliveries.created` / `.updated` (email, SMS, WhatsApp): a message log row, kept up to date with the delivery's status.
 - `<portal>.blocked-requests.created` from the rate limiter in every portal ("Rate limits" in `core/platform/README.md`): a blocked request, in the organization whose rules they are. Nobody writes one by hand.
-- When a message goes out, its cost is written on the log (`server/src/cost.rs`), from the prices in Settings: one for a channel, or for a channel and a calling code, where the longest code that fits wins. A later price changes no older log; a WhatsApp message that fails after all costs nothing. Logs from before a price was set have no cost.
+- When a message goes out, its cost is written on the log (`server/src/cost.rs`), from the prices in Settings: one for a channel, a calling code (the longest that fits wins) and a kind of WhatsApp message (`category`: `marketing`, `utility`, `authentication` or `service`, which Integrations puts on its deliveries), where the code counts before the kind. A kind that is only known with the delivery report finds its price then. A later price changes no older log; a WhatsApp message that fails after all costs nothing. Logs from before a price was set have no cost.
 - `finance.invoices.updated` to `paid`: a payment log row.
 - Communications: what became of a raised alert's message (its status, when it was sent, the error).
 
