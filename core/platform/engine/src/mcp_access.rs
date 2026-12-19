@@ -748,6 +748,9 @@ pub(crate) struct CallNote<'a> {
     pub reason: Option<&'a str>,
     pub error: Option<String>,
     pub took: Duration,
+    /// How many characters the arguments and the answer have: what the call costs the AI app.
+    pub asked: usize,
+    pub answered: usize,
 }
 
 pub(crate) async fn note(records: &Records, call: CallNote<'_>) {
@@ -776,6 +779,7 @@ pub(crate) async fn note(records: &Records, call: CallNote<'_>) {
                 "reason": call.reason.map(|r| cut(r.trim(), 500)), "ok": call.error.is_none(),
                 "error": call.error.map(|e| cut(&e, 300)),
                 "ms": u64::try_from(call.took.as_millis()).unwrap_or(u64::MAX),
+                "askedChars": call.asked, "answerChars": call.answered,
                 "client": client, "connection": connection, "operator": matches!(call.caller, Caller::Operator),
             } }),
     );

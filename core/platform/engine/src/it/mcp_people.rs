@@ -859,6 +859,9 @@ async fn calls_are_noted_without_their_arguments() {
         (&v["client"], &v["reason"]),
         (&json!("Harness"), &json!("my taxi"))
     );
+    // How long both were is told, for what the call costs.
+    assert!(v["askedChars"].as_u64().unwrap() > 60, "{v}");
+    assert!(v["answerChars"].as_u64().unwrap() > 60, "{v}");
     assert!(!rows[0].to_string().contains("Top secret"));
     assert!(rows[1].to_string().contains("Only owners and admins"));
     let audit = h
