@@ -181,7 +181,8 @@ async fn view(
         .collect();
     let couriers = records.choices(org, orders::MODULE, "courier");
     let courier = couriers.iter().find(|(k, _)| k == s(v, "courier"));
-    let (parcel, free) = parcels::for_shopper(records, org, &o).await?;
+    let sending = parcels::for_shopper(records, org, &o).await?;
+    let free = sending.free;
     let due = d.due(status == "cancelled");
     let cod = yes(v, "payOnDelivery");
     let note = (due > 0 && !cod && settings.page.pay_later).then_some(&settings.page.pay_note);
@@ -201,7 +202,7 @@ async fn view(
         "due": money::major(due), "creditUsed": money::major(d.credit_used), "payOnDelivery": cod, "payNote": note,
         // Money can become store credit when there is a customer to have it.
         "toCredit": full && opt(v, "customer").is_some(), "test": d.test,
-        "courier": courier.map(|(_, label)| label), "parcel": parcel,
+        "courier": courier.map(|(_, label)| label), "parcel": sending.first, "parcels": sending.all,
         "trackingNumber": v["trackingNumber"], "trackingUrl": v["trackingUrl"],
         "email": covered(email), "city": d.delivery.city,
         "canCancel": full && free && settings.page.may_cancel, "canReturn": full && back,
@@ -249,8 +250,8 @@ pub async fn cancel(
     let records = &st.records;
     let who = accounts::signed_in(records, &org, &settings, &h).await?;
     let (o, _) = owned(records, &org, &f.proof, who.as_ref()).await?;
-    let (_, free) = parcels::for_shopper(records, &org, &o).await?;
-    if !free || !settings.page.may_cancel {
+    let sending = parcels::for_shopper(records, &org, &o).await?;
+    if !sending.free || !settings.page.may_cancel {
         return Err(conflict(
             "This order can no longer be cancelled here. Please write to the shop.",
         ));

@@ -237,9 +237,27 @@ describe('an order', () => {
     expect(screen.queryByText('Where the parcel was')).not.toBeInTheDocument();
   });
 
-  test('is cancelled once the courier keeps the parcel', async () => {
-    const parcel = { status: 'booked', courier: 'Steady', eta: '', steps: [], cancelling: true };
-    own({ canCancel: true }, { [POST('/orders/cancel')]: order({ parcel }) });
+  test('shows each parcel of an order that comes in several', async () => {
+    const steps = [{ at: 'Today', text: 'Reached the hub', place: 'Pune' }];
+    const sent = { number: 'ORD-1', status: 'in-transit', courier: 'Steady', eta: 'Tomorrow', steps, cancelling: false, trackingNumber: 'T1', trackingUrl: 'https://x.example/T1', lines: [{ title: 'Mug', quantity: 2 }] };
+    const parcels = [sent, { ...sent, number: 'ORD-1-2', status: '', courier: '', eta: '', steps: [], trackingNumber: '', trackingUrl: '', cancelling: true, lines: [{ title: 'Bowl', quantity: 1 }, { title: 'Cup', quantity: 3 }] }];
+    own({ status: 'paid', parcel: { ...sent }, parcels, trackingUrl: 'https://x.example/T1' });
+    const list = await screen.findByRole('list', { name: 'Parcels' });
+    const [first, second] = within(list).getAllByRole('listitem').filter((l) => l.parentElement === list);
+    expect(first).toHaveTextContent('Steady · T1 · Expected Tomorrow');
+    expect(first).toHaveTextContent('Today · Reached the hub · Pune');
+    expect(second).toHaveTextContent('ORD-1-2Being prepared1 x Bowl, 3 x Cup');
+    expect(screen.getAllByRole('link', { name: /Follow/ })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Follow parcel ORD-1' })).toHaveAttribute('href', 'https://x.example/T1');
+    expect(screen.getByText(/The order is being cancelled/)).toBeInTheDocument();
+    expect(screen.queryByText('Expected')).not.toBeInTheDocument();
+  });
+
+  test('is cancelled once the courier keeps its parcels', async () => {
+    const parcel = { status: 'booked', courier: 'Steady', eta: '', steps: [], cancelling: false };
+    const first = { ...parcel, number: 'ORD-1', trackingNumber: '', trackingUrl: '', lines: [{ title: 'Mug', quantity: 1 }] };
+    const parcels = [first, { ...first, number: 'ORD-1-2', cancelling: true }];
+    own({ canCancel: true }, { [POST('/orders/cancel')]: order({ parcel, parcels }) });
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel the order' }));
     click('Cancel the order', await dialog());
     expect(await screen.findByText('The shop calls the parcel back.')).toBeInTheDocument();

@@ -11,6 +11,8 @@ import { CreditPage } from './programs/CreditPage.tsx';
 import { GiftCardsPage } from './programs/GiftCardsPage.tsx';
 import { PostcodesPage } from './programs/PostcodesPage.tsx';
 import { ReferralsPage } from './programs/ReferralsPage.tsx';
+import { SubscriptionsPage } from './programs/SubscriptionsPage.tsx';
+import { WarehousesPage } from './shipping/WarehousesPage.tsx';
 import { ReturnsPage } from './returns/ReturnsPage.tsx';
 import { ReviewsPage } from './ReviewsPage.tsx';
 import { SettingsPage } from './SettingsPage.tsx';
@@ -31,8 +33,10 @@ export const custom: CustomSections = {
   'store-credit': CreditPage,
   'gift-cards': GiftCardsPage,
   referrals: ReferralsPage,
+  subscriptions: SubscriptionsPage,
   carts: CartsPage,
   coupons: CouponsPage,
+  warehouses: WarehousesPage,
   postcodes: PostcodesPage,
   products: ProductsPage,
   stock: StockPage,

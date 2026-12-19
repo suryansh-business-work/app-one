@@ -15,7 +15,8 @@ import { toneOf } from '../labels.ts';
 import { courierTime, PARCEL_LABELS, ParcelSteps } from '../parcel.tsx';
 import { post, useStore, type Order, type OrderLine, type Proof } from './api.ts';
 import { Quantity, useForm } from './forms.tsx';
-import { Picture, Sums, Title, To, useTitle } from './parts.tsx';
+import { useTitle } from './head.ts';
+import { Picture, Sums, Title, To } from './parts.tsx';
 
 export const STATUS: Record<string, string> = { pending: 'Waiting for payment', paid: 'Confirmed', packed: 'Packed', shipped: 'On its way', delivered: 'Delivered', cancelled: 'Cancelled' };
 export const RETURNS: Record<string, string> = { requested: 'Asked for', approved: 'Approved', received: 'Arrived', refunded: 'Money given back', closed: 'Closed', rejected: 'Not approved' };
@@ -78,17 +79,41 @@ function Lines({ order, onReview }: Readonly<{ order: Order; onReview: (line: Or
   );
 }
 
+/** The parcels of an order that comes in several: what is in each, how far it is, and where to follow it. */
+function Parcels({ of }: Readonly<{ of: Order['parcels'] }>) {
+  return (
+    <Card title={`It comes in ${of.length} parcels`}>
+      <Box component="ul" aria-label="Parcels" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 2 }}>
+        {of.map((p) => (
+          <Stack key={p.number} component="li" spacing={0.75}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography sx={{ fontWeight: 600, flexGrow: 1 }}>{p.number}</Typography>
+              <StatusChip label={PARCEL_LABELS[p.status] ?? 'Being prepared'} tone={toneOf(p.status)} />
+            </Stack>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{p.lines.map((l) => `${l.quantity} x ${l.title}`).join(', ')}</Typography>
+            <Typography variant="body2" color="text.secondary">{[p.courier, p.trackingNumber, p.eta && `Expected ${courierTime(p.eta)}`].filter(Boolean).join(' · ')}</Typography>
+            {p.trackingUrl && <Button component="a" href={p.trackingUrl} target="_blank" rel="noopener noreferrer" variant="outlined" sx={{ alignSelf: 'flex-start' }} aria-label={`Follow parcel ${p.number}`}>Follow the parcel</Button>}
+            {p.steps.length > 0 && <ParcelSteps steps={p.steps} />}
+          </Stack>
+        ))}
+      </Box>
+    </Card>
+  );
+}
+
 function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; proof: Proof; isNew: boolean; onChange: (order: Order) => void }>) {
   const { api, facts, money } = useStore();
   const [asking, setAsking] = useState<'cancel' | 'return' | null>(null);
   const [reviewing, setReviewing] = useState<OrderLine | null>(null);
   const close = () => { setAsking(null); setReviewing(null); };
   const off = order.status === 'cancelled';
-  const { parcel } = order;
-  const sent: Array<[string, string | null | undefined]> = [
+  const { parcel, parcels } = order;
+  const one = parcels.length === 0;
+  const cancelling = !!parcel?.cancelling || parcels.some((p) => p.cancelling);
+  const sent: Array<[string, string | false | null | undefined]> = [
     ['Ordered', formatDateTime(order.placedAt)], ['Name', order.name], ['Email', order.email], ['Phone', order.phone],
     ['Sent to', order.delivery ? [order.delivery.line1, order.delivery.line2, order.delivery.city, order.delivery.region, order.delivery.postalCode, order.delivery.country].filter(Boolean).join(', ') : order.city],
-    ['Parcel', parcel && (PARCEL_LABELS[parcel.status] ?? parcel.status)], ['Expected', parcel?.eta && courierTime(parcel.eta)],
+    ['Parcel', one && parcel && (PARCEL_LABELS[parcel.status] ?? parcel.status)], ['Expected', one && parcel?.eta && courierTime(parcel.eta)],
     ['Sent with', order.courier ?? parcel?.courier], ['Tracking number', order.trackingNumber],
   ];
   return (
@@ -104,7 +129,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
           {STEPS.map((s) => <Step key={s}><StepLabel>{s}</StepLabel></Step>)}
         </Stepper>
       )}
-      {parcel?.cancelling && <Alert severity="info">The order is being cancelled. The courier is asked to keep the parcel; you hear from the shop as soon as it answers.</Alert>}
+      {cancelling && <Alert severity="info">The order is being cancelled. The courier is asked to keep the parcel; you hear from the shop as soon as it answers.</Alert>}
       {order.due > 0 && !off && (
         <Alert severity="info" sx={{ whiteSpace: 'pre-line' }}>
           {order.payOnDelivery ? `Please have ${money(order.due)} ready when it arrives.` : `${money(order.due)} is still to be paid.`}
@@ -112,7 +137,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
         </Alert>
       )}
       <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
-        {order.trackingUrl && <Button component="a" href={order.trackingUrl} target="_blank" rel="noopener noreferrer" variant="outlined">Follow the parcel</Button>}
+        {one && order.trackingUrl && <Button component="a" href={order.trackingUrl} target="_blank" rel="noopener noreferrer" variant="outlined">Follow the parcel</Button>}
         {order.canReturn && order.lines.some((l) => l.returnable > 0) && <Button variant="outlined" onClick={() => setAsking('return')}>Send something back</Button>}
         {order.canCancel && <Button variant="outlined" color="error" onClick={() => setAsking('cancel')}>Cancel the order</Button>}
       </Stack>
@@ -130,7 +155,8 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
               ))}
             </Card>
           )}
-          {!!parcel?.steps.length && <Card title="Where the parcel was"><ParcelSteps steps={parcel.steps} /></Card>}
+          {!one && <Parcels of={parcels} />}
+          {one && !!parcel?.steps.length && <Card title="Where the parcel was"><ParcelSteps steps={parcel.steps} /></Card>}
           <Card title="What happened">
             <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
               {order.events.toReversed().map((e) => <Typography key={`${e.at}-${e.text}`} component="li" variant="body2">{formatDateTime(e.at)}: {e.text}</Typography>)}
@@ -152,7 +178,7 @@ function OrderView({ order, proof, isNew, onChange }: Readonly<{ order: Order; p
           onSubmit={async ({ note }) => {
             const next = await post<Order>(`${api}/orders/cancel`, { proof, note });
             onChange(next);
-            notifySuccess(next.parcel?.cancelling ? 'The shop calls the parcel back.' : 'The order was cancelled.');
+            notifySuccess(next.parcel?.cancelling || next.parcels.some((p) => p.cancelling) ? 'The shop calls the parcel back.' : 'The order was cancelled.');
           }} />
       )}
       {reviewing && (
@@ -212,7 +238,7 @@ function Tracked({ number, isNew }: Readonly<{ number: string; isNew: boolean }>
     // Whatever goes wrong, the shopper can still look for it by hand.
     post<Order>(`${api}/orders/find`, proof).then((order) => setFound({ order, proof }), () => undefined).finally(() => setLooked(true));
   }, [api, number, key, mine]);
-  useTitle(number ? `Order ${number}` : 'Where is my order?');
+  useTitle(number ? `Order ${number}` : 'Where is my order?', { hidden: true });
   if (asking || (mine && !looked)) return <Loading />;
   if (!found) return <Find start={number} onFound={(order, proof) => setFound({ order, proof })} />;
   return (

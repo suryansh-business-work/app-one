@@ -73,7 +73,8 @@ describe('the first page', () => {
     click('Save Jar');
     expect(kept('saved')).toEqual(['mug']);
     fireEvent.click(await screen.findByRole('button', { name: 'Open the cart' }));
-    expect(here()).toBe('/cart');
+    expect(await screen.findByRole('heading', { name: 'Your cart' })).toBeInTheDocument();
+    expect(here()).toBe('');
   });
 
   test('everything can be browsed', async () => {

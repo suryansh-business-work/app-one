@@ -8,7 +8,8 @@ import Typography from '@mui/material/Typography';
 import { useParams } from 'react-router-dom';
 import { Greeting } from './Occasion.tsx';
 import { useStore, type HomeRow, type Listing } from './api.ts';
-import { Cards, Nothing, Picture, Prose, Said, Shown, Title, To, useTitle } from './parts.tsx';
+import { useTitle } from './head.ts';
+import { Cards, Nothing, Picture, Prose, Said, Shown, Title, To } from './parts.tsx';
 
 function Row({ row }: Readonly<{ row: HomeRow }>) {
   return (
@@ -18,7 +19,7 @@ function Row({ row }: Readonly<{ row: HomeRow }>) {
           <Typography variant="h2">{row.title}</Typography>
           {row.text && <Typography variant="body2" color="text.secondary">{row.text}</Typography>}
         </Box>
-        <To to={`/shop?${new URLSearchParams(row.more).toString()}`}>See all<Said> of {row.title}</Said></To>
+        <To to={row.more.sale ? '/deals' : `/shop?${new URLSearchParams(row.more).toString()}`}>See all<Said> of {row.title}</Said></To>
       </Stack>
       <Cards products={row.products} label={row.title} />
     </Box>
@@ -55,13 +56,14 @@ export function HomePage() {
 }
 
 export function SavedPage() {
-  const { api, saved } = useStore();
+  const { api, saved, account, asking, facts } = useStore();
   const state = useApi<Listing>(saved.length > 0 ? `${api}/products?${new URLSearchParams({ slugs: saved.join(',') }).toString()}` : null);
-  useTitle('Saved products');
-  if (!saved.length) return <Nothing title="Saved products" text="Nothing is saved yet. Press the heart on a product to keep it here, on this device." />;
+  useTitle('Saved products', { hidden: true });
+  if (!saved.length) return <Nothing title="Saved products" text={`Nothing is saved yet. Press the heart on a product to keep it here${account ? '' : ', on this device'}.`} />;
   return (
     <Stack spacing={2}>
-      <Title text="Kept on this device.">Saved products</Title>
+      <Title text={account ? 'Kept in your account, on every device.' : 'Kept on this device.'}>Saved products</Title>
+      {facts.accountsOn && !account && !asking && <Typography variant="body2"><To to="/account?next=/saved">Sign in</To> to have them on your other devices too.</Typography>}
       <Shown state={state}>
         {({ items }) => (
           <>

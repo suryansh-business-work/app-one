@@ -13,7 +13,9 @@ export type Facts = {
   legalName: string; taxNumber: string; whatsapp: string; socialLinks: string[]; categories: Category[]; brands: Group[]; collections: Group[];
   pages: Array<{ slug: string; title: string; footer: boolean }>; productTypes: Option[]; returnReasons: Option[]; pricesIncludeTax: boolean; minOrder: number;
   maxPerLine: number; returnsOn: boolean; returnDays: number; codOn: boolean; payLaterOn: boolean; payNote: string; reviewsOn: boolean; alertsOn: boolean;
-  accountsOn: boolean; guestCheckout: boolean; creditOn: boolean; giftCardsOn: boolean; cartsOn: boolean; referralsOn: boolean;
+  accountsOn: boolean; guestCheckout: boolean; creditOn: boolean; giftCardsOn: boolean; cartsOn: boolean; referralsOn: boolean; subscriptionsOn: boolean;
+  /** Something is reduced. */
+  dealsOn: boolean;
   /** Orders are only for trying the shop out. */
   testOn: boolean; occasion: Occasion | null;
   /** After how many quiet minutes a note about the cart shows, and for how many seconds. */
@@ -48,6 +50,10 @@ export type Item = {
   options: Array<{ name: string; values: string[] }>; variants: ItemVariant[]; content: Content; facts: Pair[]; brand: { slug: string; name: string } | null;
   path: Array<{ slug: string; name: string }>; returnable: boolean; returnDays: number; rating: number | null; reviewCount: number | null;
   seoTitle: string | null; seoDescription: string | null; related: ProductCard[];
+  /** What search engines read, as schema.org has it. */
+  structured: unknown[];
+  /** How often (in weeks) it can come again, and whole percent off. */
+  subscribe: { weeks: number[]; percent: number } | null;
 };
 export type Reviews = {
   items: Array<{ id: string; name: string; rating: number; comment: string | null; verified: boolean; reply: string | null; at: string }>;
@@ -59,6 +65,8 @@ export type DeliveryAnswer = { delivers: boolean; rates: Rate[]; cod: boolean; p
 export type CartLine = {
   variant: string; quantity: number; gone: boolean; problem: string | null;
   slug?: string; title?: string; image?: string | null; price?: number; total?: number; least?: number; most?: number;
+  /** Percent off because of a subscription. */
+  subscribed?: number | null;
 };
 /** The cart as the server works it out. What depends on prices is missing while nothing in it can be ordered. */
 export type Quote = {
@@ -67,6 +75,8 @@ export type Quote = {
   cod?: { ok: boolean; why: string | null; fee: number };
   /** The shopper's store credit, what of it is used, and what is left to pay. */
   credit?: number; creditUsed?: number; due?: number; deliveryDays?: number | null;
+  /** From which amount delivery is free, what is missing, and whether that holds wherever the shop sends to. */
+  freeDelivery?: { from: number; left: number; everywhere: boolean } | null;
 };
 
 export type OrderLine = {
@@ -82,6 +92,10 @@ export type Order = {
   toCredit: boolean;
   /** The parcel, once a courier has it booked. */
   parcel: { status: string; courier: string; eta: string; steps: ParcelStep[]; /** The order is cancelled as soon as the courier keeps it. */ cancelling: boolean } | null;
+  /** Each parcel of an order that goes out in several; empty for one. */
+  parcels: Array<{
+    number: string; status: string; courier: string; eta: string; steps: ParcelStep[]; cancelling: boolean; trackingNumber: string; trackingUrl: string; lines: Array<{ title: string; quantity: number }>;
+  }>;
 };
 
 /** Who is signed in to the shop. `points` is null in a shop without points. */
@@ -122,6 +136,8 @@ export const post = <T>(path: string, body: unknown): Promise<T> => request<T>(p
 export type Shop = StoredState & { org: string; api: string; facts: Facts; money: (amount: number) => string; image: (id: string) => string;
   /** Who is signed in, null for a guest; `asking` until that is known. */
   account: Account | null; asking: boolean; setAccount: (account: Account | null) => void;
+  /** The cart at the side of the page. */
+  cartOpen: boolean; openCart: (open: boolean) => void;
 };
 export const ShopContext = createContext<Shop | null>(null);
 export const useStore = (): Shop => useContext(ShopContext)!;

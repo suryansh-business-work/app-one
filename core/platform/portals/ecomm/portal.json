@@ -1896,7 +1896,7 @@
       "id": "notices",
       "name": "Emails",
       "singular": "Email",
-      "description": "Emails the shop asks Communications to send: order confirmations, shipping news, refunds, returns, back-in-stock news, sign-in codes, gift cards and cart reminders.",
+      "description": "Emails the shop asks Communications to send: order confirmations, shipping news, refunds, returns, back-in-stock news, sign-in codes, gift cards, cart reminders and subscriptions.",
       "titleField": "subject",
       "writes": "extension",
       "defaultSort": {
@@ -1970,6 +1970,10 @@
             {
               "value": "cart",
               "label": "Cart left behind"
+            },
+            {
+              "value": "subscription",
+              "label": "Subscription"
             },
             {
               "value": "referral",
@@ -2727,6 +2731,12 @@
       "group": "Selling"
     },
     {
+      "id": "subscriptions",
+      "label": "Subscriptions",
+      "kind": "custom",
+      "group": "Selling"
+    },
+    {
       "id": "carts",
       "label": "Carts left behind",
       "kind": "custom",
@@ -2800,6 +2810,12 @@
       "label": "Shipping rates",
       "kind": "module",
       "module": "shipping-rates",
+      "group": "Setup"
+    },
+    {
+      "id": "warehouses",
+      "label": "Warehouses",
+      "kind": "custom",
       "group": "Setup"
     },
     {

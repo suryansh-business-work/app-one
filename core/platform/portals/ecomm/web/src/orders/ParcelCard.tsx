@@ -7,7 +7,7 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { text, type CourierPrice, type Order, type Parcel } from '../api.ts';
+import type { CourierPrice, Order, Parcel } from '../api.ts';
 import { act, AskDialog, useShop, type Ask } from '../common.tsx';
 import { toneOf } from '../labels.ts';
 import { AnswerButtons } from '../shipping/answers.tsx';
@@ -60,17 +60,16 @@ function Booked({ parcel }: Readonly<{ parcel: Parcel }>) {
   return <KeyValues columns={1} items={items.flatMap(([label, value]) => (value ? [[label, value]] : []))} />;
 }
 
-export function ParcelCard({ order, onChange }: Readonly<{ order: Order; onChange: (order: Order) => void }>) {
+export function ParcelCard({ order, parcel, onChange }: Readonly<{ order: Order; parcel: Parcel; onChange: (order: Order) => void }>) {
   const { api } = useShop();
   const confirm = useConfirm();
   const [asking, setAsking] = useState(false);
-  const { parcel } = order;
   const path = `${api}/orders/${order.record.id}`;
   const waiting = parcel.waiting !== null;
   usePolling(async () => onChange(await request<Order>(path)), { intervalMs: 3000, enabled: waiting });
   if (!parcel.on && !parcel.status) return null;
 
-  const send = async (what: string, body: Record<string, unknown> = {}) => onChange(await request<Order>(`${path}/parcel/${what}`, { method: 'POST', body }));
+  const send = async (what: string, body: Record<string, unknown> = {}) => onChange(await request<Order>(`${path}/parcel/${what}?n=${parcel.n}`, { method: 'POST', body }));
   const sure = async (question: ConfirmOptions, what: string, done: string, body?: Record<string, unknown>) => {
     if (await confirm(question)) await act(() => send(what, body), done);
   };
@@ -79,13 +78,16 @@ export function ParcelCard({ order, onChange }: Readonly<{ order: Order; onChang
     message: `It costs ${formatMoney(r.price, parcel.prices!.currency)}.${parcel.collect > 0 ? ` The courier collects ${formatMoney(parcel.collect)} at the door.` : ''} The order becomes packed once it is booked.`,
   }, 'book', 'The courier was asked.', { courier: r.courier });
   const callBack = () => sure({
-    title: 'Cancel the parcel?', confirmLabel: 'Cancel the parcel', destructive: true, message: `The courier does not fetch order ${text(order.record, 'number')}. The order stays and can be booked again.`,
+    title: 'Cancel the parcel?', confirmLabel: 'Cancel the parcel', destructive: true, message: `The courier does not fetch parcel ${parcel.number}. The order stays and can be booked again.`,
   }, 'cancel', 'The courier was asked to cancel.');
   const { can } = parcel;
+  const several = order.otherParcels.length > 0;
   const none = ['', 'asked', 'failed', 'cancelled'].includes(parcel.status);
   return (
-    <Card title="Parcel">
+    <Card title={several ? `Parcel ${parcel.number}` : 'Parcel'}>
       <Stack spacing={1.25} sx={{ alignItems: 'stretch' }}>
+        {parcel.warehouse && <Typography variant="body2" color="text.secondary">Fetched at {parcel.warehouse}</Typography>}
+        {several && <Typography variant="body2">{parcel.lines.map((l) => `${l.quantity} x ${l.title}`).join(', ')}</Typography>}
         {parcel.status && <Box><StatusChip label={PARCEL_LABELS[parcel.status] ?? parcel.status} tone={toneOf(parcel.status)} /></Box>}
         {waiting && <Alert severity="info" role="status">{WAITING[parcel.waiting!] ?? 'Waiting for the courier.'}</Alert>}
         {parcel.cancelling && <Alert severity="info">The order is cancelled as soon as the courier says the parcel stays.</Alert>}
@@ -96,7 +98,7 @@ export function ParcelCard({ order, onChange }: Readonly<{ order: Order; onChang
         {!waiting && (
           <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
             {can.rates && <Button size="small" variant="outlined" color="inherit" onClick={() => setAsking(true)}>{parcel.prices ? 'Ask again' : 'Ask couriers for prices'}</Button>}
-            {can.answer && <AnswerButtons id={order.record.id} number={text(order.record, 'number')} onAnswered={onChange} />}
+            {can.answer && <AnswerButtons id={order.record.id} n={parcel.n} number={parcel.number} onAnswered={onChange} />}
             {can.track && <Button size="small" variant="outlined" color="inherit" onClick={() => void act(() => send('track'), 'The courier was asked.')}>Where is it?</Button>}
             {can.label && <Button size="small" variant="outlined" color="inherit" onClick={() => void act(() => send('label'), 'The courier was asked.')}>{parcel.labelUrl ? 'New label' : 'Get the label'}</Button>}
             {can.cancel && <Button size="small" variant="outlined" color="error" onClick={() => void callBack()}>Cancel the parcel</Button>}

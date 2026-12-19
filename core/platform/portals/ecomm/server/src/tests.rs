@@ -4,6 +4,7 @@
 mod accounts;
 mod catalogue;
 mod desk;
+mod found;
 mod giftcards;
 mod orders;
 mod parcels;
@@ -12,7 +13,9 @@ mod programs;
 mod returns;
 mod shelves;
 mod store;
+mod subscriptions;
 mod tools;
+mod warehouses;
 
 use crate::Ecomm;
 use axum::http::{Method, StatusCode};

@@ -15,8 +15,8 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type ReactNode } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { useState, type MouseEvent, type ReactNode } from 'react';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { listOf, useStore, type Suggestions } from './api.ts';
 import { MegaMenu } from './MegaMenu.tsx';
 import { onColour } from './Occasion.tsx';
@@ -78,6 +78,7 @@ function Browse({ onClose }: Readonly<{ onClose: () => void }>) {
     <Drawer open onClose={onClose} slotProps={{ paper: { 'aria-label': 'Browse the shop', sx: { width: 300, maxWidth: '90vw', p: 2 } } }}>
       <Stack component="nav" aria-label="Everything in the shop" spacing={1.5}>
         <Button component={RouterLink} to="/shop" onClick={onClose} variant="outlined">All products</Button>
+        {facts.dealsOn && <Button component={RouterLink} to="/deals" onClick={onClose} sx={{ justifyContent: 'flex-start' }}>Deals</Button>}
         {facts.giftCardsOn && <Button component={RouterLink} to="/gift-cards" onClick={onClose} sx={{ justifyContent: 'flex-start' }}>Gift cards</Button>}
         <Tree parent={null} onGo={onClose} />
         {lists.map(([title, key, all]) => (
@@ -93,8 +94,15 @@ function Browse({ onClose }: Readonly<{ onClose: () => void }>) {
 }
 
 export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
-  const { facts, pieces, saved, account, image } = useStore();
+  const { facts, pieces, saved, account, image, openCart } = useStore();
   const [browsing, setBrowsing] = useState(false);
+  const paying = ['/cart', '/checkout'].includes(useLocation().pathname);
+  // The cart opens at the side; in a new tab, and where it is shown already, the link is a link.
+  const peek = (event: MouseEvent) => {
+    if (paying || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    openCart(true);
+  };
   const { occasion } = facts;
   const announcement = occasion?.announcement || facts.announcement;
   const logo = occasion?.logo ? image(occasion.logo) : facts.logo;
@@ -102,7 +110,7 @@ export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
     ...(facts.accountsOn ? [{ to: '/account', label: account ? `Your account: ${account.name}` : 'Sign in', icon: <AccountCircleOutlined /> }] : []),
     { to: '/track', label: 'Track an order', icon: <LocalShippingOutlined /> },
     { to: '/saved', label: `Saved products (${saved.length})`, icon: <Badge badgeContent={saved.length} color="primary"><FavoriteBorder /></Badge> },
-    { to: '/cart', label: `Cart (${pieces})`, icon: <Badge badgeContent={pieces} color="primary"><ShoppingCartOutlined /></Badge> },
+    { to: '/cart', label: `Cart (${pieces})`, onClick: peek, icon: <Badge badgeContent={pieces} color="primary"><ShoppingCartOutlined /></Badge> },
   ];
   return (
     <Box component="header" sx={{ bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
@@ -115,7 +123,7 @@ export function Header({ toggle }: Readonly<{ toggle: ReactNode }>) {
           <Typography component="span" variant="subtitle1" sx={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{facts.name}</Typography>
         </Link>
         <Box role="search" sx={{ flex: '1 1 260px', order: { xs: 9, md: 0 }, minWidth: 0 }}><Search /></Box>
-        {icons.map((i) => <IconButton key={i.to} component={RouterLink} to={i.to} aria-label={i.label}>{i.icon}</IconButton>)}
+        {icons.map((i) => <IconButton key={i.to} component={RouterLink} to={i.to} onClick={'onClick' in i ? i.onClick : undefined} aria-label={i.label}>{i.icon}</IconButton>)}
         {toggle}
       </Stack>
       <MegaMenu />
@@ -141,6 +149,7 @@ export function Footer() {
         <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="h3" component="h2">Help</Typography>
           <To to="/track">Where is my order?</To>
+          {facts.dealsOn && <To to="/deals">Deals</To>}
           {facts.giftCardsOn && <To to="/gift-cards">Gift cards</To>}
           {facts.email && <Link href={`mailto:${facts.email}`}>{facts.email}</Link>}
           {facts.phone && <Link href={`tel:${facts.phone.replace(/[^\d+]/g, '')}`}>{facts.phone}</Link>}

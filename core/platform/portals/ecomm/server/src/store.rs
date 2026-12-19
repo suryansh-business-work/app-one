@@ -5,13 +5,14 @@
 
 mod account;
 mod catalogue;
-mod checkout;
+pub mod checkout;
+pub mod head;
 mod mine;
 
 use crate::notices::{SHOPPER, shop_name};
 use crate::settings::Settings;
 use crate::util::{now_iso, opt, s, yes};
-use crate::{alerts, collections, giftcards, money};
+use crate::{alerts, collections, giftcards, money, products};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -47,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/public/shop/{org}/pages/{slug}", get(page))
         .route("/public/shop/{org}/home", get(catalogue::home))
         .route("/public/shop/{org}/products", get(catalogue::list))
+        .route("/public/shop/{org}/deals", get(catalogue::deals))
         .route("/public/shop/{org}/suggest", get(catalogue::suggest))
         .route(
             "/public/shop/{org}/products/{slug}",
@@ -85,7 +87,19 @@ pub fn router() -> Router<AppState> {
             "/public/shop/{org}/account/returns",
             get(account::my_returns),
         )
+        .route(
+            "/public/shop/{org}/account/bag",
+            get(account::my_bag).post(account::keep_bag),
+        )
         .route("/public/shop/{org}/account/credit", get(account::my_credit))
+        .route(
+            "/public/shop/{org}/account/subscriptions",
+            get(account::my_subscriptions).post(account::subscribe),
+        )
+        .route(
+            "/public/shop/{org}/account/subscriptions/change",
+            post(account::change_subscription),
+        )
         .route("/public/shop/{org}/account/redeem", post(account::redeem))
         .route(
             "/public/shop/{org}/gift-cards",
@@ -132,7 +146,7 @@ fn read<T: DeserializeOwned>(body: Value) -> ApiResult<T> {
     })
 }
 
-fn shopper() -> Actor {
+pub fn shopper() -> Actor {
     Actor::person(SHOPPER)
 }
 
@@ -195,6 +209,9 @@ async fn facts(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap
     };
     let brands = named(active(records, &org, "brands").await?, "logo");
     let collections = named(shown_collections(records, &org).await?, "image");
+    let mut cheaper = catalogue::on_sale(&org);
+    cheaper.extend(collections::cheaper_by(0));
+    let cheaper = records.coll(products::MODULE).find_one(cheaper).await?;
     let pages: Vec<Value> = active(records, &org, "pages")
         .await?
         .iter()
@@ -228,7 +245,8 @@ async fn facts(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap
         "cartsOn": settings.carts.on && !p.test,
         "nudge": settings.carts.nudge.then(|| json!({ "minutes": settings.carts.nudge_minutes, "seconds": settings.carts.nudge_seconds })),
         "referralsOn": settings.referrals.on,
-        "testOn": p.test, "occasion": occasion(records, &org).await?,
+        "subscriptionsOn": settings.subscriptions.on && !p.test,
+        "testOn": p.test, "dealsOn": cheaper.is_some(), "occasion": occasion(records, &org).await?,
     })))
 }
 

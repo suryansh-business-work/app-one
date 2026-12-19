@@ -1,12 +1,13 @@
 //! What shoppers look at: the first page, lists with filters and search, and a product with its reviews. Only products
 //! on sale are ever found.
 
-use super::{Answer, READS, active, opened, shown_collections};
+use super::{Answer, READS, active, head, opened, shown_collections};
 use crate::activity;
 use crate::collections::{self, cheaper_by, in_stock, matching, with_below};
 use crate::money;
 use crate::products::{self, Detail, Variant, low_at};
 use crate::settings::Settings;
+use crate::subscriptions;
 use crate::tx::Stored;
 use crate::util::{Values, int, opt, s, yes};
 use axum::Json;
@@ -42,7 +43,7 @@ fn names(list: &[RecordView]) -> Names {
         .collect()
 }
 
-fn on_sale(org: &str) -> Document {
+pub fn on_sale(org: &str) -> Document {
     doc! { "orgId": org, "deletedAt": Bson::Null, "values.status": "active" }
 }
 
@@ -492,6 +493,22 @@ pub async fn list(
     })))
 }
 
+/// The tabs of the deals page with how many products each has, all of them first. A tab without any is left out.
+pub async fn deals(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let settings = opened(&st, &h, &org, READS).await?;
+    let coll = st.records.coll(products::MODULE);
+    let mut tabs = Vec::new();
+    for off in std::iter::once(&0).chain(&settings.page.deals) {
+        let mut filter = on_sale(&org);
+        filter.extend(cheaper_by(*off));
+        let count = coll.count_documents(filter).await?;
+        if count > 0 {
+            tabs.push(json!({ "off": off, "count": count }));
+        }
+    }
+    Ok(Json(json!({ "tabs": tabs })))
+}
+
 #[derive(Deserialize)]
 pub struct SuggestQuery {
     #[serde(default)]
@@ -567,15 +584,14 @@ pub async fn product(
     let brands = active(records, &org, "brands").await?;
     let called = names(&brands);
     let categories = active(records, &org, "categories").await?;
-    let mut path: Vec<Value> = Vec::new();
-    let mut at = opt(v, "category");
-    while let Some(c) = at.and_then(|id| categories.iter().find(|c| c.id == id)) {
-        path.insert(
-            0,
-            json!({ "slug": c.values["slug"], "name": c.values["name"] }),
-        );
-        at = opt(&c.values, "parent").filter(|_| path.len() < 5);
-    }
+    let path = head::way_to(&categories, v);
+    let brand = opt(v, "brand").and_then(|b| called.get(b));
+    let currency = records.currency(&org);
+    let name = brand.map(|b| b.1.as_str());
+    let structured = head::structured(&org, &currency, &p, &d, name, &path);
+    let path = path
+        .iter()
+        .map(|(slug, name)| json!({ "slug": slug, "name": name }));
     let filters = active(records, &org, "filters").await?;
     let facts: Vec<Value> = filters
         .iter()
@@ -613,12 +629,14 @@ pub async fn product(
         "id": p.id(), "slug": v["slug"], "name": v["name"], "badge": v["badge"],
         "shortDescription": v["shortDescription"], "description": v["description"],
         "images": images, "options": d.options, "variants": on, "content": d.content, "facts": facts,
-        "brand": opt(v, "brand").and_then(|b| called.get(b)).map(|(slug, name)| json!({ "slug": slug, "name": name })),
-        "path": path, "tags": v["tags"],
+        "brand": brand.map(|(slug, name)| json!({ "slug": slug, "name": name })),
+        "path": path.collect::<Vec<_>>(), "structured": structured, "tags": v["tags"],
         "returnable": settings.returns_on && yes(v, "returnable"), "returnDays": settings.return_days,
         "rating": v["rating"], "reviewCount": v["reviewCount"],
         "seoTitle": v["seoTitle"], "seoDescription": v["seoDescription"],
         "related": related,
+        "subscribe": subscriptions::offer(&settings, &d.subscribe)
+            .map(|(weeks, percent)| json!({ "weeks": weeks, "percent": percent })),
     })))
 }
 
