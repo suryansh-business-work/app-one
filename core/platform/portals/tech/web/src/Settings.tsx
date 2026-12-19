@@ -1,5 +1,5 @@
 /**
- * Settings, one tab per area: how long an account deletion waits (owners and admins change it) and the signed-in
+ * Settings, one tab per area: how account deletions go and how long sign-ins are kept (owners and admins), the signed-in
  * person's own table API token. dashapp's platform team also gets what runs for everyone: rate limiting, how long
  * sign-in tokens last and the backup schedule; the server sends those sections to nobody else.
  */
@@ -18,12 +18,12 @@ import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import {
   revokeToken, rotateToken, saveSettings, settingsPath, tableUrl, tokenPath,
-  type AuthSettings, type BackupSettings, type DeletionSettings, type RateLimitSettings, type Settings as All, type SettingsAnswer, type StatusPageSettings, type TokenInfo,
+  type AuthSettings, type BackupSettings, type DeletionSettings, type RateLimitSettings, type Settings as All, type SettingsAnswer, type SignInSettings, type StatusPageSettings, type TokenInfo,
 } from './api.ts';
 import { Loading, message, Problem } from './common.tsx';
-import { authSettingsSchema, backupSettingsSchema, deletionSettingsSchema, rateLimitSettingsSchema, statusPageSettingsSchema } from './schemas.ts';
+import { authSettingsSchema, backupSettingsSchema, deletionSettingsSchema, rateLimitSettingsSchema, signInSettingsSchema, statusPageSettingsSchema } from './schemas.ts';
 
-const TABS = [['rate-limits', 'Rate limiting'], ['authentication', 'Authentication'], ['status-page', 'Status page'], ['deletions', 'Account deletions'], ['backups', 'Backups'], ['table-api', 'Table API']] as const;
+const TABS = [['rate-limits', 'Rate limiting'], ['authentication', 'Authentication'], ['status-page', 'Status page'], ['deletions', 'Account deletions'], ['sign-ins', 'Sign-ins'], ['backups', 'Backups'], ['table-api', 'Table API']] as const;
 type TabId = (typeof TABS)[number][0];
 
 export function Settings({ title }: Readonly<{ title: string }>) {
@@ -46,6 +46,7 @@ export function Settings({ title }: Readonly<{ title: string }>) {
       {tab === 'authentication' && <AuthForm initial={settings.authentication!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'status-page' && <StatusPageForm initial={settings['status-page']!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'deletions' && <DeletionForm initial={settings.deletions!} disabled={!manage} onSaved={data.reload} />}
+      {tab === 'sign-ins' && <SignInForm initial={settings['sign-ins']!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'backups' && <BackupForm initial={settings.backups!} disabled={!manage} onSaved={data.reload} />}
       {tab === 'table-api' && <TableApi />}
     </Stack>
@@ -174,9 +175,11 @@ function AuthForm({ initial, disabled, onSaved }: Readonly<{ initial: AuthSettin
 
 function DeletionForm({ initial, disabled, onSaved }: Readonly<{ initial: DeletionSettings; disabled: boolean; onSaved: () => void }>) {
   const [days, setDays] = useState(String(initial.retentionDays));
+  const [places, setPlaces] = useState(initial.places.join('\n'));
+  const [autoComplete, setAutoComplete] = useState(initial.autoComplete);
   const [errors, setErrors] = useState<Record<string, string>>({});
   return (
-    <SectionForm section="deletions" title="Account deletions" draft={{ retentionDays: days }} schema={deletionSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
+    <SectionForm section="deletions" title="Account deletions" draft={{ retentionDays: days, places, autoComplete }} schema={deletionSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
       <TextField
         label="Days before an account is deleted"
         type="number"
@@ -188,6 +191,35 @@ function DeletionForm({ initial, disabled, onSaved }: Readonly<{ initial: Deleti
         size="small"
         slotProps={{ htmlInput: { min: 1, max: 365 } }}
       />
+      <TextField
+        label="Where customers are kept"
+        value={places}
+        onChange={(e) => setPlaces(e.target.value)}
+        error={Boolean(errors.places)}
+        helperText={errors.places ?? 'One per line, such as the shop, the newsletter or the CRM. Each is ticked once the person is gone from it.'}
+        disabled={disabled}
+        multiline
+        minRows={3}
+      />
+      <FormControlLabel control={<Switch checked={autoComplete} disabled={disabled} onChange={(_, v) => setAutoComplete(v)} />} label="Close a request by itself when its day has come and every place is ticked" />
+    </SectionForm>
+  );
+}
+
+const SIGN_IN_FIELDS: Array<[keyof SignInSettings, string, string]> = [
+  ['keepDays', 'Days a sign-in is kept', 'From 7 to 730. Older ones are deleted every day.'],
+  ['logDays', 'Days the access log is kept', 'From 30 to 1825: who opened the sign-in log, and when.'],
+  ['exceptionHours', 'Hours an exception counts', 'From 1 to 720, from the moment it is approved.'],
+];
+
+function SignInForm({ initial, disabled, onSaved }: Readonly<{ initial: SignInSettings; disabled: boolean; onSaved: () => void }>) {
+  const [draft, setDraft] = useState<Record<keyof SignInSettings, string>>({ keepDays: String(initial.keepDays), logDays: String(initial.logDays), exceptionHours: String(initial.exceptionHours) });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  return (
+    <SectionForm section="sign-ins" title="Sign-ins" draft={draft} schema={signInSettingsSchema} disabled={disabled} onSaved={onSaved} setErrors={setErrors}>
+      {SIGN_IN_FIELDS.map(([key, label, help]) => (
+        <TextField key={key} label={label} type="number" value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key] ?? help} disabled={disabled} />
+      ))}
     </SectionForm>
   );
 }

@@ -11,13 +11,13 @@ use portal_engine::events::Envelope;
 use portal_engine::testing::{member_event, org_event, sso};
 use serde_json::{Map, Value, json};
 
-const GET: Method = Method::GET;
-const POST: Method = Method::POST;
-const PUT: Method = Method::PUT;
-const DELETE: Method = Method::DELETE;
-const REFUSED: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+pub const GET: Method = Method::GET;
+pub const POST: Method = Method::POST;
+pub const PUT: Method = Method::PUT;
+pub const DELETE: Method = Method::DELETE;
+pub const REFUSED: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 
-async fn online() -> (World, Internet) {
+pub async fn online() -> (World, Internet) {
     let (net, internet) = internet().await;
     let w = world_of(Tech {
         net,
@@ -29,13 +29,13 @@ async fn online() -> (World, Internet) {
 
 impl World {
     /// A call that must answer 2xx.
-    async fn ok(&self, who: &str, method: Method, path: &str, body: Option<Value>) -> Value {
+    pub async fn ok(&self, who: &str, method: Method, path: &str, body: Option<Value>) -> Value {
         let (s, v) = self.call(who, method, path, body).await;
         assert!(s.is_success(), "{path}: {s} {v}");
         v
     }
 
-    async fn status(
+    pub async fn status(
         &self,
         who: &str,
         method: Method,
@@ -46,7 +46,7 @@ impl World {
     }
 
     /// A record through the plain module API, as the form saves it.
-    async fn add(&self, module: &str, values: Value) -> (StatusCode, Value) {
+    pub async fn add(&self, module: &str, values: Value) -> (StatusCode, Value) {
         let path = format!("/api/o/{ORG}/m/{module}");
         let body = json!({ "values": values });
         self.h.call(POST, &path, Some(body), Some(&self.dev)).await
@@ -59,7 +59,7 @@ impl World {
     }
 
     /// Publishes the status page; the path its page reads.
-    async fn published(&self) -> String {
+    pub async fn published(&self) -> String {
         let v = self.ok(&self.owner, POST, "/status/link", None).await;
         let url = v["link"]["url"].as_str().unwrap();
         format!("/api/t/{}", url.rsplit_once("/s/").unwrap().1)
@@ -485,14 +485,14 @@ const SHIP: &str = "/api/tech/v1/releases";
 const FLAGS: &str = "/api/tech/v1/flags";
 
 impl World {
-    async fn key(&self, usage: &str) -> (String, String) {
+    pub async fn key(&self, usage: &str) -> (String, String) {
         let new = Some(json!({ "name": "CI", "use": usage }));
         let v = self.ok(&self.owner, POST, "/keys", new).await;
         let word = |k: &str| v[k].as_str().unwrap().to_owned();
         (word("id"), word("key"))
     }
 
-    async fn with_key(&self, path: &str, key: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn with_key(&self, path: &str, key: &str, body: Value) -> (StatusCode, Value) {
         let auth = format!("Bearer {key}");
         let headers = [
             ("authorization", auth.as_str()),

@@ -102,7 +102,8 @@ impl Net {
             .user_agent("DashApp-Status/1");
         let (setup, url) = match &self.base {
             Some(base) => {
-                let local = format!("{base}/{host}{}", url.path());
+                let query = url.query().map_or(String::new(), |q| format!("?{q}"));
+                let local = format!("{base}/{host}{}{query}", url.path());
                 (setup, Url::parse(&local).map_err(|e| e.to_string())?)
             }
             None => (setup.resolve_to_addrs(&host, &open_to(&host).await?), url),
@@ -257,7 +258,8 @@ pub mod tests {
     use base64::engine::general_purpose::STANDARD;
     use std::sync::{Arc, Mutex};
 
-    /// What the pretend internet answers: path (`/<host>/<path>`) to status and body, changed as a test goes on.
+    /// What the pretend internet answers: path (`/<host>/<path>`, with or without `?query`) to status and body,
+    /// changed as a test goes on.
     pub type World = Arc<Mutex<std::collections::HashMap<String, (u16, String)>>>;
 
     /// A local server in place of the internet. An address nobody set answers 404; status 302 redirects to its body.
@@ -265,7 +267,11 @@ pub mod tests {
         let world = World::default();
         let seen = world.clone();
         let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
-            let found = seen.lock().unwrap().get(uri.path()).cloned();
+            let found = {
+                let all = seen.lock().unwrap();
+                let whole = uri.path_and_query().map_or("", |p| p.as_str());
+                all.get(whole).or_else(|| all.get(uri.path())).cloned()
+            };
             async move {
                 let (status, body) = found.unwrap_or((404, String::new()));
                 let code = StatusCode::from_u16(status).unwrap();

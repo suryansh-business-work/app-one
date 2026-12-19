@@ -1,7 +1,9 @@
 /** Sessions, paths and sample answers of the Tech API for the page tests. */
 import type { PortalDefinition } from '@dashapp/platform-ui';
 import { sessionAs } from '@dashapp/platform-ui/testing';
-import { vi } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, vi } from 'vitest';
 import portal from '../../portal.json';
 
 export const definition = portal as PortalDefinition;
@@ -18,3 +20,22 @@ export function clipboard() {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true });
   return write;
 }
+
+/** Types `value` into the field called `label`, all at once. */
+export const fill = (place: HTMLElement, label: string, value: string) => fireEvent.change(within(place).getByLabelText(label), { target: { value } });
+
+/** Chooses `option` in the list called `label`. */
+export async function pick(place: HTMLElement, label: string, option: string) {
+  await userEvent.click(within(place).getByLabelText(label));
+  await userEvent.click(await screen.findByRole('option', { name: option }));
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+}
+
+/** Presses a button once it can be pressed. */
+export async function press(place: HTMLElement, name: string) {
+  await waitFor(() => expect(within(place).getByRole('button', { name })).toBeEnabled());
+  await userEvent.click(within(place).getByRole('button', { name }));
+}
+
+/** Waits until the dialog (or every dialog) is gone. */
+export const gone = (name?: string) => waitFor(() => expect(screen.queryByRole('dialog', name ? { name } : undefined)).not.toBeInTheDocument());

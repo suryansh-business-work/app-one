@@ -14,6 +14,7 @@ import Typography from '@mui/material/Typography';
 import { useState, type FormEvent } from 'react';
 import type { PageIncident, PublicStatus } from './api.ts';
 import { Loading, percent, Status, UptimeBars } from './common.tsx';
+import { PictureField, type Sent } from './pictures.tsx';
 import { reportSchema } from './schemas.ts';
 
 /** The token of a status page's address, or null for the portal itself. */
@@ -99,11 +100,12 @@ export function StatusBoard({ page }: Readonly<{ page: PublicStatus }>) {
 const EMPTY = { summary: '', details: '', email: '', service: '', website: '' };
 
 /** "Something is wrong?": what a visitor saw. `website` is a field people never see; only robots fill it in. */
-function ReportForm({ path, services }: Readonly<{ path: string; services: string[] }>) {
+function ReportForm({ token, path, services }: Readonly<{ token: string; path: string; services: string[] }>) {
   const [draft, setDraft] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [state, setState] = useState<'open' | 'busy' | 'sent'>('open');
   const [problem, setProblem] = useState('');
+  const [pictures, setPictures] = useState<Sent[]>([]);
   const field = (key: keyof typeof EMPTY, label: string) => ({
     label, value: draft[key], onChange: (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value })), error: Boolean(errors[key]), helperText: errors[key], fullWidth: true,
   });
@@ -115,7 +117,7 @@ function ReportForm({ path, services }: Readonly<{ path: string; services: strin
     if (!checked.ok) return;
     setState('busy');
     try {
-      await request(path, { method: 'POST', body: checked.value });
+      await request(path, { method: 'POST', body: { ...checked.value, screenshots: pictures.map((p) => p.id) } });
       setState('sent');
     } catch (e) {
       if (e instanceof ApiError) setErrors(e.fields);
@@ -135,6 +137,7 @@ function ReportForm({ path, services }: Readonly<{ path: string; services: strin
             </TextField>
           )}
           <TextField {...field('details', 'What were you doing?')} multiline minRows={3} />
+          <PictureField token={token} sent={pictures} onChange={setPictures} />
           <TextField {...field('email', 'Your email (optional)')} type="email" autoComplete="email" />
           <Box aria-hidden sx={{ position: 'absolute', left: -9999 }}>
             <input name="website" tabIndex={-1} autoComplete="off" value={draft.website} onChange={field('website', '').onChange} />
@@ -167,7 +170,7 @@ function Visitor({ token }: Readonly<{ token: string }>) {
         {page.intro && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{page.intro}</Typography>}
       </Box>
       <StatusBoard page={page} />
-      {page.acceptReports && <ReportForm path={path} services={page.services.map((s) => s.name)} />}
+      {page.acceptReports && <ReportForm token={token} path={path} services={page.services.map((s) => s.name)} />}
     </Stack>
   );
 }

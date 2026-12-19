@@ -2,9 +2,10 @@
 //! It shows the monitors marked "On the status page" with 90 days of uptime, the incidents and planned work marked the
 //! same way, and takes reports of problems, which arrive as status reports.
 
-use crate::clock::{DAY_MS, MINUTE_MS, flag, format, now_ms, parse, text};
+use crate::clock::{DAY_MS, MINUTE_MS, flag, format, list, now_ms, parse, text};
 use crate::incidents::{self, INCIDENTS, MAINTENANCE};
 use crate::monitors::{self, Watched, touches};
+use crate::reports::REPORTS;
 use crate::routes::{every, field_error};
 use crate::settings;
 use crate::store::{self, SETTINGS};
@@ -13,13 +14,14 @@ use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::links::{NewLink, PageCtx, PublicPage};
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::values::is_email;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub const KIND: &str = "status";
-const REPORTS: &str = "status-reports";
+/// Pictures one report may hold.
+const SCREENSHOTS: usize = 3;
 /// Reports the page takes in one day, so a script cannot fill the portal.
 const REPORTS_A_DAY: u64 = 200;
-const VISITOR: &str = "status-page@visitor";
+pub const VISITOR: &str = "status-page@visitor";
 
 pub fn page() -> PublicPage {
     PublicPage::new(KIND, |ctx: PageCtx| async move {
@@ -205,13 +207,33 @@ async fn shown_of(records: &Records, org: &str, module: &str) -> ApiResult<Vec<R
 
 // ---- What visitors send ----
 
+/// The page's words, when it takes reports.
+pub async fn accepts_reports(records: &Records, org: &str) -> ApiResult<()> {
+    let kept = settings::merged(store::settings(&records.db, org).await?.as_ref());
+    if kept["status-page"]["acceptReports"] == json!(true) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("This page takes no reports."))
+    }
+}
+
+/// The pictures a report names, when they are there.
+async fn pictures(records: &Records, org: &str, body: &Value) -> ApiResult<Vec<Value>> {
+    let ids: Vec<String> = list(body.as_object().unwrap_or(&Map::new()), "screenshots");
+    if ids.len() > SCREENSHOTS {
+        return Err(field_error("screenshots", "Send at most 3 pictures."));
+    }
+    let found = portal_engine::files::lookup(&records.db, org, &ids).await?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| found.get(id).map(portal_engine::files::FileMeta::json))
+        .collect())
+}
+
 /// A visitor's problem, kept as a status report. A filled `website` field is a robot's: it hears "thanks" and nothing
 /// is kept.
 async fn report(records: &Records, org: &str, body: &Value) -> ApiResult<Value> {
-    let kept = settings::merged(store::settings(&records.db, org).await?.as_ref());
-    if kept["status-page"]["acceptReports"] != json!(true) {
-        return Err(ApiError::forbidden("This page takes no reports."));
-    }
+    accepts_reports(records, org).await?;
     let said = |key: &str| body[key].as_str().unwrap_or_default().trim().to_owned();
     if !said("website").is_empty() {
         return Ok(json!({ "saved": true }));
@@ -254,9 +276,11 @@ async fn report(records: &Records, org: &str, body: &Value) -> ApiResult<Value> 
             "We have many reports already, so the team is surely on it. Try again later.",
         ));
     }
+    let screenshots = pictures(records, org, body).await?;
     let some = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
     let values = json!({ "summary": summary, "details": some(&details), "reportedBy": some(&email),
-        "service": some(&service), "page": "Status page", "status": "open", "severity": "medium" });
+        "service": some(&service), "page": "Status page", "status": "open", "severity": "medium",
+        "screenshots": screenshots });
     let values = values.as_object().cloned().unwrap_or_default();
     records
         .create(org, REPORTS, &values, None, &Actor::person(VISITOR))

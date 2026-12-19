@@ -6,6 +6,7 @@
 //! schedule, runtime health, package grading, settings, the personal table API token, and the server's keys for
 //! platform admins (Secrets), and the Razorpay account clients pay with (Payments).
 
+mod accounts;
 mod clock;
 mod deletions;
 mod desk;
@@ -15,24 +16,33 @@ mod errors;
 mod flags;
 mod incidents;
 mod keys;
+mod lookups;
 mod mcp;
 mod monitors;
 mod packages;
 mod payments;
+#[cfg(test)]
+mod people_tests;
 mod portals;
 mod probe;
 mod ratelimit;
+#[cfg(test)]
+mod report_tests;
+mod reports;
 mod routes;
 mod runtime;
 mod schedule;
 mod secrets;
 mod settings;
+mod signins;
 mod status;
 #[cfg(test)]
 mod status_tests;
 mod store;
 #[cfg(test)]
 mod tests;
+mod traces;
+mod trail;
 
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
@@ -64,7 +74,9 @@ impl Extension for Tech {
             monitors::ensure_indexes(db).await.map_err(said)?;
             incidents::ensure_indexes(db).await.map_err(said)?;
             errors::ensure_indexes(db).await.map_err(said)?;
-            keys::ensure_indexes(db).await.map_err(said)
+            keys::ensure_indexes(db).await.map_err(said)?;
+            trail::ensure_indexes(db).await.map_err(said)?;
+            signins::ensure_indexes(db).await.map_err(said)
         })
     }
 
@@ -96,6 +108,7 @@ impl Extension for Tech {
                 incidents::INCIDENTS | incidents::MAINTENANCE => {
                     incidents::before_write(records, draft).await
                 }
+                reports::REPORTS => reports::before_write(draft),
                 _ => Ok(()),
             }
         })
@@ -114,7 +127,19 @@ impl Extension for Tech {
             }),
             Schedule::every("tech.domains", day, move |records| {
                 let net = domains.clone();
-                async move { domains::sweep(&records, &net).await }
+                async move {
+                    domains::sweep(&records, &net).await?;
+                    lookups::sweep(&records, &net).await
+                }
+            })
+            .lease(Duration::from_secs(3600)),
+            Schedule::every(
+                "tech.deletions",
+                Duration::from_secs(3600),
+                |records| async move { accounts::sweep(&records).await },
+            ),
+            Schedule::every("tech.sign-ins", day, |records| async move {
+                signins::sweep(&records).await
             })
             .lease(Duration::from_secs(3600)),
         ]
@@ -130,6 +155,8 @@ impl Extension for Tech {
 
     fn public_routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
         keys::public_router()
+            .merge(signins::public_router())
+            .merge(reports::public_router())
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
@@ -139,7 +166,11 @@ impl Extension for Tech {
         routes::router(self)
             .merge(secrets::router(secrets))
             .merge(payments::router(payments))
+            .merge(lookups::router(net.clone()))
             .merge(desk::router(net))
+            .merge(accounts::router())
+            .merge(signins::router())
+            .merge(reports::router())
     }
 }
 

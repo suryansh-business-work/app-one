@@ -1,10 +1,11 @@
+import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { BackupSummary, DeletionRow } from './api.ts';
+import type { BackupSummary } from './api.ts';
 import { emptyPage, M, member, options, TECH } from './fixtures.ts';
-import { AccountDeletions, Backups, VerificationRequests } from './Security.tsx';
+import { Backups, VerificationRequests } from './Security.tsx';
 
 const theirs = record({ email: 'sam@acme.com', exceptionStatus: 'pending', exceptionReason: 'Travelling', locationError: 'Outside the office' }, { id: 'v1' });
 const mine = record({ email: 'olga@acme.com', exceptionStatus: 'pending', exceptionReason: 'At home' }, { id: 'v2' });
@@ -36,52 +37,8 @@ describe('Verification requests', () => {
   it('shows members the requests without the buttons', async () => {
     mockApi({ [`GET ${TECH}/verifications`]: { items: [theirs], canManage: false, me: 'dev@acme.com' } });
     renderPage(<VerificationRequests title="Verification requests" />, options(member));
-    expect(await screen.findByText('Only the organization\'s owners and admins decide these requests.')).toBeInTheDocument();
+    expect(await screen.findByText('Here are your own requests. Only the organization\'s owners and admins decide them.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-  });
-});
-
-const pending: DeletionRow = { ...record({ email: 'gone@example.com', status: 'pending', requestedAt: '2026-12-01', scheduledDeleteAt: '2026-12-31', reason: 'Moving on' }, { id: 'x1' }), daysRemaining: 19 };
-const due: DeletionRow = { ...record({ email: 'late@example.com', status: 'pending', requestedAt: '2026-11-01', scheduledDeleteAt: '2026-12-01' }, { id: 'x2' }), daysRemaining: 0 };
-
-describe('Account deletions', () => {
-  it('shows days left and needs a reason to reject', async () => {
-    const api = mockApi({
-      [`GET ${TECH}/deletions`]: { items: [due, pending], retentionDays: 30, canManage: true },
-      [`POST ${TECH}/deletions/x1/reject`]: { request: pending },
-    });
-    renderPage(<AccountDeletions title="Account deletions" />, options());
-    const table = await screen.findByRole('table', { name: 'Deletion requests' });
-    expect(within(table).getByText('19 days')).toBeInTheDocument();
-    expect(within(table).getByText('Due now')).toBeInTheDocument();
-    const row = within(table).getByText('gone@example.com').closest('tr')!;
-    await userEvent.click(within(row).getByRole('button', { name: 'Reject' }));
-    const dialog = screen.getByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Reject' }));
-    expect(await within(dialog).findByText('Say why the request is rejected.')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Why it is rejected'), 'Open orders');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Reject' }));
-    await screen.findByRole('table', { name: 'Deletion requests' });
-    expect(api.to(`POST ${TECH}/deletions/x1/reject`)[0]?.body).toEqual({ note: 'Open orders' });
-  });
-
-  it('records a request with a checked email', async () => {
-    const api = mockApi({
-      [`GET ${TECH}/deletions`]: { items: [], retentionDays: 14, canManage: false },
-      [`POST ${TECH}/deletions`]: { status: 201, body: { request: pending } },
-    });
-    renderPage(<AccountDeletions title="Account deletions" />, options(member));
-    expect(await screen.findByText(/A request waits 14 days/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Record a request' }));
-    const dialog = screen.getByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('Email'), 'nope');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    expect(await within(dialog).findByText('Enter an email address like name@example.com.')).toBeInTheDocument();
-    await userEvent.clear(within(dialog).getByLabelText('Email'));
-    await userEvent.type(within(dialog).getByLabelText('Email'), 'Gone@Example.com');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    await screen.findByRole('button', { name: 'Record a request' });
-    expect(api.to(`POST ${TECH}/deletions`)[0]?.body).toEqual({ email: 'gone@example.com', name: '', reason: '', channel: 'app' });
   });
 });
 
@@ -113,12 +70,22 @@ describe('Security: every state', () => {
   const fail = { status: 500, body: { error: 'Security service down' } };
 
   it('shows each page’s load failure', async () => {
-    mockApi({ [`GET ${TECH}/verifications`]: fail, [`GET ${TECH}/deletions`]: fail, [`GET ${TECH}/backups/summary`]: fail });
-    for (const page of [<VerificationRequests key="v" title="Verification requests" />, <AccountDeletions key="a" title="Account deletions" />, <Backups key="b" title="Backups" />]) {
+    mockApi({ [`GET ${TECH}/verifications`]: fail, [`GET ${TECH}/backups/summary`]: fail });
+    for (const page of [<VerificationRequests key="v" title="Verification requests" />, <Backups key="b" title="Backups" />]) {
       const { unmount } = renderPage(page, options());
       expect(await screen.findByText('Security service down')).toBeInTheDocument();
       unmount();
     }
+  });
+
+  it('says until when an exception counts, and that its time is up', async () => {
+    const validUntil = '2026-12-19T09:00:00Z';
+    const items = [['r1', false], ['r2', true]].map(([id, over]) => ({ ...record({ email: `${String(id)}@acme.com`, exceptionStatus: 'approved', validUntil }, { id: String(id) }), over }));
+    mockApi({ [`GET ${TECH}/verifications`]: { items, canManage: true, me: 'olga@acme.com' } });
+    renderPage(<VerificationRequests title="Verification requests" />, options());
+    expect(await screen.findByText('Approved')).toBeInTheDocument();
+    expect(screen.getByText('Time is up')).toBeInTheDocument();
+    expect(screen.getAllByText(`until ${formatDateTime(validUntil)}`)).toHaveLength(2);
   });
 
   it('says when no one asked for an exception', async () => {
@@ -154,58 +121,6 @@ describe('Security: every state', () => {
     expect(within(dialog).getByText('Approve the exception')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(api.to(`POST ${TECH}/verifications/v5/decide`)[0]?.body).toEqual({ approve: true, note: '' }));
-  });
-
-  it('says when no one asked for a deletion, and records one through another channel', async () => {
-    const api = mockApi({
-      [`GET ${TECH}/deletions`]: { items: [], retentionDays: 30, canManage: true },
-      [`POST ${TECH}/deletions`]: { status: 201, body: { request: pending } },
-    });
-    renderPage(<AccountDeletions title="Account deletions" />, options());
-    expect(await screen.findByText('No one has asked for their account to be deleted.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Record a request' }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    await userEvent.click(screen.getByRole('button', { name: 'Record a request' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'ana@example.com' } });
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Ana' } });
-    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Closing my shop' } });
-    await userEvent.click(within(dialog).getByLabelText('Asked through'));
-    await userEvent.click(await screen.findByRole('option', { name: 'Support' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    await waitFor(() => expect(api.to(`POST ${TECH}/deletions`)[0]?.body).toEqual({ email: 'ana@example.com', name: 'Ana', reason: 'Closing my shop', channel: 'support' }));
-  });
-
-  it('marks an account deleted with what was removed, and shows rows without dates', async () => {
-    const undated: DeletionRow = { ...record({ email: 'old@example.com', status: 'completed', requestedAt: '2026-10-01' }, { id: 'x3' }), daysRemaining: null };
-    const api = mockApi({
-      [`GET ${TECH}/deletions`]: { items: [pending, undated], retentionDays: 30, canManage: true },
-      [`POST ${TECH}/deletions/x1/complete`]: { request: pending },
-    });
-    renderPage(<AccountDeletions title="Account deletions" />, options());
-    const table = await screen.findByRole('table', { name: 'Deletion requests' });
-    const old = within(table).getByText('old@example.com').closest('tr')!;
-    expect(within(old).getAllByText('—')).toHaveLength(2);
-    expect(within(old).queryByRole('button', { name: 'Mark deleted' })).not.toBeInTheDocument();
-    const row = within(table).getByText('gone@example.com').closest('tr')!;
-    expect(within(row).getByText('Moving on')).toBeInTheDocument();
-
-    await userEvent.click(within(row).getByRole('button', { name: 'Reject' }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    await userEvent.click(within(row).getByRole('button', { name: 'Mark deleted' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Mark the account deleted')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('What was removed'), { target: { value: 'x'.repeat(10_001) } });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark deleted' }));
-    expect(await within(dialog).findByText('Use at most 10000 characters.')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Done by hand' } });
-    fireEvent.change(within(dialog).getByLabelText('What was removed'), { target: { value: 'Orders, profile' } });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark deleted' }));
-    await waitFor(() => expect(api.to(`POST ${TECH}/deletions/x1/complete`)[0]?.body).toEqual({ note: 'Done by hand', purgeLog: 'Orders, profile' }));
   });
 
   it('shows a failed expiry and dashes for runs that never happened', async () => {

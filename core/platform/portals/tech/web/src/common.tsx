@@ -1,5 +1,5 @@
 /** Pieces every Tech page shares: loading and error states, empty lines, status chips and the module a page embeds. */
-import { DayBars, ModuleSection, notifyError, notifySuccess, ScrollBox, Stat, StatusChip, useApi, useOrgStream, usePortal, type RecordEvent, type Tone } from '@dashapp/platform-ui';
+import { DayBars, formatDateTime, ModuleSection, notifyError, notifySuccess, ScrollBox, Stat, StatusChip, useApi, useOrgStream, usePortal, type RecordEvent, type Tone } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,6 +11,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
+import type { Line } from './api.ts';
 
 export function Loading() {
   return (
@@ -106,6 +107,21 @@ export function Empty({ children }: Readonly<{ children: ReactNode }>) {
   return <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{children}</Typography>;
 }
 
+/** What happened to something, newest first. */
+export function History({ lines, empty }: Readonly<{ lines: Line[]; empty: string }>) {
+  if (lines.length === 0) return <Empty>{empty}</Empty>;
+  return (
+    <Box component="ul" aria-label="History" sx={{ m: 0, p: 0, listStyle: 'none' }}>
+      {lines.map((l) => (
+        <Box component="li" key={l.id} sx={{ py: 0.75 }}>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{l.what}</Typography>
+          <Typography variant="caption" color="text.secondary">{formatDateTime(l.at)} · {l.by}</Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 const TONES: Record<string, { label: string; tone: Tone }> = {
   expired: { label: 'Expired', tone: 'bad' },
   critical: { label: 'Renew now', tone: 'bad' },
@@ -149,6 +165,19 @@ const TONES: Record<string, { label: string; tone: Tone }> = {
   create: { label: 'New', tone: 'good' },
   update: { label: 'Changes', tone: 'warn' },
   nothing: { label: 'Same', tone: 'neutral' },
+  passed: { label: 'Passed', tone: 'good' },
+  failed: { label: 'Failed', tone: 'bad' },
+  dismissed: { label: 'Dismissed', tone: 'neutral' },
+  low: { label: 'Low', tone: 'neutral' },
+  medium: { label: 'Medium', tone: 'info' },
+  high: { label: 'High', tone: 'warn' },
+  urgent: { label: 'Critical', tone: 'bad' },
+  over: { label: 'Time is up', tone: 'neutral' },
+  matches: { label: 'As written', tone: 'good' },
+  differs: { label: 'Different', tone: 'bad' },
+  missing: { label: 'Not there', tone: 'bad' },
+  proxied: { label: 'Behind a proxy', tone: 'info' },
+  unseen: { label: 'No answer', tone: 'warn' },
 };
 
 export function Status({ value }: Readonly<{ value: unknown }>) {

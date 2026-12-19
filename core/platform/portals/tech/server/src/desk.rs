@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 /// Checks people start by hand, per organization.
 const BY_HAND: Limit = Limit::per_minute(u32::MAX, 20);
 
-type Answer = ApiResult<Json<Value>>;
+pub type Answer = ApiResult<Json<Value>>;
 type Place = Path<String>;
 type Thing = Path<(String, String)>;
 

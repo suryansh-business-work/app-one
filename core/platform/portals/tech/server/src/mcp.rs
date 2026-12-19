@@ -1,14 +1,19 @@
 //! MCP tools of Tech: what its pages do, through the same functions. Writes need a reason; what cannot be taken back
 //! (a new status page address, revoking a key) also needs `confirm: true`. Nothing of dashapp's platform team is here.
 
+use crate::accounts::Closing;
+use crate::deletions::RequestInput;
 use crate::desk::{ask_domains, check_monitor};
 use crate::errors::{self, Triage};
 use crate::flags::{self, Flag, Subject};
 use crate::incidents::{self, Step};
 use crate::keys::{self, NewKey};
+use crate::lookups::Found;
 use crate::probe::Net;
+use crate::reports::{self, Move};
 use crate::routes::{every, expiry_of};
-use crate::{monitors, status};
+use crate::signins::{self, Decision, Search};
+use crate::{accounts, lookups, monitors, status};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,14 +61,110 @@ args!(FlagArgs {
 args!(KeyArgs {
     /// What it is for, such as "GitHub Actions".
     name: String,
-    /// flags (read which flags are on) or releases (report a deploy).
+    /// flags (read which flags are on), releases (report a deploy) or sign-ins (an app reports who signed in).
     #[serde(rename = "use")]
     usage: String,
 });
 
+args!(AskedArgs {
+    /// The customer's email address.
+    email: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    reason_given: Option<String>,
+    /// app, website, email or support.
+    #[serde(default)]
+    channel: Option<String>,
+});
+args!(NoteArgs {
+    /// The record's id.
+    id: String,
+    /// A note the team reads with it.
+    #[serde(default)]
+    note: Option<String>,
+});
+args!(DayArgs {
+    /// The request's id.
+    id: String,
+    /// The new day, such as 2026-12-31.
+    date: String,
+    /// Why it moves; the request's history shows it.
+    why: String,
+});
+args!(PlaceArgs {
+    /// The request's id.
+    id: String,
+    /// The place as Settings names it.
+    place: String,
+    /// true: the person is gone from it; false: take the tick back.
+    done: bool,
+});
+args!(LogArgs {
+    /// An email, name, app, place or device, or a whole IP address.
+    #[serde(default)]
+    q: String,
+    /// passed, failed or pending.
+    #[serde(default)]
+    outcome: String,
+    /// password, email-code, sms-code, location, device, app-code or passkey.
+    #[serde(default)]
+    method: String,
+    /// First day, such as 2026-12-01.
+    #[serde(default)]
+    from: String,
+    /// Last day.
+    #[serde(default)]
+    to: String,
+    #[serde(default)]
+    page: u64,
+});
+args!(DecideArgs {
+    /// The sign-in's id.
+    id: String,
+    approve: bool,
+    /// What the person is told with it.
+    #[serde(default)]
+    note: Option<String>,
+});
+args!(MoveArgs {
+    /// The report's id.
+    id: String,
+    /// open, investigating, resolved or dismissed.
+    status: String,
+    /// low, medium, high or critical; leave out to keep it.
+    #[serde(default)]
+    severity: Option<String>,
+    /// What helped, or why nothing is done. Needed to resolve or dismiss.
+    #[serde(default)]
+    resolution: Option<String>,
+});
+args!(DomainArgs {
+    /// The domain's id.
+    domain: String,
+});
+args!(RecordArgs {
+    /// a, aaaa, cname, mx, txt, ns, srv or caa.
+    #[serde(rename = "type")]
+    kind: String,
+    /// @ for the domain itself, or a name such as www.
+    name: String,
+    value: String,
+    #[serde(default)]
+    ttl: Option<i64>,
+    #[serde(default)]
+    priority: Option<i64>,
+});
+args!(WriteDownArgs {
+    /// The domain's id.
+    domain: String,
+    /// The records to write down, as find_dns_records answered them.
+    records: Vec<RecordArgs>,
+});
+
 pub fn tools(net: &Net) -> Vec<McpTool> {
     let (check_net, domain_net) = (net.clone(), net.clone());
-    vec![
+    let mut all = vec![
         McpTool::read(
             "status_page",
             "The status page as its visitors see it, its link, and the open incidents with every update",
@@ -185,5 +286,189 @@ pub fn tools(net: &Net) -> Vec<McpTool> {
             Ok(json!({ "revoked": a.id }))
         })
         .confirmed(),
+    ];
+    all.extend(deletion_tools());
+    all.extend(sign_in_tools());
+    all.extend(report_tools());
+    all.extend(dns_tools(net));
+    all
+}
+
+fn deletion_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "deletion_requests",
+            "People who asked for their account to be deleted, with the days each one has left",
+            |c: ToolCall, _: Nothing| async move { accounts::list(&c.state.records, &c.org).await },
+        )
+        .for_members(),
+        McpTool::read(
+            "deletion_request",
+            "One deletion request: the places the person must be removed from, what Tech knows about them, and its history",
+            |c: ToolCall, a: ById| async move { accounts::detail(&c.state.records, &c.org, &a.id).await },
+        )
+        .for_members(),
+        McpTool::write(
+            "record_deletion_request",
+            "Write down that a customer asked for their account to be deleted; it waits the organization's days",
+            |c: ToolCall, a: AskedArgs| async move {
+                let new = RequestInput { email: a.email, name: a.name, reason: a.reason_given, channel: a.channel, requested_at: None };
+                accounts::ask(&c.state.records, &c.org, &new, &c.actor.email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "cancel_deletion_request",
+            "The customer changed their mind: close the request, the account stays",
+            |c: ToolCall, a: NoteArgs| async move {
+                accounts::cancel(&c.state.records, &c.org, &a.id, a.note.as_deref(), &c.actor.email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "reject_deletion_request",
+            "Refuse a deletion request; the note says why and is needed",
+            |c: ToolCall, a: NoteArgs| async move {
+                accounts::reject(&c.state.records, &c.org, &a.id, a.note.as_deref(), &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "move_deletion_request",
+            "Change the day an account is deleted",
+            |c: ToolCall, a: DayArgs| async move {
+                accounts::move_day(&c.state.records, &c.org, &a.id, &a.date, &a.why, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "tick_deletion_place",
+            "Say that the customer is gone from one of the places, or take that back",
+            |c: ToolCall, a: PlaceArgs| async move {
+                accounts::tick(&c.state.records, &c.org, &a.id, &a.place, a.done, &c.actor.email).await
+            },
+        ),
+        McpTool::write(
+            "complete_deletion_request",
+            "Close a request as deleted. Every place must be ticked; the person's sign-ins and their name on reports, issues and flags in Tech are erased for good",
+            |c: ToolCall, a: NoteArgs| async move {
+                let closing = Closing { note: a.note, purge_log: None };
+                accounts::complete(&c.state.records, &c.org, &a.id, &closing, &c.actor.email).await
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+fn sign_in_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "sign_in_log",
+            "Sign-ins of the organization's apps, newest first, with search and figures. Opening it is written down",
+            |c: ToolCall, a: LogArgs| async move {
+                let s = Search { q: a.q, outcome: a.outcome, method: a.method, from: a.from, to: a.to, page: a.page };
+                signins::log(&c.state.records, &c.org, &s, &c.actor.email).await
+            },
+        ),
+        McpTool::read(
+            "sign_in_details",
+            "One sign-in with its whole address and place, the person's other sign-ins and who looked at it. Looking is written down",
+            |c: ToolCall, a: ById| async move { signins::detail(&c.state.records, &c.org, &a.id, &c.actor.email).await },
+        ),
+        McpTool::read(
+            "sign_in_exceptions",
+            "Who asked to be let in although a sign-in check failed, waiting ones first",
+            |c: ToolCall, _: Nothing| async move {
+                Ok(json!({ "items": signins::requests(&c.state.records, &c.org, None).await? }))
+            },
+        ),
+        McpTool::write(
+            "decide_sign_in_exception",
+            "Approve or reject a request to be let in; nobody decides their own, and it is decided once",
+            |c: ToolCall, a: DecideArgs| async move {
+                let d = Decision { approve: a.approve, note: a.note };
+                signins::decide(&c.state.records, &c.org, &a.id, &d, &c.actor.email).await
+            },
+        )
+        .confirmed(),
+    ]
+}
+
+fn report_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "problem_reports_summary",
+            "How many problem reports are open, looked into, urgent and new, and the services reported most",
+            |c: ToolCall, _: Nothing| async move { reports::summary(&c.state.records, &c.org).await },
+        )
+        .for_members(),
+        McpTool::read(
+            "problem_report",
+            "One problem report with its history and other open reports about the same service",
+            |c: ToolCall, a: ById| async move { reports::detail(&c.state.records, &c.org, &a.id).await },
+        )
+        .for_members(),
+        McpTool::write(
+            "move_problem_report",
+            "Look into, resolve, dismiss or reopen a problem report",
+            |c: ToolCall, a: MoveArgs| async move {
+                let m = Move { status: a.status, severity: a.severity, resolution: a.resolution, version: None };
+                reports::advance(&c.state.records, &c.org, &a.id, &m, &c.actor.email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "create_incident_from_report",
+            "Open an incident from a problem report and link them",
+            |c: ToolCall, a: ById| async move { reports::incident(&c.state.records, &c.org, &a.id, &c.actor.email).await },
+        )
+        .for_members(),
+        McpTool::write(
+            "create_issue_from_report",
+            "Make an engineering issue from a problem report and link them",
+            |c: ToolCall, a: ById| async move { reports::issue(&c.state.records, &c.org, &a.id, &c.actor.email).await },
+        )
+        .for_members(),
+    ]
+}
+
+fn dns_tools(net: &Net) -> Vec<McpTool> {
+    let (check_net, find_net) = (net.clone(), net.clone());
+    vec![
+        McpTool::read(
+            "dns_seen",
+            "Every DNS record with what the internet answered last: matches, differs, missing, behind a proxy or unknown",
+            |c: ToolCall, _: Nothing| async move { lookups::last(&c.state.records, &c.org).await },
+        )
+        .for_members(),
+        McpTool::write(
+            "check_dns",
+            "Ask the internet about every DNS record now",
+            move |c: ToolCall, _: Nothing| {
+                let net = check_net.clone();
+                async move { lookups::check_now(&c.state, &net, &c.org).await }
+            },
+        )
+        .for_members(),
+        McpTool::read(
+            "find_dns_records",
+            "The records a domain answers at the usual names that are not written down yet",
+            move |c: ToolCall, a: DomainArgs| {
+                let net = find_net.clone();
+                async move { lookups::find_now(&c.state, &net, &c.org, &a.domain).await }
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "write_down_dns_records",
+            "Add found records to the list. Nothing changes at the DNS provider",
+            |c: ToolCall, a: WriteDownArgs| async move {
+                let found: Vec<Found> = a
+                    .records
+                    .into_iter()
+                    .map(|r| Found { kind: r.kind, name: r.name, value: r.value, ttl: r.ttl, priority: r.priority })
+                    .collect();
+                lookups::add(&c.state.records, &c.org, &a.domain, &found, &c.actor.email).await
+            },
+        )
+        .for_members(),
     ]
 }

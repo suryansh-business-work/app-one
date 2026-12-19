@@ -23,6 +23,7 @@ export function ApiKeys({ title }: Readonly<{ title: string }>) {
       <Card title="How to call">
         <Stack spacing={2}>
           <CodeBlock label={KEY_USES.flags!} text={example('flags', { email: 'ana@example.com', environment: 'production' })} />
+          <CodeBlock label={KEY_USES['sign-ins']!} text={example('sign-ins', { email: 'ana@example.com', outcome: 'failed', method: 'location', app: 'Web shop', ip: '203.0.113.7', locationError: 'Outside the office' })} />
           <CodeBlock label={KEY_USES.releases!} text={example('releases', { release: '1.4.0', environment: 'production' })} />
         </Stack>
       </Card>

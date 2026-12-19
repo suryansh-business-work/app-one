@@ -4,7 +4,6 @@
 
 use crate::Tech;
 use crate::clock::{flag, format, now_ms, parse, text, today};
-use crate::deletions::{self, RequestInput};
 use crate::dns::{self, CERTIFICATE, DOMAIN, Rec};
 use crate::domains;
 use crate::flags::{self, Flag, FlagInput, Subject};
@@ -55,18 +54,6 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
         .route(&format!("{t}/blocked/{{id}}/lift"), post(lift_block))
         .route(&format!("{t}/settings"), get(get_settings))
         .route(&format!("{t}/settings/{{section}}"), put(put_settings))
-        .route(
-            &format!("{t}/deletions"),
-            get(list_deletions).post(create_deletion),
-        )
-        .route(
-            &format!("{t}/deletions/{{id}}/complete"),
-            post(complete_deletion),
-        )
-        .route(
-            &format!("{t}/deletions/{{id}}/reject"),
-            post(reject_deletion),
-        )
         .route(&format!("{t}/backups/summary"), get(backup_summary))
         .route(&format!("{t}/backups/prune"), post(prune_backups))
         .route(&format!("{t}/runtime"), get(runtime_health))
@@ -74,11 +61,6 @@ pub fn router(_ext: Arc<Tech>) -> Router<AppState> {
         .route(&format!("{t}/packages"), get(package_report))
         .route(&format!("{t}/packages/refresh"), post(refresh_packages))
         .route(&format!("{t}/packages/check"), post(check_package))
-        .route(&format!("{t}/verifications"), get(list_verifications))
-        .route(
-            &format!("{t}/verifications/{{id}}/decide"),
-            post(decide_verification),
-        )
         .route(&format!("{t}/environments"), get(environments))
         .route(
             &format!("{t}/table-token"),
@@ -945,140 +927,6 @@ async fn put_settings(
     ))
 }
 
-// ---- Account deletions ----
-
-const DELETIONS: &str = "deletion-requests";
-
-async fn list_deletions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let (user, access) = member(&state, &headers, &org).await?;
-    let today = today();
-    let mut items: Vec<Value> = every(&state.records, &org, DELETIONS)
-        .await?
-        .iter()
-        .map(|r| {
-            let mut v = view(r);
-            v["daysRemaining"] = json!(deletions::days_remaining(&r.values, &today));
-            v
-        })
-        .collect();
-    // Pending first, soonest deletion first; then the closed ones, newest request first.
-    items.sort_by(|a, b| {
-        let pending = |v: &Value| v["values"]["status"] == "pending";
-        pending(b).cmp(&pending(a)).then_with(|| {
-            if pending(a) {
-                a["values"]["scheduledDeleteAt"]
-                    .as_str()
-                    .cmp(&b["values"]["scheduledDeleteAt"].as_str())
-            } else {
-                b["values"]["requestedAt"]
-                    .as_str()
-                    .cmp(&a["values"]["requestedAt"].as_str())
-            }
-        })
-    });
-    let retention = settings::retention_days(&all_settings(&state, &org).await?);
-    Ok(Json(
-        json!({ "items": items, "retentionDays": retention, "canManage": can_manage(&user, &access) }),
-    ))
-}
-
-async fn create_deletion(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-    Json(input): Json<RequestInput>,
-) -> ApiResult<Response> {
-    let (user, _) = member(&state, &headers, &org).await?;
-    let retention = settings::retention_days(&all_settings(&state, &org).await?);
-    let values =
-        deletions::check_request(&input, &today(), retention).map_err(ApiError::invalid)?;
-    let email = values["email"].as_str().unwrap_or_default().to_owned();
-    let waiting = every(&state.records, &org, DELETIONS)
-        .await?
-        .iter()
-        .any(|r| {
-            text(&r.values, "status").as_deref() == Some("pending")
-                && text(&r.values, "email").is_some_and(|e| crate::clock::same_email(&e, &email))
-        });
-    if waiting {
-        return Err(clash("This person already has a deletion request waiting."));
-    }
-    let made = state
-        .records
-        .create(&org, DELETIONS, &values, None, &Actor::person(&user.email))
-        .await?;
-    Ok(created("request", &made))
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct CloseInput {
-    note: Option<String>,
-    purge_log: Option<String>,
-}
-
-async fn close_deletion(
-    state: &AppState,
-    headers: &HeaderMap,
-    org: &str,
-    id: &str,
-    input: &CloseInput,
-    status: &str,
-) -> ApiResult<Json<Value>> {
-    let user = manager(state, headers, org).await?;
-    let note = deletions::check_note(input.note.as_deref(), status == "rejected")
-        .map_err(ApiError::invalid)?;
-    let r = live_record(
-        &state.records,
-        org,
-        DELETIONS,
-        id,
-        "Deletion request not found",
-    )
-    .await?;
-    if text(&r.values, "status").as_deref() != Some("pending") {
-        return Err(clash("This request is already closed."));
-    }
-    let mut changes = Map::new();
-    changes.insert("status".into(), json!(status));
-    changes.insert("completedAt".into(), json!(today()));
-    changes.insert("decidedBy".into(), json!(user.email));
-    changes.insert("note".into(), json!(note));
-    if status == "completed"
-        && let Some(log) = input
-            .purge_log
-            .as_deref()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-    {
-        changes.insert("purgeLog".into(), json!(log));
-    }
-    let saved = set(&state.records, org, DELETIONS, &r, changes, &user.email).await?;
-    Ok(Json(json!({ "request": view(&saved) })))
-}
-
-async fn complete_deletion(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(input): Json<CloseInput>,
-) -> ApiResult<Json<Value>> {
-    close_deletion(&state, &headers, &org, &id, &input, "completed").await
-}
-
-async fn reject_deletion(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(input): Json<CloseInput>,
-) -> ApiResult<Json<Value>> {
-    close_deletion(&state, &headers, &org, &id, &input, "rejected").await
-}
-
 // ---- Backups ----
 
 const BACKUPS: &str = "backups";
@@ -1295,107 +1143,6 @@ async fn check_package(
     ))
 }
 
-// ---- Login verifications ----
-
-const VERIFICATIONS: &str = "login-verifications";
-
-async fn list_verifications(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(org): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let (user, access) = member(&state, &headers, &org).await?;
-    let mut items: Vec<RecordView> = every(&state.records, &org, VERIFICATIONS)
-        .await?
-        .into_iter()
-        .filter(|r| text(&r.values, "exceptionStatus").is_some_and(|s| s != "none"))
-        .collect();
-    // Waiting first, then newest attempt first.
-    items.sort_by(|a, b| {
-        let waiting =
-            |r: &RecordView| text(&r.values, "exceptionStatus").as_deref() == Some("pending");
-        waiting(b)
-            .cmp(&waiting(a))
-            .then_with(|| text(&b.values, "attemptedAt").cmp(&text(&a.values, "attemptedAt")))
-    });
-    Ok(Json(
-        json!({ "items": views(&items), "canManage": can_manage(&user, &access), "me": user.email }),
-    ))
-}
-
-#[derive(Deserialize)]
-struct DecideInput {
-    approve: bool,
-    note: Option<String>,
-}
-
-/// Why `email` may not decide the request in `values`: it is closed, or it is their own.
-pub fn decide_problem(
-    values: &Map<String, Value>,
-    email: &str,
-) -> Option<(StatusCode, &'static str)> {
-    if text(values, "exceptionStatus").as_deref() != Some("pending") {
-        return Some((StatusCode::CONFLICT, "This request was already decided."));
-    }
-    if text(values, "email").is_some_and(|e| crate::clock::same_email(&e, email)) {
-        return Some((StatusCode::FORBIDDEN, "You cannot decide your own request."));
-    }
-    None
-}
-
-async fn decide_verification(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
-    Json(input): Json<DecideInput>,
-) -> ApiResult<Json<Value>> {
-    let user = manager(&state, &headers, &org).await?;
-    let note = input.note.as_deref().map(str::trim).unwrap_or("");
-    if note.chars().count() > 300 {
-        return Err(field_error("note", "Use at most 300 characters."));
-    }
-    let r = live_record(
-        &state.records,
-        &org,
-        VERIFICATIONS,
-        &id,
-        "Verification request not found",
-    )
-    .await?;
-    if let Some((status, message)) = decide_problem(&r.values, &user.email) {
-        return Err(ApiError::new(status, message));
-    }
-    let mut changes = Map::new();
-    changes.insert(
-        "exceptionStatus".into(),
-        json!(if input.approve {
-            "approved"
-        } else {
-            "rejected"
-        }),
-    );
-    changes.insert("decidedBy".into(), json!(user.email));
-    changes.insert("decidedAt".into(), json!(format(now_ms())));
-    changes.insert(
-        "decisionNote".into(),
-        if note.is_empty() {
-            Value::Null
-        } else {
-            json!(note)
-        },
-    );
-    let saved = set(
-        &state.records,
-        &org,
-        VERIFICATIONS,
-        &r,
-        changes,
-        &user.email,
-    )
-    .await?;
-    Ok(Json(json!({ "request": view(&saved) })))
-}
-
 // ---- Environments ----
 
 /// Every key by service, with each environment's cell: whether it is set and required. Values never leave the
@@ -1541,21 +1288,6 @@ mod tests {
             source: None,
             refs: Map::new(),
         }
-    }
-
-    #[test]
-    fn a_request_is_decided_once_and_never_by_its_owner() {
-        let pending = rec(json!({ "email": "ana@example.com", "exceptionStatus": "pending" }));
-        assert_eq!(decide_problem(&pending.values, "lead@example.com"), None);
-        assert_eq!(
-            decide_problem(&pending.values, "ANA@example.com").map(|p| p.0),
-            Some(StatusCode::FORBIDDEN)
-        );
-        let done = rec(json!({ "email": "ana@example.com", "exceptionStatus": "approved" }));
-        assert_eq!(
-            decide_problem(&done.values, "lead@example.com").map(|p| p.0),
-            Some(StatusCode::CONFLICT)
-        );
     }
 
     #[test]

@@ -2180,6 +2180,24 @@
           "key": "resolution",
           "label": "Resolution",
           "type": "longtext"
+        },
+        {
+          "key": "incident",
+          "label": "Incident",
+          "type": "ref",
+          "module": "incidents"
+        },
+        {
+          "key": "issue",
+          "label": "Issue",
+          "type": "ref",
+          "module": "issues"
+        },
+        {
+          "key": "closedAt",
+          "label": "Closed",
+          "type": "datetime",
+          "help": "Set when the report is resolved or dismissed."
         }
       ]
     },
@@ -2302,9 +2320,10 @@
       "id": "login-verifications",
       "name": "Login verifications",
       "singular": "Login verification",
-      "description": "Sign-in checks for staff, and the exceptions people ask for when a check fails.",
+      "description": "Sign-ins your apps report, and the exceptions people ask for when a check fails.",
       "titleField": "email",
       "writes": "extension",
+      "owner": "email",
       "defaultSort": {
         "field": "attemptedAt",
         "dir": "desc"
@@ -2325,10 +2344,21 @@
           "search": true
         },
         {
+          "key": "app",
+          "label": "App",
+          "type": "text",
+          "list": true,
+          "search": true
+        },
+        {
           "key": "method",
           "label": "Check",
           "type": "select",
           "options": [
+            {
+              "value": "password",
+              "label": "Password"
+            },
             {
               "value": "email-code",
               "label": "Email code"
@@ -2344,6 +2374,14 @@
             {
               "value": "device",
               "label": "Known device"
+            },
+            {
+              "value": "app-code",
+              "label": "Authenticator app"
+            },
+            {
+              "value": "passkey",
+              "label": "Passkey"
             }
           ],
           "required": true,
@@ -2378,18 +2416,21 @@
           "key": "ip",
           "label": "IP address",
           "type": "text",
-          "search": true
+          "search": true,
+          "help": "Shortened. Owners and admins see the whole address in the sign-in log."
         },
         {
           "key": "location",
           "label": "Location",
           "type": "text",
-          "list": true
+          "list": true,
+          "search": true
         },
         {
           "key": "device",
           "label": "Device",
-          "type": "text"
+          "type": "text",
+          "search": true
         },
         {
           "key": "attemptedAt",
@@ -2449,6 +2490,11 @@
           "key": "decisionNote",
           "label": "Decision note",
           "type": "longtext"
+        },
+        {
+          "key": "validUntil",
+          "label": "Exception until",
+          "type": "datetime"
         }
       ]
     },
@@ -3049,7 +3095,7 @@
     {
       "id": "status-reports",
       "label": "Status reports",
-      "kind": "module",
+      "kind": "custom",
       "module": "status-reports",
       "group": "Status"
     },
@@ -3086,7 +3132,7 @@
     {
       "id": "dns-records",
       "label": "DNS records",
-      "kind": "module",
+      "kind": "custom",
       "module": "dns-records",
       "group": "Domains"
     },
@@ -3134,6 +3180,12 @@
       "module": "blocked-clients",
       "group": "Rate limits",
       "admin": true
+    },
+    {
+      "id": "sign-ins",
+      "label": "Sign-in log",
+      "kind": "custom",
+      "group": "Security"
     },
     {
       "id": "login-verifications",

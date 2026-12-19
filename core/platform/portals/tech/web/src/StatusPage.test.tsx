@@ -122,10 +122,13 @@ describe('The public page', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Shop' }));
     await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
     expect(await screen.findByText('Choose one of the services.')).toBeInTheDocument();
+    api.set('POST /api/tech/status/abc/screenshots', { id: 'f1' });
+    await userEvent.upload(screen.getByLabelText('Choose pictures'), new File(['x'], 'cart.png', { type: 'image/png' }));
+    expect(await screen.findByText('cart.png')).toBeInTheDocument();
     api.set(`POST ${PATH}`, { saved: true });
     await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
     expect(await screen.findByText('Thank you. The team has your report.')).toBeInTheDocument();
-    expect(api.to(`POST ${PATH}`)[1]?.body).toEqual({ summary: 'Cannot pay', details: '', email: '', service: 'Shop', website: '' });
+    expect(api.to(`POST ${PATH}`)[1]?.body).toEqual({ summary: 'Cannot pay', details: '', email: '', service: 'Shop', website: '', screenshots: ['f1'] });
   });
 
   it('says when a report did not go out', async () => {

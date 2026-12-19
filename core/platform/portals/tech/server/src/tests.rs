@@ -268,7 +268,7 @@ async fn settings_belong_to_owners_and_admins() {
         assert_eq!(s, StatusCode::FORBIDDEN, "{section}");
     }
     let (_, all) = w.call(&w.root, Method::GET, "/settings", None).await;
-    assert_eq!(all["settings"].as_object().unwrap().len(), 5);
+    assert_eq!(all["settings"].as_object().unwrap().len(), 6);
     let (s, _) = w
         .call(&w.owner, Method::PUT, "/settings/nope", Some(json!({})))
         .await;
@@ -356,7 +356,9 @@ async fn verification_requests_are_decided_once_by_someone_else() {
         json!({ "email": "sam@acme.com", "method": "email-code", "outcome": "passed" }),
     )
     .await;
-    let (_, list) = w.call(&w.dev, Method::GET, "/verifications", None).await;
+    let (_, own) = w.call(&w.dev, Method::GET, "/verifications", None).await;
+    assert_eq!(own["items"], json!([]), "members see only their own");
+    let (_, list) = w.call(&w.owner, Method::GET, "/verifications", None).await;
     assert_eq!(
         list["items"].as_array().unwrap().len(),
         2,

@@ -9,7 +9,8 @@ import { parseExpiry, Settings, TableApi } from './Settings.tsx';
 const settings: All = {
   'rate-limits': { enabled: true, monitorOnly: false, exemptRoles: [], allowIps: '', blockIps: '', defaultMessage: 'Too many requests. Please slow down and try again shortly.' },
   authentication: { jwtExpiresIn: '12h', jwtNoExpiry: false },
-  deletions: { retentionDays: 30 },
+  deletions: { retentionDays: 30, places: ['Shop'], autoComplete: false },
+  'sign-ins': { keepDays: 180, logDays: 365, exceptionHours: 24 },
   'status-page': { title: 'Service status', intro: '', acceptReports: true },
   backups: { enabled: false, frequency: 'daily', timeOfDay: '03:00', weekday: 0, keepLast: 7, utcOffset: '+00:00' },
 };
@@ -34,9 +35,28 @@ describe('Settings', () => {
     expect(api.to(`PUT ${TECH}/settings/deletions`)).toHaveLength(0);
     await userEvent.clear(days);
     await userEvent.type(days, '14');
+    await userEvent.clear(screen.getByLabelText('Where customers are kept'));
+    await userEvent.click(screen.getByRole('switch', { name: /Close a request by itself/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Name the places customers are kept in first/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Where customers are kept'), { target: { value: 'Shop\n\n Newsletter ' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(api.to(`PUT ${TECH}/settings/deletions`)[0]?.body).toEqual({ retentionDays: 14 });
+    expect(api.to(`PUT ${TECH}/settings/deletions`)[0]?.body).toEqual({ retentionDays: 14, places: ['Shop', 'Newsletter'], autoComplete: true });
+  });
+
+  it('checks and saves how long sign-ins are kept', async () => {
+    const api = mockApi({ [`GET ${TECH}/settings`]: { settings, canManage: true }, [`PUT ${TECH}/settings/sign-ins`]: { settings } });
+    renderPage(<Settings title="Settings" />, options());
+    await userEvent.click(await screen.findByRole('tab', { name: 'Sign-ins' }));
+    fireEvent.change(screen.getByLabelText('Days a sign-in is kept'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Hours an exception counts'), { target: { value: '8' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use a whole number of days from 7 to 730.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Days a sign-in is kept'), { target: { value: '90' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(api.to(`PUT ${TECH}/settings/sign-ins`)[0]?.body).toEqual({ keepDays: 90, logDays: 365, exceptionHours: 8 });
   });
 
   it('saves token lifetimes and rate-limit addresses', async () => {

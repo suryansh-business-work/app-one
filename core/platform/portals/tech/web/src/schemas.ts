@@ -123,13 +123,22 @@ export const authSettingsSchema = z
 
 export const RETENTION_MIN = 1;
 export const RETENTION_MAX = 365;
-export const deletionSettingsSchema = z.object({
-  retentionDays: z.coerce
-    .number()
-    .int('Use a whole number of days from 1 to 365.')
-    .min(RETENTION_MIN, 'Use a whole number of days from 1 to 365.')
-    .max(RETENTION_MAX, 'Use a whole number of days from 1 to 365.'),
-});
+const days = (min: number, max: number, unit = 'days') => {
+  const say = `Use a whole number of ${unit} from ${min} to ${max}.`;
+  return z.coerce.number().int(say).min(min, say).max(max, say);
+};
+export const deletionSettingsSchema = z
+  .object({
+    retentionDays: days(RETENTION_MIN, RETENTION_MAX),
+    places: z
+      .string()
+      .transform((v) => v.split('\n').map((p) => p.trim()).filter(Boolean))
+      .refine((v) => v.length <= 20 && v.every((p) => p.length <= 60), 'Use at most 20 places, each of at most 60 characters.'),
+    autoComplete: z.boolean(),
+  })
+  .refine((v) => !v.autoComplete || v.places.length > 0, { message: 'Name the places customers are kept in first, so nobody is forgotten in one.', path: ['places'] });
+
+export const signInSettingsSchema = z.object({ keepDays: days(7, 730), logDays: days(30, 1825), exceptionHours: days(1, 720, 'hours') });
 
 export const backupSettingsSchema = z.object({
   enabled: z.boolean(),
@@ -150,7 +159,12 @@ export const deletionRequestSchema = z.object({
 });
 
 export const rejectSchema = z.object({ note: z.string().trim().min(1, 'Say why the request is rejected.').max(500, tooLong(500)) });
-export const completeSchema = z.object({ note: z.string().trim().max(500, tooLong(500)), purgeLog: z.string().trim().max(10_000, tooLong(10_000)) });
+export const completeSchema = z.object({ note: z.string().trim().max(500, tooLong(500)), purgeLog: z.string().trim().max(8000, tooLong(8000)) });
+export const cancelSchema = z.object({ note: z.string().trim().max(500, tooLong(500)) });
+export const moveSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a day from today to a year from now.'),
+  reason: z.string().trim().min(1, 'Say why, in at most 500 characters.').max(500, 'Say why, in at most 500 characters.'),
+});
 export const decideSchema = z.object({ approve: z.boolean(), note: z.string().trim().max(300, tooLong(300)) });
 
 // ---- Status page, incidents and keys ----
@@ -171,10 +185,17 @@ export const reportSchema = z.object({
   website: z.string(),
 });
 
+export const REPORT_STATES = ['open', 'investigating', 'resolved', 'dismissed'] as const;
+export const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+/** A closed report says what helped, or why nothing was done. */
+export const reportMoveSchema = z
+  .object({ status: z.enum(REPORT_STATES), severity: z.enum(SEVERITIES), resolution: z.string().trim().max(4000, tooLong(4000)) })
+  .refine((v) => v.resolution || v.status === 'open' || v.status === 'investigating', { message: 'Say what helped, or why nothing is done.', path: ['resolution'] });
+
 export const INCIDENT_STEPS = ['investigating', 'identified', 'monitoring', 'resolved'] as const;
 const NEWS = 'Say what is known, in at most 2000 characters.';
 export const updateSchema = z.object({ status: z.string(), message: z.string().trim().min(1, NEWS).max(2000, NEWS) });
 
-export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases' };
+export const KEY_USES: Record<string, string> = { flags: 'Read feature flags', releases: 'Add releases', 'sign-ins': 'Report sign-ins and ask about exceptions' };
 const KEY_NAME = 'Say what it is for, in at most 80 characters.';
 export const keySchema = z.object({ name: z.string().trim().min(1, KEY_NAME).max(80, KEY_NAME), use: z.string() });

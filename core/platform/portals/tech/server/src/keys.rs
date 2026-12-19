@@ -1,8 +1,9 @@
-//! API keys of the organization's own apps and deploys, and the two public routes they open:
+//! API keys of the organization's own apps and deploys, and the public routes they open:
 //!
 //! - `POST /api/tech/v1/flags`: which feature flags a visitor gets (a key for `flags`; it may sit in a web page, it
 //!   only reads whether flags are on);
-//! - `POST /api/tech/v1/releases`: a deploy reports its release (a key for `releases`; keep it in the CI's secrets).
+//! - `POST /api/tech/v1/releases`: a deploy reports its release (a key for `releases`; keep it in the CI's secrets);
+//! - `POST /api/tech/v1/sign-ins...`: an app reports who signed in (a key for `sign-ins`, server side only; `signins.rs`).
 //!
 //! A key reads `dtk_<id>_<secret>`: the id finds its row, the secret proves it. It is shown once; only a hash stays.
 
@@ -28,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 const KEYS: &str = "tech_api_keys";
 const PREFIX: &str = "dtk_";
-const USES: [&str; 2] = ["flags", "releases"];
+const USES: [&str; 3] = ["flags", "releases", "sign-ins"];
 const MAX_WORKING: u64 = 20;
 const PER_ADDRESS: Limit = Limit::per_minute(120, u32::MAX);
 const PER_ORG: Limit = Limit::per_minute(u32::MAX, 3000);
@@ -122,7 +123,11 @@ pub async fn revoke(records: &Records, org: &str, id: &str, by: &str) -> ApiResu
 }
 
 /// The organization and name behind a request's key. Every bad key hears the same, so nothing is learned by trying.
-async fn opened(state: &AppState, headers: &HeaderMap, usage: &str) -> ApiResult<(String, String)> {
+pub async fn opened(
+    state: &AppState,
+    headers: &HeaderMap,
+    usage: &str,
+) -> ApiResult<(String, String)> {
     state
         .limiter
         .check("tech-keys", client_ip(headers).as_deref(), "-", PER_ADDRESS)?;
