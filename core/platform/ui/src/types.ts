@@ -141,6 +141,20 @@ export type SessionOrg = {
   slug: string; name: string; logo: string | null; role: OrgRole; portals: string[]; setup?: OrgSetup | null; i18n?: SessionLanguages | null;
   /** How far a member may go here; null for everyone without limits. */
   limits?: MemberLimits | null;
+  /** How it looks; null until it chose something in the Admin portal. */
+  brand?: Brand | null;
+};
+/** The colours of one mode that an organization may choose itself. */
+export type BrandToken = 'background' | 'surface' | 'text' | 'mutedText' | 'border' | 'success' | 'warning' | 'danger' | 'info';
+/** An organization's brand, from the Admin portal: texts and colours that were not chosen are "", pictures null. */
+export type Brand = {
+  name: string; tagline: string; emailFooter: string; supportEmail: string; supportPhone: string;
+  primary: string; accent: string; primaryDark: string; accentDark: string;
+  website: string; termsUrl: string; privacyUrl: string;
+  /** The mode of people who chose none. */
+  colorMode: 'light' | 'dark' | 'system';
+  tokens: { light: Partial<Record<BrandToken, string>>; dark: Partial<Record<BrandToken, string>> };
+  logo: string | null; logoDark: string | null; favicon: string | null; emailLogo: string | null;
 };
 /** `pages`: the ids of the sections they may open, null for all of them. */
 export type MemberLimits = { readOnly: boolean; pages: string[] | null };

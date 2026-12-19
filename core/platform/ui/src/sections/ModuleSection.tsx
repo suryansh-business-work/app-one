@@ -18,6 +18,7 @@ import { RecordTable } from '../records/RecordTable.tsx';
 import { ModuleDataTable } from '../table/moduleTable.tsx';
 import type { Board, Module, PortalRecord, RecordPage, Sort } from '../types.ts';
 import { useDebounced } from '../hooks.ts';
+import { useAddressFilters } from './listFilters.ts';
 import { SectionHeader } from './SectionHeader.tsx';
 import { palettes } from '../theme.ts';
 
@@ -35,7 +36,7 @@ export function ModuleSection({ module, title, createUrl, level = 2 }: Readonly<
   const base = moduleApi(org.slug, module.id);
   const [view, setView] = useState<ModuleView>('table');
   const [query, setQuery] = useState('');
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [filters, setFilters] = useState(useAddressFilters(module));
   const [deleted, setDeleted] = useState(false);
   const [paging, setPaging] = useState({ page: 1, pageSize: 25 });
   const [sort, setSort] = useState<Sort>(module.defaultSort);

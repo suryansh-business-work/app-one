@@ -330,6 +330,7 @@ const WITHOUT_ORG: [&str; 2] = ["list_organizations", "whoami"];
 fn every_portals() -> Vec<McpTool> {
     let mut all = crate::jobs::mcp_tools();
     all.extend(crate::access::mcp_tools());
+    all.extend(crate::boards::mcp_tools());
     all
 }
 

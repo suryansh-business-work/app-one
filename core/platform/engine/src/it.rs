@@ -5,6 +5,8 @@ mod access;
 mod blocks;
 mod blocks_data;
 mod blocks_send;
+mod boards;
+mod brand;
 mod bulk;
 mod cache;
 mod definitions;
@@ -14,6 +16,7 @@ mod mcp;
 mod mcp_people;
 mod outside;
 mod portals;
+mod revoked;
 mod setup;
 
 use crate::auth::Auth;
