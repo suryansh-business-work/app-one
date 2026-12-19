@@ -3,8 +3,8 @@
  * once. A webhook can be tested, paused, changed, given a new secret and deleted.
  */
 import {
-  Card, check, CodeBlock, Empty, FormDialog, KeyValues, listQuery, Loading, moduleApi, notifySuccess, Problem, SectionHeader, sectionPath, useApi, useConfirm, usePortal, withQuery,
-  type PortalRecord, type RecordPage,
+  Card, check, CodeBlock, Empty, FormDialog, FormField, FormText, KeyValues, listQuery, Loading, moduleApi, notifySuccess, type PortalRecord, Problem, type RecordPage,
+  SectionHeader, sectionPath, useApi, useConfirm, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -14,14 +14,13 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { changeWebhook, createWebhook, deleteWebhook, list, newWebhookSecret, str, testWebhook, type WebhookTest } from './api.ts';
 import { ReadOnly, SecretDialog, State, tried, useManager, when, WithCatalogue } from './common.tsx';
 import { EventPicker } from './EventPicker.tsx';
-import { webhookSchema, type WebhookDraft } from './schemas.ts';
+import { webhookSchema } from './schemas.ts';
 
 const VERIFY = `// Node.js: body is the text exactly as it arrived
 const [t, v1] = signature.split(',').map((part) => part.split('=')[1]);
@@ -163,29 +162,23 @@ function TestDialog({ name, result, onClose }: Readonly<{ name: string; result: 
 /** Makes a webhook or changes it. `onDone` gets the signing secret of a new one, or null after a change. */
 export function WebhookForm({ hook, onClose, onDone }: Readonly<{ hook: PortalRecord | null; onClose: () => void; onDone: (secret: string | null) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<WebhookDraft>(() => ({ name: str(hook?.values.name), url: str(hook?.values.url), events: list(hook?.values.events) }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(webhookSchema, {
+    defaultValues: { name: str(hook?.values.name), url: str(hook?.values.url), events: list(hook?.values.events) },
+    onSubmit: async (values) => {
+      if (hook) {
+        await changeWebhook(org.slug, hook.id, { ...values, version: hook.version });
+        onDone(null);
+      } else onDone((await createWebhook(org.slug, values)).secret);
+    },
+  });
   return (
     <FormDialog
-      title={hook ? `Edit “${str(hook.values.name)}”` : 'New webhook'}
-      submitLabel={hook ? 'Save' : 'Create webhook'}
-      busyLabel={hook ? 'Saving…' : 'Creating…'}
-      maxWidth="md"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(webhookSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (hook) {
-          await changeWebhook(org.slug, hook.id, { ...checked.value, version: hook.version });
-          onDone(null);
-        } else onDone((await createWebhook(org.slug, checked.value)).secret);
-      }}
+      title={hook ? `Edit “${str(hook.values.name)}”` : 'New webhook'} submitLabel={hook ? 'Save' : 'Create webhook'} busyLabel={hook ? 'Saving…' : 'Creating…'} maxWidth="md"
+      onClose={onClose} form={form}
     >
-      <TextField label="Name" required autoFocus size="small" fullWidth value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} error={Boolean(errors.name)} helperText={errors.name ?? 'What it is for, such as the order sync.'} />
-      <TextField label="Address" required type="url" size="small" fullWidth value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} error={Boolean(errors.url)} helperText={errors.url ?? 'A public https address of your app.'} />
-      <WithCatalogue>{(c) => <EventPicker portals={c.events} picked={draft.events} onChange={(events) => setDraft({ ...draft, events })} error={errors.events} />}</WithCatalogue>
+      <FormText name="name" label="Name" required autoFocus hint="What it is for, such as the order sync." />
+      <FormText name="url" label="Address" required type="url" hint="A public https address of your app." />
+      <FormField<string[]> name="events">{({ value, onChange, error }) => <WithCatalogue>{(c) => <EventPicker portals={c.events} picked={value} onChange={onChange} error={error} />}</WithCatalogue>}</FormField>
     </FormDialog>
   );
 }

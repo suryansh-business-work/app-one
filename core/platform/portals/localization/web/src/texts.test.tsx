@@ -301,7 +301,8 @@ describe('Your wording', () => {
     renderAt(<Wording title="Your wording" />);
     await press('Use another word');
     const dialog = within(screen.getByRole('dialog', { name: 'Use another word' }));
-    expect(dialog.getByRole('button', { name: 'Show what changes' })).toBeDisabled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Show what changes' }));
+    expect(await dialog.findByText('Enter your word.')).toBeInTheDocument();
     await userEvent.type(dialog.getByRole('textbox', { name: /The word now/ }), 'Lead');
     await userEvent.type(dialog.getByRole('textbox', { name: /Your word/ }), 'Enquiry');
     await userEvent.click(dialog.getByRole('button', { name: 'Show what changes' }));

@@ -52,7 +52,7 @@ describe('Tickets queue', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open ticket' }));
     expect(await within(dialog).findByText('Subject is required')).toBeInTheDocument();
     expect(within(dialog).getByText('Message is required')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a valid email')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.to(`POST ${API}/tickets`)).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Subject'), 'Refund not received');
     await userEvent.clear(within(dialog).getByLabelText('Customer email'));

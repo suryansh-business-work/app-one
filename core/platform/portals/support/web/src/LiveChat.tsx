@@ -5,7 +5,10 @@
  * New messages appear by themselves, a visitor who starts waiting is heard, and a visitor on the help page or on the
  * organization's own site shows as online, typing, and having read what we wrote.
  */
-import { Card, check, errorMessage, formatDateTime, FormDialog, SectionHeader, useApi, useDebounced, useOrgStream, usePortal, type FileValue, type RecordEvent, type RecordPage } from '@dashapp/platform-ui';
+import {
+  Card, errorMessage, type FileValue, Form, formatDateTime, FormDialog, FormSubmit, FormText, type RecordEvent, type RecordPage, SectionHeader, useApi, useDebounced, useOrgStream,
+  usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
@@ -115,15 +118,21 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
   const { org, session } = usePortal();
   const loaded = useApi<ChatDetail>(chatPath(org.slug, id));
   const [fresh, setFresh] = useState<ChatDetail | null>(null);
-  const [body, setBody] = useState('');
-  const [bodyError, setBodyError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [acting, setActing] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [naming, setNaming] = useState(false);
   const told = useRef(0);
   const typing = useVisitorTyping(id, loaded.data);
-  const [files, setFiles] = useState<FileValue[]>([]);
+  const form = useSchemaForm(replySchema('Message text or attachment required'), {
+    defaultValues: { body: '', attachments: [] as FileValue[] },
+    onSubmit: async ({ body, attachments }) => {
+      setFresh(await sendChatMessage(org.slug, id, body, attachments));
+      onChanged();
+      form.reset();
+    },
+  });
+  const busy = acting || form.busy;
   useEvery(loaded.reload, REFRESH_MS);
   useLiveReload(['chats', 'chat-messages'], loaded.reload, (e) => e.module === 'chat-messages' || e.id === id);
   useEffect(() => setFresh(null), [loaded.data]);
@@ -140,33 +149,17 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
 
   const act = async (run: () => Promise<ChatDetail>) => {
     setProblem(null);
-    setBusy(true);
+    setActing(true);
     try {
       setFresh(await run());
       onChanged();
-      return true;
     } catch (error) {
       setProblem(errorMessage(error));
-      return false;
     } finally {
-      setBusy(false);
+      setActing(false);
     }
   };
-  const send = async () => {
-    const checked = check(replySchema(files.length), { body });
-    if (!checked.ok) {
-      setBodyError('Message text or attachment required');
-      return;
-    }
-    setBodyError(undefined);
-    if (await act(() => sendChatMessage(org.slug, id, checked.value.body, files))) {
-      setBody('');
-      setFiles([]);
-    }
-  };
-
-  const write = (text: string) => {
-    setBody(text);
+  const tellTyping = () => {
     if (!data.presence || Date.now() - told.current < TELL_MS) return;
     told.current = Date.now();
     void sayTyping(org.slug, id).catch(() => undefined);
@@ -205,18 +198,11 @@ export function ChatPane({ id, onChanged }: Readonly<{ id: string; onChanged: ()
           })}
         </Stack>
         <Box role="status" sx={{ typography: 'caption', color: 'text.secondary' }}>{typing ? `${str(v.visitor)} is typing…` : ''}</Box>
-        <TextField
-          label="Message"
-          value={body}
-          onChange={(e) => write(e.target.value)}
-          multiline
-          minRows={2}
-          size="small"
-          error={Boolean(bodyError)}
-          helperText={bodyError ?? (str(v.agent) ? undefined : 'Answering picks the chat up for you.')}
-        />
-        <Attach module="chat-messages" files={files} onChange={setFiles} />
-        <Box><Button variant="contained" color="inherit" disabled={busy} onClick={() => void send()}>Send</Button></Box>
+        <Form form={form} spacing={1}>
+          <FormText name="body" label="Message" size="small" multiline minRows={2} onChange={tellTyping} hint={str(v.agent) ? undefined : 'Answering picks the chat up for you.'} />
+          <Attach module="chat-messages" />
+          <Box><FormSubmit busyLabel="Send" disabled={busy}>Send</FormSubmit></Box>
+        </Form>
       </Stack>
       {naming && (
         <VisitorDialog
@@ -248,26 +234,12 @@ type Who = { visitor: string; email: string; phone: string };
 
 /** Who the visitor is, as the agent learned it. With an email or a phone the chat joins that customer's history. */
 function VisitorDialog({ values, onClose, onSubmit }: Readonly<{ values: Record<string, unknown>; onClose: () => void; onSubmit: (who: Who) => Promise<void> }>) {
-  const [who, setWho] = useState<Who>({ visitor: str(values.visitor), email: str(values.email), phone: str(values.phone) });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof Who, label: string) => (
-    <TextField label={label} value={who[key]} onChange={(e) => setWho((old) => ({ ...old, [key]: e.target.value }))} size="small" error={Boolean(errors[key])} helperText={errors[key]} />
-  );
+  const form = useSchemaForm(visitorSchema, { defaultValues: { visitor: str(values.visitor), email: str(values.email), phone: str(values.phone) }, onSubmit });
   return (
-    <FormDialog
-      title="Who is this visitor?"
-      description="With an email or a phone, this chat joins the customer's history."
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(visitorSchema, who);
-        if (!checked.ok) return { fields: checked.errors };
-        await onSubmit(checked.value);
-      }}
-    >
-      {field('visitor', 'Name')}
-      {field('email', 'Email')}
-      {field('phone', 'Phone')}
+    <FormDialog form={form} title="Who is this visitor?" description="With an email or a phone, this chat joins the customer's history." onClose={onClose}>
+      <FormText name="visitor" label="Name" size="small" />
+      <FormText name="email" label="Email" size="small" />
+      <FormText name="phone" label="Phone" size="small" />
     </FormDialog>
   );
 }

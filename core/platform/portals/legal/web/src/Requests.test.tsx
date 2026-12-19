@@ -14,7 +14,7 @@ const last = () => screen.getAllByRole('dialog').at(-1)!;
 
 describe('Requests to legal', () => {
   it('takes a new request in the name of whoever is signed in', async () => {
-    const api = mockApi({ [`GET ${M}/legal-requests`]: page([]), [`POST ${LEGAL}/requests`]: { status: 422, body: { error: 'Check', fields: { subject: 'Say what you need in a line' } } } });
+    const api = mockApi({ [`GET ${M}/legal-requests`]: page([]), [`POST ${LEGAL}/requests`]: ask });
     open();
     expect(await screen.findByText('Nobody has asked for anything yet.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New request' }));
@@ -23,7 +23,6 @@ describe('Requests to legal', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New request' }));
     await userEvent.click(within(last()).getByRole('button', { name: 'Send request' }));
     expect(await within(last()).findByText('Say what you need in a line')).toBeInTheDocument();
-    api.set(`POST ${LEGAL}/requests`, ask);
     fireEvent.change(within(last()).getByLabelText('What do you need?'), { target: { value: 'Check the vendor NDA' } });
     fireEvent.change(within(last()).getByLabelText('Details'), { target: { value: 'Before Friday, please.' } });
     await userEvent.click(within(last()).getByRole('combobox', { name: /Kind/ }));
@@ -32,7 +31,7 @@ describe('Requests to legal', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'High' }));
     await userEvent.click(within(last()).getByRole('button', { name: 'Send request' }));
     expect(await screen.findByRole('heading', { name: 'Check the vendor NDA' })).toBeInTheDocument();
-    expect(api.to(`POST ${LEGAL}/requests`)[1]?.body).toMatchObject({
+    expect(api.to(`POST ${LEGAL}/requests`)[0]?.body).toMatchObject({
       subject: 'Check the vendor NDA', name: 'Asha Rao', email: 'nisha@acme.com', priority: 'high', description: 'Before Friday, please.',
     });
   });

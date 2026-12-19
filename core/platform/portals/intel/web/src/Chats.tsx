@@ -1,5 +1,5 @@
 /** The person's own chats beside the conversation: search, pin, rename, archive and delete. */
-import { Empty, FormDialog, Problem, useConfirm, usePortal, type useApi } from '@dashapp/platform-ui';
+import { Empty, FormDialog, FormText, Problem, rules, type useApi, useConfirm, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import MoreVert from '@mui/icons-material/MoreVert';
 import PushPin from '@mui/icons-material/PushPin';
 import Button from '@mui/material/Button';
@@ -83,10 +83,13 @@ export function Chats({ chats, open, onOpen, q, onSearch, archived, onArchived }
 
 function Rename({ chat, onClose, onDone }: Readonly<{ chat: Chat; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [title, setTitle] = useState(chat.title);
+  const form = useSchemaForm(y.object({ title: rules.text(120).required('Enter a name.') }), {
+    defaultValues: { title: chat.title },
+    onSubmit: async (body) => { await changeChat(org.slug, chat.id, body); onDone(); },
+  });
   return (
-    <FormDialog title="Rename chat" maxWidth="xs" onClose={onClose} disabled={!title.trim()} onSubmit={async () => { await changeChat(org.slug, chat.id, { title: title.trim() }); onDone(); }}>
-      <TextField autoFocus size="small" fullWidth label="Name" value={title} onChange={(e) => setTitle(e.target.value)} slotProps={{ htmlInput: { maxLength: 120 } }} />
+    <FormDialog title="Rename chat" maxWidth="xs" onClose={onClose} form={form}>
+      <FormText name="title" label="Name" autoFocus slotProps={{ htmlInput: { maxLength: 120 } }} />
     </FormDialog>
   );
 }

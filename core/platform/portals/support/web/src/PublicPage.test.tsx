@@ -235,7 +235,7 @@ describe('Urgent help', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add my location' }));
     expect(screen.getByText('Your location goes with the alert.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Send the alert' }));
-    expect(await screen.findByText('Check the highlighted fields.')).toBeInTheDocument();
+    expect(await screen.findByText(/This location is not valid/)).toBeInTheDocument();
     expect(api.to(POST)[0]?.body).toMatchObject({ phone: '+919800000000', latitude: 26.8, longitude: 80.9 });
     await userEvent.click(screen.getByRole('button', { name: 'Take it off' }));
     api.set(POST, { message: 'We got your alert.', reference: 'SOS-1' });

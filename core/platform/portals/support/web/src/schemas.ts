@@ -2,178 +2,208 @@
  * The forms' rules: the same limits and messages the Support server checks, so a request it would refuse is caught
  * here first.
  */
-import { z } from '@dashapp/platform-ui';
+import { dates, rules, y, type FileValue } from '@dashapp/platform-ui';
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const tooLong = (max: number) => `Use at most ${max} characters`;
-const optionalEmail = (message: string) => z.string().trim().refine((v) => !v || EMAIL.test(v), message);
+const CHOOSE = 'Choose one of the options';
+const { text, email } = rules;
+const flag = y.boolean().default(false);
+/** The box only robots fill (`Trap`). */
+const website = y.string();
+const files = y.array(y.mixed<FileValue>().defined()).default([]);
 
-export const ticketSchema = z.object({
-  subject: z.string().trim().min(1, 'Subject is required').max(200, tooLong(200)),
-  customer: z.string().trim().max(200, tooLong(200)),
-  email: optionalEmail('Enter a valid email'),
-  phone: z.string().trim().max(40, tooLong(40)),
-  channel: z.string(),
-  category: z.string().min(1, 'Choose one of the options.'),
-  priority: z.enum(['low', 'medium', 'high', 'urgent'], { error: 'Choose one of the options.' }),
-  description: z.string().trim().min(1, 'Message is required').max(10000, tooLong(10000)),
-  assignee: optionalEmail('Enter a valid email'),
+export const ticketSchema = y.object({
+  subject: text(200).required('Subject is required'),
+  customer: text(200),
+  email: email(),
+  phone: text(40),
+  channel: text(),
+  category: text().required(CHOOSE),
+  priority: text().required(CHOOSE),
+  description: text(10000).required('Message is required'),
+  assignee: email(),
+  attachments: files,
 });
+
+/** One change for many tickets; what stays empty is left as it is. */
+export const changeSchema = y.object({ status: text(), priority: text(), assignee: text() });
 
 /** A message: text, files or both. */
-export const replySchema = (files: number) =>
-  z.object({ body: z.string().trim().min(files ? 0 : 1, 'Reply text is required').max(10000, 'Use at most 10000 characters') });
-
-export const reasonSchema = z.object({ reason: z.string().trim().max(500, tooLong(500)) });
-
-export const feedbackSchema = z.object({
-  rating: z.number({ error: 'Rating must be 1-5' }).int('Rating must be 1-5').min(1, 'Rating must be 1-5').max(5, 'Rating must be 1-5'),
-  comment: z.string().trim().max(1000, tooLong(1000)),
+export const replySchema = (nothing = 'Reply text is required') => y.object({
+  body: text(10000).test('something', nothing, (body, { parent }) => Boolean(body || parent.attachments?.length)),
+  attachments: files,
 });
+
+export const reasonSchema = y.object({ reason: text(500) });
+export const paymentSchema = y.object({ reference: text(120) });
+
+/** 1 to 5 and a comment. */
+export const feedbackSchema = (unrated: string) => y.object({ rating: rules.whole(1, 5, unrated), comment: text(1000) });
 
 /** Who a chat's visitor is. */
-export const visitorSchema = z.object({
-  visitor: z.string().trim().min(1, "Enter the visitor's name").max(120, tooLong(120)),
-  email: optionalEmail('Enter a valid email'),
-  phone: z.string().trim().max(40, tooLong(40)),
-});
+export const visitorSchema = y.object({ visitor: text(120).required("Enter the visitor's name"), email: email(), phone: text(40) });
 
 /** A chat a visitor starts: only the message is needed. */
-export const startChatSchema = z.object({
-  visitor: z.string().trim().max(120, tooLong(120)),
-  email: optionalEmail('Enter a valid email'),
-  message: z.string().trim().min(1, 'Write a message').max(2000, tooLong(2000)),
-});
+export const startChatSchema = y.object({ visitor: text(120), email: email(), message: text(2000).required('Write a message'), website });
 
 /** The address a customer's list of tickets goes to. */
-export const myTicketsSchema = z.object({ email: z.string().trim().min(1, 'Enter your email').regex(EMAIL, 'Enter a valid email') });
+export const myTicketsSchema = y.object({ email: email().required('Enter your email'), website });
+
+/** Where a transcript goes. */
+export const transcriptSchema = y.object({ to: email().required('Enter a valid email address') });
 
 /** A new ticket from a customer's own page. */
-export const customerTicketSchema = z.object({
-  subject: z.string().trim().min(1, 'Subject is required').max(200, tooLong(200)),
-  message: z.string().trim().min(1, 'Message is required').max(10000, tooLong(10000)),
-});
+export const customerTicketSchema = y.object({ subject: text(200).required('Subject is required'), description: text(10000).required('Message is required') });
 
 const digits = (v: string) => v.replace(/\D/g, '').length;
 /** An urgent alert: a way to reach the person, and little else. */
-export const urgentSchema = z
-  .object({
-    name: z.string().trim().max(120, tooLong(120)),
-    phone: z.string().trim().refine((v) => !v || digits(v) >= 6, 'Enter a valid phone number'),
-    email: optionalEmail('Enter a valid email'),
-    message: z.string().trim().max(1000, tooLong(1000)),
-    place: z.string().trim().max(300, tooLong(300)),
-  })
-  .refine((v) => v.phone || v.email, { message: 'Enter a phone number, so we can reach you', path: ['phone'] });
+export const urgentSchema = y.object({
+  name: text(120),
+  phone: text()
+    .test('phone', 'Enter a valid phone number', (v) => !v || digits(v) >= 6)
+    .test('reach', 'Enter a phone number, so we can reach you', (v, { parent }) => Boolean(v || parent.email)),
+  email: email(),
+  message: text(1000),
+  place: text(300),
+  website,
+});
 
-export const resolutionSchema = z.object({ resolution: z.string().trim().min(1, 'Write how it ended').max(2000, tooLong(2000)) });
+export const resolutionSchema = y.object({ resolution: text(2000).required('Write how it ended') });
 
 /** A question from the public help page. */
-export const questionSchema = z.object({
-  question: z.string().trim().min(1, 'Question is required').min(5, 'Use at least 5 characters').max(500, tooLong(500)),
-  email: optionalEmail('Enter a valid email'),
+export const questionSchema = y.object({ question: text(500).required('Question is required').min(5), email: email(), website });
+
+export const callbackSchema = y.object({
+  name: text(200).required("Enter the customer's name"),
+  phone: text(40).required('No phone number to call'),
+  email: email(),
+  reason: text(500),
+  preferredTime: text(),
+  website,
 });
 
-export const callbackSchema = z.object({
-  name: z.string().trim().min(1, "Enter the customer's name").max(200, tooLong(200)),
-  phone: z.string().trim().min(1, 'No phone number to call').max(40, tooLong(40)),
-  email: optionalEmail('Enter a valid email'),
-  reason: z.string().trim().max(500, tooLong(500)),
-  preferredTime: z.string(),
-});
-
+const MINUTES = 'Enter the minutes, more than 0';
 /** The call outcome: minutes may be blank; a number must be more than 0. */
-export const outcomeSchema = z.object({
-  durationMinutes: z.string().trim().refine((v) => v === '' || (Number.isFinite(Number(v)) && Number(v) > 0), 'Enter the minutes, more than 0'),
-  conclusion: z.string().trim().max(1000, 'Use at most 1000 characters'),
+export const outcomeSchema = y.object({
+  durationMinutes: y.number().typeError(MINUTES).moreThan(0, MINUTES).nullable().default(null),
+  conclusion: text(1000),
 });
 
-export const faqSchema = z.object({
-  question: z.string().trim().min(1, 'Question is required').max(500, 'Use at most 500 characters'),
-  answer: z.string().trim().min(1, 'Answer is required').max(10000, 'Use at most 10000 characters'),
-  category: z.string().min(1, 'Choose one of the options.'),
-  active: z.boolean(),
+export const faqSchema = y.object({
+  question: text(500).required('Question is required'),
+  answer: text(10000).required('Answer is required'),
+  category: text().required(CHOOSE),
+  active: flag,
 });
 
 /** The Report a Problem form, with the minimum length the Settings page sets. */
-export const problemSchema = (minLength: number) =>
-  z.object({
-    reporter: z.string().trim().min(1, 'Say who reported it').max(200, tooLong(200)),
-    email: optionalEmail('Enter a valid email'),
-    category: z.string().min(1, 'Pick a category'),
-    message: z.string().trim().min(minLength, `Please write at least ${minLength} characters`).max(5000, tooLong(5000)),
-  });
+export const problemSchema = (minLength: number) => y.object({
+  reporter: text(200).required('Say who reported it'),
+  email: email(),
+  category: text().required('Pick a category'),
+  message: text(5000).min(minLength, `Please write at least ${minLength} characters`),
+  platform: y.string(),
+  website,
+});
+
+export const ruleSchema = y.object({
+  name: text(200).required('Name this rule'),
+  event: text().required('Choose when it alerts'),
+  channel: text(),
+  destination: text().required('Say where it goes'),
+  active: flag,
+});
 
 export const VIDEO_FORMATS = ['mp4', 'mov', 'webm', 'm4v'] as const;
 export const MAX_LEARNING_SECONDS = 900;
 
 /** A learning's fixed checks; the Settings rules (length window, formats, required parts) are the server's to apply. */
-export const learningSchema = z.object({
-  title: z.string().trim().min(1, 'Give the learning a title').max(120, 'Use at most 120 characters'),
-  description: z.string().trim().max(2000, 'Use at most 2000 characters'),
-  topic: z.string().min(1, 'Pick a topic'),
-  language: z.string(),
-  videoUrl: z
-    .string()
-    .trim()
-    .min(1, 'Add the video link')
-    .refine((v) => /^https:\/\/[^\s]+$/i.test(v), 'The video must be an https link'),
-  durationSec: z
-    .string()
-    .trim()
-    .refine((v) => v === '' || (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= MAX_LEARNING_SECONDS), `Use a whole number of seconds from 0 to ${MAX_LEARNING_SECONDS}`),
-  status: z.enum(['draft', 'published']),
-  sortOrder: z
-    .string()
-    .trim()
-    .refine((v) => v === '' || (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 9999), 'Use a whole number from 0 to 9999'),
+export const learningSchema = y.object({
+  title: text(120).required('Give the learning a title'),
+  description: text(2000),
+  topic: text().required('Pick a topic'),
+  language: text(),
+  videoUrl: text(2000).required('Add the video link').matches(/^https:\/\/[^\s]+$/i, 'The video must be an https link'),
+  durationSec: rules.whole(0, MAX_LEARNING_SECONDS, `Use a whole number of seconds from 0 to ${MAX_LEARNING_SECONDS}`).default(0),
+  status: y.string().oneOf(['draft', 'published']).default('draft'),
+  sortOrder: rules.whole(0, 9999, 'Use a whole number from 0 to 9999').default(0),
+  thumbnail: files,
 });
+
+export const mailboxSchema = y.object({ mailbox: email().required('Enter a valid email address'), displayName: rules.textOrNull() });
 
 export const TICKET_TOKEN = '{{ticket_no}}';
-const hours = z
-  .string()
-  .trim()
-  .refine((v) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 720 && v !== '', 'Use a whole number of hours from 1 to 720');
+const hours = () => rules.whole(1, 720, 'Use a whole number of hours from 1 to 720');
 
-export const replyTemplateSchema = z.object({
-  replyTemplate: z
-    .string()
-    .trim()
-    .min(1, 'Write the reply')
-    .max(5000, 'Use at most 5000 characters')
-    .refine((v) => v.includes(TICKET_TOKEN), 'The reply message must include {{ticket_no}} — it is the reference the sender quotes back.'),
+/** What a mailbox does with a new email. */
+export const mailRuleSchema = y.object({
+  active: flag,
+  fromInbox: flag,
+  ticketType: text(),
+  replyTemplate: text(5000).required('Write the reply')
+    .matches(/\{\{ticket_no\}\}/, 'The reply message must include {{ticket_no}} — it is the reference the sender quotes back.'),
+  aiEnabled: flag,
+  slaMinHours: hours(),
+  slaMaxHours: hours().test('order', 'The longest time cannot be shorter than the shortest', (max, { parent }) => !(max < parent.slaMinHours)),
 });
 
-export const slaSchema = z
-  .object({ slaMinHours: hours, slaMaxHours: hours })
-  .refine((v) => Number(v.slaMaxHours) >= Number(v.slaMinHours), { message: 'The longest time cannot be shorter than the shortest', path: ['slaMaxHours'] });
+/** Rules that sort the ticket of an email by its words, typed in one box with commas between them. */
+export const wordRulesSchema = y.object({
+  rules: y.array(y.object({
+    words: y.array(y.string().defined().max(60, 'Use at most 60 characters for a word'))
+      .transform((_, typed) => String(typed).split(',').map((w) => w.trim()).filter(Boolean))
+      .min(1, 'Add a word to look for').max(30, 'Use at most 30 words').default([]),
+    category: text().test('does', 'Choose a category, a priority or a colleague', (v, { parent }) => Boolean(v || parent.priority || parent.assignee)),
+    priority: text(),
+    assignee: text(),
+  })).max(20, 'Use at most 20 rules').default([]),
+});
 
-const slaHours = z
-  .string()
-  .trim()
-  .refine((v) => v !== '' && Number(v) > 0 && Number(v) <= 720, 'Use more than 0 and at most 720 hours');
-const whole = (lo: number, hi: number) =>
-  z
-    .string()
-    .trim()
-    .refine((v) => v !== '' && Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi, `Use a whole number from ${lo} to ${hi}`);
+const day = () => rules.day().required('Pick the first and last day');
+/** The days the insights cover. */
+export const windowSchema = y.object({
+  from: day(),
+  to: day()
+    .test('order', 'The window ends before it starts.', (to, { parent }) => to >= parent.from)
+    .test('length', 'Pick at most 366 days.', (to, { parent }) => dates.calendarDays(parent.from, to) <= 366),
+});
 
-export const settingsSchema = z
-  .object({
-    slaUrgentHours: slaHours,
-    slaHighHours: slaHours,
-    slaMediumHours: slaHours,
-    slaLowHours: slaHours,
-    reopenDays: whole(0, 30),
-    utcOffsetMinutes: whole(-720, 840),
-    chatWelcome: z.string().trim().max(300, tooLong(300)),
-    problemQuestion: z.string().trim().max(500, tooLong(500)),
-    problemHint: z.string().trim().max(500, tooLong(500)),
-    problemMinLength: whole(1, 5000),
-    problemMaxScreenshots: whole(1, 10),
-    learningMaxVideoMb: whole(1, 300),
-    learningMinSeconds: whole(0, MAX_LEARNING_SECONDS),
-    learningMaxSeconds: whole(1, MAX_LEARNING_SECONDS),
-    learningFormats: z.array(z.string()).min(1, 'Allow at least one video format'),
-  })
-  .refine((v) => Number(v.learningMinSeconds) <= Number(v.learningMaxSeconds), { message: 'The shortest length cannot be more than the longest', path: ['learningMinSeconds'] });
+const SLA = 'Use more than 0 and at most 720 hours';
+const slaHours = () => y.number().typeError(SLA).required(SLA).moreThan(0, SLA).max(720, SLA);
+const whole = (min: number, max: number) => rules.whole(min, max, `Use a whole number from ${min} to ${max}`);
+
+export const settingsSchema = y.object({
+  slaUrgentHours: slaHours(),
+  slaHighHours: slaHours(),
+  slaMediumHours: slaHours(),
+  slaLowHours: slaHours(),
+  reopenDays: whole(0, 30),
+  utcOffsetMinutes: whole(-720, 840),
+  customerWhatsapp: flag,
+  publicHelp: flag,
+  callbackAiCheck: flag,
+  helpExtras: y.array(y.string().defined()).default([]),
+  chatWelcome: text(300),
+  chatAi: flag,
+  problemCategories: y.array(y.object({ key: y.string(), label: text(), active: flag }))
+    .transform((rows: Array<{ label: string }>) => rows.filter((row) => row.label))
+    .min(1, 'Keep at least one category').default([]),
+  problemQuestion: text(500),
+  problemHint: text(500),
+  problemMinLength: whole(1, 5000),
+  problemScreenshots: flag,
+  problemMaxScreenshots: whole(1, 10),
+  learningMaxVideoMb: whole(1, 300),
+  learningFormats: y.array(y.string().defined()).min(1, 'Allow at least one video format').default([]),
+  learningMinSeconds: whole(0, MAX_LEARNING_SECONDS)
+    .test('order', 'The shortest length cannot be more than the longest', (min, { parent }) => !(min > parent.learningMaxSeconds)),
+  learningMaxSeconds: whole(1, MAX_LEARNING_SECONDS),
+  learningThumbnail: flag,
+  learningDescription: flag,
+  learningVertical: flag,
+  learningComments: flag,
+  learningShare: flag,
+  learningDownload: flag,
+  learningSave: flag,
+  learningRating: flag,
+  learningInsights: flag,
+});

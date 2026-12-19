@@ -5,8 +5,8 @@
  * history, and the transcript. Both keep themselves up to date, and a ticket given to you says so with a sound.
  */
 import {
-  Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, notify, notifySuccess, notifyWarning, SectionHeader, StaffPicker, useApi, useChoices, useOrgStream, usePortal,
-  type BulkAction, type ColumnFilter, type FileValue, type PortalRecord, type TableSelection,
+  type BulkAction, Card, type ColumnFilter, errorMessage, type FileValue, Form, formatDateTime, FormDialog, FormNumber, FormSelect, FormStaff, FormSubmit, FormText, KeyValues,
+  notify, notifySuccess, notifyWarning, type PortalRecord, SectionHeader, StaffPicker, type TableSelection, useApi, useChoices, useOrgStream, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -14,20 +14,18 @@ import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  changeTickets, linkPayment, num, openTicket, rateTicket, ratingLink, reopenTicket, replyToTicket, setTicketStatus, str, ticketPath, triageTicket,
-  type NewTicket, type TicketChange, type TicketDetail,
+  changeTickets, linkPayment, num, openTicket, rateTicket, ratingLink, reopenTicket, replyToTicket, setTicketStatus, str, ticketPath, triageTicket, type TicketChange, type TicketDetail,
 } from './api.ts';
 import { Attach, CHANNELS, Chip, Empty, filesOf, labelOf, Loading, Message, PRIORITIES, Problem, SelectField, SLA_TEXT, TICKET_STATUSES, useParam, wasRead } from './common.tsx';
 import { CustomerCard } from './Customers.tsx';
 import { chime, useLiveReload } from './live.ts';
 import { QueueTable, type Cells } from './QueueTable.tsx';
-import { feedbackSchema, reasonSchema, replySchema, ticketSchema } from './schemas.ts';
+import { changeSchema, feedbackSchema, paymentSchema, reasonSchema, replySchema, ticketSchema } from './schemas.ts';
 import { TranscriptMenu } from './Transcript.tsx';
 
 export function Tickets({ title }: Readonly<{ title: string }>) {
@@ -131,67 +129,44 @@ function TicketQueue({ title, onOpen }: Readonly<{ title: string; onOpen: (id: s
 
 /** One change for every chosen ticket. Each customer and new assignee is told as if it was done on the ticket's page. */
 function ChangeDialog({ selection, onClose, onSubmit }: Readonly<{ selection: TableSelection<PortalRecord>; onClose: () => void; onSubmit: (change: TicketChange) => Promise<void> }>) {
-  const [status, setStatus] = useState('');
-  const [priority, setPriority] = useState('');
-  const [assignee, setAssignee] = useState<string | null>(null);
+  const form = useSchemaForm(changeSchema, {
+    defaultValues: { status: '', priority: '', assignee: '' },
+    onSubmit: (change) => onSubmit(Object.fromEntries(Object.entries(change).filter(([, value]) => value))),
+  });
   return (
-    <FormDialog
-      title={`Change ${tickets(selection.count)}`}
-      description="Customers are told when their ticket is resolved or closed."
-      submitLabel="Change"
-      disabled={!status && !priority && !assignee}
-      onClose={onClose}
-      onSubmit={() => onSubmit({ ...(status ? { status } : {}), ...(priority ? { priority } : {}), ...(assignee ? { assignee } : {}) })}
-    >
-      <SelectField label="Status" value={status} onChange={setStatus} options={TICKET_STATUSES} all="Leave as it is" />
-      <SelectField label="Priority" value={priority} onChange={setPriority} options={PRIORITIES} all="Leave as it is" />
-      <StaffPicker label="Assign to" value={assignee} onChange={(m) => setAssignee(m?.email ?? null)} helperText="Leave empty to keep each one." />
+    <FormDialog form={form} title={`Change ${tickets(selection.count)}`} description="Customers are told when their ticket is resolved or closed." submitLabel="Change" disabled={!form.changed} onClose={onClose}>
+      <FormSelect name="status" label="Status" size="small" options={TICKET_STATUSES} none="Leave as it is" />
+      <FormSelect name="priority" label="Priority" size="small" options={PRIORITIES} none="Leave as it is" />
+      <FormStaff name="assignee" label="Assign to" hint="Leave empty to keep each one." />
     </FormDialog>
   );
 }
 
-const blank: NewTicket = { subject: '', customer: '', email: '', phone: '', channel: 'email', category: 'question', priority: 'medium', description: '', assignee: '' };
-
-type TextKey = Exclude<keyof NewTicket, 'attachments'>;
-
 export function NewTicketDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
   const categories = useChoices('tickets', 'category');
-  const [draft, setDraft] = useState<NewTicket>(() => ({ ...blank, category: categories.initial('question') }));
-  const [files, setFiles] = useState<FileValue[]>([]);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: TextKey) => (value: string) => setDraft((old) => ({ ...old, [key]: value }));
-  const field = (key: TextKey, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => set(key)(e.target.value)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const form = useSchemaForm(ticketSchema, {
+    defaultValues: {
+      subject: '', customer: '', email: '', phone: '', channel: 'email', category: categories.initial('question'), priority: 'medium', description: '', assignee: '', attachments: [] as FileValue[],
+    },
+    onSubmit: async (values) => onDone((await openTicket(org.slug, values)).ticket.id),
+  });
   return (
-    <FormDialog
-      title="New ticket"
-      submitLabel="Open ticket"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(ticketSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const made = await openTicket(org.slug, { ...checked.value, attachments: files });
-        onDone(made.ticket.id);
-      }}
-    >
-      {field('subject', 'Subject')}
+    <FormDialog form={form} title="New ticket" submitLabel="Open ticket" onClose={onClose}>
+      <FormText name="subject" label="Subject" size="small" />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {field('customer', 'Customer name')}
-        {field('email', 'Customer email')}
-        {field('phone', 'Phone')}
+        <FormText name="customer" label="Customer name" size="small" />
+        <FormText name="email" label="Customer email" size="small" />
+        <FormText name="phone" label="Phone" size="small" />
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <SelectField label="Channel" value={draft.channel} onChange={set('channel')} options={CHANNELS} />
-        <SelectField label="Category" value={draft.category} onChange={set('category')} options={categories.offered(draft.category)} error={errors.category} />
-        <SelectField label="Priority" value={draft.priority} onChange={set('priority')} options={PRIORITIES} error={errors.priority} />
+        <FormSelect name="channel" label="Channel" size="small" options={CHANNELS} />
+        <FormSelect name="category" label="Category" size="small" options={categories.offered(form.watch('category'))} />
+        <FormSelect name="priority" label="Priority" size="small" options={PRIORITIES} />
       </Stack>
-      {field('description', 'Message', { multiline: true, minRows: 4 })}
-      <Attach module="ticket-replies" files={files} onChange={setFiles} />
-      <StaffPicker label="Assign to" value={draft.assignee || null} onChange={(m) => set('assignee')(m?.email ?? '')} error={Boolean(errors.assignee)} helperText={errors.assignee ?? 'Leave empty to keep it in the queue.'} />
+      <FormText name="description" label="Message" size="small" multiline minRows={4} />
+      <Attach module="ticket-replies" />
+      <FormStaff name="assignee" label="Assign to" hint="Leave empty to keep it in the queue." />
     </FormDialog>
   );
 }
@@ -204,12 +179,17 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
   const loaded = useApi<TicketDetail>(ticketPath(org.slug, id));
   const [fresh, setFresh] = useState<TicketDetail | null>(null);
   const [mode, setMode] = useState<'agent' | 'note'>('agent');
-  const [body, setBody] = useState('');
-  const [bodyError, setBodyError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [acting, setActing] = useState(false);
   const [dialog, setDialog] = useState<'reopen' | 'feedback' | null>(null);
-  const [files, setFiles] = useState<FileValue[]>([]);
+  const form = useSchemaForm(replySchema(), {
+    defaultValues: { body: '', attachments: [] as FileValue[] },
+    onSubmit: async (reply) => {
+      setFresh(await replyToTicket(org.slug, id, { ...reply, role: mode }));
+      form.reset();
+    },
+  });
+  const busy = acting || form.busy;
   useLiveReload(['tickets', 'ticket-replies'], loaded.reload, (e) => e.module === 'ticket-replies' || e.id === id);
   useEffect(() => setFresh(null), [loaded.data]);
 
@@ -221,28 +201,13 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
 
   const act = async (run: () => Promise<TicketDetail>) => {
     setProblem(null);
-    setBusy(true);
+    setActing(true);
     try {
       setFresh(await run());
-      return true;
     } catch (error) {
       setProblem(errorMessage(error));
-      return false;
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const send = async () => {
-    const checked = check(replySchema(files.length), { body });
-    if (!checked.ok) {
-      setBodyError(checked.errors.body);
-      return;
-    }
-    setBodyError(undefined);
-    if (await act(() => replyToTicket(org.slug, id, { body: checked.value.body, role: mode, attachments: files }))) {
-      setBody('');
-      setFiles([]);
+      setActing(false);
     }
   };
 
@@ -287,27 +252,23 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
               <Message key={r.id} who={who(r)} when={formatDateTime(r.createdAt)} body={str(r.values.body)} kind={kindOf(r)} files={filesOf(r.values.attachments)} read={str(r.values.role) === 'agent' && wasRead(r.createdAt, v.customerReadAt)} />
             ))}
           </Stack>
-          <Stack spacing={1}>
+          <Form form={form} spacing={1}>
             <ToggleButtonGroup size="small" exclusive disabled={busy} value={mode} onChange={(_, m: 'agent' | 'note' | null) => m && setMode(m)} aria-label="Reply or note">
               <ToggleButton value="agent">Reply to customer</ToggleButton>
               <ToggleButton value="note">Internal note</ToggleButton>
             </ToggleButtonGroup>
-            <TextField
+            <FormText
+              name="body"
               label={mode === 'agent' ? 'Reply' : 'Note'}
-              value={body}
               disabled={busy}
-              onChange={(e) => setBody(e.target.value)}
               multiline
               minRows={3}
               size="small"
-              error={Boolean(bodyError)}
-              helperText={bodyError ?? (mode === 'note' ? 'Only your team sees notes.' : str(v.email) ? `Emailed to ${str(v.email)}.` : 'The customer has no email on file.')}
+              hint={mode === 'note' ? 'Only your team sees notes.' : str(v.email) ? `Emailed to ${str(v.email)}.` : 'The customer has no email on file.'}
             />
-            <Attach module="ticket-replies" files={files} onChange={setFiles} />
-            <Box>
-              <Button variant="contained" color="inherit" disabled={busy} onClick={() => void send()}>{mode === 'agent' ? 'Send reply' : 'Add note'}</Button>
-            </Box>
-          </Stack>
+            <Attach module="ticket-replies" />
+            <Box><FormSubmit busyLabel={mode === 'agent' ? 'Send reply' : 'Add note'} disabled={busy}>{mode === 'agent' ? 'Send reply' : 'Add note'}</FormSubmit></Box>
+          </Form>
         </Card>
         <Stack spacing={2}>
           <Card title="Ticket">
@@ -321,7 +282,7 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
               )}
             </Stack>
           </Card>
-          <PaymentCard key={str(v.paymentRef)} ticket={t} busy={busy} onSave={(reference) => void act(() => linkPayment(org.slug, id, reference))} />
+          <PaymentCard key={str(v.paymentRef)} ticket={t} busy={busy} onSave={(reference) => act(() => linkPayment(org.slug, id, reference))} />
           <Card title="Details">
             <KeyValues
               columns={1}
@@ -351,66 +312,43 @@ export function TicketPage({ id, onBack }: Readonly<{ id: string; onBack: () => 
 }
 
 /** The payment, refund or order a ticket is about. Finance and the shop keep its status, and a finished refund resolves the ticket. */
-function PaymentCard({ ticket, busy, onSave }: Readonly<{ ticket: PortalRecord; busy: boolean; onSave: (reference: string) => void }>) {
+function PaymentCard({ ticket, busy, onSave }: Readonly<{ ticket: PortalRecord; busy: boolean; onSave: (reference: string) => Promise<void> }>) {
   const kept = str(ticket.values.paymentRef);
   const status = str(ticket.values.paymentStatus);
-  const [reference, setReference] = useState(kept);
+  const form = useSchemaForm(paymentSchema, { defaultValues: { reference: kept }, onSubmit: ({ reference }) => onSave(reference) });
+  const typed = form.watch('reference').trim();
   return (
     <Card title="Payment" action={kept ? <Chip value={status || 'Not heard yet'} /> : undefined}>
-      <Stack spacing={1}>
-        <TextField
+      <Form form={form} spacing={1}>
+        <FormText
+          name="reference"
           label="Payment, refund or order"
-          value={reference}
           disabled={busy}
-          onChange={(e) => setReference(e.target.value)}
           size="small"
           slotProps={{ htmlInput: { maxLength: 120 } }}
-          helperText="Its reference. The customer hears when a refund is done, and the ticket is resolved."
+          hint="Its reference. The customer hears when a refund is done, and the ticket is resolved."
         />
-        {reference.trim() !== kept && <Box><Button size="small" disabled={busy} onClick={() => onSave(reference.trim())}>{reference.trim() ? 'Follow this payment' : 'Take it off'}</Button></Box>}
-      </Stack>
+        {typed !== kept && <Box><Button type="submit" size="small" disabled={busy}>{typed ? 'Follow this payment' : 'Take it off'}</Button></Box>}
+      </Form>
     </Card>
   );
 }
 
 export function ReopenDialog({ onClose, onSubmit, title = 'Reopen ticket' }: Readonly<{ onClose: () => void; onSubmit: (reason: string) => Promise<void>; title?: string }>) {
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(reasonSchema, { defaultValues: { reason: '' }, onSubmit: (values) => onSubmit(values.reason) });
   return (
-    <FormDialog
-      title={title}
-      submitLabel="Reopen"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(reasonSchema, { reason });
-        if (!checked.ok) return { fields: checked.errors };
-        await onSubmit(checked.value.reason);
-      }}
-    >
-      <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2} size="small" error={Boolean(errors.reason)} helperText={errors.reason ?? 'Shown in the conversation.'} />
+    <FormDialog form={form} title={title} submitLabel="Reopen" onClose={onClose}>
+      <FormText name="reason" label="Reason" size="small" multiline minRows={2} hint="Shown in the conversation." />
     </FormDialog>
   );
 }
 
 function FeedbackDialog({ onClose, onSubmit }: Readonly<{ onClose: () => void; onSubmit: (b: { rating: number; comment: string }) => Promise<void> }>) {
-  const [rating, setRating] = useState('');
-  const [comment, setComment] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(feedbackSchema('Rating must be 1-5'), { defaultValues: { rating: '', comment: '' }, onSubmit });
   return (
-    <FormDialog
-      title="Customer rating"
-      description="What the customer said when asked how we did."
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(feedbackSchema, { rating: rating === '' ? Number.NaN : Number(rating), comment });
-        if (!checked.ok) return { fields: checked.errors };
-        await onSubmit(checked.value);
-      }}
-    >
-      <TextField label="Rating (1-5)" type="number" value={rating} onChange={(e) => setRating(e.target.value)} size="small" error={Boolean(errors.rating)} helperText={errors.rating} />
-      <TextField label="Comment" value={comment} onChange={(e) => setComment(e.target.value)} multiline minRows={2} size="small" error={Boolean(errors.comment)} helperText={errors.comment} />
+    <FormDialog form={form} title="Customer rating" description="What the customer said when asked how we did." onClose={onClose}>
+      <FormNumber name="rating" label="Rating (1-5)" size="small" />
+      <FormText name="comment" label="Comment" size="small" multiline minRows={2} />
     </FormDialog>
   );
 }

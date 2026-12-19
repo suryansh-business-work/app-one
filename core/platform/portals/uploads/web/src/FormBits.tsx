@@ -1,5 +1,5 @@
 /** Small parts the pages share: choosing a folder or who sees a file, an address to copy, why something is deleted, and file pictures. */
-import { check, FormDialog, notifyError, notifySuccess, z } from '@dashapp/platform-ui';
+import { FormDialog, FormNumber, FormSelect, FormText, notifyError, notifySuccess, rules, useFormScope, useSchemaForm, y } from '@dashapp/platform-ui';
 import AudioFile from '@mui/icons-material/AudioFile';
 import FolderZip from '@mui/icons-material/FolderZip';
 import ImageIcon from '@mui/icons-material/Image';
@@ -36,37 +36,25 @@ export function treeRows(folders: readonly Folder[], parent: string | null = nul
     });
 }
 
-/** "" is the top level. `without` leaves a folder and everything in it out (a folder cannot move into itself). */
-export function FolderSelect({ folders, value, onChange, label = 'Folder', without }: Readonly<{ folders: readonly Folder[]; value: string; onChange: (id: string) => void; label?: string; without?: string }>) {
+/** The field `name`: "" is the top level. `without` leaves a folder and everything in it out (a folder cannot move into itself). */
+export function FolderSelect({ folders, name = 'folder', label = 'Folder', without }: Readonly<{ folders: readonly Folder[]; name?: string; label?: string; without?: string }>) {
   const rows = treeRows(folders.filter((f) => f.id !== without));
-  return <Select label={label} value={value} onChange={onChange} choices={[{ value: '', label: 'No folder (top level)' }, ...rows.map((r) => ({ value: r.folder.id, label: r.path }))]} />;
+  return <FormSelect size="small" name={name} label={label} none="No folder (top level)" options={rows.map((r) => ({ value: r.folder.id, label: r.path }))} />;
 }
 
-export function VisibilitySelect({ value, onChange, without }: Readonly<{ value: Visibility; onChange: (v: Visibility) => void; without?: Visibility }>) {
-  return (
-    <Select
-      label="Who can see it"
-      value={value}
-      onChange={(v) => onChange(v as Visibility)}
-      choices={VISIBILITIES.filter((v) => v.value !== without)}
-      helperText={VISIBILITIES.find((v) => v.value === value)!.hint}
-    />
-  );
+/** The field `visibility`. */
+export function VisibilitySelect({ without }: Readonly<{ without?: Visibility }>) {
+  const value = useFormScope().watch('visibility');
+  return <FormSelect size="small" name="visibility" label="Who can see it" options={VISIBILITIES.filter((v) => v.value !== without)} hint={VISIBILITIES.find((v) => v.value === value)!.hint} />;
 }
 
-export const whole = (low: number, high: number) => {
-  const say = `Enter a whole number from ${low} to ${high}.`;
-  return z.coerce.number().int(say).min(low, say).max(high, say);
-};
-const DAYS = z.object({ days: whole(1, 365) });
-/** The days a public link works as a person typed them: the number, or what is wrong with it. */
-export const readDays = (days: string): { days: number; problem: string } => {
-  const checked = check(DAYS, { days });
-  return checked.ok ? { days: checked.value.days, problem: '' } : { days: 0, problem: checked.errors.days! };
-};
-export function DaysField({ value, onChange, problem, hint }: Readonly<{ value: string; onChange: (v: string) => void; problem: string; hint: string }>) {
-  return <TextField type="number" label="Days the public link works" value={value} onChange={(e) => onChange(e.target.value)} error={Boolean(problem)} helperText={problem || hint} />;
-}
+export const visibility = () => y.string<Visibility>().required();
+/** The days a public link works: asked only when the visibility is "public". */
+export const publicDays = (optional = false) => y.number().when('visibility', ([seen], days) => {
+  if (seen !== 'public') return days.strip();
+  return optional ? rules.whole(1, 365).notRequired() : rules.whole(1, 365);
+});
+export const DaysField = ({ name, hint }: Readonly<{ name: string; hint: string }>) => <FormNumber name={name} label="Days the public link works" hint={hint} />;
 
 /** An address to copy: by its button, or by hand (a click selects all of it). */
 export function CopyLine({ label, value, helperText }: Readonly<{ label: string; value: string; helperText?: string }>) {
@@ -86,24 +74,14 @@ export function CopyLine({ label, value, helperText }: Readonly<{ label: string;
   );
 }
 
+const REASON = y.object({ reason: rules.text().min(3, 'Say why, in a few words.') });
+
 /** Asks why, then does it. The reason is kept in the file's history. */
 export function ReasonDialog({ title, description, submitLabel, onSubmit, onClose }: Readonly<{ title: string; description: string; submitLabel: string; onSubmit: (reason: string) => Promise<void>; onClose: () => void }>) {
-  const [reason, setReason] = useState('');
-  const [problem, setProblem] = useState('');
+  const form = useSchemaForm(REASON, { defaultValues: { reason: '' }, onSubmit: (values) => onSubmit(values.reason) });
   return (
-    <FormDialog
-      title={title}
-      description={description}
-      submitLabel={submitLabel}
-      danger
-      maxWidth="xs"
-      onClose={onClose}
-      onSubmit={async () => {
-        if (reason.trim().length < 3) return setProblem('Say why, in a few words.');
-        await onSubmit(reason.trim());
-      }}
-    >
-      <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={Boolean(problem)} helperText={problem || 'Kept in the history.'} required autoFocus multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
+    <FormDialog title={title} description={description} submitLabel={submitLabel} danger maxWidth="xs" onClose={onClose} form={form}>
+      <FormText name="reason" label="Reason" hint="Kept in the history." required autoFocus multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
     </FormDialog>
   );
 }

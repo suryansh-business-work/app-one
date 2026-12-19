@@ -50,12 +50,15 @@ describe('Word rules', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Add a rule' }));
     const second = within(dialog.getByRole('group', { name: 'Rule 2' }));
     await userEvent.click(dialog.getByRole('button', { name: 'Save rules' }));
-    expect(await dialog.findByText('Rule 2: write at least one word')).toBeInTheDocument();
+    expect(await second.findByText('Add a word to look for')).toBeInTheDocument();
+    expect(second.getByText('Choose a category, a priority or a colleague')).toBeInTheDocument();
     fireEvent.change(second.getByLabelText('Words, with commas between them'), { target: { value: ' refund , , money back' } });
     await userEvent.click(second.getByLabelText('Category'));
     await userEvent.click(await screen.findByRole('option', { name: 'Billing' }));
     await userEvent.click(second.getByLabelText('Priority'));
     await userEvent.click(await screen.findByRole('option', { name: 'Urgent' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Save rules' }));
+    expect(await dialog.findByText('Rule 2: write at least one word')).toBeInTheDocument();
     const colleague = second.getByRole('combobox', { name: 'Give it to' });
     await userEvent.click(colleague);
     await userEvent.click(await screen.findByRole('option', { name: /Sam Rao/ }));

@@ -135,7 +135,7 @@ describe('Settings', () => {
 
   it('saves how the assistant answers and who may ask', async () => {
     // A portal that is no source any more is still named, so that it can be taken out.
-    const calls = mockApi({ ...routes(), [`GET ${API}/settings`]: { ...values, memberPortals: ['old'] }, [`PUT ${API}/settings`]: { status: 422, body: { error: 'Check the marked fields.', fields: { assistantName: 'Use 1 to 40 characters.' } } } });
+    const calls = mockApi({ ...routes(), [`GET ${API}/settings`]: { ...values, memberPortals: ['old'] }, [`PUT ${API}/settings`]: { status: 422, body: { error: 'Check the marked fields.', fields: { assistantName: 'That name is taken.' } } } });
     const said = toasts();
     renderPage(<Settings title="Settings" />, { definition, session });
     const name = await screen.findByRole('textbox', { name: 'Name' });
@@ -143,6 +143,9 @@ describe('Settings', () => {
     fireEvent.change(name, { target: { value: '' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Use 1 to 40 characters.')).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: 'Boss' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('That name is taken.')).toBeInTheDocument();
     expect(screen.getByText('Check the marked fields.')).toBeInTheDocument();
     fireEvent.change(name, { target: { value: 'Guru' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Be short.' } });

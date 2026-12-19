@@ -25,13 +25,17 @@ it('asks for every kind of value and starts the run', async () => {
   await userEvent.click(screen.getByRole('switch', { name: 'urgent' }));
   await userEvent.click(screen.getByRole('button', { name: 'Run' }));
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ id: 'r9' })));
-  expect(api.to(RUN)[0].body).toEqual({ inputs: { note: 'Call back', day: '2026-12-24', size: 'M', urgent: true }, test: false });
+  expect(api.to(RUN)[0].body).toEqual({ inputs: { name: 'Asha', note: 'Call back', day: '2026-12-24', size: 'M', urgent: true, vip: true }, test: false });
 });
 
 it('shows what is wrong under the field', async () => {
-  mockApi({ [RUN]: { status: 422, body: { error: 'Check the values.', fields: { amount: 'Give a number.' } } } });
-  renderPage(<RunDialog org="acme" flow={{ id: 'w1', name: 'Lead triage', inputs: [input('amount', 'number')] }} test onClose={vi.fn()} onStarted={vi.fn()} />);
+  const api = mockApi({ [RUN]: { status: 422, body: { error: 'Check the values.', fields: { amount: 'Give a number.' } } } });
+  renderPage(<RunDialog org="acme" flow={{ id: 'w1', name: 'Lead triage', inputs: [input('amount', 'number', { required: true })] }} test onClose={vi.fn()} onStarted={vi.fn()} />);
   expect(screen.getByText(/Nothing is sent/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+  expect(await screen.findByText('This is needed.')).toBeInTheDocument();
+  expect(api.to(RUN)).toHaveLength(0);
+  fill(/amount/, '7');
   await userEvent.click(screen.getByRole('button', { name: 'Test' }));
   expect(await screen.findByText('Give a number.')).toBeInTheDocument();
 });

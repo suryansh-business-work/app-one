@@ -2,7 +2,7 @@
  * A customer's own tickets, from a personal link (`/s/<token>`): the list of everything their address asked, or one
  * ticket. They read the conversation, answer it, rate it when it is done, and open a new one from the list.
  */
-import { ApiError, check, errorMessage, formatDateTime, request } from '@dashapp/platform-ui';
+import { errorMessage, Form, formatDateTime, FormSubmit, FormText, request, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,7 +11,6 @@ import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Chip, Empty } from './common.tsx';
@@ -88,26 +87,26 @@ export function OneTicket({ path, org, ticket }: Readonly<{ path: string; org: s
 }
 
 function TicketView({ path, ticket, onChange }: Readonly<{ path: string; ticket: CustomerTicket; onChange: (ticket: CustomerTicket) => void }>) {
-  const [body, setBody] = useState('');
-  const [bodyError, setBodyError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const act = async (what: Record<string, unknown>) => {
+  const [rating, setRating] = useState(false);
+  const form = useSchemaForm(replySchema(), {
+    defaultValues: { body: '' },
+    onSubmit: async ({ body }) => {
+      onChange(await ask(path, { action: 'reply', body, ticket: ticket.id }));
+      form.reset();
+    },
+  });
+  const busy = rating || form.busy;
+  const rate = async (stars: number, comment: string) => {
     setProblem(null);
-    setBusy(true);
+    setRating(true);
     try {
-      onChange(await ask(path, { ...what, ticket: ticket.id }));
-      setBody('');
+      onChange(await ask(path, { action: 'rate', rating: stars, comment, ticket: ticket.id }));
     } catch (error) {
       setProblem(errorMessage(error));
     } finally {
-      setBusy(false);
+      setRating(false);
     }
-  };
-  const send = () => {
-    const checked = check(replySchema(0), { body });
-    setBodyError(checked.errors.body);
-    if (checked.ok) void act({ action: 'reply', body: checked.value.body });
   };
   return (
     <Stack spacing={2}>
@@ -120,54 +119,30 @@ function TicketView({ path, ticket, onChange }: Readonly<{ path: string; ticket:
         {ticket.messages.map((m) => <Bubble key={m.id} said={m} />)}
       </Stack>
       {problem && <Alert severity="error">{problem}</Alert>}
-      {ticket.rating !== null ? <Alert severity="success">You gave us {ticket.rating} of 5. Thank you!</Alert> : ticket.done && <RateBox busy={busy} onSend={(rating, comment) => void act({ action: 'rate', rating, comment })} />}
+      {ticket.rating !== null ? <Alert severity="success">You gave us {ticket.rating} of 5. Thank you!</Alert> : ticket.done && <RateBox busy={busy} onSend={rate} />}
       {ticket.mayReply ? (
-        <Stack spacing={1}>
-          <TextField
-            label="Your answer"
-            value={body}
-            disabled={busy}
-            onChange={(e) => setBody(e.target.value)}
-            multiline
-            minRows={3}
-            error={Boolean(bodyError)}
-            helperText={bodyError ?? (ticket.done ? 'Answering opens this ticket again.' : undefined)}
-          />
-          <Box><Button variant="contained" color="inherit" disabled={busy} onClick={send}>{busy ? 'Sending…' : 'Send answer'}</Button></Box>
-        </Stack>
+        <Form form={form} spacing={1}>
+          <FormText name="body" label="Your answer" disabled={busy} multiline minRows={3} hint={ticket.done ? 'Answering opens this ticket again.' : undefined} />
+          <Box><FormSubmit busyLabel="Sending…" disabled={busy}>Send answer</FormSubmit></Box>
+        </Form>
       ) : <Alert severity="info">This ticket is closed for new messages. Please open a new one.</Alert>}
     </Stack>
   );
 }
 
 function NewTicket({ path, onDone, onCancel }: Readonly<{ path: string; onDone: (ticket: CustomerTicket) => void; onCancel: () => void }>) {
-  const [draft, setDraft] = useState({ subject: '', message: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const send = async () => {
-    const checked = check(customerTicketSchema, draft);
-    setErrors(checked.errors);
-    setProblem(null);
-    if (!checked.ok) return;
-    setBusy(true);
-    try {
-      onDone(await ask(path, { action: 'new', ...checked.value }));
-    } catch (error) {
-      setErrors(error instanceof ApiError ? { ...error.fields, message: error.fields.description ?? '' } : {});
-      setProblem(errorMessage(error));
-      setBusy(false);
-    }
-  };
+  const form = useSchemaForm(customerTicketSchema, {
+    defaultValues: { subject: '', description: '' },
+    onSubmit: async ({ subject, description }) => onDone(await ask(path, { action: 'new', subject, message: description })),
+  });
   return (
-    <Stack spacing={1.5} role="group" aria-label="New ticket">
-      <TextField label="What is it about" value={draft.subject} onChange={(e) => setDraft((d) => ({ ...d, subject: e.target.value }))} size="small" error={Boolean(errors.subject)} helperText={errors.subject} />
-      <TextField label="Your message" value={draft.message} onChange={(e) => setDraft((d) => ({ ...d, message: e.target.value }))} size="small" multiline minRows={4} error={Boolean(errors.message)} helperText={errors.message} />
-      {problem && <Alert severity="error">{problem}</Alert>}
+    <Form form={form} label="New ticket" spacing={1.5}>
+      <FormText name="subject" label="What is it about" size="small" />
+      <FormText name="description" label="Your message" size="small" multiline minRows={4} />
       <Stack direction="row" spacing={1}>
-        <Button variant="contained" color="inherit" disabled={busy} onClick={() => void send()}>{busy ? 'Sending…' : 'Send'}</Button>
-        <Button color="inherit" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <FormSubmit busyLabel="Sending…">Send</FormSubmit>
+        <Button color="inherit" disabled={form.busy} onClick={onCancel}>Cancel</Button>
       </Stack>
-    </Stack>
+    </Form>
   );
 }

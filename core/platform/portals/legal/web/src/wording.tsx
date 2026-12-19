@@ -2,7 +2,7 @@
  * Legal wording: rich text (HTML) from the editor, or the plain text older records and imports hold. Both are read
  * the same way everywhere; plain text becomes HTML only once somebody edits it.
  */
-import { RichTextEditor, RichTextView, sanitizeHtml } from '@dashapp/platform-ui';
+import { RichTextEditor, RichTextView, sanitizeHtml, useFormField } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import { str } from './api.ts';
 import type { PortalRecord } from '@dashapp/platform-ui';
@@ -25,15 +25,10 @@ export function WordingView({ content, empty = 'No content yet.' }: Readonly<{ c
   return <Box sx={{ overflowWrap: 'anywhere' }}><RichTextView html={toHtml(content)} emptyText={empty} /></Box>;
 }
 
-export function WordingField({ label, value, onChange, error, help, minHeight = 260 }: Readonly<{
-  label: string; value: string; onChange: (html: string) => void; error?: string; help?: string; minHeight?: number;
-}>) {
-  return (
-    <RichTextEditor
-      label={label} value={toHtml(value)} onChange={onChange} maxLength={MAX_LENGTH} minHeight={minHeight}
-      error={Boolean(error)} helperText={error ?? help}
-    />
-  );
+/** The wording in a form. */
+export function FormWording({ name, label, help }: Readonly<{ name: string; label: string; help?: string }>) {
+  const { value, onChange, error } = useFormField<string>(name);
+  return <RichTextEditor label={label} value={toHtml(value)} onChange={onChange} maxLength={MAX_LENGTH} minHeight={260} error={Boolean(error)} helperText={error ?? help} />;
 }
 
 /** A printable copy of a record's wording in a new window. */

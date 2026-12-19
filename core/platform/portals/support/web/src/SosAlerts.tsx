@@ -4,19 +4,18 @@
  * alert's page (`?alert=<id>`): how to reach the person, where they are, taking it, and writing down how it ended.
  */
 import {
-  Card, check, errorMessage, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, sectionPath, useApi, useOrgStream, usePortal,
-  type PortalRecord, type RecordPage,
+  Card, errorMessage, formatDateTime, FormDialog, FormText, KeyValues, type PortalRecord, recordApi, type RecordPage, SectionHeader, sectionPath, useApi, useOrgStream, usePortal,
+  useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { alertToTicket, listPath, num, raiseAlert, resolveAlert, str, takeAlert } from './api.ts';
-import { CallerFields, Chip, labelOf, Loading, Problem, useDraft, useParam } from './common.tsx';
+import { CallerFields, Chip, labelOf, Loading, Problem, useParam } from './common.tsx';
 import { CustomerCard } from './Customers.tsx';
 import { chime, useLiveReload } from './live.ts';
 import { QueueTable, type Cells } from './QueueTable.tsx';
@@ -106,24 +105,15 @@ function AlertQueue({ title, onOpen }: Readonly<{ title: string; onOpen: (id: st
 
 function LogDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
-  const { draft, setErrors, field } = useDraft({ name: '', phone: '', email: '', message: '', place: '' });
+  const form = useSchemaForm(urgentSchema, {
+    defaultValues: { name: '', phone: '', email: '', message: '', place: '' },
+    onSubmit: async (values) => onDone((await raiseAlert(org.slug, values)).alert.id),
+  });
   return (
-    <FormDialog
-      title="Log an urgent alert"
-      description="For someone who called or wrote elsewhere. It rings for the whole team."
-      submitLabel="Raise the alert"
-      danger
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(urgentSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        onDone((await raiseAlert(org.slug, checked.value)).alert.id);
-      }}
-    >
-      <CallerFields field={field} />
-      {field('place', 'Where they are')}
-      {field('message', 'What happened', { multiline: true, minRows: 3 })}
+    <FormDialog form={form} title="Log an urgent alert" description="For someone who called or wrote elsewhere. It rings for the whole team." submitLabel="Raise the alert" danger onClose={onClose}>
+      <CallerFields />
+      <FormText name="place" label="Where they are" size="small" />
+      <FormText name="message" label="What happened" size="small" multiline minRows={3} />
     </FormDialog>
   );
 }
@@ -228,21 +218,10 @@ function AlertPage({ id, onBack }: Readonly<{ id: string; onBack: () => void }>)
 }
 
 function ResolveDialog({ onClose, onSubmit }: Readonly<{ onClose: () => void; onSubmit: (how: string) => Promise<void> }>) {
-  const [resolution, setResolution] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(resolutionSchema, { defaultValues: { resolution: '' }, onSubmit: (values) => onSubmit(values.resolution) });
   return (
-    <FormDialog
-      title="Resolve the alert"
-      submitLabel="Resolve"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(resolutionSchema, { resolution });
-        if (!checked.ok) return { fields: checked.errors };
-        await onSubmit(checked.value.resolution);
-      }}
-    >
-      <TextField label="How it ended" value={resolution} onChange={(e) => setResolution(e.target.value)} multiline minRows={3} size="small" error={Boolean(errors.resolution)} helperText={errors.resolution ?? 'The team reads this later.'} />
+    <FormDialog form={form} title="Resolve the alert" submitLabel="Resolve" onClose={onClose}>
+      <FormText name="resolution" label="How it ended" size="small" multiline minRows={3} hint="The team reads this later." />
     </FormDialog>
   );
 }

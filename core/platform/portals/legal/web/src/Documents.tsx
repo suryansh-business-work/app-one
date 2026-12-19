@@ -4,7 +4,8 @@
  * for signature and signed; once signed it is locked. `?open=<id>` opens one.
  */
 import {
-  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, notifyError, plainTextOf, StatusChip, useApi, usePortal, type PortalRecord,
+  Card, errorMessage, formatDateTime, FormDialog, FormField, FormText, KeyValues, LogView, notifyError, plainTextOf, type PortalRecord, StatusChip, useApi, usePortal,
+  useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -25,7 +26,7 @@ import { Confirm, Empty, Loading, OptionField, Problem, toneOf, useLabel, useMod
 import { categoryOfType, DOCUMENT_TYPES, editDocumentSchema, newDocumentSchema } from './schemas.ts';
 import { SignDialog } from './SignDialog.tsx';
 import { AttachmentLine, SigningCard } from './Signing.tsx';
-import { printWording, toHtml, WordingField, WordingView } from './wording.tsx';
+import { FormWording, printWording, toHtml, WordingView } from './wording.tsx';
 
 export const LOCKED = 'This document is signed and can no longer be edited.';
 
@@ -96,20 +97,19 @@ export function Documents({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = { title: string; documentType: string; category: string; description: string; content: string };
-
 /** A new document, or the edit of an unsigned one. */
 export function DocumentForm({ document, onClose, onSaved }: Readonly<{ document: PortalRecord | null; onClose: () => void; onSaved: (doc: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>(() => ({
-    title: str(document?.values.title),
-    documentType: str(document?.values.documentType),
-    category: str(document?.values.category) || 'other',
-    description: str(document?.values.description),
-    content: str(document?.values.content),
-  }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
+  const form = useSchemaForm(document ? editDocumentSchema : newDocumentSchema, {
+    defaultValues: {
+      title: str(document?.values.title),
+      documentType: str(document?.values.documentType),
+      category: str(document?.values.category) || 'other',
+      description: str(document?.values.description),
+      content: str(document?.values.content),
+    },
+    onSubmit: async (values) => onSaved(document ? await api.editDocument(org.slug, document.id, { ...values, version: document.version }) : await api.createDocument(org.slug, values)),
+  });
 
   return (
     <FormDialog
@@ -118,30 +118,30 @@ export function DocumentForm({ document, onClose, onSaved }: Readonly<{ document
       submitLabel={document ? 'Save' : 'Create document'}
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(document ? editDocumentSchema : newDocumentSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const saved = document
-          ? await api.editDocument(org.slug, document.id, { ...checked.value, version: document.version })
-          : await api.createDocument(org.slug, checked.value);
-        onSaved(saved);
-      }}
+      form={form}
     >
-      <TextField label="Document name" value={draft.title} onChange={set('title')} error={Boolean(errors.title)} helperText={errors.title} size="small" fullWidth />
-      <Autocomplete
-        freeSolo
-        options={DOCUMENT_TYPES}
-        groupBy={(o) => o.group}
-        getOptionLabel={(o) => (typeof o === 'string' ? o : o.label)}
-        inputValue={draft.documentType}
-        onInputChange={(_, value) => setDraft((d) => ({ ...d, documentType: value, category: categoryOfType(value) ?? d.category }))}
-        renderInput={(params) => <TextField {...params} label="Document type" size="small" error={Boolean(errors.documentType)} helperText={errors.documentType ?? 'Pick one or type your own.'} />}
-      />
-      <OptionField module="documents" field="category" value={draft.category} onChange={(v) => setDraft((d) => ({ ...d, category: v }))} error={errors.category} />
-      <TextField label="Description" value={draft.description} onChange={set('description')} error={Boolean(errors.description)} helperText={errors.description} size="small" fullWidth multiline minRows={2} />
-      <WordingField label="Content" value={draft.content} onChange={(content) => setDraft((d) => ({ ...d, content }))} error={errors.content} />
+      <FormText name="title" label="Document name" />
+      <FormField<string> name="documentType">
+        {({ value, onChange, onBlur, inputRef, error }) => (
+          <Autocomplete
+            freeSolo
+            options={DOCUMENT_TYPES}
+            groupBy={(o) => o.group}
+            getOptionLabel={(o) => (typeof o === 'string' ? o : o.label)}
+            inputValue={value}
+            onBlur={onBlur}
+            onInputChange={(_, type) => {
+              onChange(type);
+              const category = categoryOfType(type);
+              if (category) form.setValue('category', category);
+            }}
+            renderInput={(params) => <TextField {...params} inputRef={inputRef} label="Document type" error={Boolean(error)} helperText={error ?? 'Pick one or type your own.'} />}
+          />
+        )}
+      </FormField>
+      <OptionField module="documents" field="category" />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <FormWording name="content" label="Content" />
     </FormDialog>
   );
 }

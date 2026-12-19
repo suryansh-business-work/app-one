@@ -1,9 +1,10 @@
+import { FormScope, useSchemaForm, y } from '@dashapp/platform-ui';
 import { renderPage } from '@dashapp/platform-ui/testing';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { BotChip, EventChip, numberName, NumbersInput, settingsOf, str, Transcript, WordsInput } from './common.tsx';
+import { BotChip, EventChip, numberName, NumbersInput, settingsOf, str, Transcript, WordsInput, wordsRule } from './common.tsx';
 import { line, number } from './fixtures.tsx';
 
 describe('names and values', () => {
@@ -30,29 +31,28 @@ describe('names and values', () => {
 });
 
 describe('word and number inputs', () => {
+  function Page({ children }: Readonly<{ children: ReactNode }>) {
+    const form = useSchemaForm(y.object({ list: wordsRule.min(1, 'Choose one') }), { defaultValues: { list: ['hi'] } });
+    return <FormScope value={form}>{children}<p>{form.watch('list').join('|')}</p></FormScope>;
+  }
+
   it('takes words one by one, or several with commas, each once', async () => {
-    function Page() {
-      const [words, setWords] = useState<string[]>(['hi']);
-      return <><WordsInput label="Words" value={words} onChange={setWords} help="Type one" /><p>{words.join('|')}</p></>;
-    }
-    renderPage(<Page />);
+    renderPage(<Page><WordsInput name="list" label="Words" help="Type one" /></Page>);
     await userEvent.type(screen.getByLabelText('Words'), 'hello, hi ,price{Enter}');
     expect(screen.getByText('hi|hello|price')).toBeInTheDocument();
     expect(screen.getByText('Type one')).toBeInTheDocument();
   });
 
   it('offers the connected numbers, and says when there are none', async () => {
-    function Page() {
-      const [value, setValue] = useState<string[]>([]);
-      return <><NumbersInput label="Numbers" all={[number()]} value={value} onChange={setValue} error="Choose one" /><p>{value.join()}</p></>;
-    }
-    const { unmount } = renderPage(<Page />);
-    expect(screen.getByText('Choose one')).toBeInTheDocument();
+    const { unmount } = renderPage(<Page><NumbersInput name="list" label="Numbers" all={[number()]} /></Page>);
     await userEvent.click(screen.getByLabelText('Numbers'));
     await userEvent.click(screen.getByRole('option', { name: 'Shop · +919800000000' }));
-    expect(screen.getByText('+919800000000')).toBeInTheDocument();
+    expect(screen.getByText('hi|+919800000000')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Clear'));
+    await userEvent.tab();
+    expect(await screen.findByText('Choose one')).toBeInTheDocument();
     unmount();
-    renderPage(<NumbersInput label="Numbers" all={[]} value={[]} onChange={() => {}} />);
+    renderPage(<Page><NumbersInput name="list" label="Numbers" all={[]} /></Page>);
     await userEvent.click(screen.getByLabelText('Numbers'));
     expect(screen.getByText(/No WhatsApp number is connected yet/)).toBeInTheDocument();
   });

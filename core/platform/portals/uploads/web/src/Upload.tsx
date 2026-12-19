@@ -1,17 +1,16 @@
 /** Upload many files at once into a folder, or bring one in from a public https link. */
-import { Card, check, errorMessage, fileSize, notifySuccess, Problem, request, SectionHeader, useApi, z } from '@dashapp/platform-ui';
+import { Card, fileSize, Form, FormScope, FormSubmit, FormText, notifySuccess, Problem, request, rules as checks, SectionHeader, useApi, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { KINDS, libraryApi, useLibrary, type Folders, type RulesView, type RuleValues, type SavedFile, type Visibility } from './api.ts';
 import { FileDrawer } from './FileDrawer.tsx';
-import { FolderSelect, VisibilitySelect } from './FormBits.tsx';
+import { FolderSelect, visibility as place, VisibilitySelect } from './FormBits.tsx';
 import { ImageEditor } from './ImageEditor.tsx';
 import { canEdit, shrinkOnce } from './images.ts';
 import { DropZone, QueueList } from './QueueList.tsx';
@@ -19,7 +18,8 @@ import { useQueue } from './queue.ts';
 import { send, toLibrary } from './sender.ts';
 
 type Sent = { file: SavedFile; saved: number };
-const ADDRESS = z.object({ url: z.string().trim().min(1, 'Enter a link.').regex(/^https:\/\/\S+$/i, 'The link must start with https://.') });
+const ADDRESS = y.object({ url: checks.text(2000).required('Enter a link.').matches(/^https:\/\/\S+$/i, 'The link must start with https://.'), name: checks.text() });
+const PLACE = y.object({ folder: checks.textOrNull(), visibility: place() });
 
 /** "Images up to 15 MB (JPG, PNG); Videos up to 100 MB (MP4)". */
 export function rulesText(rules: RuleValues): string {
@@ -41,41 +41,28 @@ function SentNote({ sent, onOpen, onCrop }: Readonly<{ sent: Sent; onOpen: (id: 
   );
 }
 
-function ImportCard({ folder, visibility, onOpen }: Readonly<{ folder: string; visibility: Visibility; onOpen: (id: string) => void }>) {
+function ImportCard({ folder, visibility, onOpen }: Readonly<{ folder: string | null; visibility: Visibility; onOpen: (id: string) => void }>) {
   const { org } = useLibrary();
-  const [url, setUrl] = useState('');
-  const [name, setName] = useState('');
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
   const [file, setFile] = useState<SavedFile | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const checked = check(ADDRESS, { url });
-    setProblem(checked.errors.url ?? '');
-    if (!checked.ok) return;
-    setBusy(true);
-    try {
-      setFile(await request<SavedFile>(libraryApi(org, '/import'), { method: 'POST', body: { url: checked.value.url, name, folder: folder || null, visibility } }));
-      setUrl('');
-      setName('');
+  const form = useSchemaForm(ADDRESS, {
+    defaultValues: { url: '', name: '' },
+    onSubmit: async (values) => {
+      setFile(await request<SavedFile>(libraryApi(org, '/import'), { method: 'POST', body: { ...values, folder, visibility } }));
+      form.reset();
       notifySuccess('File imported.');
-    } catch (err) {
-      setProblem(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+  });
   return (
     <Card title="Import from a link">
-      <Stack component="form" noValidate onSubmit={(e: FormEvent) => void submit(e)} spacing={1.5} aria-label="Import from a link">
+      <Form form={form} spacing={1.5} label="Import from a link">
         <Typography variant="body2" color="text.secondary">The server fetches the file, checks it against the same rules, and puts it in the folder chosen above.</Typography>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: 'flex-start' }}>
-          <TextField size="small" label="Public link" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} error={Boolean(problem)} helperText={problem} required sx={{ flex: 2 }} />
-          <TextField size="small" label="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} sx={{ flex: 1 }} />
-          <Button type="submit" variant="outlined" color="inherit" disabled={busy}>{busy ? 'Importing…' : 'Import'}</Button>
+          <FormText name="url" size="small" label="Public link" placeholder="https://" required sx={{ flex: 2 }} />
+          <FormText name="name" size="small" label="Name (optional)" sx={{ flex: 1 }} />
+          <FormSubmit variant="outlined" busyLabel="Importing…">Import</FormSubmit>
         </Stack>
         {file && <SentNote sent={{ file, saved: 0 }} onOpen={onOpen} />}
-      </Stack>
+      </Form>
     </Card>
   );
 }
@@ -84,8 +71,8 @@ export function Upload({ title }: Readonly<{ title: string }>) {
   const { org } = useLibrary();
   const folders = useApi<Folders>(libraryApi(org, '/folders'));
   const rules = useApi<RulesView>(libraryApi(org, '/rules'));
-  const [folder, setFolder] = useState('');
-  const [visibility, setVisibility] = useState<Visibility>('team');
+  const form = useSchemaForm(PLACE, { defaultValues: { folder: '', visibility: 'team' as Visibility } });
+  const { folder, visibility } = PLACE.cast(form.watch());
   const [smaller, setSmaller] = useState<boolean | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [cropping, setCropping] = useState<SavedFile | null>(null);
@@ -95,7 +82,7 @@ export function Upload({ title }: Readonly<{ title: string }>) {
 
   const queue = useQueue<Sent>(async (chosen, options) => {
     const { file, saved } = await shrinkOnce(chosen, { ...values, compressImages: compress });
-    return { file: await send<SavedFile>(file, toLibrary(org, { name: file.name, size: file.size, folder: folder || null, visibility }), options), saved };
+    return { file: await send<SavedFile>(file, toLibrary(org, { name: file.name, size: file.size, folder, visibility }), options), saved };
   });
   const count = (status: string) => queue.items.filter((i) => i.status === status).length;
   const error = folders.error ?? rules.error;
@@ -106,8 +93,10 @@ export function Upload({ title }: Readonly<{ title: string }>) {
       {error && <Problem error={error} retry={() => { folders.reload(); rules.reload(); }} />}
       <Card title="Where and how">
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: 'flex-start' }}>
-          <FolderSelect folders={folders.data?.items ?? []} value={folder} onChange={setFolder} />
-          <VisibilitySelect value={visibility} onChange={setVisibility} />
+          <FormScope value={form}>
+            <FolderSelect folders={folders.data?.items ?? []} />
+            <VisibilitySelect />
+          </FormScope>
           <FormControlLabel control={<Switch checked={compress} onChange={(e) => setSmaller(e.target.checked)} />} label="Make pictures smaller first" />
         </Stack>
       </Card>

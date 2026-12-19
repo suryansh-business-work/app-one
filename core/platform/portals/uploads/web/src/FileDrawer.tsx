@@ -1,20 +1,19 @@
 /** Everything about one file: a preview, its facts, where it is used, older versions, copies, history and what can be done. */
 import {
-  DetailDrawer, errorMessage, fileSize, FormDialog, formatDateTime, KeyValues, Loading, notifyError, notifySuccess, PanelSection, Problem, request,
-  StatusChip, useApi, useConfirm,
+  DetailDrawer, errorMessage, fileSize, FormDialog, formatDateTime, FormText, KeyValues, Loading, notifyError, notifySuccess, PanelSection, Problem, request,
+  rules, StatusChip, useApi, useConfirm, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState } from 'react';
 import {
-  contentUrl, fileApi, kindLabel, LIBRARY, libraryApi, listName, nameOf, openUrl, portalName, sidesOf, useLibrary, visibilityLabel, type FileDetail, type Folders, type Visibility,
+  contentUrl, fileApi, kindLabel, LIBRARY, libraryApi, listName, nameOf, openUrl, portalName, sidesOf, useLibrary, visibilityLabel, type FileDetail, type Folders,
 } from './api.ts';
-import { CopyLine, DaysField, FolderSelect, readDays, ReasonDialog, VisibilitySelect } from './FormBits.tsx';
+import { CopyLine, DaysField, FolderSelect, publicDays, ReasonDialog, visibility, VisibilitySelect } from './FormBits.tsx';
 import { ImageEditor } from './ImageEditor.tsx';
 import { canEdit } from './images.ts';
 import { send, toLibrary } from './sender.ts';
@@ -42,37 +41,24 @@ function Preview({ file }: Readonly<{ file: FileDetail }>) {
 
 function ChangeDialog({ file, folders, onClose, onDone }: Readonly<{ file: FileDetail; folders: Folders; onClose: () => void; onDone: () => void }>) {
   const { org } = useLibrary();
-  const [name, setName] = useState(file.name);
-  const [folder, setFolder] = useState(file.folder ?? '');
-  const [visibility, setVisibility] = useState<Visibility>(file.visibility);
-  const [note, setNote] = useState(file.note ?? '');
-  const [days, setDays] = useState(file.visibility === 'public' ? '' : '30');
-  const [problem, setProblem] = useState('');
-  const [daysProblem, setDaysProblem] = useState('');
   // An open link keeps its day unless another one is typed.
   const until = file.visibility === 'public' && file.publicUntil;
-  const asksDays = visibility === 'public' && !(until && days === '');
+  const schema = y.object({ name: rules.text().required('Enter a name.'), folder: rules.textOrNull(), visibility: visibility(), note: rules.textOrNull(), publicDays: publicDays(Boolean(until)) });
+  const form = useSchemaForm(schema, {
+    defaultValues: { name: file.name, folder: file.folder ?? '', visibility: file.visibility, note: file.note ?? '', publicDays: file.visibility === 'public' ? '' : '30' },
+    onSubmit: async (body) => {
+      await request(fileApi(org, file.id), { method: 'PUT', body });
+      notifySuccess('File saved.');
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Change this file"
-      onClose={onClose}
-      onFieldErrors={(f) => setProblem(f.name ?? '')}
-      onSubmit={async () => {
-        const asked = readDays(days);
-        const wrong = asksDays ? asked.problem : '';
-        setDaysProblem(wrong);
-        if (wrong) return;
-        const body = { name, folder: folder || null, visibility, note: note.trim() || null, ...(asksDays && { publicDays: asked.days }) };
-        await request(fileApi(org, file.id), { method: 'PUT', body });
-        notifySuccess('File saved.');
-        onDone();
-      }}
-    >
-      <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(problem)} helperText={problem || 'The ending (.pdf, .jpg) always stays.'} required autoFocus />
-      <FolderSelect folders={folders.items} value={folder} onChange={setFolder} />
-      <VisibilitySelect value={visibility} onChange={setVisibility} />
-      {visibility === 'public' && <DaysField value={days} onChange={setDays} problem={daysProblem} hint={until ? `It works until ${formatDateTime(until)}. Enter days from today to change that.` : 'From today. After that only the team sees the file.'} />}
-      <TextField label="Note" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
+    <FormDialog title="Change this file" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" hint="The ending (.pdf, .jpg) always stays." required autoFocus />
+      <FolderSelect folders={folders.items} />
+      <VisibilitySelect />
+      {form.watch('visibility') === 'public' && <DaysField name="publicDays" hint={until ? `It works until ${formatDateTime(until)}. Enter days from today to change that.` : 'From today. After that only the team sees the file.'} />}
+      <FormText name="note" label="Note" multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
     </FormDialog>
   );
 }

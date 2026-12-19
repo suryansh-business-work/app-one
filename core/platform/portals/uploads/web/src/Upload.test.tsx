@@ -130,10 +130,10 @@ test('imports from a link', async () => {
   const api = setup({ [IMPORT]: { status: 400, body: { error: 'This address is private.' } } });
   await ready();
   click('Import');
-  expect(screen.getByText('Enter a link.')).toBeInTheDocument();
+  expect(await screen.findByText('Enter a link.')).toBeInTheDocument();
   type(/^Public link/, 'http://example.com/a.pdf');
   click('Import');
-  expect(screen.getByText('The link must start with https://.')).toBeInTheDocument();
+  expect(await screen.findByText('The link must start with https://.')).toBeInTheDocument();
   type(/^Public link/, ' https://example.com/a.pdf ');
   type('Name (optional)', 'Plan');
   click('Import');

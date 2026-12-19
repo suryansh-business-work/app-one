@@ -3,26 +3,26 @@
  * viewed, edited until people are asked to sign it, signed (a signed draft comes into force), sent on as a PDF,
  * archived and deleted. `?open=<id>` opens one.
  */
-import { Card, check, FormDialog, formatDate, formatDateTime, formatMoney, KeyValues, LogView, StatusChip, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  Card, formatDate, formatDateTime, formatMoney, FormDate, FormDialog, FormNumber, FormSwitch, FormText, KeyValues, LogView, moneyLabel, type PortalRecord, StatusChip, usePortal,
+  useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, isSigned, num, str } from './api.ts';
-import { Confirm, OptionField, Problem, toneOf, useLabel, useModule, useOpened } from './common.tsx';
+import { Confirm, OptionField, Problem, Row, toneOf, useLabel, useModule, useOpened } from './common.tsx';
 import { contractSchema } from './schemas.ts';
 import { SignDialog } from './SignDialog.tsx';
 import { AttachmentLine, SigningCard } from './Signing.tsx';
-import { printWording, WordingField, WordingView } from './wording.tsx';
+import { FormWording, printWording, WordingView } from './wording.tsx';
 
 export const LOCKED = 'This contract is signed and can no longer be edited.';
 
@@ -60,12 +60,7 @@ export function Contracts({ title }: Readonly<{ title: string }>) {
   );
 }
 
-type Draft = {
-  title: string; counterparty: string; type: string; status: string; value: string; startDate: string; endDate: string;
-  autoRenews: boolean; owner: string; ownerEmail: string; description: string; content: string; documentUrl: string;
-};
-
-const draftOf = (c: PortalRecord | null, owner: string): Draft => ({
+const valuesOf = (c: PortalRecord | null, owner: string) => ({
   title: str(c?.values.title),
   counterparty: str(c?.values.counterparty),
   type: str(c?.values.type) || 'other',
@@ -83,13 +78,13 @@ const draftOf = (c: PortalRecord | null, owner: string): Draft => ({
 
 export function ContractForm({ contract, onClose, onSaved }: Readonly<{ contract: PortalRecord | null; onClose: () => void; onSaved: (c: PortalRecord) => void }>) {
   const { org, session } = usePortal();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(contract, session.user.email));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const text = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key] as string} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  const day = { type: 'date', slotProps: { inputLabel: { shrink: true } } };
+  const form = useSchemaForm(contractSchema, {
+    defaultValues: valuesOf(contract, session.user.email),
+    onSubmit: async (values) => {
+      const body = { ...values, version: contract?.version };
+      onSaved(contract ? await api.editContract(org.slug, contract.id, body) : await api.createContract(org.slug, body));
+    },
+  });
 
   return (
     <FormDialog
@@ -97,35 +92,27 @@ export function ContractForm({ contract, onClose, onSaved }: Readonly<{ contract
       submitLabel={contract ? 'Save' : 'Create contract'}
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(contractSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        const body = { ...v, value: v.value ? Number(v.value) : null, version: contract?.version };
-        onSaved(contract ? await api.editContract(org.slug, contract.id, body) : await api.createContract(org.slug, body));
-      }}
+      form={form}
     >
-      {text('title', 'Title')}
-      {text('counterparty', 'Counterparty', { helperText: errors.counterparty ?? 'Who the contract is with' })}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module="contracts" field="type" value={draft.type} onChange={(v) => setDraft((d) => ({ ...d, type: v }))} error={errors.type} />
-        <OptionField module="contracts" field="status" value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} error={errors.status} />
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('value', moneyLabel('Value ({currency})'), { type: 'number' })}
-        {text('startDate', 'Effective from', day)}
-        {text('endDate', 'Effective to', day)}
-      </Stack>
-      <FormControlLabel control={<Switch checked={draft.autoRenews} onChange={(e) => setDraft((d) => ({ ...d, autoRenews: e.target.checked }))} />} label="Renews automatically" />
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('owner', 'Owner')}
-        {text('ownerEmail', 'Remind', { type: 'email', helperText: errors.ownerEmail ?? 'Who is emailed before it ends.' })}
-      </Stack>
-      {text('documentUrl', 'Document link')}
-      {text('description', 'Description', { multiline: true, minRows: 2 })}
-      <WordingField label="Content" value={draft.content} onChange={(content) => setDraft((d) => ({ ...d, content }))} error={errors.content} />
+      <FormText name="title" label="Title" />
+      <FormText name="counterparty" label="Counterparty" hint="Who the contract is with" />
+      <Row>
+        <OptionField module="contracts" field="type" />
+        <OptionField module="contracts" field="status" />
+      </Row>
+      <Row>
+        <FormNumber name="value" label={moneyLabel('Value ({currency})')} />
+        <FormDate name="startDate" label="Effective from" />
+        <FormDate name="endDate" label="Effective to" />
+      </Row>
+      <FormSwitch name="autoRenews" label="Renews automatically" />
+      <Row>
+        <FormText name="owner" label="Owner" />
+        <FormText name="ownerEmail" label="Remind" type="email" hint="Who is emailed before it ends." />
+      </Row>
+      <FormText name="documentUrl" label="Document link" />
+      <FormText name="description" label="Description" multiline minRows={2} />
+      <FormWording name="content" label="Content" />
     </FormDialog>
   );
 }

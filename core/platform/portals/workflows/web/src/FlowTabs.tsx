@@ -1,4 +1,6 @@
-import { Card, DetailDrawer, FormDialog, KeyValues, Loading, Problem, request, ScoreRing, ScrollBox, StaffPicker, Stat, useApi } from '@dashapp/platform-ui';
+import {
+  Card, DetailDrawer, FormDialog, FormSelect, FormStaff, FormText, KeyValues, Loading, Problem, request, rules, ScoreRing, ScrollBox, Stat, useApi, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -131,38 +133,26 @@ export function Insights({ flow, catalog, org }: Shared) {
   );
 }
 
-const KEYS = ['name', 'goal', 'description', 'owner', 'category'] as const;
-type Form = Record<(typeof KEYS)[number], string>;
+const DETAILS = y.object({ name: rules.text().required('Give it a name.'), goal: y.string().trim().defined(), description: y.string().trim().defined(), owner: rules.email(), category: rules.text() });
 
 function EditDetails({ flow, catalog, org, onSaved, onClose }: Saving & Readonly<{ onClose: () => void }>) {
-  const v = flow.workflow.values;
-  const [form, setForm] = useState(() => Object.fromEntries(KEYS.map((k) => [k, v[k] ?? ''])) as Form);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
-  const text = (key: 'name' | 'goal' | 'description', label: string) => (
-    <TextField
-      size="small" fullWidth label={label} value={form[key]} multiline={key === 'description'} required={key === 'name'} error={Boolean(errors[key])}
-      helperText={errors[key]} onChange={(e) => set({ [key]: e.target.value })}
-    />
-  );
+  const { name = '', goal = '', description = '', owner = '', category = '' } = flow.workflow.values;
+  const form = useSchemaForm(DETAILS, {
+    defaultValues: { name, goal, description, owner, category },
+    onSubmit: async (body) => {
+      onSaved(await request<Flow>(flowAt(org, flow.workflow.id), { method: 'PUT', body }));
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title="About this workflow" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        onSaved(await request<Flow>(flowAt(org, flow.workflow.id), { method: 'PUT', body: form }));
-        onClose();
-      }}
-    >
-      <Stack spacing={1.5}>
-        {text('name', 'Name')}
-        {text('goal', 'Goal')}
-        {text('description', 'What it does')}
-        <StaffPicker label="Owner" value={form.owner} onChange={(person) => set({ owner: person?.email ?? '' })} error={Boolean(errors.owner)} helperText={errors.owner ?? 'Told by email when a run fails.'} />
-        <TextField select size="small" fullWidth label="Category" value={form.category} onChange={(e) => set({ category: e.target.value })}>
-          <MenuItem value="">None</MenuItem>
-          {catalog.categories.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
-        </TextField>
-      </Stack>
+    <FormDialog title="About this workflow" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required />
+      <FormText name="goal" label="Goal" />
+      <FormText name="description" label="What it does" multiline />
+      <FormStaff name="owner" label="Owner" hint="Told by email when a run fails." />
+      <FormSelect name="category" label="Category" options={catalog.categories}>
+        <MenuItem value="">None</MenuItem>
+      </FormSelect>
     </FormDialog>
   );
 }

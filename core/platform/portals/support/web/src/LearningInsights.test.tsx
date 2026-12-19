@@ -1,11 +1,12 @@
-import { check, dates } from '@dashapp/platform-ui';
-import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
+import { dates } from '@dashapp/platform-ui';
+import { checkForm, mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Insights } from './api.ts';
 import { agent, API, M, page, settings } from './fixtures.ts';
-import { LearningInsights, windowSchema } from './LearningInsights.tsx';
+import { LearningInsights } from './LearningInsights.tsx';
+import { windowSchema } from './schemas.ts';
 
 const zero = { views: 0, plays: 0, likes: 0, comments: 0, saves: 0, shares: 0, downloads: 0, helpful: 0, notHelpful: 0 };
 const insights: Insights = {
@@ -20,10 +21,11 @@ const render = () => renderPage(<LearningInsights title="Insights" />, { session
 
 describe('Learning insights', () => {
   it('checks the window like the server', () => {
-    expect(check(windowSchema, { from: '', to: '2026-12-01' }).errors.from).toBe('Pick the first and last day');
-    expect(check(windowSchema, { from: '2026-12-02', to: '2026-12-01' }).errors.to).toBe('The window ends before it starts.');
-    expect(check(windowSchema, { from: '2025-01-01', to: '2026-12-01' }).errors.to).toBe('Pick at most 366 days.');
-    expect(check(windowSchema, { from: '2026-01-01', to: '2026-12-31' }).ok).toBe(true);
+    const wrong = (from: string, to: string) => checkForm(windowSchema, { from, to }).errors;
+    expect(wrong('', '2026-12-01').from).toBe('Pick the first and last day');
+    expect(wrong('2026-12-02', '2026-12-01').to).toBe('The window ends before it starts.');
+    expect(wrong('2025-01-01', '2026-12-01').to).toBe('Pick at most 366 days.');
+    expect(wrong('2026-01-01', '2026-12-31')).toEqual({});
   });
 
   it('shows the figures for the last 30 days', async () => {

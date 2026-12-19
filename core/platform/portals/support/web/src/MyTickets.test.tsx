@@ -99,12 +99,15 @@ describe('A customer’s own tickets', () => {
   });
 
   it('rates a finished ticket once, and says that an answer opens it again', async () => {
-    const api = mockApi({ [`GET ${LINK}`]: one({ done: true, status: 'resolved' }), [POST]: { result: { ticket: full({ done: true, status: 'resolved', rating: 5 }) } } });
+    const api = mockApi({ [`GET ${LINK}`]: one({ done: true, status: 'resolved' }), [POST]: { status: 503, body: { error: 'Try again in a moment.' } } });
     show();
     expect(await screen.findByText('Answering opens this ticket again.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send rating' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('5 stars'));
     type('Anything to add? (optional)', ' Quick ');
+    await press('Send rating');
+    expect(await screen.findByText('Try again in a moment.')).toBeInTheDocument();
+    api.set(POST, { result: { ticket: full({ done: true, status: 'resolved', rating: 5 }) } });
     await press('Send rating');
     expect(await screen.findByText('You gave us 5 of 5. Thank you!')).toBeInTheDocument();
     expect(api.to(POST)[0]?.body).toEqual({ action: 'rate', rating: 5, comment: 'Quick', ticket: 't1' });

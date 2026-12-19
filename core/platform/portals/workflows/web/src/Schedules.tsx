@@ -1,9 +1,11 @@
-import { Card, Empty, FormDialog, Loading, Problem, request, ScrollBox, SectionHeader, useApi, useConfirm, useDebounced, usePortal, withQuery } from '@dashapp/platform-ui';
+import {
+  Card, Empty, FormCheckbox, FormDate, FormDialog, FormField, type FormFieldState, FormNumber, FormSelect, FormText, Loading, Problem, request, rules, ScrollBox, SectionHeader,
+  useApi, useConfirm, useDebounced, usePortal, useSchemaForm, withQuery, y,
+} from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -19,21 +21,28 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { useId, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { at, flowPage, runPage, type Catalog, type Schedule } from './api.ts';
+import { at, flowPage, runPage, type Catalog, type Input, type Schedule } from './api.ts';
 import { Scroll, useAct, when } from './common.tsx';
-import { InputsForm } from './Inputs.tsx';
+import { InputsForm, inputsSchema, inputValues } from './Inputs.tsx';
 import { DAYS, described, EVERY, read, written, type Plain } from './times.ts';
 
-type Form = Omit<Schedule, 'id' | 'runs' | 'nextAt' | 'lastAt' | 'lastRun' | 'note'>;
 const ZONES = Intl.supportedValuesOf('timeZone');
-const blank = (): Form => ({
+const blank = () => ({
   workflow: '', name: '', cron: '0 9 * * *', zone: Intl.DateTimeFormat().resolvedOptions().timeZone, inputs: {}, startsOn: '', endsOn: '', maxRuns: 0,
   enabled: true, version: 0,
 });
+const scheduleSchema = (inputsOf: (workflow: string) => Input[]) => y.object({
+  name: rules.text().required('Give it a name.'), workflow: y.string().required('Pick a workflow that is live.'),
+  inputs: y.object().when('workflow', ([id]) => inputsSchema(inputsOf(id))),
+  cron: y.string().trim().required('Say when it runs.'), zone: y.string().trim().required('Enter a time zone.'),
+  startsOn: rules.day(),
+  endsOn: rules.day().when('startsOn', ([first], day) => day.test('order', 'The last day is before the first.', (last) => !last || last >= first)),
+  maxRuns: y.number().default(0).integer().min(0, 'This cannot be below 0.'), enabled: y.boolean().defined(), version: y.number().defined(),
+});
 
 /** When it runs: every so often in words, or the five fields themselves. */
-function When({ cron, onChange }: Readonly<{ cron: string; onChange: (cron: string) => void }>) {
-  const [plain, setPlain] = useState<Plain>(() => read(cron));
+function When({ value, onChange, onBlur, inputRef, error }: FormFieldState<string>) {
+  const [plain, setPlain] = useState<Plain>(() => read(value));
   const set = (patch: Partial<Plain>) => {
     const next = { ...plain, ...patch };
     setPlain(next);
@@ -59,8 +68,12 @@ function When({ cron, onChange }: Readonly<{ cron: string; onChange: (cron: stri
         </ToggleButtonGroup>
       )}
       {plain.every === 'custom' && (
-        <TextField size="small" label="Minute, hour, day, month, weekday" value={cron} onChange={(e) => onChange(e.target.value)} helperText="Such as 30 9 * * mon-fri" sx={{ minWidth: 260 }} />
+        <TextField
+          label="Minute, hour, day, month, weekday" value={value} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} inputRef={inputRef}
+          error={Boolean(error)} helperText={error ?? 'Such as 30 9 * * mon-fri'} sx={{ minWidth: 260 }}
+        />
       )}
+      {error && plain.every !== 'custom' && <FormHelperText error>{error}</FormHelperText>}
     </Stack>
   );
 }
@@ -76,50 +89,35 @@ function Next({ org, cron, zone }: Readonly<{ org: string; cron: string; zone: s
 function ScheduleDialog({ org, old, workflows, onClose, onSaved }: Readonly<{
   org: string; old: Schedule | null; workflows: Catalog['workflows']; onClose: () => void; onSaved: () => void;
 }>) {
-  const [form, setForm] = useState<Form>(old ?? blank());
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const zones = useId();
-  const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
-  const inputs = workflows.find((w) => w.id === form.workflow)?.inputs ?? [];
-  const day = (key: 'startsOn' | 'endsOn', label: string) => (
-    <TextField
-      type="date" size="small" label={label} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} error={Boolean(errors[key])} helperText={errors[key]}
-      slotProps={{ inputLabel: { shrink: true } }}
-    />
-  );
+  const inputsOf = (id: string) => workflows.find((w) => w.id === id)?.inputs ?? [];
+  const form = useSchemaForm(scheduleSchema(inputsOf), {
+    defaultValues: old ? { ...old, inputs: inputValues(inputsOf(old.workflow), old.inputs) } : blank(),
+    onSubmit: async (body) => {
+      await request(at(org, old ? `flow-schedules/${old.id}` : 'flow-schedules'), { method: old ? 'PUT' : 'POST', body });
+      onSaved();
+      onClose();
+    },
+  });
+  const [workflow, cron, zone] = form.watch(['workflow', 'cron', 'zone']);
   return (
-    <FormDialog
-      title={old ? 'Change the schedule' : 'New schedule'} maxWidth="md" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        await request(at(org, old ? `flow-schedules/${old.id}` : 'flow-schedules'), { method: old ? 'PUT' : 'POST', body: form });
-        onSaved();
-        onClose();
-      }}
-    >
-      <Stack spacing={1.5}>
-        <TextField size="small" fullWidth required label="Name" value={form.name} onChange={(e) => set({ name: e.target.value })} error={Boolean(errors.name)} helperText={errors.name} />
-        <TextField
-          select size="small" fullWidth required label="Workflow" value={form.workflow} onChange={(e) => set({ workflow: e.target.value, inputs: {} })} error={Boolean(errors.workflow)}
-          helperText={errors.workflow ?? (workflows.length ? undefined : 'Make a workflow live first.')}
-        >
-          {workflows.map((w) => <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>)}
-        </TextField>
-        <InputsForm inputs={inputs} values={form.inputs} errors={errors} onChange={(next) => set({ inputs: next })} />
-        <When cron={form.cron} onChange={(cron) => set({ cron })} />
-        {errors.cron && <Typography variant="caption" color="error">{errors.cron}</Typography>}
-        <TextField size="small" fullWidth label="Time zone" value={form.zone} onChange={(e) => set({ zone: e.target.value })} error={Boolean(errors.zone)} helperText={errors.zone} slotProps={{ htmlInput: { list: zones } }} />
-        <datalist id={zones}>{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
-        <Next org={org} cron={form.cron} zone={form.zone} />
-        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
-          {day('startsOn', 'First day')}
-          {day('endsOn', 'Last day')}
-          <TextField
-            type="number" size="small" label="Stop after so many runs" value={form.maxRuns} onChange={(e) => set({ maxRuns: Number(e.target.value) })} error={Boolean(errors.maxRuns)}
-            helperText={errors.maxRuns ?? '0 = it goes on'} slotProps={{ htmlInput: { min: 0 } }}
-          />
-        </Stack>
-        <FormControlLabel control={<Checkbox checked={form.enabled} onChange={(_, enabled) => set({ enabled })} />} label="On" />
+    <FormDialog title={old ? 'Change the schedule' : 'New schedule'} maxWidth="md" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required />
+      <FormSelect
+        name="workflow" label="Workflow" required hint={workflows.length ? undefined : 'Make a workflow live first.'} options={workflows.map((w) => ({ value: w.id, label: w.name }))}
+        onChange={(id) => form.setValue('inputs', inputValues(inputsOf(id)))}
+      />
+      <InputsForm key={workflow} at="inputs." inputs={inputsOf(workflow)} />
+      <FormField<string> name="cron">{(field) => <When {...field} />}</FormField>
+      <FormText name="zone" label="Time zone" slotProps={{ htmlInput: { list: zones } }} />
+      <datalist id={zones}>{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+      <Next org={org} cron={cron} zone={zone} />
+      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+        <FormDate name="startsOn" label="First day" fullWidth={false} />
+        <FormDate name="endsOn" label="Last day" fullWidth={false} />
+        <FormNumber name="maxRuns" label="Stop after so many runs" fullWidth={false} hint="0 = it goes on" slotProps={{ htmlInput: { min: 0 } }} />
       </Stack>
+      <FormCheckbox name="enabled" label="On" />
     </FormDialog>
   );
 }

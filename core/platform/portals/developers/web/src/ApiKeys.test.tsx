@@ -1,4 +1,4 @@
-import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,11 +18,9 @@ const show = (session = owner) => renderPage(<ApiKeys title="API keys" />, { def
 describe('the new-key form rules', () => {
   it('match the server: a name of 1 to 80 characters, an expiry from today', () => {
     const schema = keySchema('2026-12-12');
-    const ok = schema.safeParse({ name: ' CI ', client: '', scopes: ['read'], expiresOn: '', notes: '' });
-    expect(ok.success && ok.data).toEqual({ name: 'CI', client: null, scopes: ['read'], expiresOn: null, notes: '' });
-    const bad = schema.safeParse({ name: 'x'.repeat(81), client: '', scopes: ['read'], expiresOn: '2026-12-11', notes: '' });
-    expect(bad.success).toBe(false);
-    expect(bad.error?.issues.map((i) => i.message)).toEqual(expect.arrayContaining(['Key name must be 80 characters or less', 'Pick today or a later day.']));
+    expect(checkForm(schema, { name: ' CI ', client: '', scopes: ['read'], expiresOn: '', notes: '' }).value).toEqual({ name: 'CI', client: null, scopes: ['read'], expiresOn: null, notes: '' });
+    const { errors } = checkForm(schema, { name: 'x'.repeat(81), client: '', scopes: ['read'], expiresOn: '2026-12-11', notes: '' });
+    expect(errors).toEqual({ name: 'Key name must be 80 characters or less', expiresOn: 'Pick today or a later day.' });
     expect(isExpired(record({ status: 'active', expiresOn: '2026-12-11' }), '2026-12-12')).toBe(true);
     expect(isExpired(record({ status: 'active', expiresOn: '2026-12-12' }), '2026-12-12')).toBe(false);
   });

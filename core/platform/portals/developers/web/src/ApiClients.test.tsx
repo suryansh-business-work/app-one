@@ -1,4 +1,4 @@
-import { mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, record, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -17,8 +17,8 @@ const row = (name: string) => screen.findByRole('row', { name: new RegExp(name) 
 
 describe('the client form rules', () => {
   it('name every wrong field', () => {
-    const bad = clientSchema('2026-12-12').safeParse({ name: '', owner: '', contactEmail: 'nope', environment: 'moon', scopes: [], rateLimit: '0', notes: '', expiresOn: '2001-01-01' });
-    expect(bad.error?.issues.map((i) => i.path[0])).toEqual(['name', 'contactEmail', 'environment', 'rateLimit', 'expiresOn']);
+    const { errors } = checkForm(clientSchema('2026-12-12'), { name: '', owner: '', contactEmail: 'nope', environment: 'moon', scopes: [], rateLimit: '0', notes: '', expiresOn: '2001-01-01' });
+    expect(Object.keys(errors)).toEqual(['name', 'contactEmail', 'environment', 'rateLimit', 'expiresOn']);
   });
 });
 

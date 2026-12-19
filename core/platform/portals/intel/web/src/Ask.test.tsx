@@ -280,7 +280,8 @@ describe('Chats', () => {
     await menu('Chat c2', 'Rename');
     const dialog = await screen.findByRole('dialog', { name: 'Rename chat' });
     await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Name' }));
-    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Enter a name.')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Deals ');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

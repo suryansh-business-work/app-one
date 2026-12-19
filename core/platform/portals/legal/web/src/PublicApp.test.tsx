@@ -87,18 +87,17 @@ describe('The legal pages of an organization', () => {
   });
 
   it('takes a grievance and gives its number', async () => {
-    const api = mockApi({ [`GET ${AT}`]: centre, [`POST ${AT}/forms/grievance`]: { status: 422, body: { error: 'Check', fields: { phone: 'Phone is required' } } } });
+    const api = mockApi({ [`GET ${AT}`]: centre, [`POST ${AT}/forms/grievance`]: { reference: 'GRV-000009' } });
     const { container } = open({ form: 'grievance' });
     await userEvent.click(await screen.findByRole('button', { name: 'Send grievance' }));
     expect(await screen.findByText('Phone is required')).toBeInTheDocument();
     for (const [label, value] of [['Your name', 'Ravi'], ['Email', 'ravi@x.com'], ['Phone', '9876543210'], ['Subject', 'Refund'], ['What happened?', 'No refund yet']] as const) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
-    api.set(`POST ${AT}/forms/grievance`, { reference: 'GRV-000009' });
     await userEvent.click(screen.getByRole('button', { name: 'Send grievance' }));
     expect(await screen.findByText('GRV-000009')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back' })).toHaveAttribute('href', '/p/acme');
-    expect(api.to(`POST ${AT}/forms/grievance`)[1]?.body).toEqual({
+    expect(api.to(`POST ${AT}/forms/grievance`)[0]?.body).toEqual({
       name: 'Ravi', email: 'ravi@x.com', phone: '9876543210', address: '', supportTicketRef: '', subject: 'Refund', description: 'No refund yet', website: '',
     });
     expect(container.querySelector('input[name=website]')).toBeNull();
@@ -109,6 +108,9 @@ describe('The legal pages of an organization', () => {
     open({ form: 'appeal' });
     await userEvent.click(await screen.findByRole('combobox', { name: 'Reason' }));
     await userEvent.click(await screen.findByRole('option', { name: 'This is a mistake' }));
+    for (const [label, value] of [['Email', 'ravi@x.com'], ['What are you appealing?', 'A penalty'], ['Why should it change?', 'It was not me']] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
     await userEvent.click(screen.getByRole('button', { name: 'Send appeal' }));
     expect(await screen.findByText('You already appealed this')).toBeInTheDocument();
     api.set(`POST ${AT}/forms/appeal`, () => { throw new Error('You are offline'); });
@@ -122,6 +124,9 @@ describe('The legal pages of an organization', () => {
     const { container } = open({ form: 'request' });
     expect(await screen.findByRole('combobox', { name: 'What is it about?' })).toHaveTextContent('Review a contract');
     fireEvent.change(container.querySelector('input[name=website]')!, { target: { value: 'http://spam' } });
+    for (const [label, value] of [['Your name', 'Robot'], ['Email', 'bot@x.com'], ['What do you need?', 'Links'], ['Details', 'Buy now']] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
     expect(await screen.findByText(/We have it\./)).toBeInTheDocument();
     expect(screen.queryByText(/Your reference is/)).not.toBeInTheDocument();
@@ -144,6 +149,9 @@ describe('The legal pages of an organization', () => {
     first.unmount();
     open({ form: 'report' });
     fireEvent.change(await screen.findByLabelText('Email (optional)'), { target: { value: 'ravi@x.com' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText('Say which content it is about')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Address of the content'), { target: { value: 'https://acme.com/p/2' } });
     await userEvent.click(screen.getByRole('button', { name: 'Send report' }));
     expect(await screen.findByText(/on its way to your email/)).toBeInTheDocument();
   });

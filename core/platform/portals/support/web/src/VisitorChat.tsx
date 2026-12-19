@@ -5,16 +5,15 @@
  * Starting a chat answers a key, which only this browser keeps and sends with every call, so closing the window loses
  * nothing. While AI has the chat the page asks for its answer after each message.
  */
-import { ApiError, check, errorMessage, Loading, request, usePolling } from '@dashapp/platform-ui';
+import { ApiError, errorMessage, Form, FormScope, FormSubmit, FormText, Loading, request, usePolling, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useRef, useState } from 'react';
 import { wasRead } from './common.tsx';
-import { Bubble, RateBox, type Said } from './publicKit.tsx';
+import { Bubble, RateBox, Trap, type Said } from './publicKit.tsx';
 import { replySchema, startChatSchema } from './schemas.ts';
 
 type VisitorView = {
@@ -61,45 +60,25 @@ export function VisitorChat({ org, base, welcome, from }: Readonly<{ org: string
 }
 
 function StartChat({ base, welcome, from, onStarted }: Readonly<{ base: string; welcome: string; from: string; onStarted: (key: string) => void }>) {
-  const [draft, setDraft] = useState({ visitor: '', email: '', message: '' });
-  // People never see this box; a program that fills every box gives itself away.
-  const [website, setWebsite] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
   const [thanks, setThanks] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const field = (name: keyof typeof draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[name]} onChange={(e) => setDraft((d) => ({ ...d, [name]: e.target.value }))} size="small" error={Boolean(errors[name])} helperText={errors[name]} {...extra} />
-  );
-  const start = async () => {
-    const checked = check(startChatSchema, draft);
-    setErrors(checked.errors);
-    setProblem(null);
-    if (!checked.ok) return;
-    setBusy(true);
-    try {
-      const made = await request<{ key?: string; message?: string }>(`${base}/chats`, { method: 'POST', body: { ...checked.value, website, ...(from ? { pageUrl: from } : {}) } });
+  const form = useSchemaForm(startChatSchema, {
+    defaultValues: { visitor: '', email: '', message: '', website: '' },
+    onSubmit: async (values) => {
+      const made = await request<{ key?: string; message?: string }>(`${base}/chats`, { method: 'POST', body: { ...values, ...(from ? { pageUrl: from } : {}) } });
       if (made.key) onStarted(made.key);
       else setThanks(made.message!);
-    } catch (error) {
-      setErrors(error instanceof ApiError ? error.fields : {});
-      setProblem(errorMessage(error));
-      setBusy(false);
-    }
-  };
+    },
+  });
   if (thanks) return <Alert severity="success">{thanks}</Alert>;
   return (
-    <Stack spacing={1.5}>
+    <Form form={form} spacing={1.5}>
       <Typography variant="body1">{welcome}</Typography>
-      {field('message', 'Your message', { multiline: true, minRows: 3 })}
-      {field('visitor', 'Your name (optional)')}
-      {field('email', 'Email (optional), so we can answer later too')}
-      <Box aria-hidden sx={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}>
-        <label>Website<input name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label>
-      </Box>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      <Box><Button variant="contained" color="inherit" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'Start the chat'}</Button></Box>
-    </Stack>
+      <FormText name="message" label="Your message" size="small" multiline minRows={3} />
+      <FormText name="visitor" label="Your name (optional)" size="small" />
+      <FormText name="email" label="Email (optional), so we can answer later too" size="small" />
+      <Trap />
+      <Box><FormSubmit busyLabel="Starting…">Start the chat</FormSubmit></Box>
+    </Form>
   );
 }
 
@@ -113,8 +92,6 @@ function state(v: VisitorView): string {
 
 function Conversation({ base, chatKey, onGone }: Readonly<{ base: string; chatKey: string; onGone: () => void }>) {
   const [view, setView] = useState<VisitorView | null>(null);
-  const [body, setBody] = useState('');
-  const [bodyError, setBodyError] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | null>(null);
   // The chat could not be read. The next look that works clears it, and leaves what an action was refused for.
   const [lost, setLost] = useState<string | null>(null);
@@ -174,16 +151,16 @@ function Conversation({ base, chatKey, onGone }: Readonly<{ base: string; chatKe
       setBusy(false);
     }
   };
-  const send = async () => {
-    const checked = check(replySchema(0), { body });
-    setBodyError(checked.ok ? undefined : 'Write a message');
-    if (!checked.ok) return;
-    pressed.current = 0;
-    const now = await act('messages', { message: checked.value.body });
-    if (!now) return;
-    setBody('');
-    await turn(now);
-  };
+  const form = useSchemaForm(replySchema('Write a message'), {
+    defaultValues: { body: '' },
+    onSubmit: async ({ body }) => {
+      pressed.current = 0;
+      const now = await act('messages', { message: body });
+      if (!now) return;
+      form.reset();
+      await turn(now);
+    },
+  });
 
   if (!view) return lost ? <Alert severity="error">{lost}</Alert> : <Loading />;
   const closed = view.status === 'closed';
@@ -199,30 +176,28 @@ function Conversation({ base, chatKey, onGone }: Readonly<{ base: string; chatKe
       {(problem ?? lost) && <Alert severity="error">{problem ?? lost}</Alert>}
       {closed && (view.rating !== null
         ? <Alert severity="success">You gave us {view.rating} of 5. Thank you!</Alert>
-        : <RateBox busy={busy} onSend={(rating, comment) => void act('rating', { rating, comment })} />)}
+        : <RateBox busy={busy} onSend={(rating, comment) => act('rating', { rating, comment })} />)}
       {view.mayReply && (
-        <TextField
-          label="Message"
-          value={body}
-          onChange={(e) => {
-            pressed.current = Date.now();
-            setBody(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey) return;
-            e.preventDefault();
-            if (!busy && !thinking) void send();
-          }}
-          size="small"
-          multiline
-          maxRows={6}
-          slotProps={{ htmlInput: { maxLength: 2000 } }}
-          error={Boolean(bodyError)}
-          helperText={bodyError ?? (closed ? 'Writing opens this chat again.' : undefined)}
-        />
+        <FormScope value={form}>
+          <FormText
+            name="body"
+            label="Message"
+            onChange={() => { pressed.current = Date.now(); }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey) return;
+              e.preventDefault();
+              if (!busy && !thinking) void form.submit();
+            }}
+            size="small"
+            multiline
+            maxRows={6}
+            slotProps={{ htmlInput: { maxLength: 2000 } }}
+            hint={closed ? 'Writing opens this chat again.' : undefined}
+          />
+        </FormScope>
       )}
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
-        {view.mayReply && <Button variant="contained" color="inherit" disabled={busy || thinking} onClick={() => void send()}>Send</Button>}
+        {view.mayReply && <Button variant="contained" color="inherit" disabled={busy || thinking} onClick={() => void form.submit()}>Send</Button>}
         {view.withAi && !closed && <Button color="inherit" disabled={busy} onClick={() => void act('person')}>Talk to a person</Button>}
         {closed
           ? <Button color="inherit" onClick={onGone}>New chat</Button>

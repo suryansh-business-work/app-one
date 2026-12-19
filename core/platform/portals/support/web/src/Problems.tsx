@@ -3,12 +3,13 @@
  * down for someone (with the categories and minimum length from Settings), and one report's page
  * (`?problem=<id>`): the message, the device it came from, the screenshots, its status and a follow-up ticket.
  */
-import { Card, check, errorMessage, fileUrl, formatDateTime, FormDialog, KeyValues, recordApi, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  Card, errorMessage, fileUrl, formatDateTime, FormDialog, FormSelect, FormText, KeyValues, type PortalRecord, recordApi, SectionHeader, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { openTicket, reportProblem, saveRecord, settingsPath, str, type SupportSettings } from './api.ts';
@@ -71,36 +72,24 @@ function ProblemList({ title, onOpen }: Readonly<{ title: string; onOpen: (id: s
 export function ReportDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (id: string) => void }>) {
   const { org } = usePortal();
   const settings = useApi<SupportSettings>(settingsPath(org.slug));
-  const [draft, setDraft] = useState({ reporter: '', email: '', category: '', message: '', platform: 'web' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const form = settings.data?.problem;
-  const categories = (form?.categories ?? []).filter((c) => c.active).map((c) => ({ value: c.key, label: c.label }));
-  const set = (key: keyof typeof draft) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const asked = settings.data?.problem;
+  const categories = (asked?.categories ?? []).filter((c) => c.active).map((c) => ({ value: c.key, label: c.label }));
+  const form = useSchemaForm(problemSchema(asked?.minLength ?? 10), {
+    defaultValues: { reporter: '', email: '', category: '', message: '', platform: 'web' },
+    onSubmit: async (values) => onDone((await reportProblem(org.slug, values)).problem.id),
+  });
   return (
-    <FormDialog
-      title="Report a problem"
-      description={form?.question}
-      submitLabel="Send report"
-      disabled={!form}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(problemSchema(form?.minLength ?? 10), draft);
-        if (!checked.ok) return { fields: checked.errors };
-        const made = await reportProblem(org.slug, { ...checked.value, platform: draft.platform });
-        onDone(made.problem.id);
-      }}
-    >
+    <FormDialog form={form} title="Report a problem" description={asked?.question} submitLabel="Send report" disabled={!asked} onClose={onClose}>
       {settings.error && <Alert severity="error">{settings.error.message}</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <TextField label="Reporter" value={draft.reporter} onChange={(e) => set('reporter')(e.target.value)} size="small" fullWidth error={Boolean(errors.reporter)} helperText={errors.reporter} />
-        <TextField label="Email" value={draft.email} onChange={(e) => set('email')(e.target.value)} size="small" fullWidth error={Boolean(errors.email)} helperText={errors.email} />
+        <FormText name="reporter" label="Reporter" size="small" />
+        <FormText name="email" label="Email" size="small" />
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <SelectField label="Category" value={draft.category} onChange={set('category')} options={categories} error={errors.category} />
-        <SelectField label="Platform" value={draft.platform} onChange={set('platform')} options={PLATFORMS} />
+        <FormSelect name="category" label="Category" size="small" options={categories} />
+        <FormSelect name="platform" label="Platform" size="small" options={PLATFORMS} />
       </Stack>
-      <TextField label="What happened" value={draft.message} onChange={(e) => set('message')(e.target.value)} multiline minRows={4} size="small" error={Boolean(errors.message)} helperText={errors.message ?? form?.hint} />
+      <FormText name="message" label="What happened" size="small" multiline minRows={4} hint={asked?.hint} />
     </FormDialog>
   );
 }

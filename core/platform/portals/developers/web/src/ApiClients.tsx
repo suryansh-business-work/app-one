@@ -2,19 +2,20 @@
  * API clients: the apps and partners that call the API. A client is made together with its first key, says what its
  * keys may do and how often, and shows how its last calls went. Suspending it stops all its keys at once.
  */
-import { check, FormDialog, ModuleDataTable, notifySuccess, SectionHeader, useConfirm, usePortal, type ConfirmOptions, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  type ConfirmOptions, type DataColumn, FormDate, FormDialog, FormSelect, FormText, ModuleDataTable, notifySuccess, type PortalRecord, SectionHeader, useConfirm, usePortal,
+  useSchemaForm,
+} from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { changeClient, createClient, list, localToday, setClientStatus, str, type Issued } from './api.ts';
 import { arranged, KeyHint, ReadOnly, ScopePicker, SecretDialog, State, tried, useManager, useModule, when } from './common.tsx';
-import { clientSchema, type ClientDraft } from './schemas.ts';
+import { clientSchema } from './schemas.ts';
 
 type Column = DataColumn<PortalRecord>;
 type Status = 'active' | 'suspended' | 'revoked';
@@ -113,11 +114,11 @@ export function ApiClients({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const NEW: ClientDraft = { name: '', owner: '', contactEmail: '', environment: 'sandbox', scopes: ['read'], rateLimit: String(PER_MINUTE), notes: '', expiresOn: '' };
+const NEW = { name: '', owner: '', contactEmail: '', environment: 'sandbox', scopes: ['read'], rateLimit: String(PER_MINUTE), notes: '', expiresOn: '' };
 /** Scopes of older clients that open nothing any more are dropped when the form is saved. */
 const USED = ['read', 'write', 'events', 'webhooks'];
 
-function draftOf(client: PortalRecord | null): ClientDraft {
+function draftOf(client: PortalRecord | null): typeof NEW {
   if (!client) return NEW;
   const v = client.values;
   return {
@@ -130,11 +131,14 @@ function draftOf(client: PortalRecord | null): ClientDraft {
 export function ClientForm({ client, onClose, onDone }: Readonly<{ client: PortalRecord | null; onClose: () => void; onDone: (made: Issued | null) => void }>) {
   const { org } = usePortal();
   const today = localToday();
-  const [draft, setDraft] = useState<ClientDraft>(() => draftOf(client));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof ClientDraft, value: string | string[]) => setDraft((d) => ({ ...d, [key]: value }));
-  const field = (key: Exclude<keyof ClientDraft, 'scopes'>, hint?: string) => ({
-    value: draft[key], onChange: (e: { target: { value: string } }) => set(key, e.target.value), error: Boolean(errors[key]), helperText: errors[key] ?? hint, size: 'small' as const, fullWidth: true,
+  const form = useSchemaForm(clientSchema(today), {
+    defaultValues: draftOf(client),
+    onSubmit: async (values) => {
+      if (client) {
+        await changeClient(org.slug, client.id, { ...values, version: client.version });
+        onDone(null);
+      } else onDone(await createClient(org.slug, values));
+    },
   });
 
   return (
@@ -144,32 +148,20 @@ export function ClientForm({ client, onClose, onDone }: Readonly<{ client: Porta
       submitLabel={client ? 'Save' : 'Create client and key'}
       busyLabel={client ? 'Saving…' : 'Creating…'}
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(clientSchema(today), draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (client) {
-          await changeClient(org.slug, client.id, { ...checked.value, version: client.version });
-          onDone(null);
-        } else onDone(await createClient(org.slug, checked.value));
-      }}
+      form={form}
     >
-      <TextField label="Name" required autoFocus {...field('name', 'The app or partner, such as the billing sync.')} />
+      <FormText name="name" label="Name" required autoFocus hint="The app or partner, such as the billing sync." />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField label="Owner" {...field('owner', 'Who looks after it.')} />
-        <TextField label="Contact email" type="email" {...field('contactEmail')} />
+        <FormText name="owner" label="Owner" hint="Who looks after it." />
+        <FormText name="contactEmail" label="Contact email" type="email" />
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-        <TextField select label="Environment" {...field('environment')}>
-          <MenuItem value="sandbox">Sandbox</MenuItem>
-          <MenuItem value="production">Production</MenuItem>
-        </TextField>
-        <TextField label="Requests per minute" required slotProps={{ htmlInput: { inputMode: 'numeric' } }} {...field('rateLimit', 'More calls than this are turned down with 429.')} />
+        <FormSelect name="environment" label="Environment" options={[{ value: 'sandbox', label: 'Sandbox' }, { value: 'production', label: 'Production' }]} />
+        <FormText name="rateLimit" label="Requests per minute" required slotProps={{ htmlInput: { inputMode: 'numeric' } }} hint="More calls than this are turned down with 429." />
       </Stack>
-      <ScopePicker picked={draft.scopes} onChange={(scopes) => set('scopes', scopes)} error={errors.scopes} />
-      {!client && <TextField label="Key expires" type="date" slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: today } }} {...field('expiresOn', 'Leave empty for a key that does not expire.')} />}
-      <TextField label="Notes" multiline minRows={2} {...field('notes')} />
+      <ScopePicker />
+      {!client && <FormDate name="expiresOn" label="Key expires" min={today} hint="Leave empty for a key that does not expire." />}
+      <FormText name="notes" label="Notes" multiline minRows={2} />
     </FormDialog>
   );
 }

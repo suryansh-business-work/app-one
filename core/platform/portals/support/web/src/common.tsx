@@ -1,12 +1,11 @@
 /** Pieces every Support page shares: loading and error states, the `?id=` detail parameter, labels and chips. */
-import { FieldInput, fileUrl, StatusChip, usePortal, type Field, type FileValue, type Tone } from '@dashapp/platform-ui';
+import { type Field, fileUrl, type FileValue, FormRecordInput, FormText, StatusChip, type Tone, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type ReactNode } from 'react';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
 import { Empty, Loading, Problem, useParam } from '@dashapp/platform-ui';
@@ -87,10 +86,8 @@ export function SelectField({ label, value, onChange, options, all, error, disab
 
 const ATTACHMENTS: Field = { key: 'attachments', label: 'Files', type: 'file', multiple: true, help: 'Photos, PDFs and other files, up to 10.' };
 
-/** Files added to a message of `module`, uploaded as soon as they are picked. */
-export function Attach({ module, files, onChange }: Readonly<{ module: string; files: FileValue[]; onChange: (files: FileValue[]) => void }>) {
-  return <FieldInput field={ATTACHMENTS} value={files} module={module} onChange={(v) => onChange(v as FileValue[])} />;
-}
+/** The files of a message of `module` (`attachments` in its form), uploaded as soon as they are picked. */
+export const Attach = ({ module }: Readonly<{ module: string }>) => <FormRecordInput field={ATTACHMENTS} module={module} />;
 
 /** The files a record's field holds. */
 export const filesOf = (v: unknown): FileValue[] =>
@@ -130,24 +127,14 @@ export function Message({ who, when, body, kind, files = [], read = false }: Rea
   );
 }
 
-/** What a person types into a dialog, and one text box per part with its error under it. */
-export function useDraft<T extends Record<string, string>>(empty: T) {
-  const [draft, setDraft] = useState(empty);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const field = (key: keyof T & string, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  return { draft, setErrors, field };
-}
-
 /** Name, then phone and email side by side: who called. */
-export function CallerFields({ field }: Readonly<{ field: (key: 'name' | 'phone' | 'email', label: string) => ReactNode }>) {
+export function CallerFields() {
   return (
     <>
-      {field('name', 'Name')}
+      <FormText name="name" label="Name" size="small" />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {field('phone', 'Phone')}
-        {field('email', 'Email')}
+        <FormText name="phone" label="Phone" size="small" />
+        <FormText name="email" label="Email" size="small" />
       </Stack>
     </>
   );

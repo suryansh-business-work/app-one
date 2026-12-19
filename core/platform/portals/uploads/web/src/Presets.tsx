@@ -1,41 +1,31 @@
 /** The picture shapes the crop tool offers, and their events for other portals. */
-import { check, type DataColumn, DataTable, errorMessage, FormDialog, notifyError, notifySuccess, Problem, request, SectionHeader, StatusChip, useApi, useConfirm, z } from '@dashapp/platform-ui';
+import {
+  type DataColumn, DataTable, errorMessage, FormDialog, FormNumber, FormSwitch, FormText, notifyError, notifySuccess, Problem, request, rules as checks, SectionHeader, StatusChip, useApi, useConfirm,
+  useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { libraryApi, useLibrary, type Preset, type RulesView } from './api.ts';
 
-const side = z.coerce.number().int('Enter a whole number.').min(16, 'At least 16 pixels.').max(8192, 'At most 8192 pixels.');
-const PRESET = z.object({ name: z.string().trim().min(1, 'Enter a name.').max(80), width: side, height: side, active: z.boolean() });
+const side = y.number().required('Enter a whole number.').integer('Enter a whole number.').min(16, 'At least 16 pixels.').max(8192, 'At most 8192 pixels.');
+const PRESET = y.object({ name: checks.text(80).required('Enter a name.'), width: side, height: side, active: y.boolean() });
 
 function PresetDialog({ preset, onClose, onDone }: Readonly<{ preset: Preset | null; onClose: () => void; onDone: () => void }>) {
   const { org } = useLibrary();
-  const [form, setForm] = useState({ name: preset?.name ?? '', width: String(preset?.width ?? 1200), height: String(preset?.height ?? 800), active: preset?.active ?? true });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const text = (key: 'name' | 'width' | 'height', label: string, type = 'number') => (
-    <TextField type={type} label={label} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} error={Boolean(errors[key])} helperText={errors[key]} required fullWidth />
-  );
+  const form = useSchemaForm(PRESET, {
+    defaultValues: { name: preset?.name ?? '', width: String(preset?.width ?? 1200), height: String(preset?.height ?? 800), active: preset?.active ?? true },
+    onSubmit: async (body) => {
+      await request(libraryApi(org, preset ? `/presets/${preset.id}` : '/presets'), { method: preset ? 'PUT' : 'POST', body });
+      notifySuccess('Crop preset saved.');
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={preset ? `Change “${preset.name}”` : 'New crop preset'}
-      maxWidth="xs"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(PRESET, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return;
-        await request(libraryApi(org, preset ? `/presets/${preset.id}` : '/presets'), { method: preset ? 'PUT' : 'POST', body: checked.value });
-        notifySuccess('Crop preset saved.');
-        onDone();
-      }}
-    >
-      {text('name', 'Name', 'text')}
-      <Stack direction="row" spacing={1}>{text('width', 'Width (pixels)')}{text('height', 'Height (pixels)')}</Stack>
-      <FormControlLabel control={<Switch checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />} label="Offer it in the crop tool" />
+    <FormDialog title={preset ? `Change “${preset.name}”` : 'New crop preset'} maxWidth="xs" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required />
+      <Stack direction="row" spacing={1}><FormNumber name="width" label="Width (pixels)" required /><FormNumber name="height" label="Height (pixels)" required /></Stack>
+      <FormSwitch name="active" label="Offer it in the crop tool" />
     </FormDialog>
   );
 }

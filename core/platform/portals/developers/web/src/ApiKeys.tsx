@@ -3,19 +3,19 @@
  * and revoke it. Only the first characters of a key are kept, so a lost key is rotated, never shown again.
  */
 import {
-  check, FormDialog, formatDate, listQuery, moduleApi, ModuleDataTable, SectionHeader, useApi, usePortal, withQuery, type DataColumn, type PortalRecord, type RecordPage,
+  type DataColumn, formatDate, FormDate, FormDialog, FormSelect, FormText, listQuery, moduleApi, ModuleDataTable, type PortalRecord, type RecordPage, SectionHeader, useApi,
+  usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { createKey, localToday, revokeKey, rotateKey, str, type Issued } from './api.ts';
 import { arranged, KeyHint, ReadOnly, ScopePicker, SecretDialog, State, useManager, useModule, when } from './common.tsx';
-import { keySchema, type KeyDraft } from './schemas.ts';
+import { keySchema } from './schemas.ts';
 
 type Column = DataColumn<PortalRecord>;
 type Filter = 'active' | 'revoked' | '';
@@ -114,38 +114,23 @@ export function ApiKeys({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const EMPTY: KeyDraft = { name: '', client: '', scopes: [], expiresOn: '', notes: '' };
-
 export function CreateKeyDialog({ today, onClose, onCreated }: Readonly<{ today: string; onClose: () => void; onCreated: (r: Issued) => void }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<KeyDraft>(EMPTY);
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const clients = useApi<RecordPage>(withQuery(moduleApi(org.slug, 'api-clients'), listQuery({ filters: { status: 'active' }, sort: { field: 'name', dir: 'asc' }, page: 1, pageSize: 100 })));
-  const set = (key: keyof KeyDraft, value: KeyDraft[keyof KeyDraft]) => setDraft((d) => ({ ...d, [key]: value }));
-
+  const form = useSchemaForm(keySchema(today), {
+    defaultValues: { name: '', client: '', scopes: [], expiresOn: '', notes: '' },
+    onSubmit: async (key) => onCreated(await createKey(org.slug, key)),
+  });
   return (
-    <FormDialog
-      title="Create API key"
-      description="Name the key after what uses it. With no scopes picked, the key may only read."
-      submitLabel="Create key"
-      busyLabel="Creating…"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(keySchema(today), draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        onCreated(await createKey(org.slug, checked.value));
-      }}
-    >
-      <TextField label="Name" required value={draft.name} onChange={(e) => set('name', e.target.value)} error={Boolean(errors.name)} helperText={errors.name ?? 'Such as CI deploys or the billing sync.'} size="small" fullWidth autoFocus />
-      <TextField select label="API client" value={draft.client} onChange={(e) => set('client', e.target.value)} error={Boolean(errors.client)} helperText={errors.client ?? 'Optional. A suspended client stops its keys, and a key never may more than its client.'} size="small" fullWidth>
+    <FormDialog title="Create API key" description="Name the key after what uses it. With no scopes picked, the key may only read." submitLabel="Create key" busyLabel="Creating…" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required autoFocus hint="Such as CI deploys or the billing sync." />
+      <FormSelect name="client" label="API client" hint="Optional. A suspended client stops its keys, and a key never may more than its client.">
         <MenuItem value="">None</MenuItem>
         {(clients.data?.items ?? []).map((c) => <MenuItem key={c.id} value={c.id}>{str(c.values.name)}</MenuItem>)}
-      </TextField>
-      <ScopePicker picked={draft.scopes} onChange={(scopes) => set('scopes', scopes)} error={errors.scopes} />
-      <TextField label="Expires" type="date" value={draft.expiresOn} onChange={(e) => set('expiresOn', e.target.value)} error={Boolean(errors.expiresOn)} helperText={errors.expiresOn ?? 'Leave empty for a key that does not expire.'} size="small" slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: today } }} />
-      <TextField label="Notes" value={draft.notes} onChange={(e) => set('notes', e.target.value)} error={Boolean(errors.notes)} helperText={errors.notes} size="small" multiline minRows={2} fullWidth />
+      </FormSelect>
+      <ScopePicker />
+      <FormDate name="expiresOn" label="Expires" min={today} hint="Leave empty for a key that does not expire." />
+      <FormText name="notes" label="Notes" multiline minRows={2} />
     </FormDialog>
   );
 }

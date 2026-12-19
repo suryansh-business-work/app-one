@@ -3,27 +3,23 @@
  * of it, reminders, taking someone off, stopping, and sending the signed copy on.
  */
 import {
-  Card, errorMessage, fileUrl, FormDialog, formatDate, formatDateTime, KeyValues, notifySuccess, recordApi, RepeatingRows, request, StatusChip, uploadFile, useApi, usePortal,
-  type FileValue, type PortalRecord,
+  Card, errorMessage, fileUrl, type FileValue, formatDate, formatDateTime, FormDialog, FormNumber, FormRows, FormSwitch, FormText, KeyValues, notifySuccess, type PortalRecord,
+  recordApi, request, StatusChip, uploadFile, useApi, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, isSigned, num, str, type Person, type Signable, type Standing } from './api.ts';
-import { Confirm, Empty, FilePick, Loading, Problem, toneOf, useDraft, useLabel, useManager } from './common.tsx';
+import { Confirm, Empty, FilePick, Loading, Problem, Row, toneOf, useLabel, useManager } from './common.tsx';
+import { askSchema, shareSchema } from './schemas.ts';
 
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 const when = (value: unknown) => (str(value) ? formatDateTime(str(value)) : '—');
 const day = (value: unknown) => formatDate(str(value).slice(0, 10));
-/** "a@x.com, b@x.com" over any number of lines. */
-export const addresses = (text: string): string[] => text.split(/[\s,;]+/).filter(Boolean);
 
 type Target = Readonly<{ module: Signable; record: PortalRecord; onClose: () => void }>;
 
@@ -37,8 +33,14 @@ const nobody = (): Person => ({ name: '', email: '', designation: '' });
 export function AskDialog({ module, record, expiryDays, onClose, onAsked }: Target & Readonly<{ expiryDays: number; onAsked: (record: PortalRecord) => void }>) {
   const { org } = usePortal();
   const policy = module === 'policies';
-  const { draft, errors, setErrors, put, text } = useDraft({ rows: [nobody()], list: '', everyone: false, message: '', days: String(expiryDays) });
-  const wrongPeople = Object.entries(errors).find(([k]) => k.startsWith('people'))?.[1];
+  const form = useSchemaForm(askSchema(policy), {
+    defaultValues: { people: policy ? '' : [nobody()], everyone: false, message: '', expiresInDays: String(expiryDays) },
+    onSubmit: async (values) => {
+      const sent = await api.ask(org.slug, module, record.id, values);
+      notifySuccess(`Asked ${people(sent.asked)}.${sent.skipped ? ` ${people(sent.skipped)} had accepted or been asked already.` : ''}`);
+      onAsked(sent.record);
+    },
+  });
   return (
     <FormDialog
       title={policy ? 'Ask people to accept' : 'Ask for signatures'}
@@ -49,42 +51,26 @@ export function AskDialog({ module, record, expiryDays, onClose, onAsked }: Targ
       busyLabel="Sending…"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        const asked = policy ? addresses(draft.list).map((email) => ({ email })) : draft.rows;
-        const days = draft.days.trim() ? { expiresInDays: Math.round(Number(draft.days)) } : {};
-        const sent = await api.ask(org.slug, module, record.id, { people: asked, everyone: draft.everyone, message: draft.message, ...days });
-        notifySuccess(`Asked ${people(sent.asked)}.${sent.skipped ? ` ${people(sent.skipped)} had accepted or been asked already.` : ''}`);
-        onAsked(sent.record);
-      }}
+      form={form}
     >
       {policy ? (
         <>
-          <FormControlLabel control={<Switch checked={draft.everyone} onChange={(e) => put('everyone', e.target.checked)} />} label={`Everyone in ${org.name}`} />
-          <TextField
-            label="Email addresses" value={draft.list} onChange={(e) => put('list', e.target.value)} fullWidth multiline minRows={3}
-            error={Boolean(wrongPeople)} helperText={wrongPeople ?? 'One on each line. They do not need an account.'}
-          />
+          <FormSwitch name="everyone" label={`Everyone in ${org.name}`} />
+          <FormText name="people" label="Email addresses" multiline minRows={3} hint="One on each line. They do not need an account." />
         </>
       ) : (
-        <RepeatingRows<Person>
-          label="Signer" prefix="people" rows={draft.rows} onChange={(rows) => put('rows', rows)} newRow={nobody} min={1} max={10}
-          errors={errors} error={errors.people} addLabel="Add a signer"
-          renderRow={(row, { set, errors: wrong }) => (
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <TextField label="Name" value={row.name} onChange={(e) => set('name', e.target.value)} error={Boolean(wrong.name)} helperText={wrong.name} fullWidth />
-              <TextField label="Email" type="email" value={row.email} onChange={(e) => set('email', e.target.value)} error={Boolean(wrong.email)} helperText={wrong.email} fullWidth />
-              <TextField label="Signs as" value={row.designation} onChange={(e) => set('designation', e.target.value)} placeholder="Director" fullWidth />
-            </Stack>
+        <FormRows<Person> name="people" label="Signer" newRow={nobody} min={1} max={10} addLabel="Add a signer">
+          {(nameOf) => (
+            <Row>
+              <FormText name={nameOf('name')} label="Name" />
+              <FormText name={nameOf('email')} label="Email" type="email" />
+              <FormText name={nameOf('designation')} label="Signs as" placeholder="Director" />
+            </Row>
           )}
-        />
+        </FormRows>
       )}
-      {text('message', 'Message', { multiline: true, minRows: 2, helperText: 'A few words for the email (optional).' })}
-      <TextField
-        label="Days to answer" type="number" value={draft.days} onChange={(e) => put('days', e.target.value)}
-        error={Boolean(errors.expiresInDays)} helperText={errors.expiresInDays} sx={{ maxWidth: 200 }}
-      />
+      <FormText name="message" label="Message" multiline minRows={2} hint="A few words for the email (optional)." />
+      <FormNumber name="expiresInDays" label="Days to answer" sx={{ maxWidth: 200 }} />
     </FormDialog>
   );
 }
@@ -92,7 +78,14 @@ export function AskDialog({ module, record, expiryDays, onClose, onAsked }: Targ
 /** Emails the signed record, with its PDF, to anyone. */
 export function ShareDialog({ module, record, onClose }: Target) {
   const { org } = usePortal();
-  const { draft, setErrors, text } = useDraft({ to: '', message: '' });
+  const form = useSchemaForm(shareSchema, {
+    defaultValues: { to: '', message: '' },
+    onSubmit: async (values) => {
+      const { sent } = await api.share(org.slug, module, record.id, values);
+      notifySuccess(`Sent to ${people(sent)}.`);
+      onClose();
+    },
+  });
   return (
     <FormDialog
       title="Send the signed copy"
@@ -100,16 +93,10 @@ export function ShareDialog({ module, record, onClose }: Target) {
       submitLabel="Send"
       busyLabel="Sending…"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        const { sent } = await api.share(org.slug, module, record.id, { to: addresses(draft.to), message: draft.message });
-        notifySuccess(`Sent to ${people(sent)}.`);
-        onClose();
-      }}
+      form={form}
     >
-      {text('to', 'Email addresses', { multiline: true, minRows: 2, helperText: 'Up to 10, one on each line.' })}
-      {text('message', 'Message', { multiline: true, minRows: 2 })}
+      <FormText name="to" label="Email addresses" multiline minRows={2} hint="Up to 10, one on each line." />
+      <FormText name="message" label="Message" multiline minRows={2} />
     </FormDialog>
   );
 }

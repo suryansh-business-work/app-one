@@ -3,19 +3,9 @@ import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { agent, API, owner, settings } from './fixtures.ts';
-import { bodyOf, chatTag, draftOf, Settings } from './Settings.tsx';
+import { chatTag, Settings } from './Settings.tsx';
 
 describe('Support settings', () => {
-  it('sends numbers and the categories in their order', () => {
-    const body = bodyOf(draftOf(settings));
-    expect(body).toMatchObject({ slaUrgentHours: 1, reopenDays: 3, utcOffsetMinutes: 330, problemMinLength: 10, learningMaxSeconds: 900, learningInsights: true });
-    expect(body.problemCategories).toEqual([
-      { key: 'BUG', label: 'Bug', active: true, sortOrder: 0 },
-      { key: 'IDEA', label: 'Idea', active: true, sortOrder: 1 },
-      { key: 'OLD', label: 'Old', active: false, sortOrder: 2 },
-    ]);
-  });
-
   it('is read-only for members', async () => {
     mockApi({ [`GET ${API}/settings`]: settings });
     renderPage(<Settings title="Settings" />, { session: agent });
@@ -46,8 +36,13 @@ describe('Support settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     const body = api.to(`PUT ${API}/settings`)[0]?.body as Record<string, unknown>;
-    expect(body).toMatchObject({ slaUrgentHours: 2, learningMinSeconds: 5 });
-    expect((body.problemCategories as unknown[])[3]).toEqual({ label: 'Payments', active: true, sortOrder: 3 });
+    expect(body).toMatchObject({ slaUrgentHours: 2, reopenDays: 3, utcOffsetMinutes: 330, problemMinLength: 10, learningMinSeconds: 5, learningMaxSeconds: 900, learningInsights: true });
+    expect(body.problemCategories).toEqual([
+      { key: 'BUG', label: 'Bug', active: true, sortOrder: 0 },
+      { key: 'IDEA', label: 'Idea', active: true, sortOrder: 1 },
+      { key: 'OLD', label: 'Old', active: false, sortOrder: 2 },
+      { label: 'Payments', active: true, sortOrder: 3 },
+    ]);
   });
 
   it('shows the server refusing a change', async () => {

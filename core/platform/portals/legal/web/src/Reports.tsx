@@ -4,7 +4,9 @@
  * owner had content taken down. Any member looks at it and writes notes; owners and admins take it down or keep it,
  * which answers every report about the same content, and write to the reporter or the owner. `?open=<id>` opens one.
  */
-import { Card, check, FormDialog, formatDateTime, KeyValues, LogView, notifySuccess, StatusChip, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  Card, formatDateTime, FormDialog, FormRadio, FormSwitch, FormText, KeyValues, LogView, notifySuccess, type PortalRecord, StatusChip, useApi, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -12,17 +14,12 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, str, type ReportDetail, type Verdict } from './api.ts';
-import { Loading, OptionField, Problem, toneOf, useDraft, useLabel, useManager, useModule, useOpened } from './common.tsx';
+import { Loading, OptionField, Problem, Row, toneOf, useLabel, useManager, useModule, useOpened } from './common.tsx';
 import { mailSchema, reportNoteSchema, reportSchema, verdictSchema } from './schemas.ts';
 
 export function Reports({ title }: Readonly<{ title: string }>) {
@@ -52,43 +49,39 @@ export function Reports({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const BLANK = {
-  contentKind: 'post', contentUrl: '', contentId: '', contentText: '', contentImage: '', ownerName: '', ownerEmail: '', ownerId: '',
-  reason: '', details: '', reporterName: '', reporterEmail: '',
-};
-
 /** A report that reached the team some other way: a call, a letter, or something they saw themselves. */
 export function ReportForm({ onClose, onSaved }: Readonly<{ onClose: () => void; onSaved: (r: PortalRecord) => void }>) {
   const { org } = usePortal();
-  const { draft, errors, setErrors, put, text } = useDraft(BLANK);
+  const form = useSchemaForm(reportSchema, {
+    defaultValues: {
+      contentKind: 'post', contentUrl: '', contentId: '', contentText: '', contentImage: '', ownerName: '', ownerEmail: '', ownerId: '',
+      reason: '', details: '', reporterName: '', reporterEmail: '',
+    },
+    onSubmit: async (values) => onSaved(await api.createReport(org.slug, values)),
+  });
   return (
     <FormDialog
-      title="Report content" submitLabel="Report" maxWidth="md" onClose={onClose} onFieldErrors={setErrors}
+      title="Report content" submitLabel="Report" maxWidth="md" onClose={onClose} form={form}
       description="Somebody else’s report that reached you by phone or letter, or something you saw yourself."
-      onSubmit={async () => {
-        const checked = check(reportSchema, draft);
-        setErrors(checked.errors);
-        if (checked.ok) onSaved(await api.createReport(org.slug, checked.value));
-      }}
     >
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module="reports" field="contentKind" value={draft.contentKind} onChange={(v) => put('contentKind', v)} />
-        <OptionField module="reports" field="reason" value={draft.reason} onChange={(v) => put('reason', v)} error={errors.reason} />
-      </Stack>
-      {text('contentUrl', 'Address of the content', { size: 'small' })}
-      {text('contentId', 'Content ID', { size: 'small', helperText: 'Its id in your app, when you know it.' })}
-      {text('contentText', 'What it says', { size: 'small', multiline: true, minRows: 2 })}
-      {text('contentImage', 'Address of a picture of it', { size: 'small' })}
-      {text('details', 'What is wrong with it', { size: 'small', multiline: true, minRows: 2 })}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('ownerName', 'Whose content it is', { size: 'small' })}
-        {text('ownerEmail', 'Their email', { size: 'small' })}
-        {text('ownerId', 'Their account', { size: 'small' })}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('reporterName', 'Who reported it', { size: 'small' })}
-        {text('reporterEmail', 'Reporter’s email', { size: 'small', helperText: 'They get the number of the report.' })}
-      </Stack>
+      <Row>
+        <OptionField module="reports" field="contentKind" />
+        <OptionField module="reports" field="reason" />
+      </Row>
+      <FormText name="contentUrl" label="Address of the content" />
+      <FormText name="contentId" label="Content ID" hint="Its id in your app, when you know it." />
+      <FormText name="contentText" label="What it says" multiline minRows={2} />
+      <FormText name="contentImage" label="Address of a picture of it" />
+      <FormText name="details" label="What is wrong with it" multiline minRows={2} />
+      <Row>
+        <FormText name="ownerName" label="Whose content it is" />
+        <FormText name="ownerEmail" label="Their email" />
+        <FormText name="ownerId" label="Their account" />
+      </Row>
+      <Row>
+        <FormText name="reporterName" label="Who reported it" />
+        <FormText name="reporterEmail" label="Reporter’s email" hint="They get the number of the report." />
+      </Row>
     </FormDialog>
   );
 }
@@ -207,26 +200,17 @@ export function ReportDialog({ id, title, onClose, onChanged }: Readonly<{ id: s
 function NoteDialog({ report, open, onClose, onDone }: Readonly<{ report: PortalRecord; open: boolean; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const looking = report.values.status === 'in-review';
-  const { draft, errors, setErrors, put, text } = useDraft({ note: '', move: open && !looking });
+  const form = useSchemaForm(reportNoteSchema, {
+    defaultValues: { note: '', move: open && !looking },
+    onSubmit: async ({ note, move }) => {
+      await api.reviewReport(org.slug, report.id, { note, looking: move ? !looking : null });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Review" submitLabel="Save" onClose={onClose} onFieldErrors={setErrors}
-      description="Notes are for the team. Nobody is emailed."
-      onSubmit={async () => {
-        const checked = check(reportNoteSchema, draft);
-        setErrors(checked.errors);
-        if (!checked.ok) return;
-        await api.reviewReport(org.slug, report.id, { note: checked.value.note, looking: draft.move ? !looking : null });
-        onDone();
-      }}
-    >
-      {open && (
-        <FormControlLabel
-          control={<Switch checked={draft.move} onChange={(e) => put('move', e.target.checked)} />}
-          label={looking ? 'Put it back in the queue' : 'I am looking at it'}
-        />
-      )}
-      {text('note', 'Note', { multiline: true, minRows: 3 })}
+    <FormDialog title="Review" submitLabel="Save" onClose={onClose} form={form} description="Notes are for the team. Nobody is emailed.">
+      {open && <FormSwitch name="move" label={looking ? 'Put it back in the queue' : 'I am looking at it'} />}
+      <FormText name="note" label="Note" multiline minRows={3} />
     </FormDialog>
   );
 }
@@ -235,59 +219,50 @@ export function VerdictDialog({ report, onClose, onDone }: Readonly<{ report: Po
   const { org } = usePortal();
   const v = report.values;
   const was = v.status === 'taken-down' ? 'take-down' : v.status === 'dismissed' ? 'keep' : null;
-  const [verdict, setVerdict] = useState<Verdict | null>(was && (was === 'keep' ? 'take-down' : 'keep'));
-  const { draft, errors, setErrors, put, text } = useDraft({ note: '', message: '', tellReporters: true, tellOwner: true });
   // The owner hears of content that goes down or comes back, not of a report that changed nothing.
-  const owner = str(v.ownerEmail) && (verdict === 'take-down' || was === 'take-down');
-  const tell = (key: 'tellReporters' | 'tellOwner', label: string) => (
-    <FormControlLabel control={<Switch checked={draft[key]} onChange={(e) => put(key, e.target.checked)} />} label={label} />
-  );
+  const ownerHears = (verdict: string) => Boolean(str(v.ownerEmail)) && (verdict === 'take-down' || was === 'take-down');
+  const other = was === 'keep' ? 'take-down' : 'keep';
+  const form = useSchemaForm(verdictSchema, {
+    defaultValues: { verdict: was ? other : '', note: '', message: '', tellReporters: true, tellOwner: true },
+    onSubmit: async (values) => onDone((await api.decideReport(org.slug, report.id, { ...values, tellOwner: ownerHears(values.verdict) && values.tellOwner })).closed),
+  });
+  const verdict = form.watch('verdict');
   return (
     <FormDialog
       title={was ? 'Change the verdict' : 'Decide'} submitLabel={verdict === 'take-down' ? 'Take it down' : 'Keep it'} danger={verdict === 'take-down'}
       description="It answers every report about the same content. Your app hears it and takes the content down or puts it back."
-      onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(verdictSchema, { verdict: verdict ?? '', note: draft.note, message: draft.message });
-        setErrors(checked.errors);
-        if (!checked.ok) return;
-        onDone((await api.decideReport(org.slug, report.id, { ...checked.value, tellReporters: draft.tellReporters, tellOwner: Boolean(owner) && draft.tellOwner })).closed);
-      }}
+      onClose={onClose} form={form}
     >
-      <Box>
-        <RadioGroup value={verdict} onChange={(e) => setVerdict(e.target.value as Verdict)} aria-label="Verdict">
-          <FormControlLabel value="take-down" control={<Radio />} label="Take it down" disabled={was === 'take-down'} />
-          <FormControlLabel value="keep" control={<Radio />} label="Keep it: it looks fine" disabled={was === 'keep'} />
-        </RadioGroup>
-        {errors.verdict && <FormHelperText error>{errors.verdict}</FormHelperText>}
-      </Box>
-      {text('note', 'Why (for the team)', { multiline: true, minRows: 2 })}
+      <FormRadio
+        name="verdict" label="Verdict"
+        options={[{ value: 'take-down', label: 'Take it down', disabled: was === 'take-down' }, { value: 'keep', label: 'Keep it: it looks fine', disabled: was === 'keep' }]}
+      />
+      <FormText name="note" label="Why (for the team)" multiline minRows={2} />
       <Stack>
-        {tell('tellReporters', 'Email the people who reported it')}
-        {owner && tell('tellOwner', 'Email the owner')}
+        <FormSwitch name="tellReporters" label="Email the people who reported it" />
+        {ownerHears(verdict) && <FormSwitch name="tellOwner" label="Email the owner" />}
       </Stack>
-      {text('message', 'Message in those emails (optional)', { multiline: true, minRows: 2 })}
+      <FormText name="message" label="Message in those emails (optional)" multiline minRows={2} />
     </FormDialog>
   );
 }
 
 function MailDialog({ report, to, onClose, onDone }: Readonly<{ report: PortalRecord; to: 'reporter' | 'owner'; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const { draft, setErrors, text } = useDraft({ subject: '', message: '' });
+  const form = useSchemaForm(mailSchema, {
+    defaultValues: { subject: '', message: '' },
+    onSubmit: async (values) => {
+      await api.mailAboutReport(org.slug, report.id, { to, ...values });
+      onDone();
+    },
+  });
   return (
     <FormDialog
-      title={`Email the ${to}`} submitLabel="Send" busyLabel="Sending…" onClose={onClose} onFieldErrors={setErrors}
+      title={`Email the ${to}`} submitLabel="Send" busyLabel="Sending…" onClose={onClose} form={form}
       description={`To ${str(report.values[`${to}Email`])}. ${to === 'owner' ? 'They are not told who reported it.' : 'The number of the report is added.'}`}
-      onSubmit={async () => {
-        const checked = check(mailSchema, draft);
-        setErrors(checked.errors);
-        if (!checked.ok) return;
-        await api.mailAboutReport(org.slug, report.id, { to, ...checked.value });
-        onDone();
-      }}
     >
-      {text('subject', 'Subject')}
-      {text('message', 'Message', { multiline: true, minRows: 5 })}
+      <FormText name="subject" label="Subject" />
+      <FormText name="message" label="Message" multiline minRows={5} />
     </FormDialog>
   );
 }

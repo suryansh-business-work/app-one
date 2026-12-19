@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { definition, LEGAL, lease, M, member, nda, owner, page, privacy, signedNda, unasked } from './fixtures.ts';
 import { SignatureRequests } from './SignatureRequests.tsx';
-import { addresses, AttachmentLine, SigningCard } from './Signing.tsx';
+import { addresses } from './schemas.ts';
+import { AttachmentLine, SigningCard } from './Signing.tsx';
 
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@dashapp/platform-ui', async (original) => ({ ...(await original<object>()), uploadFile: upload }));
@@ -36,24 +37,34 @@ describe('The signing of a record', () => {
     fireEvent.change(within(first).getByLabelText('Email'), { target: { value: 'asha@x.com' } });
     fireEvent.change(within(first).getByLabelText('Signs as'), { target: { value: 'Director' } });
     await userEvent.click(within(last()).getByRole('button', { name: 'Add a signer' }));
+    const second = within(last()).getByRole('group', { name: 'Signer 2' });
+    fireEvent.change(within(second).getByLabelText('Name'), { target: { value: 'Ravi' } });
+    fireEvent.change(within(second).getByLabelText('Email'), { target: { value: 'ASHA@x.com' } });
+    await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
+    expect(await within(second).findByText('This person is listed twice')).toBeInTheDocument();
+    fireEvent.change(within(second).getByLabelText('Email'), { target: { value: 'ravi@x.com' } });
     fireEvent.change(within(last()).getByLabelText('Message'), { target: { value: 'Please sign' } });
     fireEvent.change(within(last()).getByLabelText('Days to answer'), { target: { value: '' } });
     await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Asked 2 people. 1 person had accepted or been asked already.')).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledWith(nda);
     expect(api.to(`POST ${LEGAL}/documents/d1/ask`)[0]?.body).toEqual({
-      people: [{ name: 'Asha Rao', email: 'asha@x.com', designation: 'Director' }, { name: '', email: '', designation: '' }], everyone: false, message: 'Please sign',
+      people: [{ name: 'Asha Rao', email: 'asha@x.com', designation: 'Director' }, { name: 'Ravi', email: 'ravi@x.com', designation: '' }], everyone: false, message: 'Please sign',
     });
   });
 
   it('shows what the server refuses beside each signer', async () => {
-    const fields = { 'people.0.name': 'Enter a name', 'people.0.email': 'Enter a valid email address', expiresInDays: 'Between 1 and 90 days' };
+    const fields = { 'people.0.email': 'This person has already signed', expiresInDays: 'Between 1 and 90 days' };
     mockApi({ [STANDING]: unasked, [`POST ${LEGAL}/documents/d1/ask`]: { status: 422, body: { error: 'Check', fields } } });
     card();
     await userEvent.click(await screen.findByRole('button', { name: 'Ask to sign' }));
     await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('Enter a name')).toBeInTheDocument();
-    expect(screen.getByText('Enter a valid email address')).toBeInTheDocument();
+    expect(await screen.findByText('Name is required')).toBeInTheDocument();
+    expect(screen.getByText('Email is required')).toBeInTheDocument();
+    fireEvent.change(within(last()).getByLabelText('Name'), { target: { value: 'Asha' } });
+    fireEvent.change(within(last()).getByLabelText('Email'), { target: { value: 'asha@x.com' } });
+    await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('This person has already signed')).toBeInTheDocument();
     expect(screen.getByText('Between 1 and 90 days')).toBeInTheDocument();
     await userEvent.click(within(last()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -61,7 +72,7 @@ describe('The signing of a record', () => {
 
   it('asks addresses or everyone to accept a policy, which only owners and admins may', async () => {
     const at = `${LEGAL}/policies/p1`;
-    const api = mockApi({ [`GET ${at}/signing`]: unasked, [`POST ${at}/ask`]: { status: 422, body: { error: 'Check', fields: { people: 'Add at least one person' } } } });
+    const api = mockApi({ [`GET ${at}/signing`]: unasked, [`POST ${at}/ask`]: { asked: 1, skipped: 0, record: privacy } });
     const policy = (session = owner) => renderPage(<SigningCard module="policies" record={privacy} onChanged={() => {}} />, { definition, session });
     const { unmount } = policy(member);
     expect(await screen.findByText('Nobody was asked by email yet.')).toBeInTheDocument();
@@ -71,12 +82,11 @@ describe('The signing of a record', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ask people' }));
     await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Add at least one person')).toBeInTheDocument();
-    api.set(`POST ${at}/ask`, { asked: 1, skipped: 0, record: privacy });
     fireEvent.change(within(last()).getByLabelText('Email addresses'), { target: { value: 'a@x.com\nb@x.com' } });
     await userEvent.click(within(last()).getByLabelText('Everyone in Acme Corp'));
     await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Asked 1 person.')).toBeInTheDocument();
-    expect(api.to(`POST ${at}/ask`)[1]?.body).toEqual({ people: [{ email: 'a@x.com' }, { email: 'b@x.com' }], everyone: true, message: '', expiresInDays: 30 });
+    expect(api.to(`POST ${at}/ask`)[0]?.body).toEqual({ people: [{ email: 'a@x.com' }, { email: 'b@x.com' }], everyone: true, message: '', expiresInDays: 30 });
   });
 
   it('opens the form with 30 days when the standing did not load', async () => {
@@ -159,6 +169,9 @@ describe('The signing of a record', () => {
     await userEvent.click(within(last()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: 'Send the copy' }));
+    fireEvent.change(within(last()).getByLabelText('Email addresses'), { target: { value: 'a@x.com b' } });
+    await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('b is not an email address')).toBeInTheDocument();
     fireEvent.change(within(last()).getByLabelText('Email addresses'), { target: { value: 'a@x.com b@x.com' } });
     fireEvent.change(within(last()).getByLabelText('Message'), { target: { value: 'For your files' } });
     await userEvent.click(within(last()).getByRole('button', { name: 'Send' }));

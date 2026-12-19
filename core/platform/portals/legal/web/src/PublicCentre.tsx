@@ -2,18 +2,17 @@
  * An organization's legal pages for everyone (`/p/<org>`): its published policies, its grievance officer, and the
  * forms for a grievance, an appeal, a request to legal and a report of content, each only when its settings opened it.
  */
-import { Empty, formatDate, KeyValues, Loading, useApi } from '@dashapp/platform-ui';
+import { Empty, Form, formatDate, FormDate, FormSelect, FormSubmit, FormText, KeyValues, Loading, request, useApi, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import portal from '../../portal.json';
-import { DAY, useDraft } from './common.tsx';
-import { NotOpen, PaperText, PublicShell, useSend, type PublicOrg } from './publicKit.tsx';
+import { NotOpen, PaperText, PublicShell, type PublicOrg } from './publicKit.tsx';
+import { appealSchema, grievanceSchema, reportSchema, requestSchema } from './schemas.ts';
 
 type Option = { value: string; label: string };
 type FormName = 'grievance' | 'appeal' | 'request' | 'report';
@@ -40,12 +39,14 @@ const choicesOf = (field: string): Option[] => {
 };
 
 type Field = { key: string; label: string; help?: string; type?: 'email' | 'tel' | 'date'; lines?: number; options?: Option[]; complete?: string };
-const FORMS: Record<FormName, { title: string; intro: string; link: string; send: string; fields: Field[] }> = {
+type Rules = NonNullable<Parameters<typeof y.object>[0]>;
+const FORMS: Record<FormName, { title: string; intro: string; link: string; send: string; schema: { fields: Rules }; fields: Field[] }> = {
   grievance: {
     title: 'Raise a grievance',
     intro: 'Our grievance officer answers. You get a number by email to follow it with.',
     link: 'Raise a grievance',
     send: 'Send grievance',
+    schema: grievanceSchema,
     fields: [
       { key: 'name', label: 'Your name', complete: 'name' },
       { key: 'email', label: 'Email', type: 'email', complete: 'email' },
@@ -61,6 +62,7 @@ const FORMS: Record<FormName, { title: string; intro: string; link: string; send
     intro: 'Tell us which decision is wrong and why. Somebody else looks at it and answers by email.',
     link: 'Appeal a decision',
     send: 'Send appeal',
+    schema: appealSchema,
     fields: [
       { key: 'appellantName', label: 'Your name', complete: 'name' },
       { key: 'appellantEmail', label: 'Email', type: 'email', complete: 'email' },
@@ -77,6 +79,7 @@ const FORMS: Record<FormName, { title: string; intro: string; link: string; send
     intro: 'Say what you need. The answer comes by email.',
     link: 'Ask the legal team',
     send: 'Send request',
+    schema: requestSchema,
     fields: [
       { key: 'name', label: 'Your name', complete: 'name' },
       { key: 'email', label: 'Email', type: 'email', complete: 'email' },
@@ -91,6 +94,7 @@ const FORMS: Record<FormName, { title: string; intro: string; link: string; send
     intro: 'Tell us what should not be there. We look at every report.',
     link: 'Report content',
     send: 'Send report',
+    schema: reportSchema,
     fields: [
       { key: 'contentUrl', label: 'Address of the content', help: 'Open it and copy the address from your browser.' },
       { key: 'contentKind', label: 'What is it?' },
@@ -108,54 +112,42 @@ const ownChoices = (name: FormName, centre: Centre): Record<string, Option[] | u
 
 /** A form anyone can send. `website` is hidden from people: only robots fill it in. */
 function OpenForm({ org, name, own }: Readonly<{ org: string; name: FormName; own: Record<string, Option[] | undefined> }>) {
-  const { title, intro, send: sendLabel, fields } = FORMS[name];
-  const { draft, errors, setErrors, put, text } = useDraft<Record<string, string>>(() =>
-    Object.fromEntries([...fields.map((f): [string, string] => [f.key, (own[f.key] ?? f.options)?.[0]?.value ?? '']), ['website', '']]));
-  const { busy, problem, send } = useSend<{ reference: string }>(`${apiOf(org)}/forms/${name}`);
-  const [reference, setReference] = useState<string | null>(null);
+  const { title, intro, send, schema, fields } = FORMS[name];
+  const [sent, setSent] = useState<{ reference: string; answered: boolean } | null>(null);
+  const form = useSchemaForm(y.object({ ...Object.fromEntries(fields.map((f) => [f.key, schema.fields[f.key]])), website: y.string() }), {
+    defaultValues: Object.fromEntries([...fields.map((f) => [f.key, (own[f.key] ?? f.options)?.[0]?.value ?? '']), ['website', '']]),
+    onSubmit: async (values) => {
+      const { reference } = await request<{ reference: string }>(`${apiOf(org)}/forms/${name}`, { method: 'POST', body: values });
+      // Only a report of content can be sent without an address to answer.
+      setSent({ reference, answered: name !== 'report' || Boolean(form.getValues('reporterEmail')) });
+    },
+  });
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setErrors({});
-    const sent = await send(draft);
-    if ('answer' in sent) setReference(sent.answer.reference);
-    else setErrors(sent.fields);
-  };
-
-  // Only a report of content can be sent without an address to answer.
-  const answered = name !== 'report' || Boolean(draft.reporterEmail);
-  if (reference !== null) {
+  if (sent) {
     return (
       <Stack spacing={2}>
         <Typography variant="h1">{title}</Typography>
-        <Alert severity="success">We have it.{reference && <> Your reference is <strong>{reference}</strong>.</>}{answered && ' A confirmation is on its way to your email.'}</Alert>
+        <Alert severity="success">We have it.{sent.reference && <> Your reference is <strong>{sent.reference}</strong>.</>}{sent.answered && ' A confirmation is on its way to your email.'}</Alert>
         <Link href={homeOf(org)}>Back</Link>
       </Stack>
     );
   }
   return (
-    <Stack component="form" spacing={2} noValidate onSubmit={(e) => void submit(e)} aria-label={title}>
+    <Form form={form} label={title}>
       <Typography variant="h1">{title}</Typography>
       <Typography variant="body2" color="text.secondary">{intro}</Typography>
       {fields.map((f) => {
         const options = own[f.key] ?? f.options;
-        return (
-          <Box key={f.key}>
-            {text(f.key, f.label, {
-              helperText: f.help,
-              ...(f.type === 'date' ? DAY : { type: f.type, autoComplete: f.complete }),
-              ...(f.lines ? { multiline: true, minRows: f.lines } : {}),
-              ...(options ? { select: true, children: options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>) } : {}),
-            })}
-          </Box>
-        );
+        const base = { name: f.key, label: f.label, hint: f.help };
+        if (options) return <FormSelect key={f.key} {...base} options={options} />;
+        if (f.type === 'date') return <FormDate key={f.key} {...base} />;
+        return <FormText key={f.key} {...base} type={f.type} autoComplete={f.complete} multiline={Boolean(f.lines)} minRows={f.lines} />;
       })}
       <Box aria-hidden sx={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}>
-        <input type="text" name="website" tabIndex={-1} autoComplete="off" value={draft.website} onChange={(e) => put('website', e.target.value)} />
+        <input type="text" tabIndex={-1} autoComplete="off" {...form.register('website')} />
       </Box>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      <Box><Button type="submit" variant="contained" disabled={busy}>{busy ? 'Sending…' : sendLabel}</Button></Box>
-    </Stack>
+      <FormSubmit color="primary" busyLabel="Sending…" sx={{ alignSelf: 'flex-start' }}>{send}</FormSubmit>
+    </Form>
   );
 }
 

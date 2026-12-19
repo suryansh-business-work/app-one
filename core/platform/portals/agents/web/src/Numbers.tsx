@@ -1,5 +1,7 @@
 /** The connected WhatsApp numbers: the bots that answer on each, its default bot and its chats. */
-import { Empty, FormDialog, Loading, notifySuccess, Problem, SectionHeader, sectionPath, StatusChip, useApi, usePortal } from '@dashapp/platform-ui';
+import {
+  Empty, FormDialog, FormField, FormSelect, Loading, notifySuccess, Problem, rules, SectionHeader, sectionPath, StatusChip, useApi, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
@@ -14,33 +16,39 @@ import { linkNumber, paths, type Bot, type BusinessNumber } from './api.ts';
 import { BotSwitch } from './BotSwitch.tsx';
 import { BotChip, count, numberName, str, useIsAdmin } from './common.tsx';
 
+const LINK = y.object({ bots: y.array(y.string().defined()).defined(), defaultBot: rules.textOrNull() });
+
 function LinkDialog({ number, all, onDone, onClose }: Readonly<{ number: BusinessNumber; all: BusinessNumber[]; onDone: () => void; onClose: () => void }>) {
   const { org } = usePortal();
   const bots = useApi<{ items: Bot[] }>(paths.bots(org.slug));
-  const [chosen, setChosen] = useState(number.bots.map((b) => b.id));
-  const [fallback, setFallback] = useState(str(number.values.defaultBot));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(LINK, {
+    defaultValues: { bots: number.bots.map((b) => b.id), defaultBot: str(number.values.defaultBot) },
+    onSubmit: async (values) => {
+      await linkNumber(org.slug, number.id, values);
+      notifySuccess('The number is saved.');
+      onDone();
+    },
+  });
   const items = bots.data?.items ?? [];
   const nameOf = (id: string) => str(items.find((b) => b.id === id)?.values.name ?? number.bots.find((b) => b.id === id)?.name);
   return (
     <FormDialog
-      title={`Bots on ${numberName(str(number.values.number), all)}`} onClose={onClose} onFieldErrors={setErrors}
+      title={`Bots on ${numberName(str(number.values.number), all)}`} onClose={onClose} form={form}
       description="A message goes to the live bot whose trigger words fit it best, then to the default bot, then to a bot without trigger words."
-      onSubmit={async () => {
-        await linkNumber(org.slug, number.id, { bots: chosen, defaultBot: fallback || null });
-        notifySuccess('The number is saved.');
-        onDone();
-      }}
     >
-      <Autocomplete
-        multiple disableCloseOnSelect options={items.map((b) => b.id)} value={chosen} getOptionLabel={nameOf} noOptionsText="No bots yet."
-        onChange={(_, next) => { setChosen(next); if (!next.includes(fallback)) setFallback(''); }}
-        renderInput={(params) => <TextField {...params} size="small" label="Bots" error={!!errors.bots} helperText={errors.bots} />}
-      />
-      <TextField select size="small" label="Default bot" value={fallback} onChange={(e) => setFallback(e.target.value)} helperText="Answers what no other bot takes.">
+      <FormField<string[]> name="bots">
+        {({ value, onChange, onBlur, inputRef, error }) => (
+          <Autocomplete
+            multiple disableCloseOnSelect options={items.map((b) => b.id)} value={value} getOptionLabel={nameOf} noOptionsText="No bots yet." onBlur={onBlur}
+            onChange={(_, next) => { onChange(next); if (!next.includes(form.getValues('defaultBot'))) form.setValue('defaultBot', ''); }}
+            renderInput={(params) => <TextField {...params} inputRef={inputRef} label="Bots" error={!!error} helperText={error} />}
+          />
+        )}
+      </FormField>
+      <FormSelect name="defaultBot" label="Default bot" hint="Answers what no other bot takes.">
         <MenuItem value="">None</MenuItem>
-        {chosen.map((id) => <MenuItem key={id} value={id}>{nameOf(id)}</MenuItem>)}
-      </TextField>
+        {form.watch('bots').map((id) => <MenuItem key={id} value={id}>{nameOf(id)}</MenuItem>)}
+      </FormSelect>
     </FormDialog>
   );
 }

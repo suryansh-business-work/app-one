@@ -1,9 +1,8 @@
 /** Pieces every Legal page shares: loading and error states, the module of a page, labels, tones and confirmations. */
-import { canManage, FormDialog, recordApi, useApi, usePortal, type Module, type PortalRecord, type Tone } from '@dashapp/platform-ui';
+import { canManage, FormDialog, FormSelect, recordApi, useApi, usePortal, type Module, type PortalRecord, type Tone } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
-import TextField, { type TextFieldProps } from '@mui/material/TextField';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -61,37 +60,14 @@ const TONES: Record<string, Tone> = {
 
 export const toneOf = (_field: string, value: string): Tone | undefined => TONES[value];
 
-/** A select over a module field's options. */
-export function OptionField({ module, field, value, onChange, error, label, ...rest }: Readonly<
-  { module: string; field: string; value: string; onChange: (v: string) => void; error?: string; label?: string } & Omit<TextFieldProps, 'onChange' | 'value' | 'error'>
->) {
-  const m = useModule(module);
-  const f = m.fields.find((x) => x.key === field);
-  return (
-    <TextField
-      select size="small" fullWidth label={label ?? f?.label ?? field} value={value}
-      onChange={(e) => onChange(e.target.value)} error={Boolean(error)} helperText={error} {...rest}
-    >
-      {(f?.options ?? []).map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-    </TextField>
-  );
+/** One of a module field's options; it is named after the field unless `name` says otherwise. */
+export function OptionField({ module, field, ...props }: Readonly<{ module: string; field: string; label?: string }>) {
+  const f = useModule(module).fields.find((x) => x.key === field);
+  return <FormSelect name={field} label={f?.label ?? field} options={f?.options} {...props} />;
 }
 
-/** The draft of a form, its errors, and a text box for one of its values. */
-export function useDraft<D extends object>(start: D | (() => D)) {
-  const [draft, setDraft] = useState<D>(start);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const put = (key: keyof D, value: D[keyof D]) => setDraft((d) => ({ ...d, [key]: value }));
-  const text = (key: keyof D & string, label: string, { helperText, ...rest }: Omit<TextFieldProps, 'label' | 'value' | 'onChange' | 'error'> = {}) => (
-    <TextField
-      fullWidth label={label} value={draft[key]} onChange={(e) => put(key, e.target.value as D[keyof D])}
-      error={Boolean(errors[key])} helperText={errors[key] ?? helperText} {...rest}
-    />
-  );
-  return { draft, errors, setErrors, put, text };
-}
-
-export const DAY: Pick<TextFieldProps, 'type' | 'slotProps'> = { type: 'date', slotProps: { inputLabel: { shrink: true } } };
+/** Fields side by side, one under the other on a phone. */
+export const Row = ({ children }: Readonly<{ children: ReactNode }>) => <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>{children}</Stack>;
 
 /** A button that picks one file; the input lies over it, so the keyboard and screen readers reach it. */
 export function FilePick({ label, name, accept, disabled, onPick }: Readonly<{ label: string; name: string; accept: string; disabled?: boolean; onPick: (file: File) => void }>) {

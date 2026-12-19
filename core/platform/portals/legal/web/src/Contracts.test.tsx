@@ -46,7 +46,7 @@ describe('Contracts', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create contract' }));
     expect(await within(dialog).findByText('Title is required')).toBeInTheDocument();
     expect(within(dialog).getByText('Effective to cannot be before effective from')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a link starting with https://')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a full link starting with https://')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Office lease' } });
     fireEvent.change(within(dialog).getByLabelText('Counterparty'), { target: { value: 'Landlord LLP' } });
     fireEvent.change(within(dialog).getByLabelText('Effective to'), { target: { value: '' } });

@@ -72,7 +72,7 @@ describe('a workflow', () => {
     await userEvent.type(dialog.getByLabelText(/Amount/), '5');
     await userEvent.click(dialog.getByRole('button', { name: 'Run' }));
     await waitFor(() => expect(screen.getByText('/o/acme/runs/r7')).toBeInTheDocument());
-    expect(api.to(`POST ${FLOW}/run`)[0].body).toEqual({ inputs: { amount: '5' }, test: false });
+    expect(api.to(`POST ${FLOW}/run`)[0].body).toEqual({ inputs: { amount: 5 }, test: false });
   });
 
   it('is copied', async () => {

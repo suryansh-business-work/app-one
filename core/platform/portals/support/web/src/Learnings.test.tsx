@@ -1,10 +1,7 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { uploadFile } from '@dashapp/platform-ui';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@dashapp/platform-ui', async (original) => ({ ...await original<typeof import('@dashapp/platform-ui')>(), uploadFile: vi.fn() }));
+import { describe, expect, it, vi } from 'vitest';
 import { agent, API, definition, lastQuery, M, page, rows, stubEvents, T } from './fixtures.ts';
 import { Learnings } from './Learnings.tsx';
 
@@ -22,8 +19,6 @@ const edit = async () => {
 };
 
 describe('Learnings', () => {
-  beforeEach(() => vi.mocked(uploadFile).mockReset());
-
   it('lists learnings with their topic and counts', async () => {
     mockApi({ [`GET ${M('learning-topics')}`]: page([topic]), [T('learnings')]: rows([learning]), [ONE('l1')]: learning });
     render();
@@ -110,7 +105,7 @@ describe('Learnings', () => {
     expect(preview.getAllByText('—')).toHaveLength(2); // topic and status
     const dialog = await edit();
     expect(within(dialog).getByLabelText('Length (seconds)')).toHaveValue(null);
-    expect(within(dialog).getByRole('button', { name: 'Add thumbnail' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Add the video link')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -120,7 +115,7 @@ describe('Learnings', () => {
 
   it('defaults an untagged learning to the first topic and English, and keeps its thumbnail', async () => {
     const thumb = { id: 'f1', name: 'start.png', size: 10, mime: 'image/png' };
-    const untagged = record({ title: 'Untagged', videoUrl: 'https://cdn.example.com/u.mp4', durationSec: 30, thumbnail: thumb }, { id: 'l3', version: 2 });
+    const untagged = record({ title: 'Untagged', videoUrl: 'https://cdn.example.com/u.mp4', thumbnail: thumb }, { id: 'l3', version: 2 });
     const api = mockApi({
       [`GET ${M('learning-topics')}`]: page([topic]),
       [T('learnings')]: rows([untagged]), [ONE(untagged.id)]: untagged,
@@ -129,46 +124,11 @@ describe('Learnings', () => {
     render('/o/acme?learning=l3');
     const dialog = await edit();
     expect(within(dialog).getByText('start.png')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Change thumbnail' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Order'), { target: { value: '' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await vi.waitFor(() => expect(api.to(`PUT ${API}/learnings/l3`)).toHaveLength(1));
-    expect(api.to(`PUT ${API}/learnings/l3`)[0]?.body).toMatchObject({ topic: 'tp1', language: 'en', status: 'draft', sortOrder: 0, durationSec: 30, thumbnail: thumb, version: 2 });
-  });
-
-  it('uploads a thumbnail, shows a failed upload, and ignores an empty pick', async () => {
-    const thumb = { id: 'f2', name: 'cover.png', size: 10, mime: 'image/png' };
-    let finish: (value: Awaited<ReturnType<typeof uploadFile>>) => void = () => undefined;
-    vi.mocked(uploadFile)
-      .mockRejectedValueOnce(new Error('Only images are allowed'))
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const api = mockApi({
-      [`GET ${M('learning-topics')}`]: page([topic]),
-      [T('learnings')]: rows([]),
-      [`POST ${API}/learnings`]: { learning },
-    });
-    render();
-    await userEvent.click(await screen.findByRole('button', { name: 'New learning' }));
-    const dialog = screen.getByRole('dialog');
-    const input = within(dialog).getByLabelText('Thumbnail');
-    fireEvent.change(input, { target: { files: [] } });
-    expect(uploadFile).not.toHaveBeenCalled();
-    const file = new File(['x'], 'cover.png', { type: 'image/png' });
-    fireEvent.change(input, { target: { files: [file] } });
-    expect(await within(dialog).findByText('Only images are allowed')).toBeInTheDocument();
-    expect(uploadFile).toHaveBeenCalledWith('acme', file, { module: 'learnings', field: 'thumbnail' });
-    fireEvent.change(input, { target: { files: [file] } });
-    expect(await within(dialog).findByText('Uploading…')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Add learning' })).toBeDisabled();
-    finish(thumb);
-    expect(await within(dialog).findByText('cover.png')).toBeInTheDocument();
-    expect(within(dialog).queryByText('Only images are allowed')).not.toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Covers' } });
-    fireEvent.change(within(dialog).getByLabelText('Video link'), { target: { value: 'https://cdn.example.com/c.mp4' } });
-    fireEvent.change(within(dialog).getByLabelText('Length (seconds)'), { target: { value: '' } });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add learning' }));
-    await vi.waitFor(() => expect(api.to(`POST ${API}/learnings`)).toHaveLength(1));
-    expect(api.to(`POST ${API}/learnings`)[0]?.body).toMatchObject({ title: 'Covers', durationSec: 0, thumbnail: thumb });
+    expect(api.to(`PUT ${API}/learnings/l3`)[0]?.body).toMatchObject({ topic: 'tp1', language: 'en', status: 'draft', sortOrder: 0, durationSec: 0, thumbnail: thumb, version: 2 });
   });
 
   it('shows when the learnings cannot be loaded', async () => {

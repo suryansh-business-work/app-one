@@ -35,7 +35,7 @@ describe('Transcript', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Email it…' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
-    expect(await within(dialog).findByText('Enter a valid email')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
     fireEvent.change(within(dialog).getByLabelText('Send to'), { target: { value: 'sam@example.com' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send' }));

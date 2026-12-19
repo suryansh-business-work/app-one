@@ -3,25 +3,23 @@
  * went, and can send a test, so a wrong channel name is seen before the alert that matters.
  */
 import {
-  Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, notifyError, notifySuccess, recordApi, request, ScrollBox, SectionHeader, useApi, useChoices,
-  useConfirm, usePortal, withQuery, z, type PortalRecord, type RecordPage,
+  Card, errorMessage, formatDateTime, FormDialog, FormSelect, FormSwitch, FormText, moduleApi, notifyError, notifySuccess, type PortalRecord, recordApi, type RecordPage, request,
+  ScrollBox, SectionHeader, useApi, useChoices, useConfirm, usePortal, useSchemaForm, withQuery,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { alertResultsPath, listPath, saveRecord, str, testAlert, type AlertResult } from './api.ts';
-import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
+import { Chip, Empty, Loading, Problem } from './common.tsx';
 import { useLiveReload } from './live.ts';
+import { ruleSchema } from './schemas.ts';
 
 type Channel = { label: string; help: string; example: string };
 const CHANNELS: Record<string, Channel> = {
@@ -30,14 +28,6 @@ const CHANNELS: Record<string, Channel> = {
   whatsapp: { label: 'WhatsApp number', help: 'With its country code.', example: '+91 98000 12345' },
   sms: { label: 'Phone number', help: 'With its country code.', example: '+91 98000 12345' },
 };
-
-const ruleSchema = z.object({
-  name: z.string().trim().min(1, 'Name this rule').max(200, 'Use at most 200 characters'),
-  event: z.string().min(1, 'Choose when it alerts'),
-  channel: z.string(),
-  destination: z.string().trim().min(1, 'Say where it goes'),
-  active: z.boolean(),
-});
 
 export function AlertRules({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
@@ -138,29 +128,26 @@ function LastAlert({ result }: Readonly<{ result: AlertResult | undefined }>) {
 function RuleDialog({ rule, events, onClose, onDone }: Readonly<{ rule: PortalRecord | null; events: Array<{ value: string; label: string }>; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const v = rule?.values ?? {};
-  const [draft, setDraft] = useState({ name: str(v.name), event: str(v.event), channel: str(v.channel) || 'slack', destination: str(v.destination), active: v.active !== false });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (part: Partial<typeof draft>) => setDraft((d) => ({ ...d, ...part }));
-  const channel = CHANNELS[draft.channel]!;
+  const form = useSchemaForm(ruleSchema, {
+    defaultValues: { name: str(v.name), event: str(v.event), channel: str(v.channel) || 'slack', destination: str(v.destination), active: v.active !== false },
+    onSubmit: async (values) => {
+      if (rule) await saveRecord(org.slug, 'alert-rules', rule, values);
+      else await request(moduleApi(org.slug, 'alert-rules'), { method: 'POST', body: { values } });
+      onDone();
+    },
+  });
+  const channel = CHANNELS[form.watch('channel')]!;
+  const emptyDestination = () => {
+    form.setValue('destination', '');
+    form.clearErrors('destination');
+  };
   return (
-    <FormDialog
-      title={rule ? 'Edit alert rule' : 'New alert rule'}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(ruleSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        if (rule) await saveRecord(org.slug, 'alert-rules', rule, checked.value);
-        else await request(moduleApi(org.slug, 'alert-rules'), { method: 'POST', body: { values: checked.value } });
-        onDone();
-      }}
-    >
-      <TextField label="Name" value={draft.name} onChange={(e) => set({ name: e.target.value })} size="small" error={Boolean(errors.name)} helperText={errors.name} />
-      <SelectField label="When" value={draft.event} onChange={(event) => set({ event })} options={events} error={errors.event} />
-      <SelectField label="Send by" value={draft.channel} onChange={(c) => set({ channel: c, destination: '' })} options={CHANNEL_OPTIONS} error={errors.channel} />
-      <TextField label={channel.label} value={draft.destination} onChange={(e) => set({ destination: e.target.value })} size="small" placeholder={channel.example} error={Boolean(errors.destination)} helperText={errors.destination ?? channel.help} />
-      <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />} label="On" />
+    <FormDialog form={form} title={rule ? 'Edit alert rule' : 'New alert rule'} onClose={onClose}>
+      <FormText name="name" label="Name" size="small" />
+      <FormSelect name="event" label="When" size="small" options={events} />
+      <FormSelect name="channel" label="Send by" size="small" options={CHANNEL_OPTIONS} onChange={emptyDestination} />
+      <FormText name="destination" label={channel.label} size="small" placeholder={channel.example} hint={channel.help} />
+      <FormSwitch name="active" label="On" />
     </FormDialog>
   );
 }

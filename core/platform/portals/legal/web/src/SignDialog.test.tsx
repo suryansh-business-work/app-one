@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { definition, LEGAL, lease, member, signedNda } from './fixtures.ts';
 import { SignDialog } from './SignDialog.tsx';
-import { initialsOf, MAX_BYTES } from './signature.tsx';
+import { MAX_BYTES } from './schemas.ts';
+import { initialsOf } from './signature.tsx';
 import { fakeCanvas, fakePictures, png } from './testkit.tsx';
 
 const upload = vi.hoisted(() => vi.fn());

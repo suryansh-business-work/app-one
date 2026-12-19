@@ -1,4 +1,4 @@
-import { mockApi, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
+import { checkForm, mockApi, renderPage, sessionAs } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -14,12 +14,12 @@ const card = (name = 'Order sync') => screen.findByRole('group', { name });
 
 describe('the webhook form rules', () => {
   it('take only https addresses and at least one event', () => {
-    const problems = (url: string) => webhookSchema.safeParse({ name: 'x', url, events: ['crm.deals.*'] }).error?.issues.map((i) => i.message) ?? [];
+    const problems = (url: string) => Object.values(checkForm(webhookSchema, { name: 'x', url, events: ['crm.deals.*'] }).errors);
     expect(problems('https://api.example.com/hooks')).toEqual([]);
     expect(problems('http://api.example.com')).toEqual(['Use a full https address, such as https://api.example.com/hooks.']);
     expect(problems('api.example.com')).toHaveLength(1);
     expect(problems('')).toEqual(['The address is required']);
-    expect(webhookSchema.safeParse({ name: 'x', url: 'https://a.example', events: [] }).error?.issues[0]?.message).toBe('Choose at least one event.');
+    expect(checkForm(webhookSchema, { name: 'x', url: 'https://a.example', events: [] }).errors).toEqual({ events: 'Choose at least one event.' });
   });
 });
 

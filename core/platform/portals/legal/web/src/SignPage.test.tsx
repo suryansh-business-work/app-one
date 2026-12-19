@@ -26,7 +26,7 @@ describe('Signing from an emailed link', () => {
 
   it('shows what is signed, by whom, and signs it with a typed signature', async () => {
     fakeCanvas();
-    const api = mockApi({ [PAGE]: sign(), [ANSWER]: { status: 422, body: { error: 'Check', fields: { agree: 'Tick the box to sign' } } } });
+    const api = mockApi({ [PAGE]: sign(), [ANSWER]: { status: 'signed', closedAt: '2026-12-19T10:00:00Z' } });
     open();
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Office lease' })).toBeInTheDocument();
@@ -50,13 +50,11 @@ describe('Signing from an emailed link', () => {
     fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Asha Rao' } });
     await userEvent.click(screen.getByRole('button', { name: 'Sign' }));
     expect(await screen.findByText('Tick the box to sign')).toBeInTheDocument();
-    expect(screen.getByText('Please check the fields marked above.')).toBeInTheDocument();
-    api.set(ANSWER, { status: 'signed', closedAt: '2026-12-19T10:00:00Z' });
     await userEvent.click(screen.getByLabelText('I have read this and I agree to sign it electronically.'));
     await userEvent.click(screen.getByRole('button', { name: 'Sign' }));
     expect(await screen.findByText(/You signed this contract on .* A confirmation is on its way to asha@x.com\./)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign' })).not.toBeInTheDocument();
-    expect(api.to(ANSWER)[1]?.body).toEqual({
+    expect(api.to(ANSWER)[0]?.body).toEqual({
       action: 'sign', fingerprint: 'abc', fullName: 'Asha Rao', designation: 'Director', initials: 'AR', method: 'type', agree: true, image: `data:image/jpeg;base64,${btoa('jpg')}`,
     });
   });
@@ -66,12 +64,13 @@ describe('Signing from an emailed link', () => {
     mockApi({ [PAGE]: sign() });
     open();
     fireEvent.change(await screen.findByLabelText('Type your signature'), { target: { value: 'Asha' } });
+    await userEvent.click(screen.getByLabelText('I have read this and I agree to sign it electronically.'));
     await userEvent.click(screen.getByRole('button', { name: 'Sign' }));
     expect(await screen.findByText('Your browser could not make the signature image. Try another browser.')).toBeInTheDocument();
   });
 
   it('accepts a policy with a full name, and reads it again when its wording changed', async () => {
-    const api = mockApi({ [PAGE]: sign(policy), [ANSWER]: { status: 422, body: { error: 'Check', fields: { fullName: 'Type your full name' } } } });
+    const api = mockApi({ [PAGE]: sign(policy) });
     const print = vi.spyOn(window, 'print').mockImplementation(() => {});
     open();
     const name = await screen.findByLabelText('Your full name');
@@ -92,11 +91,11 @@ describe('Signing from an emailed link', () => {
     api.set(ANSWER, { status: 'signed', closedAt: null });
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
     expect(await screen.findByText('You accepted this policy. A confirmation is on its way to asha@x.com.')).toBeInTheDocument();
-    expect(api.to(ANSWER)[2]?.body).toEqual({ action: 'sign', fullName: 'Asha Rao', agree: true, fingerprint: 'def' });
+    expect(api.to(ANSWER)[1]?.body).toEqual({ action: 'sign', fullName: 'Asha Rao', agree: true, fingerprint: 'def' });
   });
 
   it('lets a person say no and why', async () => {
-    const api = mockApi({ [PAGE]: sign(), [ANSWER]: { status: 422, body: { error: 'Check', fields: { reason: 'Say why, in at most 1000 characters' } } } });
+    const api = mockApi({ [PAGE]: sign(), [ANSWER]: { status: 'declined', closedAt: '2026-12-19T10:00:00Z' } });
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'I do not agree' }));
     expect(screen.getByText('boss@acme.com gets to read this.')).toBeInTheDocument();
@@ -105,8 +104,11 @@ describe('Signing from an emailed link', () => {
     await userEvent.click(screen.getByRole('button', { name: 'I do not agree' }));
     await userEvent.click(screen.getByRole('button', { name: 'Send my answer' }));
     expect(await screen.findByText('Say why, in at most 1000 characters')).toBeInTheDocument();
-    api.set(ANSWER, { status: 'declined', closedAt: '2026-12-19T10:00:00Z' });
     fireEvent.change(screen.getByLabelText('Why?'), { target: { value: 'Wrong dates' } });
+    api.set(ANSWER, { status: 500, body: { error: 'Try again in a moment' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Send my answer' }));
+    expect(await screen.findByText('Try again in a moment')).toBeInTheDocument();
+    api.set(ANSWER, { status: 'declined', closedAt: '2026-12-19T10:00:00Z' });
     await userEvent.click(screen.getByRole('button', { name: 'Send my answer' }));
     expect(await screen.findByText(/You said no to this contract on /)).toBeInTheDocument();
     expect(api.to(ANSWER)[1]?.body).toMatchObject({ action: 'decline', reason: 'Wrong dates' });

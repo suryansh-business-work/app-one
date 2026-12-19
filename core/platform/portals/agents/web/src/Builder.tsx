@@ -1,52 +1,42 @@
 /** One bot: its steps on a canvas, its settings, what keeps it from going live, a test run, and the switch. */
 import {
-  ApiError, Card, check, errorMessage, FormDialog, Loading, Problem, StatusChip, UrlTabs, useApi, useConfirm, useDebounced, usePortal, z,
-  type FlowGraph, type FlowIssue,
+  ApiError, Card, errorMessage, type FlowGraph, type FlowIssue, FormDialog, FormNumber, FormScope, FormSelect, FormSwitch, FormText, Loading, Problem, rules, StatusChip, UrlTabs,
+  useApi, useConfirm, useDebounced, useFormScope, usePortal, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
 import { checkBot, paths, saveBot, setBotStatus, testBot, type BotDetail, type BusinessNumber, type TestRun, type Values } from './api.ts';
 import { Canvas } from './Canvas.tsx';
-import { BotChip, NumbersInput, settingsOf, str, tags, useIsAdmin, WordsInput } from './common.tsx';
+import { BotChip, NumbersInput, settingsOf, str, useIsAdmin, WordsInput, wordsRule } from './common.tsx';
 import { exitsOf, stepName } from './flowKinds.tsx';
 import { StartDialog } from './StartDialog.tsx';
 
 const OUTCOME: Record<TestRun['status'], [string, 'good' | 'warn' | 'bad' | 'info']> = {
   completed: ['Finished', 'good'], waiting: ['Waits for an answer', 'warn'], handover: ['Given to a person', 'info'], failed: ['Failed', 'bad'],
 };
-const testSchema = z.object({ text: z.string().trim().min(1, 'Write the first message.') });
+const TEST = y.object({
+  text: y.string().trim().required('Write the first message.'), name: rules.text(), phone: rules.text(),
+  replies: y.array(y.string().defined()).defined().transform((_, typed: string) => typed.split('\n').map((r) => r.trim()).filter(Boolean)),
+});
 
 function TestDialog({ bot, graph, onDone, onClose }: Readonly<{ bot: string; graph: FlowGraph; onDone: (run: TestRun) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState({ text: '', name: '', phone: '', replies: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const form = useSchemaForm(TEST, { defaultValues: { text: '', name: '', phone: '', replies: '' }, onSubmit: async (input) => onDone(await testBot(org.slug, bot, graph, input)) });
   return (
     <FormDialog
-      title="Test the bot" submitLabel="Run" busyLabel="Running…" onClose={onClose}
+      title="Test the bot" submitLabel="Run" busyLabel="Running…" onClose={onClose} form={form}
       description="Walks the steps as they are drawn now. Nothing is sent, waits are skipped and no model is asked."
-      onSubmit={async () => {
-        const c = check(testSchema, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        const replies = form.replies.split('\n').map((r) => r.trim()).filter(Boolean);
-        onDone(await testBot(org.slug, bot, graph, { text: c.value.text, name: form.name.trim(), phone: form.phone.trim(), replies }));
-      }}
     >
-      <TextField size="small" label="First message" value={form.text} onChange={set('text')} error={!!errors.text} helperText={errors.text} required />
-      <TextField size="small" label="Answers" value={form.replies} onChange={set('replies')} multiline minRows={3} helperText="What the person answers when the bot waits, one a line. A button is its title or its number." />
-      <TextField size="small" label="Name of the contact" value={form.name} onChange={set('name')} />
-      <TextField size="small" label="Phone of the contact" value={form.phone} onChange={set('phone')} />
+      <FormText name="text" label="First message" required />
+      <FormText name="replies" label="Answers" multiline minRows={3} hint="What the person answers when the bot waits, one a line. A button is its title or its number." />
+      <FormText name="name" label="Name of the contact" />
+      <FormText name="phone" label="Phone of the contact" />
     </FormDialog>
   );
 }
@@ -75,44 +65,26 @@ function TestResult({ run, graph, onClose }: Readonly<{ run: TestRun; graph: Flo
   );
 }
 
-type SettingsProps = Readonly<{ values: Values; errors: Record<string, string>; numbers: BusinessNumber[]; readOnly: boolean; onChange: (values: Values) => void }>;
+const BOT = y.object({
+  name: rules.text(200).required('Name the bot.'), description: rules.text(10_000), numbers: wordsRule, keywords: wordsRule, match: y.string().defined(),
+  interrupts: y.boolean().defined(), testMode: y.boolean().defined(), testContacts: wordsRule,
+  takeoverHours: y.number().nullable().default(null).min(0, 'Use 0 to 168 hours.').max(168, 'Use 0 to 168 hours.'),
+});
 
 /** When the bot answers, on which numbers and to whom. */
-function SettingsForm({ values, errors, numbers, readOnly, onChange }: SettingsProps) {
-  const set = (key: string, value: unknown) => onChange({ ...values, [key]: value });
-  const test = values.testMode === true;
+function SettingsFields({ numbers, readOnly }: Readonly<{ numbers: BusinessNumber[]; readOnly: boolean }>) {
+  const test = useFormScope().watch('testMode');
   return (
     <Stack spacing={2} sx={{ maxWidth: 640 }}>
-      <TextField size="small" label="Name" value={str(values.name)} disabled={readOnly} onChange={(e) => set('name', e.target.value)} error={!!errors.name} helperText={errors.name} required />
-      <TextField size="small" label="What it is for" value={str(values.description)} disabled={readOnly} onChange={(e) => set('description', e.target.value)} multiline minRows={2} />
-      <NumbersInput label="Answers on" all={numbers} value={tags(values.numbers)} disabled={readOnly} onChange={(v) => set('numbers', v)} error={errors.numbers} />
-      <WordsInput
-        label="Trigger words" value={tags(values.keywords)} disabled={readOnly} onChange={(v) => set('keywords', v)} error={errors.keywords}
-        help="A message with one of these starts the bot. Without words it answers every message no other bot of the number takes."
-      />
-      <TextField select size="small" label="A word fits when" value={str(values.match)} disabled={readOnly} onChange={(e) => set('match', e.target.value)}>
-        <MenuItem value="contains">it is in the message</MenuItem>
-        <MenuItem value="exact">it is the whole message</MenuItem>
-      </TextField>
-      <FormControlLabel
-        label="Its words start it even while another bot waits for an answer" disabled={readOnly}
-        control={<Switch size="small" checked={values.interrupts === true} onChange={(e) => set('interrupts', e.target.checked)} />}
-      />
-      <FormControlLabel
-        label="Test mode: answer only the test contacts" disabled={readOnly}
-        control={<Switch size="small" checked={test} onChange={(e) => set('testMode', e.target.checked)} />}
-      />
-      {test && (
-        <WordsInput
-          label="Test contacts" value={tags(values.testContacts)} disabled={readOnly} onChange={(v) => set('testContacts', v)} error={errors.testContacts}
-          help="Phone numbers with their country code, like +91 98765 43210."
-        />
-      )}
-      <TextField
-        size="small" type="number" label="Quiet after a person answers (hours)" value={str(values.takeoverHours)} disabled={readOnly}
-        onChange={(e) => set('takeoverHours', e.target.value === '' ? null : Number(e.target.value))} error={!!errors.takeoverHours}
-        helperText={errors.takeoverHours ?? 'Empty: as the settings of all bots say. 0: until the chat is given back.'}
-      />
+      <FormText name="name" label="Name" disabled={readOnly} required />
+      <FormText name="description" label="What it is for" disabled={readOnly} multiline minRows={2} />
+      <NumbersInput name="numbers" label="Answers on" all={numbers} disabled={readOnly} />
+      <WordsInput name="keywords" label="Trigger words" disabled={readOnly} help="A message with one of these starts the bot. Without words it answers every message no other bot of the number takes." />
+      <FormSelect name="match" label="A word fits when" disabled={readOnly} options={[{ value: 'contains', label: 'it is in the message' }, { value: 'exact', label: 'it is the whole message' }]} />
+      <FormSwitch name="interrupts" label="Its words start it even while another bot waits for an answer" disabled={readOnly} />
+      <FormSwitch name="testMode" label="Test mode: answer only the test contacts" disabled={readOnly} />
+      {test && <WordsInput name="testContacts" label="Test contacts" disabled={readOnly} help="Phone numbers with their country code, like +91 98765 43210." />}
+      <FormNumber name="takeoverHours" label="Quiet after a person answers (hours)" disabled={readOnly} hint="Empty: as the settings of all bots say. 0: until the chat is given back." />
     </Stack>
   );
 }
@@ -123,10 +95,10 @@ function Builder({ detail, numbers, onBack }: Readonly<{ detail: BotDetail; numb
   const confirm = useConfirm();
   const [bot, setBot] = useState(detail.bot);
   const [graph, setGraph] = useState(detail.graph);
-  const [values, setValues] = useState(() => settingsOf(detail.bot.values));
+  const form = useSchemaForm(BOT, { defaultValues: settingsOf(detail.bot.values) });
   const [issues, setIssues] = useState<FlowIssue[]>(detail.issues);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [dirty, setDirty] = useState(false);
+  const [redrawn, setRedrawn] = useState(false);
+  const dirty = redrawn || form.changed;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dialog, setDialog] = useState<'test' | 'start' | null>(null);
@@ -134,23 +106,24 @@ function Builder({ detail, numbers, onBack }: Readonly<{ detail: BotDetail; numb
   const live = bot.values.status === 'live';
 
   // The problems follow the drawing while it changes.
-  const drawn = useDebounced(dirty ? { graph, values } : null, 600);
+  const drawn = useDebounced(dirty ? JSON.stringify({ graph, values: form.watch() }) : '', 600);
   useEffect(() => {
     if (!drawn) return undefined;
     const asking = new AbortController();
-    checkBot(org.slug, drawn.values, drawn.graph, asking.signal).then((a) => setIssues(a.issues), () => {});
+    const now = JSON.parse(drawn) as { graph: FlowGraph; values: Values };
+    checkBot(org.slug, now.values, now.graph, asking.signal).then((a) => setIssues(a.issues), () => {});
     return () => asking.abort();
   }, [drawn, org.slug]);
 
   const act = async (what: () => Promise<string>) => {
     setBusy(true);
     setMessage(null);
-    setErrors({});
+    form.clearErrors();
     try {
       setMessage({ ok: true, text: await what() });
     } catch (err) {
       if (err instanceof ApiError) {
-        setErrors(err.fields);
+        for (const [name, text] of Object.entries(err.fields)) form.setError(name as never, { message: text });
         const found = (err.body as { issues?: FlowIssue[] } | null)?.issues;
         if (found) setIssues(found);
       }
@@ -161,11 +134,12 @@ function Builder({ detail, numbers, onBack }: Readonly<{ detail: BotDetail; numb
     }
   };
   const save = async () => {
-    const saved = await saveBot(org.slug, bot.id, { version: bot.version, values, graph });
+    if (!(await form.trigger(undefined, { shouldFocus: true }))) throw new Error('Check the marked fields under “When it answers”.');
+    const saved = await saveBot(org.slug, bot.id, { version: bot.version, values: BOT.cast(form.getValues()), graph });
     setBot(saved.bot);
-    setValues(settingsOf(saved.bot.values));
+    form.reset(settingsOf(saved.bot.values));
     setIssues(saved.issues);
-    setDirty(false);
+    setRedrawn(false);
     return saved;
   };
   const onSave = () => act(async () => {
@@ -200,10 +174,10 @@ function Builder({ detail, numbers, onBack }: Readonly<{ detail: BotDetail; numb
         {(tab) => (tab === 'settings' ? (
           <Stack spacing={1.5}>
             {issues.filter((i) => !i.node).map((i) => <Alert key={i.message} severity="warning">{i.message}</Alert>)}
-            <SettingsForm values={values} errors={errors} numbers={numbers} readOnly={readOnly} onChange={(v) => { setValues(v); setDirty(true); }} />
+            <FormScope value={form}><SettingsFields numbers={numbers} readOnly={readOnly} /></FormScope>
           </Stack>
         ) : (
-          <Canvas graph={graph} issues={issues} readOnly={readOnly} onChange={(g) => { setGraph(g); setDirty(true); }} />
+          <Canvas graph={graph} issues={issues} readOnly={readOnly} onChange={(g) => { setGraph(g); setRedrawn(true); }} />
         ))}
       </UrlTabs>
       {dialog === 'test' && <TestDialog bot={bot.id} graph={graph} onClose={() => setDialog(null)} onDone={(r) => { setRun(r); setDialog(null); }} />}

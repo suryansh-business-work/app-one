@@ -115,7 +115,7 @@ describe('Reported problems', () => {
     fireEvent.change(within(dialog).getByLabelText('What happened'), { target: { value: 'Short' } });
     fireEvent.submit(within(dialog).getByLabelText('Reporter').closest('form')!);
     expect(await within(dialog).findByText('Please write at least 10 characters')).toBeInTheDocument();
-    expect(within(dialog).getByText('Enter a valid email')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.to(`POST ${API}/problems`)).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

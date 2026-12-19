@@ -1,5 +1,5 @@
 /** Pieces the pages share: chips, names, the inputs for words and numbers, and how a conversation looks. */
-import { canManage, formatDateTime, StatusChip, tokens, usePortal, type DataColumn, type Tone } from '@dashapp/platform-ui';
+import { canManage, type DataColumn, formatDateTime, StatusChip, tokens, type Tone, useFormField, usePortal, y } from '@dashapp/platform-ui';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
@@ -51,32 +51,36 @@ export function numberName(number: string, all: readonly BusinessNumber[]): stri
   return label ? `${label} · ${number}` : number;
 }
 
-type ListProps = Readonly<{ label: string; value: string[]; onChange: (value: string[]) => void; help?: string; error?: string; disabled?: boolean }>;
+type ListProps = Readonly<{ name: string; label: string; help?: string; disabled?: boolean }>;
+
+export const wordsRule = y.array(y.string().defined()).defined();
 
 /** Words or phone numbers typed one by one: Enter or a comma adds one. */
-export function WordsInput({ label, value, onChange, help, error, disabled }: ListProps) {
+export function WordsInput({ name, label, help, disabled }: ListProps) {
+  const { value, onChange, onBlur, inputRef, error } = useFormField<string[]>(name);
   const add = (all: string[]) => onChange([...new Set(all.flatMap((w) => w.split(',')).map((w) => w.trim()).filter(Boolean))]);
   return (
     <Autocomplete
-      multiple freeSolo autoSelect clearOnBlur disabled={disabled} options={[] as string[]} value={value} onChange={(_, all) => add(all)}
-      renderInput={(params) => <TextField {...params} size="small" label={label} error={!!error} helperText={error ?? help} />}
+      multiple freeSolo autoSelect clearOnBlur disabled={disabled} options={[] as string[]} value={value} onChange={(_, all) => add(all)} onBlur={onBlur}
+      renderInput={(params) => <TextField {...params} inputRef={inputRef} label={label} error={!!error} helperText={error ?? help} />}
     />
   );
 }
 
 /** The business numbers a bot answers on. */
-export function NumbersInput({ label, value, onChange, help, error, disabled, all }: ListProps & Readonly<{ all: readonly BusinessNumber[] }>) {
+export function NumbersInput({ name, label, help, disabled, all }: ListProps & Readonly<{ all: readonly BusinessNumber[] }>) {
+  const { value, onChange, onBlur, inputRef, error } = useFormField<string[]>(name);
   return (
     <Autocomplete
-      multiple disableCloseOnSelect disabled={disabled} options={all.map((n) => str(n.values.number))} value={value} onChange={(_, next) => onChange(next)}
+      multiple disableCloseOnSelect disabled={disabled} options={all.map((n) => str(n.values.number))} value={value} onChange={(_, next) => onChange(next)} onBlur={onBlur}
       getOptionLabel={(n) => numberName(n, all)} noOptionsText="No WhatsApp number is connected yet. Connect one in Integrations."
-      renderInput={(params) => <TextField {...params} size="small" label={label} error={!!error} helperText={error ?? help} />}
+      renderInput={(params) => <TextField {...params} inputRef={inputRef} label={label} error={!!error} helperText={error ?? help} />}
     />
   );
 }
 
 /** Copies of a record's values that a person may change. */
-export const settingsOf = (v: Values): Values => ({
+export const settingsOf = (v: Values) => ({
   name: str(v.name), description: str(v.description), keywords: tags(v.keywords), match: str(v.match) || 'contains', interrupts: v.interrupts === true, numbers: tags(v.numbers),
   testMode: v.testMode === true, testContacts: tags(v.testContacts), takeoverHours: typeof v.takeoverHours === 'number' ? v.takeoverHours : null,
 });

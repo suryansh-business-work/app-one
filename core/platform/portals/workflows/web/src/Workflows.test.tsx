@@ -56,8 +56,10 @@ describe('a new workflow', () => {
   it('starts from a template, with a look at it first', async () => {
     const api = show({ [create]: flow() });
     await open();
-    expect(button('Create')).toBeDisabled();
-    await userEvent.click(await screen.findByRole('button', { name: /^Follow up/ }));
+    const followUp = await screen.findByRole('button', { name: /^Follow up/ });
+    await userEvent.click(button('Create'));
+    expect(await screen.findByText('Pick a template.')).toBeInTheDocument();
+    await userEvent.click(followUp);
     expect(button(/^Follow up/)).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('It needs: A CRM. An email provider.')).toBeInTheDocument();
     fireEvent.click(await findDrawn('Tell sales'));
@@ -83,7 +85,8 @@ describe('a new workflow', () => {
     const api = show({ [drafts]: draft, [create]: flow() });
     await open();
     await userEvent.click(button('A description, drawn by AI'));
-    expect(button('Draw it')).toBeDisabled();
+    await userEvent.click(button('Draw it'));
+    expect(await screen.findByText('Say it in at least 10 characters.')).toBeInTheDocument();
     fill('What should happen', 'Sort new leads and tell sales');
     await userEvent.click(button('Draw it'));
     expect(await screen.findByText('Triage by AI: Sorts leads')).toBeInTheDocument();
@@ -100,13 +103,16 @@ describe('a new workflow', () => {
   });
 
   it('can start empty, but not without a name', async () => {
-    const api = show({ [create]: { status: 422, body: { error: 'Check the fields.', fields: { name: 'Give it a name.' } } } });
+    const api = show({ [create]: { status: 422, body: { error: 'Check the fields.', fields: { name: 'Another one has this name.' } } } });
     await open();
     await userEvent.click(button('Nothing'));
     await userEvent.click(button('Nothing'));
     fill(/^Name/, ' ');
     await userEvent.click(button('Create'));
     expect(await screen.findByText('Give it a name.')).toBeInTheDocument();
-    expect(api.to(create)[0].body).toEqual({ name: ' ' });
+    fill(/^Name/, 'Mine');
+    await userEvent.click(button('Create'));
+    expect(await screen.findByText('Another one has this name.')).toBeInTheDocument();
+    expect(api.to(create).map((c) => c.body)).toEqual([{ name: 'Mine' }]);
   });
 });

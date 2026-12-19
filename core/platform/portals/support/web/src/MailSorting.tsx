@@ -2,7 +2,9 @@
  * What a mailbox does beyond answering: its word rules, which sort the ticket of an email by what the email says
  * (category, priority, colleague), and its incoming address, where a mail provider forwards the emails to.
  */
-import { errorMessage, formatDateTime, FormDialog, notifySuccess, RepeatingRows, StaffPicker, useChoices, useConfirm, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  errorMessage, formatDateTime, FormDialog, FormRows, FormSelect, FormStaff, FormText, notifySuccess, type PortalRecord, useChoices, useConfirm, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,7 +17,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { makeAddress, saveWords, stopAddress, str, type MailAddress, type WordRule } from './api.ts';
-import { PRIORITIES, SelectField } from './common.tsx';
+import { PRIORITIES } from './common.tsx';
+import { wordRulesSchema } from './schemas.ts';
 
 type Row = { words: string; category: string; priority: string; assignee: string };
 
@@ -28,49 +31,45 @@ export function rowsOf(mailbox: PortalRecord): Row[] {
   }
 }
 
-const ruleOf = (row: Row): WordRule => ({ ...row, words: row.words.split(',').map((w) => w.trim()).filter(Boolean) });
-
 export function WordRules({ mailbox, onClose, onDone }: Readonly<{ mailbox: PortalRecord; onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
   const categories = useChoices('tickets', 'category');
-  const [rows, setRows] = useState<Row[]>(() => rowsOf(mailbox));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(wordRulesSchema, {
+    defaultValues: { rules: rowsOf(mailbox) },
+    onSubmit: async ({ rules }) => {
+      await saveWords(org.slug, mailbox.id, rules);
+      notifySuccess('Word rules saved.');
+      onDone();
+    },
+  });
   return (
     <FormDialog
+      form={form}
       title={`Word rules · ${str(mailbox.values.mailbox)}`}
       description="When an email says one of the words, its ticket is filed as the rule says. The first rule that fits wins. A complaint with the category Grievance also reaches Legal."
       maxWidth="md"
       submitLabel="Save rules"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        await saveWords(org.slug, mailbox.id, rows.map(ruleOf));
-        notifySuccess('Word rules saved.');
-        onDone();
-      }}
     >
-      <RepeatingRows<Row>
+      <FormRows<Row>
+        name="rules"
         label="Rules"
-        prefix="rules"
-        rows={rows}
-        onChange={setRows}
         newRow={() => ({ words: '', category: '', priority: '', assignee: '' })}
         rowTitle={(_, i) => `Rule ${i + 1}`}
         addLabel="Add a rule"
         reorderable
-        error={errors.rules}
-        renderRow={(row, { set }) => (
+      >
+        {(nameOf) => (
           <Stack spacing={1.5}>
-            <TextField label="Words, with commas between them" value={row.words} onChange={(e) => set('words', e.target.value)} size="small" fullWidth placeholder="complaint, legal notice" />
+            <FormText name={nameOf('words')} label="Words, with commas between them" size="small" placeholder="complaint, legal notice" />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-              <SelectField label="Category" value={row.category} onChange={(v) => set('category', v)} options={categories.offered(row.category)} all="Leave as it is" />
-              <SelectField label="Priority" value={row.priority} onChange={(v) => set('priority', v)} options={PRIORITIES} all="Leave as it is" />
+              <FormSelect name={nameOf('category')} label="Category" size="small" options={categories.offered(form.watch(nameOf('category') as 'rules.0.category'))} none="Leave as it is" />
+              <FormSelect name={nameOf('priority')} label="Priority" size="small" options={PRIORITIES} none="Leave as it is" />
             </Stack>
-            <StaffPicker label="Give it to" value={row.assignee || null} onChange={(m) => set('assignee', m?.email ?? '')} helperText="Leave empty to keep it in the queue." />
+            <FormStaff name={nameOf('assignee')} label="Give it to" hint="Leave empty to keep it in the queue." />
           </Stack>
         )}
-      />
+      </FormRows>
     </FormDialog>
   );
 }

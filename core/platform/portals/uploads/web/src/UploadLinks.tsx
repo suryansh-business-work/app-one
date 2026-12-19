@@ -1,82 +1,59 @@
 /** Links people outside use to send files, without an account: make one, copy it once, see what came, stop it. */
 import {
-  check, type DataColumn, DataTable, errorMessage, fileSize, FormDialog, formatDateTime, notifyError, notifySuccess, Problem, request, SectionHeader, sectionPath, StatusChip,
-  type Tone, useApi, useConfirm, z,
+  type DataColumn, DataTable, errorMessage, fileSize, FormCheckboxes, FormDialog, formatDateTime, FormNumber, FormSwitch, FormText, notifyError, notifySuccess, Problem, request, rules,
+  SectionHeader, sectionPath, StatusChip, type Tone, useApi, useConfirm, useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormGroup from '@mui/material/FormGroup';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { KINDS, libraryApi, nameOf, useLibrary, type Folders, type Kind, type Names, type UploadLink, type Visibility } from './api.ts';
-import { CopyLine, FolderSelect, VisibilitySelect, whole } from './FormBits.tsx';
+import { KINDS, libraryApi, nameOf, useLibrary, type Folders, type Names, type UploadLink } from './api.ts';
+import { CopyLine, FolderSelect, visibility, VisibilitySelect } from './FormBits.tsx';
 
 const STATUS: Record<UploadLink['status'], { label: string; tone: Tone }> = {
   active: { label: 'Open', tone: 'good' }, full: { label: 'Full', tone: 'info' }, expired: { label: 'Expired', tone: 'neutral' }, revoked: { label: 'Stopped', tone: 'bad' },
 };
-const LINK = z.object({
-  title: z.string().trim().min(2, 'Say what you ask for.').max(120),
-  message: z.string().trim().max(1000),
-  kinds: z.array(z.string()).min(1, 'Choose at least one type.'),
-  maxFiles: whole(1, 100),
-  maxMb: whole(1, 200),
-  days: whole(1, 90),
+const LINK = y.object({
+  title: rules.text(120).min(2, 'Say what you ask for.'),
+  message: rules.text(1000),
+  kinds: y.array().min(1, 'Choose at least one type.'),
+  maxFiles: rules.whole(1, 100),
+  maxMb: rules.whole(1, 200),
+  days: rules.whole(1, 90),
+  folder: rules.textOrNull(),
+  visibility: visibility(),
+  askName: y.boolean(),
 });
 
 function NewLink({ onClose, onMade }: Readonly<{ onClose: () => void; onMade: (url: string) => void }>) {
   const { org } = useLibrary();
   const folders = useApi<Folders>(libraryApi(org, '/folders'));
-  const [form, setForm] = useState({ title: '', message: '', kinds: ['image', 'document'] as Kind[], maxFiles: '10', maxMb: '25', days: '7' });
-  const [folder, setFolder] = useState('');
-  const [visibility, setVisibility] = useState<Visibility>('team');
-  const [askName, setAskName] = useState(true);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (change: Partial<typeof form>) => setForm((f) => ({ ...f, ...change }));
-  const text = (key: 'title' | 'message' | 'maxFiles' | 'maxMb' | 'days', label: string, more: object = {}) => (
-    <TextField label={label} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} error={Boolean(errors[key])} helperText={errors[key]} {...more} />
-  );
+  const form = useSchemaForm(LINK, {
+    defaultValues: { title: '', message: '', kinds: ['image', 'document'], maxFiles: '10', maxMb: '25', days: '7', folder: '', visibility: 'team', askName: true },
+    onSubmit: async (body) => onMade((await request<{ url: string }>(libraryApi(org, '/links'), { method: 'POST', body })).url),
+  });
   return (
     <FormDialog
       title="New upload link"
       description="Anyone who has the link can send files until it is full, expired or stopped. They see nothing else."
       submitLabel="Make the link"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(LINK, form);
-        setErrors(checked.errors);
-        if (!checked.ok) return;
-        const made = await request<{ url: string }>(libraryApi(org, '/links'), { method: 'POST', body: { ...checked.value, folder: folder || null, visibility, askName } });
-        onMade(made.url);
-      }}
+      form={form}
     >
-      {text('title', 'What you ask for', { required: true, autoFocus: true, placeholder: 'Photos of the event' })}
-      {text('message', 'Message (optional)', { multiline: true, minRows: 2 })}
-      <FolderSelect label="Put the files in" folders={folders.data?.items ?? []} value={folder} onChange={setFolder} />
-      <VisibilitySelect value={visibility} onChange={setVisibility} without="public" />
-      <FormGroup row aria-label="What may be sent">
-        {KINDS.map((k) => (
-          <FormControlLabel
-            key={k.value}
-            label={k.many}
-            control={<Checkbox size="small" checked={form.kinds.includes(k.value)} onChange={(e) => set({ kinds: e.target.checked ? [...form.kinds, k.value] : form.kinds.filter((x) => x !== k.value) })} />}
-          />
-        ))}
-      </FormGroup>
-      {errors.kinds && <Typography variant="caption" color="error">{errors.kinds}</Typography>}
+      <FormText name="title" label="What you ask for" required autoFocus placeholder="Photos of the event" />
+      <FormText name="message" label="Message (optional)" multiline minRows={2} />
+      <FolderSelect label="Put the files in" folders={folders.data?.items ?? []} />
+      <VisibilitySelect without="public" />
+      <FormCheckboxes name="kinds" label="What may be sent" options={KINDS.map((k) => ({ value: k.value, label: k.many }))} />
       <Stack direction="row" spacing={1}>
-        {text('maxFiles', 'Files in all', { type: 'number' })}
-        {text('maxMb', 'Largest file (MB)', { type: 'number' })}
-        {text('days', 'Days it works', { type: 'number' })}
+        <FormNumber name="maxFiles" label="Files in all" />
+        <FormNumber name="maxMb" label="Largest file (MB)" />
+        <FormNumber name="days" label="Days it works" />
       </Stack>
-      <FormControlLabel control={<Switch checked={askName} onChange={(e) => setAskName(e.target.checked)} />} label="Ask for the sender’s name and email" />
+      <FormSwitch name="askName" label="Ask for the sender’s name and email" />
     </FormDialog>
   );
 }

@@ -57,7 +57,7 @@ describe('Templates', () => {
   it('makes a document with a value for each variable and opens it', async () => {
     const api = mockApi({
       [`GET ${M}/templates`]: page([offer]),
-      [`POST ${LEGAL}/templates/t1/use`]: { status: 422, body: { error: 'Check the fields', fields: { 'values.Name': 'Fill this in' } } },
+      [`POST ${LEGAL}/templates/t1/use`]: { makes: 'document', record: nda },
     });
     open();
     await userEvent.click(await screen.findByText('Offer letter'));
@@ -66,12 +66,11 @@ describe('Templates', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use it' }));
     expect(within(last()).queryByLabelText('Counterparty')).not.toBeInTheDocument();
     await userEvent.click(within(last()).getByRole('button', { name: 'Create' }));
-    expect(await within(last()).findByText('Fill this in')).toBeInTheDocument();
+    expect(await within(last()).findByText('Fill in Name')).toBeInTheDocument();
     fireEvent.change(within(last()).getByLabelText('Name'), { target: { value: 'Asha' } });
-    api.set(`POST ${LEGAL}/templates/t1/use`, { makes: 'document', record: nda });
     await userEvent.click(within(last()).getByRole('button', { name: 'Create' }));
     expect(await screen.findByText('/o/acme/documents?open=d1')).toBeInTheDocument();
-    expect(api.to(`POST ${LEGAL}/templates/t1/use`)[1]?.body).toEqual({ title: 'Offer letter', counterparty: '', values: { Name: 'Asha' } });
+    expect(api.to(`POST ${LEGAL}/templates/t1/use`)[0]?.body).toEqual({ title: 'Offer letter', counterparty: '', values: { Name: 'Asha' } });
   });
 
   it('makes a contract from the template in the address', async () => {

@@ -34,14 +34,17 @@ describe('settings', () => {
   });
 
   it('say what is wrong', async () => {
-    const api = show({ settings: settings(), mayEdit: true }, { [SAVE]: { status: 422, body: { error: 'Check the fields.', fields: { maxRunsPerDay: 'At least 1.', blocked: 'No such portal.' } } } });
+    const api = show({ settings: settings(), mayEdit: true }, { [SAVE]: { status: 422, body: { error: 'Check the fields.', fields: { blocked: 'No such portal.' } } } });
     fill(await screen.findByLabelText('Runs in 24 hours').then(() => 'Runs in 24 hours'), '0');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('At least 1.')).toBeInTheDocument();
-    expect(screen.getByText('No such portal.')).toBeInTheDocument();
+    expect(await screen.findByText(/^Enter a whole number from 1 to 1/)).toBeInTheDocument();
+    expect(api.to(SAVE)).toHaveLength(0);
+    fill('Runs in 24 hours', '10');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('No such portal.')).toBeInTheDocument();
     api.set(SAVE, () => { throw new TypeError('Offline'); });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByText('At least 1.')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('No such portal.')).not.toBeInTheDocument());
   });
 
   it('are only to read for members', async () => {

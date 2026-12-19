@@ -1,10 +1,12 @@
 /** The languages of the organization: which are on, the default, and what happens by itself. */
-import { Card, FormDialog, Loading, notifySuccess, Problem, ScrollBox, SectionHeader, t, useApi, useConfirm, usePortal } from '@dashapp/platform-ui';
+import {
+  Card, FormAutocomplete, FormCheckbox, FormDialog, FormText, Loading, msg, notifySuccess, Problem, rules, ScrollBox, SectionHeader, t, useApi, useConfirm, usePortal,
+  useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Delete from '@mui/icons-material/DeleteOutlined';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
@@ -26,46 +28,45 @@ const choiceOf = (o: Overview): Choice => ({
   languages: o.languages.map(({ code, name, nativeName, rtl, on }) => ({ code, name, nativeName, rtl, on })),
 });
 
-const BLANK: Language = { code: '', name: '', nativeName: '', rtl: false };
+const LANGUAGE = y.object({
+  own: y.boolean().default(false),
+  code: rules.text().when('own', ([own], code) => (own
+    ? code.required(msg('Enter the code.')).matches(/^[a-z]{2,3}(-[A-Z]([A-Za-z]|[A-Za-z]{3}))*$/, msg('Use a code like hi or pt-BR.')).max(15)
+    : code.required(msg('Choose a language.')))),
+  name: rules.text().when('own', ([own], name) => (own ? name.required(msg('Enter the name.')) : name)),
+  nativeName: rules.text(),
+  rtl: y.boolean().default(false),
+});
+const BLANK = { own: false, code: '', name: '', nativeName: '', rtl: false };
 
 function AddDialog({ overview, onAdd, onClose }: Readonly<{ overview: Overview; onAdd: (l: Language) => Promise<void>; onClose: () => void }>) {
-  const [picked, setPicked] = useState<Language | null>(null);
-  const [own, setOwn] = useState(false);
-  const [problem, setProblem] = useState('');
-  const language = picked ?? BLANK;
-  const set = (change: Partial<Language>) => setPicked({ ...language, ...change });
   const there = overview.languages.map((l) => l.code);
+  const form = useSchemaForm(LANGUAGE, {
+    defaultValues: BLANK,
+    onSubmit: ({ own, ...language }) => onAdd(own ? { ...language, nativeName: language.nativeName || language.name } : overview.known.find((l) => l.code === language.code)!),
+  });
+  const own = form.watch('own');
   return (
     <FormDialog
       title={t('Add a language')}
       description={t('It is on at once: people can choose it, and read English where a translation is missing.')}
       submitLabel={t('Add')}
-      disabled={!language.code.trim() || !language.name.trim()}
       onClose={onClose}
-      onFieldErrors={(fields) => setProblem(Object.values(fields).join(' '))}
-      onSubmit={() => onAdd({ code: language.code.trim(), name: language.name.trim(), nativeName: language.nativeName.trim() || language.name.trim(), rtl: language.rtl })}
+      form={form}
     >
       {own ? (
         <>
-          <TextField autoFocus required label={t('Code')} value={language.code} onChange={(e) => set({ code: e.target.value })} helperText={t('Like hi or pt-BR (ISO 639 and, where needed, the country).')} />
-          <TextField required label={t('Name in English')} value={language.name} onChange={(e) => set({ name: e.target.value })} />
-          <TextField label={t('Its own name')} value={language.nativeName} onChange={(e) => set({ nativeName: e.target.value })} helperText={t('What people see when they choose it.')} />
-          <FormControlLabel control={<Checkbox checked={language.rtl} onChange={(e) => set({ rtl: e.target.checked })} />} label={t('Written from right to left')} />
+          <FormText name="code" label={t('Code')} required autoFocus hint={t('Like hi or pt-BR (ISO 639 and, where needed, the country).')} />
+          <FormText name="name" label={t('Name in English')} required />
+          <FormText name="nativeName" label={t('Its own name')} hint={t('What people see when they choose it.')} />
+          <FormCheckbox name="rtl" label={t('Written from right to left')} />
         </>
       ) : (
-        <Autocomplete
-          options={overview.known.filter((l) => !there.includes(l.code))}
-          value={picked}
-          onChange={(_, value) => setPicked(value)}
-          getOptionLabel={languageName}
-          isOptionEqualToValue={(a, b) => a.code === b.code}
-          renderInput={(params) => <TextField {...params} autoFocus label={t('Language')} />}
-        />
+        <FormAutocomplete name="code" label={t('Language')} options={overview.known.filter((l) => !there.includes(l.code)).map((l) => ({ value: l.code, label: languageName(l) }))} />
       )}
-      <Button size="small" color="inherit" sx={{ alignSelf: 'flex-start' }} onClick={() => { setOwn(!own); setPicked(null); }}>
+      <Button size="small" color="inherit" sx={{ alignSelf: 'flex-start' }} onClick={() => form.reset({ ...BLANK, own: !own })}>
         {own ? t('Choose from the list') : t('It is not in the list')}
       </Button>
-      {problem && <FormHelperText error>{problem}</FormHelperText>}
     </FormDialog>
   );
 }

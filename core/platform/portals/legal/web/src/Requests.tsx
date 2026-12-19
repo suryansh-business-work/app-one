@@ -2,7 +2,9 @@
  * Requests to legal: what the rest of the business (or, with the public form open, anyone) asks the legal team for.
  * Each is given to somebody, answered and closed; whoever asked is emailed along the way.
  */
-import { FieldInput, FormDialog, formatDate, formatDateTime, KeyValues, LogView, StaffPicker, StatusChip, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  formatDate, formatDateTime, FormDate, FormDialog, FormRecordInput, FormStaff, FormText, KeyValues, LogView, type PortalRecord, StatusChip, usePortal, useSchemaForm,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -13,7 +15,8 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, str } from './api.ts';
-import { DAY, OptionField, Problem, toneOf, useDraft, useLabel, useModule, useOpened } from './common.tsx';
+import { OptionField, Problem, Row, toneOf, useLabel, useModule, useOpened } from './common.tsx';
+import { answerSchema, requestSchema } from './schemas.ts';
 
 const ASKS = 'legal-requests';
 
@@ -46,8 +49,9 @@ export function Requests({ title }: Readonly<{ title: string }>) {
 
 export function RequestForm({ onClose, onSaved }: Readonly<{ onClose: () => void; onSaved: (r: PortalRecord) => void }>) {
   const { org, session } = usePortal();
-  const { draft, errors, setErrors, put, text } = useDraft({
-    subject: '', kind: 'other', name: session.user.name, email: session.user.email, department: '', priority: 'normal', neededBy: '', description: '',
+  const form = useSchemaForm(requestSchema, {
+    defaultValues: { subject: '', kind: 'other', name: session.user.name, email: session.user.email, department: '', priority: 'normal', neededBy: '', description: '' },
+    onSubmit: async (values) => onSaved(await api.createRequest(org.slug, values)),
   });
   return (
     <FormDialog
@@ -57,24 +61,20 @@ export function RequestForm({ onClose, onSaved }: Readonly<{ onClose: () => void
       busyLabel="Sending…"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        onSaved(await api.createRequest(org.slug, draft));
-      }}
+      form={form}
     >
-      {text('subject', 'What do you need?')}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module={ASKS} field="kind" value={draft.kind} onChange={(v) => put('kind', v)} error={errors.kind} />
-        <OptionField module={ASKS} field="priority" value={draft.priority} onChange={(v) => put('priority', v)} error={errors.priority} />
-        {text('neededBy', 'Needed by', DAY)}
-      </Stack>
-      {text('description', 'Details', { multiline: true, minRows: 4 })}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('name', 'Asked by')}
-        {text('email', 'Email', { type: 'email' })}
-        {text('department', 'Team')}
-      </Stack>
+      <FormText name="subject" label="What do you need?" />
+      <Row>
+        <OptionField module={ASKS} field="kind" />
+        <OptionField module={ASKS} field="priority" />
+        <FormDate name="neededBy" label="Needed by" />
+      </Row>
+      <FormText name="description" label="Details" multiline minRows={4} />
+      <Row>
+        <FormText name="name" label="Asked by" />
+        <FormText name="email" label="Email" type="email" />
+        <FormText name="department" label="Team" />
+      </Row>
     </FormDialog>
   );
 }
@@ -83,13 +83,10 @@ function AnswerDialog({ ask, onClose, onSaved }: Readonly<{ ask: PortalRecord; o
   const { org } = usePortal();
   const module = useModule(ASKS);
   const v = ask.values;
-  const { draft, errors, setErrors, put, text } = useDraft({
-    status: str(v.status), priority: str(v.priority) || 'normal', assignee: str(v.assignee), answer: str(v.answer), contract: str(v.contract), document: str(v.document),
+  const form = useSchemaForm(answerSchema, {
+    defaultValues: { status: str(v.status), priority: str(v.priority) || 'normal', assignee: str(v.assignee), answer: str(v.answer), contract: str(v.contract), document: str(v.document) },
+    onSubmit: async (values) => onSaved(await api.changeRequest(org.slug, ask, values)),
   });
-  const link = (key: 'contract' | 'document') => {
-    const field = module.fields.find((f) => f.key === key);
-    return field && <FieldInput field={field} value={draft[key]} onChange={(x) => put(key, str(x))} error={errors[key]} link={ask.refs?.[key]} />;
-  };
   return (
     <FormDialog
       title="Update request"
@@ -97,20 +94,15 @@ function AnswerDialog({ ask, onClose, onSaved }: Readonly<{ ask: PortalRecord; o
       submitLabel="Save"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        onSaved(await api.changeRequest(org.slug, ask, draft));
-      }}
+      form={form}
     >
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <OptionField module={ASKS} field="status" value={draft.status} onChange={(x) => put('status', x)} error={errors.status} />
-        <OptionField module={ASKS} field="priority" value={draft.priority} onChange={(x) => put('priority', x)} error={errors.priority} />
-      </Stack>
-      <StaffPicker label="Handled by" value={draft.assignee || null} onChange={(m) => put('assignee', m?.email ?? '')} error={Boolean(errors.assignee)} helperText={errors.assignee} />
-      {text('answer', 'Answer', { multiline: true, minRows: 4, helperText: 'What the person who asked will read.' })}
-      {link('contract')}
-      {link('document')}
+      <Row>
+        <OptionField module={ASKS} field="status" />
+        <OptionField module={ASKS} field="priority" />
+      </Row>
+      <FormStaff name="assignee" label="Handled by" />
+      <FormText name="answer" label="Answer" multiline minRows={4} hint="What the person who asked will read." />
+      {module.fields.filter((f) => f.key === 'contract' || f.key === 'document').map((f) => <FormRecordInput key={f.key} field={f} link={ask.refs?.[f.key]} />)}
     </FormDialog>
   );
 }

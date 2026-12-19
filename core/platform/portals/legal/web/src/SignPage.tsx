@@ -2,20 +2,17 @@
  * The page behind an emailed link (`/s/<token>`): somebody reads a document or contract and signs it, reads a policy
  * and accepts it, or says no and why. The link of a signed copy shows the copy and its PDF.
  */
-import { formatDate, formatDateTime, Loading, useApi } from '@dashapp/platform-ui';
+import { ApiError, Form, formatDate, formatDateTime, FormCheckbox, FormSubmit, FormText, Loading, request, useApi, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState } from 'react';
 import type { SignMethod } from './api.ts';
-import { NotOpen, PaperText, PublicShell, useSend, type PublicOrg, type PublicPaper } from './publicKit.tsx';
-import { dataUrl, SignatureFields, useSignature } from './signature.tsx';
+import { NotOpen, PaperText, PublicShell, type PublicOrg, type PublicPaper } from './publicKit.tsx';
+import { acceptSchema, declineSchema, methodOf, signSchema } from './schemas.ts';
+import { dataUrl, pictureOf, SignatureFields, signatureStart } from './signature.tsx';
 
 type Asked = {
   paper: PublicPaper; name: string; email: string; designation: string; message: string; from: string;
@@ -54,87 +51,50 @@ function Signatures({ paper }: Readonly<{ paper: PublicPaper }>) {
   );
 }
 
-/** "I agree", with the error under it. */
-function Agree({ label, checked, onChange, error }: Readonly<{ label: string; checked: boolean; onChange: (on: boolean) => void; error?: string }>) {
-  return (
-    <Box>
-      <FormControlLabel control={<Checkbox checked={checked} onChange={(e) => onChange(e.target.checked)} />} label={label} />
-      {error && <FormHelperText error role="alert">{error}</FormHelperText>}
-    </Box>
-  );
-}
-
 /** Signs or accepts, or says no. `onStale` reloads the page when its text or its state is no longer the latest. */
 function AnswerForm({ token, page, onDone, onStale }: Readonly<{ token: string; page: Asked; onDone: (done: Done) => void; onStale: () => void }>) {
   const policy = page.paper.kind === 'policies';
-  const { busy, problem, setProblem, send } = useSend<Done>(`/api/signing/${encodeURIComponent(token)}`);
-  const signature = useSignature(page.name, page.designation, page.methods);
-  const [name, setName] = useState(page.name);
-  const [agree, setAgree] = useState(false);
   const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
+  const pad = useRef<HTMLCanvasElement>(null);
   const answer = async (body: object) => {
-    setErrors({});
-    const sent = await send({ fingerprint: page.paper.fingerprint, ...body });
-    if ('answer' in sent) {
-      onDone(sent.answer);
-      return;
-    }
-    setErrors(sent.fields);
-    signature.form.setErrors(sent.fields);
-    if (sent.status === 409) onStale();
-  };
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (declining) {
-      await answer({ action: 'decline', reason });
-      return;
-    }
-    if (policy) {
-      await answer({ action: 'sign', fullName: name, agree });
-      return;
-    }
     try {
-      const signed = await signature.sign();
-      if ('fields' in signed) return;
-      await answer({ action: 'sign', ...signed.by, agree, image: await dataUrl(signed.image) });
+      onDone(await request<Done>(`/api/signing/${encodeURIComponent(token)}`, { method: 'POST', body: { fingerprint: page.paper.fingerprint, ...body } }));
     } catch (e) {
-      setProblem((e as Error).message);
+      if (e instanceof ApiError && e.status === 409) onStale();
+      throw e;
     }
   };
+  const decline = useSchemaForm(declineSchema, { defaultValues: { reason: '' }, onSubmit: (values) => answer({ action: 'decline', ...values }) });
+  const accept = useSchemaForm(acceptSchema, { defaultValues: { fullName: page.name, agree: false }, onSubmit: (values) => answer({ action: 'sign', ...values }) });
+  const sign = useSchemaForm(signSchema(page.methods), {
+    defaultValues: { ...signatureStart(page.name, page.designation), agree: false },
+    onSubmit: async ({ signature, ...values }) => {
+      const method = methodOf(signature, page.methods);
+      await answer({ action: 'sign', ...values, method, image: await dataUrl(await pictureOf(signature, method, pad)) });
+    },
+  });
 
-  const yes = policy ? 'Accept' : 'Sign';
+  const title = policy ? 'Accept this policy' : 'Sign here';
   return (
-    <Stack component="form" spacing={2} noValidate onSubmit={(e) => void submit(e)} aria-label={policy ? 'Accept this policy' : 'Sign here'} sx={{ borderTop: 1, borderColor: 'divider', pt: 2, '@media print': { display: 'none' } }}>
-      <Typography variant="h2">{declining ? 'Say no' : policy ? 'Accept this policy' : 'Sign here'}</Typography>
-      {declining ? (
-        <TextField
-          label="Why?" value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={3} fullWidth
-          error={Boolean(errors.reason)} helperText={errors.reason ?? `${page.from} gets to read this.`}
-        />
-      ) : (
-        <>
-          {policy
-            ? <TextField label="Your full name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(errors.fullName)} helperText={errors.fullName} fullWidth />
-            : <SignatureFields of={signature} />}
-          <Agree
-            label={policy ? 'I have read this policy and I accept it.' : 'I have read this and I agree to sign it electronically.'}
-            checked={agree} onChange={setAgree} error={errors.agree}
-          />
-          <Typography variant="caption" color="text.secondary">
-            The time, your internet address and your browser are kept with your answer as evidence.
-          </Typography>
-        </>
-      )}
-      {problem && <Alert severity="error">{problem}</Alert>}
-      <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
-        <Button type="submit" variant="contained" color={declining ? 'error' : 'primary'} disabled={busy}>{busy ? 'Sending…' : declining ? 'Send my answer' : yes}</Button>
-        <Button color="inherit" disabled={busy} onClick={() => { setDeclining(!declining); setProblem(null); }}>{declining ? 'Go back' : 'I do not agree'}</Button>
-      </Stack>
-    </Stack>
+    <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 2, '@media print': { display: 'none' } }}>
+      <Form form={declining ? decline : policy ? accept : sign} label={title}>
+        <Typography variant="h2">{declining ? 'Say no' : title}</Typography>
+        {declining && <FormText name="reason" label="Why?" multiline minRows={3} hint={`${page.from} gets to read this.`} />}
+        {!declining && (
+          <>
+            {policy ? <FormText name="fullName" label="Your full name" autoComplete="name" /> : <SignatureFields methods={page.methods} pad={pad} />}
+            <FormCheckbox name="agree" label={policy ? 'I have read this policy and I accept it.' : 'I have read this and I agree to sign it electronically.'} />
+            <Typography variant="caption" color="text.secondary">
+              The time, your internet address and your browser are kept with your answer as evidence.
+            </Typography>
+          </>
+        )}
+        <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+          <FormSubmit color={declining ? 'error' : 'primary'} busyLabel="Sending…">{declining ? 'Send my answer' : policy ? 'Accept' : 'Sign'}</FormSubmit>
+          <Button color="inherit" onClick={() => setDeclining(!declining)}>{declining ? 'Go back' : 'I do not agree'}</Button>
+        </Stack>
+      </Form>
+    </Box>
   );
 }
 

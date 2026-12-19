@@ -1,13 +1,11 @@
 /** The transcript of a ticket or a chat: a text file, a Word file, or an email to the customer or someone else. */
-import { check, FormDialog, notifySuccess, z } from '@dashapp/platform-ui';
+import { FormDialog, FormText, notifySuccess, useSchemaForm } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
-import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { emailTranscript } from './api.ts';
-
-const toSchema = z.object({ to: z.string().trim().regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email') });
+import { transcriptSchema } from './schemas.ts';
 
 /** `path`: the ticket's or chat's own API path. */
 export function TranscriptMenu({ path, email }: Readonly<{ path: string; email: string }>) {
@@ -28,25 +26,17 @@ export function TranscriptMenu({ path, email }: Readonly<{ path: string; email: 
 }
 
 function EmailDialog({ path, email, onClose }: Readonly<{ path: string; email: string; onClose: () => void }>) {
-  const [to, setTo] = useState(email);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(transcriptSchema, {
+    defaultValues: { to: email },
+    onSubmit: async ({ to }) => {
+      const sent = await emailTranscript(path, to);
+      notifySuccess(`The transcript is on its way to ${sent.to}.`);
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title="Email the transcript"
-      description="The messages without internal notes."
-      submitLabel="Send"
-      busyLabel="Sending…"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(toSchema, { to });
-        if (!checked.ok) return { fields: checked.errors };
-        const sent = await emailTranscript(path, checked.value.to);
-        notifySuccess(`The transcript is on its way to ${sent.to}.`);
-        onClose();
-      }}
-    >
-      <TextField label="Send to" value={to} onChange={(e) => setTo(e.target.value)} size="small" error={Boolean(errors.to)} helperText={errors.to} />
+    <FormDialog form={form} title="Email the transcript" description="The messages without internal notes." submitLabel="Send" busyLabel="Sending…" onClose={onClose}>
+      <FormText name="to" label="Send to" size="small" />
     </FormDialog>
   );
 }

@@ -1,5 +1,8 @@
 /** Settings (owners and admins): the assistant, who may ask, the guard against orders in records, and the AI models. */
-import { ApiError, canManage, Card, errorMessage, Loading, notifySuccess, Problem, SectionHeader, useApi, usePortal } from '@dashapp/platform-ui';
+import {
+  canManage, Card, Form, FormField, FormNumber, FormSelect, FormSubmit, FormSwitch, FormText, Loading, notifySuccess, Problem, rules, SectionHeader, useApi, usePortal,
+  useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -7,71 +10,49 @@ import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { aiUsePath, promptPath, saveAiUse, savePrompt, saveSettings, settingsPath, sourcesPath, type AiUse, type Depth, type Prompt, type Settings as Values, type SourceList } from './api.ts';
-import { DEPTHS, PickMany, SelectField, useAct } from './common.tsx';
+import { DEPTHS, PickMany, useAct } from './common.tsx';
+
+const ids = y.array(y.string().defined()).defined();
+const SETTINGS = y.object({
+  assistantName: y.string().trim().required('Use 1 to 40 characters.').max(40, 'Use 1 to 40 characters.'), instructions: rules.text(2000),
+  suggestions: y.array(y.string().defined()).defined().transform((_, typed: string) => typed.split('\n')),
+  depth: y.string<Depth>().defined(), leaveOutSuspicious: y.boolean().defined(), membersAsk: y.boolean().defined(), memberPortals: ids,
+  dailyQuestions: rules.whole(0, 10_000), membersPublish: y.boolean().defined(), sourcesOff: ids, version: y.number().defined(),
+});
+const typed = (saved: Values) => ({ ...saved, suggestions: saved.suggestions.join('\n') });
 
 function AssistantForm({ saved, portals }: Readonly<{ saved: Values; portals: SourceList['sources'] }>) {
   const { org } = usePortal();
-  const [values, setValues] = useState(saved);
-  const [suggestions, setSuggestions] = useState(saved.suggestions.join('\n'));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
-  const set = (part: Partial<Values>) => setValues((now) => ({ ...now, ...part }));
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setErrors({});
-    setProblem('');
-    try {
-      const next = await saveSettings(org.slug, { ...values, suggestions: suggestions.split('\n') });
-      setValues(next);
-      setSuggestions(next.suggestions.join('\n'));
+  const form = useSchemaForm(SETTINGS, {
+    defaultValues: typed(saved),
+    onSubmit: async (values) => {
+      form.reset(typed(await saveSettings(org.slug, values)));
       notifySuccess('Settings saved.');
-    } catch (e) {
-      if (e instanceof ApiError) setErrors(e.fields);
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const field = (key: string, help: string) => ({ error: Boolean(errors[key]), helperText: errors[key] ?? help });
+    },
+  });
   return (
     <Card title="Assistant">
-      <Stack component="form" spacing={2} onSubmit={(e) => void submit(e)} noValidate sx={{ maxWidth: 720 }}>
-        <TextField size="small" label="Name" value={values.assistantName} onChange={(e) => set({ assistantName: e.target.value })} {...field('assistantName', 'What people ask: “Ask Intel”.')} />
-        <TextField
-          multiline minRows={3} maxRows={10} size="small" label="Instructions" value={values.instructions} onChange={(e) => set({ instructions: e.target.value })}
-          {...field('instructions', 'Tone, language and words your business uses. They never change the rules about sources and permissions.')}
+      <Form form={form} label="Assistant" sx={{ maxWidth: 720 }}>
+        <FormText name="assistantName" label="Name" hint="What people ask: “Ask Intel”." />
+        <FormText
+          name="instructions" label="Instructions" multiline minRows={3} maxRows={10}
+          hint="Tone, language and words your business uses. They never change the rules about sources and permissions."
         />
-        <TextField
-          multiline minRows={2} maxRows={8} size="small" label="Questions to start with" value={suggestions} onChange={(e) => setSuggestions(e.target.value)}
-          {...field('suggestions', 'One per line, at most 6. Empty: Intel suggests some from the sources it has.')}
-        />
-        <SelectField label="Depth of a new question" value={values.depth} onChange={(v) => set({ depth: v as Depth })} options={DEPTHS} />
+        <FormText name="suggestions" label="Questions to start with" multiline minRows={2} maxRows={8} hint="One per line, at most 6. Empty: Intel suggests some from the sources it has." />
+        <FormSelect name="depth" label="Depth of a new question" options={DEPTHS} />
         <Typography variant="subtitle2">Who may ask</Typography>
-        <FormControlLabel control={<Switch checked={values.membersAsk} onChange={(e) => set({ membersAsk: e.target.checked })} />} label="Members may ask the AI (they can always search)" />
-        <PickMany
-          label="Sources for members" none="Every portal they can open" value={values.memberPortals} onChange={(memberPortals) => set({ memberPortals })}
-          options={portals.map((p) => ({ value: p.id, label: p.name }))}
-        />
-        <TextField
-          size="small" type="number" label="Questions per person and day" value={String(values.dailyQuestions)} slotProps={{ htmlInput: { min: 0, max: 10_000 } }}
-          onChange={(e) => set({ dailyQuestions: Math.max(0, Math.trunc(Number(e.target.value))) })} {...field('dailyQuestions', '0: no limit.')}
-        />
-        <FormControlLabel
-          control={<Switch checked={values.membersPublish} onChange={(e) => set({ membersPublish: e.target.checked })} />}
-          label="Members may write library notes for everyone (if not, an owner or admin approves them)"
-        />
+        <FormSwitch name="membersAsk" label="Members may ask the AI (they can always search)" />
+        <FormField<string[]> name="memberPortals">
+          {({ value, onChange }) => <PickMany label="Sources for members" none="Every portal they can open" value={value} onChange={onChange} options={portals.map((p) => ({ value: p.id, label: p.name }))} />}
+        </FormField>
+        <FormNumber name="dailyQuestions" label="Questions per person and day" hint="0: no limit." slotProps={{ htmlInput: { min: 0, max: 10_000 } }} />
+        <FormSwitch name="membersPublish" label="Members may write library notes for everyone (if not, an owner or admin approves them)" />
         <Typography variant="subtitle2">Safety</Typography>
-        <FormControlLabel
-          control={<Switch checked={values.leaveOutSuspicious} onChange={(e) => set({ leaveOutSuspicious: e.target.checked })} />}
-          label="Leave records out of answers whose text reads like orders to an AI"
-        />
-        {problem && <Alert severity="error">{problem}</Alert>}
-        <Button type="submit" variant="contained" color="inherit" disabled={busy} sx={{ alignSelf: 'flex-start' }}>{busy ? 'Saving…' : 'Save'}</Button>
-      </Stack>
+        <FormSwitch name="leaveOutSuspicious" label="Leave records out of answers whose text reads like orders to an AI" />
+        <FormSubmit sx={{ alignSelf: 'flex-start' }} />
+      </Form>
     </Card>
   );
 }

@@ -4,8 +4,8 @@
  * one. The server checks it against the rules on the Settings page (length, formats, thumbnail, description).
  */
 import {
-  check, errorMessage, fileUrl, FormDialog, KeyValues, notifySuccess, recordApi, SectionHeader, uploadFile, useApi, useConfirm, usePortal,
-  type ColumnFilter, type PortalRecord, type RecordPage,
+  type ColumnFilter, errorMessage, type Field, fileUrl, FormDialog, FormNumber, FormRecordInput, FormSelect, FormText, KeyValues, notifySuccess, type PortalRecord, recordApi,
+  type RecordPage, SectionHeader, useApi, useConfirm, usePortal, useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -15,7 +15,6 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMemo, useRef, useState } from 'react';
 import { createLearning, deleteLearning, listPath, num, publishLearning, str, updateLearning, type LearningInput } from './api.ts';
@@ -177,18 +176,7 @@ function Preview({ id, topics, onClose, onEdit, onChanged }: Readonly<{ id: stri
   );
 }
 
-type Draft = { title: string; description: string; topic: string; language: string; videoUrl: string; durationSec: string; status: 'draft' | 'published'; sortOrder: string };
-
-const draftOf = (l: PortalRecord | null, topic: string): Draft => ({
-  title: str(l?.values.title),
-  description: str(l?.values.description),
-  topic: str(l?.values.topic) || topic,
-  language: str(l?.values.language) || 'en',
-  videoUrl: str(l?.values.videoUrl),
-  durationSec: l ? String(num(l.values.durationSec) ?? '') : '',
-  status: str(l?.values.status) === 'published' ? 'published' : 'draft',
-  sortOrder: l ? String(num(l.values.sortOrder) ?? 0) : '0',
-});
+const THUMBNAIL: Field = { key: 'thumbnail', label: 'Thumbnail', type: 'file', accept: ['image/*'], maxSizeMb: 5 };
 
 export function LearningDialog({ learning, topics, onClose, onDone }: Readonly<{
   learning: PortalRecord | null;
@@ -197,71 +185,42 @@ export function LearningDialog({ learning, topics, onClose, onDone }: Readonly<{
   onDone: () => void;
 }>) {
   const { org } = usePortal();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(learning, topics[0]?.value ?? ''));
-  const [thumbnail, setThumbnail] = useState<unknown>(learning?.values.thumbnail ?? null);
-  const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
-  const field = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={(e) => set(key)(e.target.value)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
-  const pick = async (file: File | undefined) => {
-    if (!file) return;
-    setUploading(true);
-    try {
-      setThumbnail(await uploadFile(org.slug, file, { module: 'learnings', field: 'thumbnail' }));
-      setErrors((e) => ({ ...e, thumbnail: '' }));
-    } catch (error) {
-      setErrors((e) => ({ ...e, thumbnail: errorMessage(error) }));
-    } finally {
-      setUploading(false);
-    }
-  };
-  const thumbName = typeof thumbnail === 'object' && thumbnail !== null && 'name' in thumbnail ? String((thumbnail as { name: unknown }).name) : '';
+  const v = learning?.values ?? {};
+  const form = useSchemaForm(learningSchema, {
+    defaultValues: {
+      title: str(v.title),
+      description: str(v.description),
+      topic: str(v.topic) || str(topics[0]?.value),
+      language: str(v.language) || 'en',
+      videoUrl: str(v.videoUrl),
+      durationSec: String(num(v.durationSec) ?? ''),
+      status: str(v.status) === 'published' ? 'published' : 'draft',
+      sortOrder: String(num(v.sortOrder) ?? 0),
+      thumbnail: filesOf([v.thumbnail]),
+    },
+    onSubmit: async ({ thumbnail, ...values }) => {
+      const body: LearningInput = { ...values, thumbnail: thumbnail[0] ?? null };
+      if (learning) await updateLearning(org.slug, learning.id, { ...body, version: learning.version });
+      else await createLearning(org.slug, body);
+      onDone();
+    },
+  });
 
   return (
-    <FormDialog
-      title={learning ? 'Edit learning' : 'New learning'}
-      submitLabel={learning ? 'Save' : 'Add learning'}
-      disabled={uploading}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(learningSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        const body: LearningInput = {
-          ...v,
-          durationSec: v.durationSec === '' ? 0 : Number(v.durationSec),
-          sortOrder: v.sortOrder === '' ? 0 : Number(v.sortOrder),
-          thumbnail,
-        };
-        if (learning) await updateLearning(org.slug, learning.id, { ...body, version: learning.version });
-        else await createLearning(org.slug, body);
-        onDone();
-      }}
-    >
-      {field('title', 'Title')}
+    <FormDialog form={form} title={learning ? 'Edit learning' : 'New learning'} submitLabel={learning ? 'Save' : 'Add learning'} onClose={onClose}>
+      <FormText name="title" label="Title" size="small" />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <SelectField label="Topic" value={draft.topic} onChange={set('topic')} options={topics} error={errors.topic} />
-        <SelectField label="Language" value={draft.language} onChange={set('language')} options={LANGUAGES} />
+        <FormSelect name="topic" label="Topic" size="small" options={topics} />
+        <FormSelect name="language" label="Language" size="small" options={LANGUAGES} />
       </Stack>
-      {field('videoUrl', 'Video link', { helperText: errors.videoUrl ?? 'An https link to the video file.' })}
+      <FormText name="videoUrl" label="Video link" size="small" hint="An https link to the video file." />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {field('durationSec', 'Length (seconds)', { type: 'number' })}
-        {field('sortOrder', 'Order', { type: 'number' })}
-        <SelectField label="Status" value={draft.status} onChange={set('status')} options={STATUSES} />
+        <FormNumber name="durationSec" label="Length (seconds)" size="small" />
+        <FormNumber name="sortOrder" label="Order" size="small" />
+        <FormSelect name="status" label="Status" size="small" options={STATUSES} />
       </Stack>
-      {field('description', 'Description', { multiline: true, minRows: 2 })}
-      <Box>
-        <Button component="label" size="small" disabled={uploading}>
-          {uploading ? 'Uploading…' : thumbName ? 'Change thumbnail' : 'Add thumbnail'}
-          <input hidden type="file" accept="image/*" aria-label="Thumbnail" onChange={(e) => void pick(e.target.files?.[0])} />
-        </Button>
-        {thumbName && <Typography variant="caption" sx={{ ml: 1 }}>{thumbName}</Typography>}
-        {errors.thumbnail && <Typography variant="caption" color="error" component="div">{errors.thumbnail}</Typography>}
-      </Box>
+      <FormText name="description" label="Description" size="small" multiline minRows={2} />
+      <FormRecordInput field={THUMBNAIL} module="learnings" />
     </FormDialog>
   );
 }

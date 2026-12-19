@@ -1,12 +1,12 @@
-/** What every page without sign-in shares: whose page it is, why it did not open, and sending a form. */
-import { ApiError, errorMessage, KeyValues, request } from '@dashapp/platform-ui';
+/** What every page without sign-in shares: whose page it is, why it did not open, and what somebody reads. */
+import { ApiError, KeyValues } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { str } from './api.ts';
 import { WordingView } from './wording.tsx';
 
@@ -59,25 +59,4 @@ export function PaperText({ paper, children }: Readonly<{ paper: Pick<PublicPape
       {paper.content && <WordingView content={paper.content} />}
     </Stack>
   );
-}
-
-/** Sends something: whether it is on its way, what went wrong, and the fields that did. */
-export function useSend<T>(path: string) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  /** The answer, or the error of the fields and the status. */
-  const send = async (body: unknown): Promise<{ answer: T } | { fields: Record<string, string>; status: number }> => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      return { answer: await request<T>(path, { method: 'POST', body }) };
-    } catch (e) {
-      const { fields, status } = e instanceof ApiError ? e : { fields: {}, status: 0 };
-      setProblem(Object.keys(fields).length > 0 ? 'Please check the fields marked above.' : errorMessage(e));
-      return { fields, status };
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, problem, setProblem, send };
 }

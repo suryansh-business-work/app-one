@@ -2,23 +2,21 @@
  * Templates: wording with {{variables}} that documents and contracts start from. Using one asks for a value for each
  * variable and opens the record it made.
  */
-import { FormDialog, LogView, notifySuccess, plainTextOf, sectionPath, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { FormDialog, FormSwitch, FormText, LogView, notifySuccess, plainTextOf, type PortalRecord, sectionPath, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, str } from './api.ts';
-import { Confirm, OptionField, Problem, toneOf, useDraft, useManager, useModule, useOpened } from './common.tsx';
-import { toHtml, WordingField, WordingView } from './wording.tsx';
+import { Confirm, OptionField, Problem, Row, toneOf, useManager, useModule, useOpened } from './common.tsx';
+import { fillSchema, templateSchema } from './schemas.ts';
+import { FormWording, toHtml, WordingView } from './wording.tsx';
 
 const OWN = ['today', 'organization'];
 
@@ -57,15 +55,18 @@ export function Templates({ title }: Readonly<{ title: string }>) {
 export function TemplateForm({ template, onClose, onSaved }: Readonly<{ template: PortalRecord | null; onClose: () => void; onSaved: (t: PortalRecord) => void }>) {
   const { org } = usePortal();
   const v = template?.values ?? {};
-  const { draft, errors, setErrors, put, text } = useDraft({
-    title: str(v.title),
-    makes: str(v.makes) || 'document',
-    documentType: str(v.documentType),
-    category: str(v.category) || 'other',
-    contractType: str(v.contractType) || 'other',
-    description: str(v.description),
-    content: str(v.content),
-    active: v.active !== false,
+  const form = useSchemaForm(templateSchema, {
+    defaultValues: {
+      title: str(v.title),
+      makes: str(v.makes) || 'document',
+      documentType: str(v.documentType),
+      category: str(v.category) || 'other',
+      contractType: str(v.contractType) || 'other',
+      description: str(v.description),
+      content: str(v.content),
+      active: v.active !== false,
+    },
+    onSubmit: async (values) => onSaved(await api.saveTemplate(org.slug, template, values)),
   });
   return (
     <FormDialog
@@ -73,30 +74,23 @@ export function TemplateForm({ template, onClose, onSaved }: Readonly<{ template
       submitLabel={template ? 'Save' : 'Create template'}
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        onSaved(await api.saveTemplate(org.slug, template, draft));
-      }}
+      form={form}
     >
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('title', 'Name')}
-        <OptionField module="templates" field="makes" value={draft.makes} onChange={(x) => put('makes', x)} error={errors.makes} />
-      </Stack>
-      {draft.makes === 'contract' ? (
-        <OptionField module="templates" field="contractType" value={draft.contractType} onChange={(x) => put('contractType', x)} error={errors.contractType} />
+      <Row>
+        <FormText name="title" label="Name" />
+        <OptionField module="templates" field="makes" />
+      </Row>
+      {form.watch('makes') === 'contract' ? (
+        <OptionField module="templates" field="contractType" />
       ) : (
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-          {text('documentType', 'Document type')}
-          <OptionField module="templates" field="category" value={draft.category} onChange={(x) => put('category', x)} error={errors.category} />
-        </Stack>
+        <Row>
+          <FormText name="documentType" label="Document type" />
+          <OptionField module="templates" field="category" />
+        </Row>
       )}
-      {text('description', 'When to use it', { multiline: true, minRows: 2 })}
-      <WordingField
-        label="Wording" value={draft.content} onChange={(content) => put('content', content)} error={errors.content}
-        help="Write what changes each time as {{Customer name}}. {{today}} and {{organization}} fill themselves."
-      />
-      <FormControlLabel control={<Switch checked={draft.active} onChange={(e) => put('active', e.target.checked)} />} label="In use" />
+      <FormText name="description" label="When to use it" multiline minRows={2} />
+      <FormWording name="content" label="Wording" help="Write what changes each time as {{Customer name}}. {{today}} and {{organization}} fill themselves." />
+      <FormSwitch name="active" label="In use" />
     </FormDialog>
   );
 }
@@ -107,30 +101,25 @@ export function UseDialog({ template, onClose }: Readonly<{ template: PortalReco
   const navigate = useNavigate();
   const contract = template.values.makes === 'contract';
   const names = variablesOf(str(template.values.content));
-  const [values, setValues] = useState<Record<string, string>>({});
-  const { draft, errors, setErrors, text } = useDraft({ title: str(template.values.title), counterparty: '' });
+  const form = useSchemaForm(fillSchema(names), {
+    defaultValues: { title: str(template.values.title), counterparty: '', values: Object.fromEntries(names.map((name) => [name, ''])) },
+    onSubmit: async (values) => {
+      const made = await api.useTemplate(org.slug, template.id, values);
+      notifySuccess(`Made “${str(made.record.values.title)}”.`);
+      navigate(`${sectionPath(org.slug, made.makes === 'contract' ? 'contracts' : 'documents')}?open=${encodeURIComponent(made.record.id)}`);
+    },
+  });
   return (
     <FormDialog
       title={`New ${contract ? 'contract' : 'document'} from “${str(template.values.title)}”`}
       submitLabel="Create"
       busyLabel="Creating…"
       onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        setErrors({});
-        const made = await api.useTemplate(org.slug, template.id, { ...draft, values });
-        notifySuccess(`Made “${str(made.record.values.title)}”.`);
-        navigate(`${sectionPath(org.slug, made.makes === 'contract' ? 'contracts' : 'documents')}?open=${encodeURIComponent(made.record.id)}`);
-      }}
+      form={form}
     >
-      {text('title', 'Title')}
-      {contract && text('counterparty', 'Counterparty', { helperText: 'Who the contract is with' })}
-      {names.map((name) => (
-        <TextField
-          key={name} label={name} value={values[name] ?? ''} onChange={(e) => setValues((x) => ({ ...x, [name]: e.target.value }))}
-          error={Boolean(errors[`values.${name}`])} helperText={errors[`values.${name}`]} fullWidth
-        />
-      ))}
+      <FormText name="title" label="Title" />
+      {contract && <FormText name="counterparty" label="Counterparty" hint="Who the contract is with" />}
+      {names.map((name) => <FormText key={name} name={`values.${name}`} label={name} />)}
       {names.length === 0 && <Typography variant="body2" color="text.secondary">This template asks for nothing else.</Typography>}
     </FormDialog>
   );

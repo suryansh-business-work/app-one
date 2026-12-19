@@ -90,13 +90,16 @@ describe('a schedule', () => {
     await save();
     await gone();
     expect(api.to(CREATE)[0].body).toEqual({
-      workflow: 'w1', name: 'Weekly', cron: '30 17 * * fri', zone: 'Asia/Kolkata', inputs: { amount: '7' }, startsOn: '2026-12-10', endsOn: '2026-12-31', maxRuns: 3, enabled: false, version: 0,
+      workflow: 'w1', name: 'Weekly', cron: '30 17 * * fri', zone: 'Asia/Kolkata', inputs: { amount: 7 }, startsOn: '2026-12-10', endsOn: '2026-12-31', maxRuns: 3, enabled: false, version: 0,
     });
   });
 
   it('can run every few minutes, hours, months or as written by hand', async () => {
     const api = show([], { [CREATE]: schedule('s1') });
     await open();
+    fill(/^Name/, 'Often');
+    await pick(/^Workflow/, 'Lead triage');
+    fill(/Amount/, '7');
     await pick('Runs', 'Every few minutes');
     fill('Minutes between', '10');
     await pick('Runs', 'Every hour');
@@ -114,16 +117,34 @@ describe('a schedule', () => {
   it('says what is wrong', async () => {
     const api = show([], {
       [PREVIEW]: { status: 400, body: { error: 'No such time zone.' } }, [`GET ${API}/flow-catalog`]: { ...catalog, workflows: [] },
-      [CREATE]: { status: 422, body: { error: 'Check the fields.', fields: { name: 'Give it a name.', workflow: 'Pick one.', cron: 'Not a time.', zone: 'Not a zone.', maxRuns: 'Too many.', endsOn: 'Before the first.' } } },
+      [CREATE]: schedule('s1'),
     });
     await open();
     expect(screen.getByText('Make a workflow live first.')).toBeInTheDocument();
     expect(await screen.findByText('No such time zone.')).toBeInTheDocument();
     await save();
-    for (const text of ['Give it a name.', 'Pick one.', 'Not a time.', 'Not a zone.', 'Too many.', 'Before the first.']) expect(await screen.findByText(text)).toBeInTheDocument();
+    for (const text of ['Give it a name.', 'Pick a workflow that is live.']) expect(await screen.findByText(text)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await gone();
     expect(api.to(LIST)).toHaveLength(1);
+    expect(api.to(CREATE)).toHaveLength(0);
+  });
+
+  it('keeps its days in order and shows what the server refuses', async () => {
+    const api = show([schedule('s1')], { [`PUT ${ONE}`]: { status: 422, body: { error: 'Check the fields.', fields: { cron: 'Not a time.', zone: 'Not a zone.' } } } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Change Morning' }));
+    fill('First day', '2026-12-10');
+    fill('Last day', '2026-12-09');
+    await save();
+    expect(await screen.findByText('The last day is before the first.')).toBeInTheDocument();
+    fill('Last day', '2026-12-10');
+    await save();
+    expect(await screen.findByText('Not a zone.')).toBeInTheDocument();
+    expect(screen.getByText('Not a time.')).toBeInTheDocument();
+    expect(api.to(`PUT ${ONE}`)[0].body).toMatchObject({ startsOn: '2026-12-10', endsOn: '2026-12-10' });
+    await pick('Runs', 'Written by hand');
+    fill('Minute, hour, day, month, weekday', ' ');
+    expect(await screen.findByText('Say when it runs.')).toBeInTheDocument();
   });
 
   it('is changed', async () => {

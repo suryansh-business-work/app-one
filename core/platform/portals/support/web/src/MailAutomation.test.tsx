@@ -30,7 +30,7 @@ describe('Mail automation', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText('Mailbox address'), 'help');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
-    expect(await within(dialog).findByText('Enter a valid email')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Enter a valid email address')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Mailbox address'), '@acme.com');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     await screen.findByRole('button', { name: 'Add mailbox' });

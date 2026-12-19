@@ -151,19 +151,24 @@ describe('Languages', () => {
   });
 
   it('are added from the list or by hand', async () => {
-    const api = mockApi({ [LANGUAGES]: overview(), [SAVE]: { status: 422, body: { error: 'Check the fields.', fields: { languages: '"x" is not a language code.' } } } });
+    const api = mockApi({ [LANGUAGES]: overview(), [SAVE]: { status: 422, body: { error: 'Check the fields.', fields: { languages: '"xx" is not a language code.' } } } });
     renderAt(<Languages title="Languages" />);
     await press('Add a language');
     const dialog = within(screen.getByRole('dialog', { name: 'Add a language' }));
-    expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Add' }));
+    expect(await dialog.findByText('Choose a language.')).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'It is not in the list' }));
     await userEvent.type(dialog.getByRole('textbox', { name: /Code/ }), 'x');
     await userEvent.type(dialog.getByRole('textbox', { name: /Name in English/ }), 'Own');
     await userEvent.type(dialog.getByRole('textbox', { name: /Its own name/ }), 'Owno');
     await userEvent.click(dialog.getByRole('checkbox', { name: 'Written from right to left' }));
     await userEvent.click(dialog.getByRole('button', { name: 'Add' }));
-    expect(await dialog.findByText('"x" is not a language code.')).toBeInTheDocument();
-    expect((bodies(api)[0]!.languages as unknown[]).at(-1)).toEqual({ code: 'x', name: 'Own', nativeName: 'Owno', rtl: true, on: true });
+    expect(await dialog.findByText('Use a code like hi or pt-BR.')).toBeInTheDocument();
+    expect(bodies(api)).toHaveLength(0);
+    await userEvent.type(dialog.getByRole('textbox', { name: /Code/ }), 'x');
+    await userEvent.click(dialog.getByRole('button', { name: 'Add' }));
+    expect(await dialog.findByText(/"xx" is not a language code\./)).toBeInTheDocument();
+    expect((bodies(api)[0]!.languages as unknown[]).at(-1)).toEqual({ code: 'xx', name: 'Own', nativeName: 'Owno', rtl: true, on: true });
     await userEvent.click(dialog.getByRole('button', { name: 'Choose from the list' }));
     await userEvent.click(dialog.getByRole('combobox', { name: 'Language' }));
     const options = await screen.findAllByRole('option');

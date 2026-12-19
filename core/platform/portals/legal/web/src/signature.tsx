@@ -3,7 +3,7 @@
  * fields are used in the portal and on the public signing page. Every way ends as a small JPEG on white paper, which
  * is what the signed PDF shows; the signing date is the server's, never the signer's.
  */
-import { check, formatDate } from '@dashapp/platform-ui';
+import { formatDate, FormField, FormText, useFormScope } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -14,20 +14,17 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import type { SignMethod } from './api.ts';
-import { FilePick, useDraft } from './common.tsx';
-import { signatureSchema } from './schemas.ts';
+import { FilePick, Row } from './common.tsx';
+import { IMAGE_TYPES, methodOf, type Signature } from './schemas.ts';
 
 export const METHODS: SignMethod[] = ['draw', 'type', 'upload'];
 const METHOD_LABELS: Record<SignMethod, string> = { draw: 'Draw', type: 'Type', upload: 'Upload' };
-export const MAX_BYTES = 5 * 1024 * 1024;
 const WIDTH = 520;
 const HEIGHT = 160;
 const INK = '#111111';
 const HAND = '"Segoe Script", "Brush Script MT", cursive';
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const NO_CANVAS = 'Your browser could not make the signature image. Try another browser.';
 const NO_IMAGE = 'This image could not be read. Choose another one.';
-const NEEDED = 'A signature is required';
 
 /** Initials from a full name: "Nisha Rao" → "NR". */
 export const initialsOf = (name: string): string =>
@@ -134,78 +131,68 @@ function Preview({ file }: Readonly<{ file: File }>) {
   return <Box component="img" src={url} alt="Your signature" sx={{ maxWidth: '100%', maxHeight: HEIGHT, objectFit: 'contain', alignSelf: 'flex-start', bgcolor: 'common.white', border: 1, borderColor: 'divider', borderRadius: 1 }} />;
 }
 
-export type SignedBy = { fullName: string; designation: string; initials: string; method: SignMethod };
+/** What the signature fields of a form start with. */
+export const signatureStart = (name: string, designation = '') => ({
+  fullName: name, designation, initials: initialsOf(name), signature: { method: 'draw', typed: '', drawn: false, upload: null } as Signature,
+});
 
-/** The state of the signature fields. `sign` checks them and gives who signed and the image, or the errors. */
-export function useSignature(name: string, designation = '', methods: SignMethod[] = METHODS) {
-  const form = useDraft({ fullName: name, designation, initials: initialsOf(name) });
-  const [chosen, setChosen] = useState<SignMethod>('draw');
-  const [typed, setTyped] = useState('');
-  const [drawn, setDrawn] = useState(false);
-  const [upload, setUpload] = useState<File | null>(null);
-  const canvas = useRef<HTMLCanvasElement | null>(null);
-  const method = methods.includes(chosen) ? chosen : methods[0] ?? 'draw';
+export type Pad = RefObject<HTMLCanvasElement | null>;
 
-  const problem = (): string | null => {
-    if (method === 'draw') return drawn ? null : NEEDED;
-    if (method === 'type') return typed.trim() ? null : NEEDED;
-    if (!upload) return NEEDED;
-    if (!IMAGE_TYPES.includes(upload.type)) return 'Upload a PNG, JPEG or WebP image';
-    return upload.size > MAX_BYTES ? 'The signature image must be 5 MB or smaller' : null;
-  };
-  const image = (): Promise<File> => {
-    if (method === 'upload') return uploadedOnPaper(upload as File);
-    if (method === 'type') return typedOnPaper(typed.trim());
-    // The draw tab is showing, so its canvas is mounted.
-    return onPaper((pen) => pen.drawImage(canvas.current as HTMLCanvasElement, 0, 0));
-  };
-  const sign = async (): Promise<{ by: SignedBy; image: File } | { fields: Record<string, string> }> => {
-    const checked = check(signatureSchema, form.draft);
-    const missing = problem();
-    if (!checked.ok || missing) {
-      const fields = { ...(checked.ok ? {} : checked.errors), ...(missing ? { signature: missing } : {}) };
-      form.setErrors(fields);
-      return { fields };
-    }
-    form.setErrors({});
-    return { by: { ...checked.value, method }, image: await image() };
-  };
-  return { form, method, setMethod: setChosen, typed, setTyped, setDrawn, upload, setUpload, canvas, methods, sign };
+/** The signature as an image; `pad` is the canvas of `SignatureFields`. */
+export function pictureOf(signature: Signature, method: SignMethod, pad: Pad): Promise<File> {
+  if (method === 'upload') return uploadedOnPaper(signature.upload as File);
+  if (method === 'type') return typedOnPaper(signature.typed.trim());
+  // The draw tab is showing, so its canvas is mounted.
+  return onPaper((pen) => pen.drawImage(pad.current as HTMLCanvasElement, 0, 0));
 }
 
-export function SignatureFields({ of: s }: Readonly<{ of: ReturnType<typeof useSignature> }>) {
-  const { text, errors, setErrors, draft } = s.form;
+/** The fields of `signatureSchema`. */
+export function SignatureFields({ methods, pad }: Readonly<{ methods: SignMethod[]; pad: Pad }>) {
+  const form = useFormScope();
   return (
     <>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('fullName', 'Full name', { autoComplete: 'name' })}
-        {text('designation', 'Designation', { autoComplete: 'organization-title' })}
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        {text('initials', 'Initials')}
+      <Row>
+        <FormText name="fullName" label="Full name" autoComplete="name" />
+        <FormText name="designation" label="Designation" autoComplete="organization-title" />
+      </Row>
+      <Row>
+        <FormText name="initials" label="Initials" />
         <TextField label="Signing date" value={formatDate(new Date().toISOString().slice(0, 10))} disabled helperText="Set by the server when you sign" fullWidth />
-      </Stack>
+      </Row>
       <Typography variant="subtitle2">Signature</Typography>
-      <Tabs value={s.method} onChange={(_, v: SignMethod) => { s.setMethod(v); setErrors((e) => ({ ...e, signature: '' })); }} aria-label="How to sign">
-        {s.methods.map((m) => <Tab key={m} value={m} label={METHOD_LABELS[m]} />)}
-      </Tabs>
-      {s.method === 'draw' && <DrawPad canvasRef={s.canvas} onDrawn={s.setDrawn} />}
-      {s.method === 'type' && (
-        <>
-          <TextField label="Type your signature" placeholder={draft.fullName || 'Your name'} value={s.typed} onChange={(e) => s.setTyped(e.target.value)} fullWidth />
-          {s.typed.trim() && (
-            <Box aria-hidden sx={{ fontFamily: HAND, fontStyle: 'italic', fontSize: 40, color: INK, bgcolor: 'common.white', border: 1, borderColor: 'divider', borderRadius: 1, px: 2, py: 1, overflowWrap: 'anywhere' }}>{s.typed}</Box>
-          )}
-        </>
-      )}
-      {s.method === 'upload' && (
-        <Stack spacing={1}>
-          <Box><FilePick label="Choose image" name="Signature image" accept={IMAGE_TYPES.join(',')} onPick={s.setUpload} /></Box>
-          <Typography variant="caption" color="text.secondary">{s.upload ? s.upload.name : 'PNG, JPEG or WebP, at most 5 MB.'}</Typography>
-          {s.upload && <Preview file={s.upload} />}
-        </Stack>
-      )}
-      {errors.signature && <Alert severity="error">{errors.signature}</Alert>}
+      <FormField<Signature> name="signature">
+        {({ value, onChange, error }) => {
+          const method = methodOf(value, methods);
+          return (
+            <>
+              <Tabs
+                value={method} aria-label="How to sign"
+                // The drawing goes with its canvas.
+                onChange={(_, next: SignMethod) => { form.setValue('signature', { ...value, method: next, drawn: false }); form.clearErrors('signature'); }}
+              >
+                {methods.map((m) => <Tab key={m} value={m} label={METHOD_LABELS[m]} />)}
+              </Tabs>
+              {method === 'draw' && <DrawPad canvasRef={pad} onDrawn={(drawn) => onChange({ ...value, drawn })} />}
+              {method === 'type' && (
+                <>
+                  <TextField label="Type your signature" placeholder={form.watch('fullName') || 'Your name'} value={value.typed} onChange={(e) => onChange({ ...value, typed: e.target.value })} fullWidth />
+                  {value.typed.trim() && (
+                    <Box aria-hidden sx={{ fontFamily: HAND, fontStyle: 'italic', fontSize: 40, color: INK, bgcolor: 'common.white', border: 1, borderColor: 'divider', borderRadius: 1, px: 2, py: 1, overflowWrap: 'anywhere' }}>{value.typed}</Box>
+                  )}
+                </>
+              )}
+              {method === 'upload' && (
+                <Stack spacing={1}>
+                  <Box><FilePick label="Choose image" name="Signature image" accept={IMAGE_TYPES.join(',')} onPick={(upload) => onChange({ ...value, upload })} /></Box>
+                  <Typography variant="caption" color="text.secondary">{value.upload ? value.upload.name : 'PNG, JPEG or WebP, at most 5 MB.'}</Typography>
+                  {value.upload && <Preview file={value.upload} />}
+                </Stack>
+              )}
+              {error && <Alert severity="error">{error}</Alert>}
+            </>
+          );
+        }}
+      </FormField>
     </>
   );
 }

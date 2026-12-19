@@ -2,24 +2,21 @@
  * The keys of the organization's own apps: each opens policies to accept, reports of content, or blocked accounts. A
  * key is shown once, when it is made; afterwards only its ending is known. Owners and admins make and revoke them.
  */
-import { Card, check, FormDialog, formatDateTime, notifyError, notifySuccess, useApi, usePortal } from '@dashapp/platform-ui';
+import { Card, formatDateTime, FormCheckboxes, FormDialog, FormText, notifyError, notifySuccess, useApi, usePortal, useSchemaForm } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormHelperText from '@mui/material/FormHelperText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { api, type ApiKey, type Opens } from './api.ts';
-import { Confirm, Empty, Loading, Problem, useDraft } from './common.tsx';
+import { Confirm, Empty, Loading, Problem } from './common.tsx';
 import { keySchema } from './schemas.ts';
 
-const OPENS: Array<[Opens, string]> = [
-  ['policies', 'Policies to accept'],
-  ['reports', 'Reports of content and their verdicts'],
-  ['blocks', 'Blocked accounts'],
+const OPENS: Array<{ value: Opens; label: string }> = [
+  { value: 'policies', label: 'Policies to accept' },
+  { value: 'reports', label: 'Reports of content and their verdicts' },
+  { value: 'blocks', label: 'Blocked accounts' },
 ];
 
 export function ApiKeys() {
@@ -53,7 +50,7 @@ export function ApiKeys() {
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{k.name} <Box component="span" sx={{ fontFamily: 'monospace', fontWeight: 400 }}>…{k.ending}</Box></Typography>
               <Typography variant="caption" color="text.secondary" component="div">
-                {OPENS.filter(([o]) => k.opens.includes(o)).map(([, label]) => label).join(', ')} · made by {k.createdBy} · {k.usedAt ? `last used ${formatDateTime(k.usedAt)}` : 'never used'}
+                {OPENS.filter((o) => k.opens.includes(o.value)).map((o) => o.label).join(', ')} · made by {k.createdBy} · {k.usedAt ? `last used ${formatDateTime(k.usedAt)}` : 'never used'}
               </Typography>
             </Box>
             <Button color="error" aria-label={`Revoke ${k.name}`} onClick={() => setRevoking(k)}>Revoke</Button>
@@ -75,27 +72,11 @@ export function ApiKeys() {
 
 function NewKey({ onClose, onMade }: Readonly<{ onClose: () => void; onMade: (key: string) => void }>) {
   const { org } = usePortal();
-  const { draft, errors, setErrors, put, text } = useDraft<{ name: string; opens: Opens[] }>({ name: '', opens: [] });
+  const form = useSchemaForm(keySchema, { defaultValues: { name: '', opens: [] }, onSubmit: async (values) => onMade((await api.makeKey(org.slug, values)).key) });
   return (
-    <FormDialog
-      title="New key" submitLabel="Make the key" busyLabel="Making…" onClose={onClose} onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(keySchema, draft);
-        setErrors(checked.errors);
-        if (checked.ok) onMade((await api.makeKey(org.slug, checked.value)).key);
-      }}
-    >
-      {text('name', 'Name', { helperText: 'What uses it, such as the shop app.' })}
-      <Stack component="fieldset" sx={{ border: 0, m: 0, p: 0 }}>
-        <Typography component="legend" variant="body2" color="text.secondary">What it opens</Typography>
-        {OPENS.map(([value, label]) => (
-          <FormControlLabel
-            key={value} label={label}
-            control={<Checkbox checked={draft.opens.includes(value)} onChange={(e) => put('opens', e.target.checked ? [...draft.opens, value] : draft.opens.filter((o) => o !== value))} />}
-          />
-        ))}
-        {errors.opens && <FormHelperText error>{errors.opens}</FormHelperText>}
-      </Stack>
+    <FormDialog title="New key" submitLabel="Make the key" busyLabel="Making…" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" hint="What uses it, such as the shop app." />
+      <FormCheckboxes name="opens" label="What it opens" options={OPENS} row={false} />
     </FormDialog>
   );
 }

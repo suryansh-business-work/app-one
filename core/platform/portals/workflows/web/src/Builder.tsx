@@ -1,4 +1,4 @@
-import { Card, FormDialog, request, tokens, useApi, useConfirm } from '@dashapp/platform-ui';
+import { Card, FormDialog, FormText, request, tokens, useApi, useConfirm, useSchemaForm, y } from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import Alert from '@mui/material/Alert';
@@ -76,20 +76,16 @@ function Leads({ step, drawing, catalog, disabled, onConnect, onCut }: LeadsProp
 
 /** What should change in the drawing, in plain words. */
 function AskAi({ org, drawing, onDrawn, onClose }: Readonly<{ org: string; drawing: Drawing; onDrawn: (draft: Draft) => void; onClose: () => void }>) {
-  const [text, setText] = useState('');
+  const form = useSchemaForm(y.object({ request: y.string().trim().required('Say what should change.') }), {
+    defaultValues: { request: '' },
+    onSubmit: async (asked) => {
+      onDrawn(await request<Draft>(at(org, 'flow-drafts'), { method: 'POST', body: { ...asked, drawing } }));
+      onClose();
+    },
+  });
   return (
-    <FormDialog
-      title="Change it with AI" description="Say what should be different. You see the new drawing before you save it." submitLabel="Draw" busyLabel="Drawing…"
-      onClose={onClose}
-      onSubmit={async () => {
-        onDrawn(await request<Draft>(at(org, 'flow-drafts'), { method: 'POST', body: { request: text, drawing } }));
-        onClose();
-      }}
-    >
-      <TextField
-        label="What should change" fullWidth multiline minRows={4} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder="Also send the owner an email when the amount is above 50,000."
-      />
+    <FormDialog title="Change it with AI" description="Say what should be different. You see the new drawing before you save it." submitLabel="Draw" busyLabel="Drawing…" onClose={onClose} form={form}>
+      <FormText name="request" label="What should change" multiline minRows={4} placeholder="Also send the owner an email when the amount is above 50,000." />
     </FormDialog>
   );
 }

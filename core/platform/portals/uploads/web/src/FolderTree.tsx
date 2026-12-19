@@ -2,7 +2,7 @@
  * The library's folders: pick one to see its files, and create, rename, move or delete folders. Under them, the other
  * portals with the lists their files hang on.
  */
-import { errorMessage, FormDialog, notifyError, notifySuccess, request, useConfirm } from '@dashapp/platform-ui';
+import { errorMessage, FormDialog, FormText, notifyError, notifySuccess, request, rules, useConfirm, useSchemaForm, y } from '@dashapp/platform-ui';
 import CreateNewFolder from '@mui/icons-material/CreateNewFolder';
 import FolderIcon from '@mui/icons-material/Folder';
 import MoreVert from '@mui/icons-material/MoreVert';
@@ -15,7 +15,6 @@ import ListItemText from '@mui/material/ListItemText';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
@@ -27,29 +26,23 @@ type Asked = { folder: Folder | null; name: string; parent: string };
 export type Spot = { portal: string; module: string };
 type Props = Readonly<{ folders: Folders; value: string; onPick: (id: string) => void; spot: Spot; onSpot: (spot: Spot) => void; onChanged: () => void }>;
 
+const FOLDER = y.object({ name: rules.text(80).required('Enter a name.'), parent: rules.textOrNull() });
+
 function FolderDialog({ asked, folders, onClose, onDone }: Readonly<{ asked: Asked; folders: Folder[]; onClose: () => void; onDone: () => void }>) {
   const { org } = useLibrary();
-  const [name, setName] = useState(asked.name);
-  const [parent, setParent] = useState(asked.parent);
-  const [problem, setProblem] = useState('');
   const old = asked.folder;
+  const form = useSchemaForm(FOLDER, {
+    defaultValues: { name: asked.name, parent: asked.parent },
+    onSubmit: async (body) => {
+      await (old ? request(libraryApi(org, `/folders/${old.id}`), { method: 'PUT', body }) : request(libraryApi(org, '/folders'), { method: 'POST', body }));
+      notifySuccess(old ? 'Folder saved.' : 'Folder created.');
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title={old ? `Change “${old.name}”` : 'New folder'}
-      submitLabel={old ? 'Save' : 'Create'}
-      maxWidth="xs"
-      onClose={onClose}
-      onFieldErrors={(f) => setProblem(f.name ?? '')}
-      onSubmit={async () => {
-        if (!name.trim()) return setProblem('Enter a name.');
-        const body = { name: name.trim(), parent: parent || null };
-        await (old ? request(libraryApi(org, `/folders/${old.id}`), { method: 'PUT', body }) : request(libraryApi(org, '/folders'), { method: 'POST', body }));
-        notifySuccess(old ? 'Folder saved.' : 'Folder created.');
-        onDone();
-      }}
-    >
-      <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} error={Boolean(problem)} helperText={problem} required autoFocus slotProps={{ htmlInput: { maxLength: 80 } }} />
-      <FolderSelect label="Inside" folders={folders} value={parent} onChange={setParent} without={old?.id} />
+    <FormDialog title={old ? `Change “${old.name}”` : 'New folder'} submitLabel={old ? 'Save' : 'Create'} maxWidth="xs" onClose={onClose} form={form}>
+      <FormText name="name" label="Name" required autoFocus slotProps={{ htmlInput: { maxLength: 80 } }} />
+      <FolderSelect name="parent" label="Inside" folders={folders} without={old?.id} />
     </FormDialog>
   );
 }

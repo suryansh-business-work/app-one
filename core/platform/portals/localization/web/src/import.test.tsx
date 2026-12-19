@@ -96,11 +96,15 @@ describe('Importing', () => {
   });
 
   it('tells when everything went well', async () => {
-    mockApi({ [IMPORT]: { saved: 1, same: 0, failed: [] } });
+    let resolve = (_answer: unknown) => {};
+    const promise = new Promise<unknown>((done) => { resolve = done; });
+    mockApi({ [IMPORT]: () => promise });
     renderAt(<ImportDialog language={hindi} manages onClose={() => {}} onDone={() => {}} />);
     await userEvent.upload(screen.getByLabelText('File with translations'), []);
     await choose(json({ Save: 'सहेजें' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    expect(await screen.findByRole('progressbar', { name: 'Importing' })).toBeInTheDocument();
+    resolve({ saved: 1, same: 0, failed: [] });
     expect(await screen.findByText('Saved 1, unchanged 0, refused 0.')).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
   });

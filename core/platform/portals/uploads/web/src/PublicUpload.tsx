@@ -2,13 +2,12 @@
  * The page behind an upload link (`/s/<token>`, no sign-in): who asks for files and why, what may be sent, and the
  * files on their way. It shows nothing else of the organization.
  */
-import { ColorModeProvider, errorMessage, formatDateTime, Loading, request, SectionHeader } from '@dashapp/platform-ui';
+import { ColorModeProvider, errorMessage, formatDateTime, FormScope, FormText, Loading, request, rules, SectionHeader, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
 import { KINDS, type Kind, type UploadLink } from './api.ts';
@@ -31,9 +30,11 @@ const CLOSED: Record<string, string> = {
   revoked: 'This link does not work any more. Ask for a new one.',
 };
 
+const SENDER = y.object({ name: rules.text().min(2, 'Enter your name.'), email: rules.email().required('Enter your email.') });
+
 function Sender({ token, data }: Readonly<{ token: string; data: Page['page'] }>) {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const form = useSchemaForm(SENDER, { defaultValues: { name: '', email: '' } });
+  const { name, email } = form.watch();
   const queue = useQueue(async (chosen, options) => {
     const { file } = await shrinkOnce(chosen, data.shrink);
     return send<{ name: string }>(file, throughLink({ token, name: file.name, size: file.size, senderName: name, senderEmail: email }), options);
@@ -41,7 +42,7 @@ function Sender({ token, data }: Readonly<{ token: string; data: Page['page'] }>
   // A file that can go on later keeps its place.
   const taken = queue.items.filter((i) => i.status !== 'failed' || i.kept.started).length;
   const left = data.left - taken;
-  const known = !data.askName || (name.trim().length > 1 && /^\S+@\S+\.\S+$/.test(email.trim()));
+  const known = !data.askName || SENDER.isValidSync({ name, email });
   const [tooMany, setTooMany] = useState(false);
   const sent = queue.items.filter((i) => i.status === 'done').length;
   const all = queue.items.length > 0 && sent === queue.items.length;
@@ -49,8 +50,10 @@ function Sender({ token, data }: Readonly<{ token: string; data: Page['page'] }>
     <Stack spacing={2}>
       {data.askName && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <TextField label="Your name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required fullWidth />
-          <TextField label="Your email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required fullWidth />
+          <FormScope value={form}>
+            <FormText name="name" label="Your name" autoComplete="name" required />
+            <FormText name="email" label="Your email" type="email" autoComplete="email" required />
+          </FormScope>
         </Stack>
       )}
       <DropZone

@@ -35,14 +35,18 @@ describe('Library', () => {
   }, 20_000);
 
   it('writes a note, from a text file too, and shows what is wrong', async () => {
-    const calls = mockApi({ [`GET ${API}/notes`]: list([]), [`POST ${API}/notes`]: { status: 422, body: { error: 'Check the marked fields.', fields: { title: 'Use 1 to 160 characters.', body: 'Too short.', folder: 'Too long.', tags: 'Too many.', visibility: 'Choose one.' } } }, [`GET ${API}/notes/n9`]: note('n9') });
+    const calls = mockApi({ [`GET ${API}/notes`]: list([]), [`POST ${API}/notes`]: { status: 422, body: { error: 'Check the marked fields.', fields: { title: 'Taken.', body: 'Too short.', folder: 'Too long.', tags: 'Too many.', visibility: 'Choose one.' } } }, [`GET ${API}/notes/n9`]: note('n9') });
     show();
     expect(await screen.findByText(/No notes yet/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'New note' }));
     const dialog = await screen.findByRole('dialog', { name: 'New note' });
     const ui = within(dialog);
     await userEvent.click(ui.getByRole('button', { name: 'Save' }));
-    for (const text of ['Use 1 to 160 characters.', 'Too short.', 'Too long.', 'Too many.', 'Choose one.']) expect(await ui.findByText(text)).toBeInTheDocument();
+    expect(await ui.findByText('Use 1 to 160 characters.')).toBeInTheDocument();
+    fireEvent.change(ui.getByRole('textbox', { name: 'Title' }), { target: { value: 'Refunds' } });
+    await userEvent.click(ui.getByRole('button', { name: 'Save' }));
+    for (const text of ['Taken.', 'Too short.', 'Too long.', 'Too many.', 'Choose one.']) expect(await ui.findByText(text)).toBeInTheDocument();
+    fireEvent.change(ui.getByRole('textbox', { name: 'Title' }), { target: { value: '' } });
     const input = ui.getByLabelText('File to read');
     fireEvent.change(input, { target: { files: [] } });
     await userEvent.upload(input, file('photo.txt', 'a\u0000b'));
@@ -94,6 +98,7 @@ describe('Library', () => {
     expect(ui.getByRole('switch', { name: /approves it first/ })).toBeChecked();
     await userEvent.click(ui.getByRole('combobox', { name: 'Who finds it' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Only me' }));
+    fireEvent.change(ui.getByRole('textbox', { name: 'Title' }), { target: { value: 'Mine' } });
     expect(ui.queryByRole('switch')).not.toBeInTheDocument();
     await userEvent.click(ui.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.to(`POST ${API}/notes`)).toHaveLength(1));

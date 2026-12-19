@@ -1,11 +1,13 @@
-import { Card, DataTable, FormDialog, Loading, Problem, request, SectionHeader, tokens, useApi, usePortal, type DataColumn } from '@dashapp/platform-ui';
+import {
+  Card, type DataColumn, DataTable, FormDialog, FormText, Loading, Problem, request, rules, SectionHeader, tokens, useApi, useFormField, usePortal, useSchemaForm, y,
+} from '@dashapp/platform-ui';
 import Add from '@mui/icons-material/Add';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
+import FormHelperText from '@mui/material/FormHelperText';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
@@ -17,8 +19,15 @@ import { percent, Status, statusOf, useOpened } from './common.tsx';
 import { Workflow } from './Workflow.tsx';
 
 type How = 'blank' | 'template' | 'ai';
+const NEW = y.object({
+  how: y.string<How>().defined(),
+  name: rules.text().when('how', ([how], name) => (how === 'blank' ? name.required('Give it a name.') : name)),
+  text: y.string().trim().when('how', ([how], text) => (how === 'ai' ? text.min(10, 'Say it in at least 10 characters.') : text)),
+  template: y.mixed<Template>().nullable().when('how', ([how], template) => (how === 'template' ? template.required('Pick a template.') : template)),
+});
 
-function Templates({ org, picked, onPick }: Readonly<{ org: string; picked: Template | null; onPick: (t: Template) => void }>) {
+function Templates({ org }: Readonly<{ org: string }>) {
+  const { value: picked, onChange: onPick, error: wrong } = useFormField<Template | null>('template');
   const { data, error, reload } = useApi<{ items: Template[] }>(at(org, 'flow-templates'));
   if (error) return <Problem error={error} retry={reload} />;
   if (!data) return <Loading />;
@@ -35,6 +44,7 @@ function Templates({ org, picked, onPick }: Readonly<{ org: string; picked: Temp
           </ButtonBase>
         ))}
       </Box>
+      {wrong && <FormHelperText error>{wrong}</FormHelperText>}
       {picked && <Typography variant="body2">{`It needs: ${picked.needs.join(' ')}`}</Typography>}
     </>
   );
@@ -48,60 +58,50 @@ function Preview({ org, drawing }: Readonly<{ org: string; drawing: Drawing }>) 
 /** A new draft: from a template, drawn by AI from a description, or empty. */
 function NewWorkflow({ org, onClose }: Readonly<{ org: string; onClose: () => void }>) {
   const navigate = useNavigate();
-  const [how, setHow] = useState<How>('template');
-  const [name, setName] = useState('');
-  const [text, setText] = useState('');
-  const [template, setTemplate] = useState<Template | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(NEW, {
+    defaultValues: { how: 'template' as How, name: '', text: '', template: null as Template | null },
+    onSubmit: async ({ name, text = '', template: picked }) => {
+      if (toDraw) {
+        const made = await request<Draft>(at(org, 'flow-drafts'), { method: 'POST', body: { request: text } });
+        setDraft(made);
+        form.setValue('name', name || made.name);
+        return;
+      }
+      const from = { blank: {}, template: { template: picked?.id }, ai: { drawing: draft?.drawing, description: draft?.description, goal: text.slice(0, 200) } }[how];
+      const flow = await request<Flow>(at(org, 'flows'), { method: 'POST', body: { name, ...from } });
+      navigate(flowPage(org, flow.workflow.id));
+    },
+  });
+  const [how, template] = form.watch(['how', 'template']);
   /** AI draws first; the draft is made once the person has seen it. */
   const toDraw = how === 'ai' && !draft;
-
-  const submit = async () => {
-    if (toDraw) {
-      const made = await request<Draft>(at(org, 'flow-drafts'), { method: 'POST', body: { request: text } });
-      setDraft(made);
-      setName(name || made.name);
-      return;
-    }
-    const from = {
-      blank: {}, template: { template: template?.id }, ai: { drawing: draft?.drawing, description: draft?.description, goal: text.slice(0, 200) },
-    }[how];
-    const flow = await request<Flow>(at(org, 'flows'), { method: 'POST', body: { name, ...from } });
-    navigate(flowPage(org, flow.workflow.id));
-  };
   const shown = { blank: undefined, template: template?.drawing, ai: draft?.drawing }[how];
   return (
     <FormDialog
       title="New workflow" description="It starts as a draft: nothing runs until it is live." maxWidth="lg"
       submitLabel={toDraw ? 'Draw it' : 'Create'} busyLabel={toDraw ? 'Drawing…' : 'Creating…'}
-      disabled={how === 'template' ? !template : toDraw && text.trim().length < 10}
-      onClose={onClose} onFieldErrors={setErrors} onSubmit={submit}
+      onClose={onClose} form={form}
     >
-      <Stack spacing={1.5}>
-        <ToggleButtonGroup size="small" exclusive value={how} onChange={(_, next: How | null) => setHow(next ?? how)} aria-label="Start from">
-          <ToggleButton value="template">A template</ToggleButton>
-          <ToggleButton value="ai">A description, drawn by AI</ToggleButton>
-          <ToggleButton value="blank">Nothing</ToggleButton>
-        </ToggleButtonGroup>
-        <TextField
-          size="small" fullWidth label="Name" value={name} onChange={(e) => setName(e.target.value)} required={how === 'blank'} error={Boolean(errors.name)}
-          helperText={errors.name ?? (how === 'blank' ? undefined : 'Empty: a name that fits.')}
+      <ToggleButtonGroup size="small" exclusive value={how} onChange={(_, next: How | null) => { if (next) form.setValue('how', next); }} aria-label="Start from">
+        <ToggleButton value="template">A template</ToggleButton>
+        <ToggleButton value="ai">A description, drawn by AI</ToggleButton>
+        <ToggleButton value="blank">Nothing</ToggleButton>
+      </ToggleButtonGroup>
+      <FormText name="name" label="Name" required={how === 'blank'} hint={how === 'blank' ? undefined : 'Empty: a name that fits.'} />
+      {how === 'ai' && (
+        <FormText
+          name="text" label="What should happen" multiline minRows={3} onChange={() => setDraft(null)}
+          placeholder="When a new lead comes in, let AI decide how promising it is. Email promising ones to sales, and send the others a friendly message."
         />
-        {how === 'ai' && (
-          <TextField
-            label="What should happen" fullWidth multiline minRows={3} value={text} onChange={(e) => { setText(e.target.value); setDraft(null); }}
-            placeholder="When a new lead comes in, let AI decide how promising it is. Email promising ones to sales, and send the others a friendly message."
-          />
-        )}
-        {how === 'template' && <Templates org={org} picked={template} onPick={setTemplate} />}
-        {how === 'ai' && draft && (
-          <Alert severity={draft.issues.length ? 'warning' : 'success'}>
-            {`${draft.name}: ${draft.issues.length ? `${draft.issues.length} to look at. You can fix that on the drawing.` : draft.description}`}
-          </Alert>
-        )}
-        {shown && <Preview org={org} drawing={shown} />}
-      </Stack>
+      )}
+      {how === 'template' && <Templates org={org} />}
+      {how === 'ai' && draft && (
+        <Alert severity={draft.issues.length ? 'warning' : 'success'}>
+          {`${draft.name}: ${draft.issues.length ? `${draft.issues.length} to look at. You can fix that on the drawing.` : draft.description}`}
+        </Alert>
+      )}
+      {shown && <Preview org={org} drawing={shown} />}
     </FormDialog>
   );
 }

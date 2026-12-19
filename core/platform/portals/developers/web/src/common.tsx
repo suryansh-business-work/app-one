@@ -1,7 +1,6 @@
 /** Parts the pages share: who may change things, table columns with their own cells, the scope picker and a secret shown once. */
 import {
-  canManage, errorMessage, formatDateTime, Loading, notifyError, Problem, StatusChip, useApi, usePortal,
-  type DataColumn, type Module, type PortalRecord, type Tone,
+  canManage, type DataColumn, errorMessage, formatDateTime, Loading, type Module, notifyError, type PortalRecord, Problem, StatusChip, type Tone, useApi, useFormField, usePortal,
 } from '@dashapp/platform-ui';
 import ContentCopy from '@mui/icons-material/ContentCopyOutlined';
 import Alert from '@mui/material/Alert';
@@ -79,8 +78,9 @@ export function WithCatalogue({ children }: Readonly<{ children: (c: Catalogue) 
 
 export const toggled = (all: string[], one: string): string[] => (all.includes(one) ? all.filter((x) => x !== one) : [...all, one]);
 
-/** A ticked box per scope, each with what it opens. */
-export function ScopePicker({ picked, onChange, error }: Readonly<{ picked: string[]; onChange: (scopes: string[]) => void; error?: string }>) {
+/** The form's `scopes`: a ticked box per scope, each with what it opens. */
+export function ScopePicker() {
+  const { value: picked, onChange, error } = useFormField<string[]>('scopes');
   return (
     <Box component="fieldset" sx={{ border: 0, p: 0, m: 0 }}>
       <FormLabel component="legend">Scopes</FormLabel>

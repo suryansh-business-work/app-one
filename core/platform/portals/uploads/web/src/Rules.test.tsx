@@ -12,9 +12,13 @@ const setup = (routes = {}, role: 'admin' | 'member' = 'admin') => {
 const confirm = async () => fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save rules' }));
 
 test('changes the rules of the portals', async () => {
-  const api = setup({ [`${PUT}/portals`]: { status: 422, body: { error: 'Check the rules.', fields: { imageMaxMb: 'Enter a whole number from 1 to 50 MB.', archiveFormats: 'Allow at least one format.' } } } });
+  const api = setup({ [`${PUT}/portals`]: { status: 422, body: { error: 'Check the rules.', fields: { videoMaxMb: 'Too large for this plan.' } } } });
   await screen.findByRole('region', { name: 'Rules for Portals' });
   type('Images: largest file (MB)', '');
+  click('Save rules');
+  expect(await screen.findByText('Enter a whole number from 1 to 50 MB.')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  type('Images: largest file (MB)', '20');
   type('Videos: largest file (MB)', '150');
   const archives = screen.getByRole('group', { name: 'Archives formats' });
   fireEvent.click(within(archives).getByRole('checkbox', { name: 'ZIP' }));
@@ -29,14 +33,13 @@ test('changes the rules of the portals', async () => {
   await closed();
   click('Save rules');
   await confirm();
-  expect(await screen.findByText('Enter a whole number from 1 to 50 MB.')).toBeInTheDocument();
-  expect(screen.getByText('Allow at least one format.')).toBeInTheDocument();
+  expect(await screen.findByText('Too large for this plan.')).toBeInTheDocument();
   api.set(`${PUT}/portals`, {});
   await confirm();
   await said('Upload rules saved.');
   const sent = api.to(`${PUT}/portals`)[1]!.body as { version: number; values: object };
   expect(sent.version).toBe(2);
-  expect(sent.values).toMatchObject({ imageMaxMb: '', videoMaxMb: 150, archiveFormats: ['zip'], compressImages: false, imageQuality: 60, convertTo: 'webp', trashDays: 10 });
+  expect(sent.values).toMatchObject({ imageMaxMb: 20, videoMaxMb: 150, archiveFormats: ['zip'], compressImages: false, imageQuality: 60, convertTo: 'webp', trashDays: 10 });
   expect(api.to(`GET ${LIB}/rules`)).toHaveLength(2);
 });
 

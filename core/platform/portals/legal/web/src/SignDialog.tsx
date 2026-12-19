@@ -1,8 +1,10 @@
 /** The signed-in person signs a document or contract, in one of the ways the organization allows. */
-import { FormDialog, uploadFile, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { FormDialog, uploadFile, useApi, usePortal, useSchemaForm, type PortalRecord } from '@dashapp/platform-ui';
 import Link from '@mui/material/Link';
+import { useRef } from 'react';
 import { api, str, type Standing } from './api.ts';
-import { METHODS, SignatureFields, useSignature } from './signature.tsx';
+import { methodOf, signatureSchema } from './schemas.ts';
+import { METHODS, pictureOf, SignatureFields, signatureStart } from './signature.tsx';
 
 type Props = Readonly<{
   module: 'documents' | 'contracts';
@@ -14,7 +16,16 @@ type Props = Readonly<{
 export function SignDialog({ module, record, onClose, onSigned }: Props) {
   const { org, session } = usePortal();
   const standing = useApi<Standing>(api.standing(org.slug, module, record.id));
-  const signature = useSignature(session.user.name, '', standing.data?.methods ?? METHODS);
+  const methods = standing.data?.methods ?? METHODS;
+  const pad = useRef<HTMLCanvasElement>(null);
+  const form = useSchemaForm(signatureSchema(methods), {
+    defaultValues: signatureStart(session.user.name),
+    onSubmit: async ({ signature, ...who }) => {
+      const method = methodOf(signature, methods);
+      const stored = await uploadFile(org.slug, await pictureOf(signature, method, pad), { module, field: 'signatures' });
+      onSigned(await api.sign(org.slug, module, record.id, { ...who, method, signature: { id: stored.id } }));
+    },
+  });
   const what = module === 'documents' ? 'document' : 'contract';
 
   return (
@@ -25,16 +36,10 @@ export function SignDialog({ module, record, onClose, onSigned }: Props) {
       busyLabel="Signing…"
       maxWidth="md"
       onClose={onClose}
-      onFieldErrors={signature.form.setErrors}
-      onSubmit={async () => {
-        const made = await signature.sign();
-        if ('fields' in made) return made;
-        const stored = await uploadFile(org.slug, made.image, { module, field: 'signatures' });
-        onSigned(await api.sign(org.slug, module, record.id, { ...made.by, signature: { id: stored.id } }));
-      }}
+      form={form}
     >
       <Link href={api.pdf(org.slug, module, record.id)} variant="body2">Read it as a PDF before you sign</Link>
-      <SignatureFields of={signature} />
+      <SignatureFields methods={methods} pad={pad} />
     </FormDialog>
   );
 }

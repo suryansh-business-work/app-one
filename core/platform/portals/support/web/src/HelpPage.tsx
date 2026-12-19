@@ -4,7 +4,9 @@
  * live chat, the link to one's own tickets and the urgent-help form. Open only while the switch in Settings is on.
  * `?tab=chat` opens a tab at once; the chat button adds `from`, the page it was pressed on.
  */
-import { ApiError, check, Empty, errorMessage, formatDateTime, Loading, Problem, request, useApi, useDebounced, withQuery, type z } from '@dashapp/platform-ui';
+import {
+  ApiError, Empty, Form, formatDateTime, FormSelect, FormSubmit, FormText, Loading, Problem, request, useApi, useDebounced, useSchemaForm, withQuery,
+} from '@dashapp/platform-ui';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import Accordion from '@mui/material/Accordion';
 import AccordionDetails from '@mui/material/AccordionDetails';
@@ -22,8 +24,9 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { SelectField, type Option } from './common.tsx';
+import { useState, type ReactNode } from 'react';
+import type { Option } from './common.tsx';
+import { Trap } from './publicKit.tsx';
 import { callbackSchema, myTicketsSchema, problemSchema, questionSchema, urgentSchema } from './schemas.ts';
 import { VisitorChat } from './VisitorChat.tsx';
 
@@ -253,68 +256,31 @@ type Field = { key: string; label: string; lines?: number; type?: string; option
 function SendForm({ path, intro, schema, fields, submitLabel, more, children }: Readonly<{
   path: string;
   intro?: string;
-  schema: z.ZodType;
+  schema: Parameters<typeof useSchemaForm>[0];
   fields: Field[];
   submitLabel: string;
   /** Sent with the form's values, such as a location. */
   more?: object;
   children?: ReactNode;
 }>) {
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, ''])));
-  // People never see this box; a program that fills every box gives itself away.
-  const [website, setWebsite] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ message: string; reference?: string } | null>(null);
-  const set = (key: string) => (value: string) => setValues((v) => ({ ...v, [key]: value }));
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const checked = check(schema, values);
-    setErrors(checked.errors);
-    setProblem(null);
-    if (!checked.ok) return;
-    setBusy(true);
-    try {
-      const time = values.preferredTime;
-      setDone(await request(path, { method: 'POST', body: { ...values, ...more, website, ...(time ? { preferredTime: new Date(time).toISOString() } : {}) } }));
-    } catch (error) {
-      const refused = error instanceof ApiError ? error.fields : {};
-      setErrors(refused);
-      if (!fields.some((f) => refused[f.key])) setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const form = useSchemaForm(schema, {
+    defaultValues: Object.fromEntries([...fields.map((f) => f.key), 'website'].map((key) => [key, ''])),
+    onSubmit: async ({ preferredTime: time, ...values }) => {
+      setDone(await request(path, { method: 'POST', body: { ...values, ...more, ...(time ? { preferredTime: new Date(time).toISOString() } : {}) } }));
+    },
+  });
 
   if (done) return <Alert severity="success">{done.message}{done.reference ? ` Your reference is ${done.reference}.` : ''}</Alert>;
   return (
-    <Stack component="form" noValidate spacing={1.5} onSubmit={(e: FormEvent) => void submit(e)} aria-label={submitLabel}>
+    <Form form={form} label={submitLabel} spacing={1.5}>
       {intro && <Typography variant="body2">{intro}</Typography>}
-      {fields.map((f) => f.options ? (
-        <SelectField key={f.key} label={f.label} value={values[f.key]!} onChange={set(f.key)} options={f.options} error={errors[f.key]} />
-      ) : (
-        <TextField
-          key={f.key}
-          label={f.label}
-          value={values[f.key]}
-          onChange={(e) => set(f.key)(e.target.value)}
-          size="small"
-          type={f.type}
-          slotProps={f.type ? { inputLabel: { shrink: true } } : undefined}
-          multiline={Boolean(f.lines)}
-          minRows={f.lines}
-          error={Boolean(errors[f.key])}
-          helperText={errors[f.key] ?? f.help}
-        />
-      ))}
+      {fields.map(({ key, label, lines, type, options, help }) => options
+        ? <FormSelect key={key} name={key} label={label} size="small" options={options} />
+        : <FormText key={key} name={key} label={label} size="small" type={type} slotProps={type ? { inputLabel: { shrink: true } } : undefined} multiline={Boolean(lines)} minRows={lines} hint={help} />)}
       {children}
-      <Box aria-hidden sx={{ position: 'absolute', left: -9999, width: 1, height: 1, overflow: 'hidden' }}>
-        <label>Website<input name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></label>
-      </Box>
-      {problem && <Alert severity="error">{problem}</Alert>}
-      <Box><Button type="submit" variant="contained" color="inherit" disabled={busy}>{busy ? 'Sending…' : submitLabel}</Button></Box>
-    </Stack>
+      <Trap />
+      <Box><FormSubmit busyLabel="Sending…">{submitLabel}</FormSubmit></Box>
+    </Form>
   );
 }

@@ -1,40 +1,35 @@
 /** Every bot of the organization: what it did, what keeps it from going live, copies and deletes, and the way into the builder. */
 import {
-  check, DataTable, FormDialog, notifyError, notifySuccess, Problem, Loading, SectionHeader, StatusChip, useApi, useConfirm, usePortal, z, errorMessage, type DataColumn,
+  type DataColumn, DataTable, errorMessage, FormDialog, FormText, Loading, notifyError, notifySuccess, Problem, rules, SectionHeader, StatusChip, useApi, useConfirm, usePortal,
+  useSchemaForm, y,
 } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createBot, deleteBot, duplicateBot, paths, type Bot, type BusinessNumber } from './api.ts';
 import { BotSwitch } from './BotSwitch.tsx';
 import { BotBuilder } from './Builder.tsx';
-import { BotChip, numberName, NumbersInput, str, tags, useIsAdmin } from './common.tsx';
+import { BotChip, numberName, NumbersInput, str, tags, useIsAdmin, wordsRule } from './common.tsx';
 import { StartDialog } from './StartDialog.tsx';
 
-const newBot = z.object({ name: z.string().trim().min(1, 'Name the bot.').max(200, 'Use 200 characters at most.') });
+const BOT = y.object({ name: rules.text(200).required('Name the bot.'), description: rules.text(10_000), numbers: wordsRule });
 
 function NewBotDialog({ numbers, onDone, onClose }: Readonly<{ numbers: BusinessNumber[]; onDone: (id: string) => void; onClose: () => void }>) {
   const { org } = usePortal();
-  const [form, setForm] = useState({ name: '', description: '', numbers: numbers.length === 1 ? [str(numbers[0]!.values.number)] : [] });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(BOT, {
+    defaultValues: { name: '', description: '', numbers: numbers.length === 1 ? [str(numbers[0]!.values.number)] : [] },
+    onSubmit: async (values) => onDone((await createBot(org.slug, values)).id),
+  });
   return (
     <FormDialog
-      title="New bot" submitLabel="Create" onClose={onClose} onFieldErrors={setErrors}
+      title="New bot" submitLabel="Create" onClose={onClose} form={form}
       description="It starts as a draft with a small conversation you can change. It answers nobody until you switch it on."
-      onSubmit={async () => {
-        const c = check(newBot, form);
-        setErrors(c.errors);
-        if (!c.ok) return;
-        const bot = await createBot(org.slug, { ...form, name: c.value.name });
-        onDone(bot.id);
-      }}
     >
-      <TextField size="small" label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} error={!!errors.name} helperText={errors.name} required />
-      <TextField size="small" label="What it is for" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} multiline minRows={2} />
-      <NumbersInput label="Answers on" all={numbers} value={form.numbers} onChange={(v) => setForm({ ...form, numbers: v })} error={errors.numbers} help="You can choose the numbers later too." />
+      <FormText name="name" label="Name" required />
+      <FormText name="description" label="What it is for" multiline minRows={2} />
+      <NumbersInput name="numbers" label="Answers on" all={numbers} help="You can choose the numbers later too." />
     </FormDialog>
   );
 }

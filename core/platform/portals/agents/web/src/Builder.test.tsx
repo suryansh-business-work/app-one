@@ -94,7 +94,7 @@ describe('the builder', () => {
   });
 
   it('sets when the bot answers', async () => {
-    const api = mockApi({ ...base({}, [{ node: null, message: 'Choose at least one number it answers on' }, { node: 'menu', message: 'Other' }]), [`PUT ${BOT}`]: { status: 422, body: { error: 'Some fields are not right.', fields: { testContacts: 'Write 98 with its country code.', takeoverHours: 'Use 0 to 168 hours.' } } } });
+    const api = mockApi({ ...base({}, [{ node: null, message: 'Choose at least one number it answers on' }, { node: 'menu', message: 'Other' }]), [`PUT ${BOT}`]: { status: 422, body: { error: 'Some fields are not right.', fields: { testContacts: 'Write 98 with its country code.' } } } });
     open();
     await userEvent.click(await screen.findByRole('tab', { name: 'When it answers' }));
     expect(screen.getByText('Choose at least one number it answers on')).toBeInTheDocument();
@@ -113,10 +113,14 @@ describe('the builder', () => {
     const hours = screen.getByLabelText('Quiet after a person answers (hours)');
     fireEvent.change(hours, { target: { value: '500' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Use 0 to 168 hours.')).toBeInTheDocument();
+    expect(screen.getByText('Check the marked fields under “When it answers”.')).toBeInTheDocument();
+    expect(api.to(`PUT ${BOT}`)).toHaveLength(0);
+    fireEvent.change(hours, { target: { value: '50' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Write 98 with its country code.')).toBeInTheDocument();
-    expect(screen.getByText('Use 0 to 168 hours.')).toBeInTheDocument();
     expect(api.to(`PUT ${BOT}`)[0]!.body).toMatchObject({ values: {
-      name: 'Front desk two', description: 'First', keywords: ['hi'], numbers: [], match: 'exact', interrupts: true, testMode: true, testContacts: ['98'], takeoverHours: 500,
+      name: 'Front desk two', description: 'First', keywords: ['hi'], numbers: [], match: 'exact', interrupts: true, testMode: true, testContacts: ['98'], takeoverHours: 50,
     } });
     fireEvent.change(hours, { target: { value: '' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));

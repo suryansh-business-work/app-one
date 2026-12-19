@@ -1,7 +1,7 @@
 /** Every file of the organization: folders and the other portals on the left, and the files as a table or as pictures, with search and filters. */
 import {
   type BulkAction, type DataColumn, DataTable, type FetchRows, fileSize, FormDialog, formatDateTime, notifyError, notifySuccess, Problem, request,
-  SectionHeader, sectionPath, StaffPicker, StatusChip, useApi, useDebounced, useParam, withQuery,
+  rules, SectionHeader, sectionPath, StaffPicker, StatusChip, useApi, useDebounced, useParam, useSchemaForm, withQuery, y,
 } from '@dashapp/platform-ui';
 import GridView from '@mui/icons-material/GridView';
 import TableRows from '@mui/icons-material/TableRows';
@@ -20,11 +20,11 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   bulkText, kindLabel, KINDS, LIBRARY, libraryApi, nameOf, portalName, PRIVATE_FIELDS, sidesOf, sourceLabel, SOURCES, useLibrary, VISIBILITIES, visibilityLabel,
-  type BulkResult, type FilePage, type FileRow, type Folders, type Names, type Visibility,
+  type BulkResult, type FilePage, type FileRow, type Folders, type Names,
 } from './api.ts';
 import { FileDrawer } from './FileDrawer.tsx';
 import { FolderTree, type Spot } from './FolderTree.tsx';
-import { DaysField, FolderSelect, readDays, ReasonDialog, Select, Thumb, VisibilitySelect } from './FormBits.tsx';
+import { DaysField, FolderSelect, publicDays, ReasonDialog, Select, Thumb, visibility, VisibilitySelect } from './FormBits.tsx';
 
 const MB = 1024 * 1024;
 const GRID_SIZE = 24;
@@ -49,35 +49,29 @@ export function filesQuery(f: Partial<Filters> & { folder?: string; q?: string; 
   return new URLSearchParams(Object.entries(all).filter(([, v]) => v).map(([k, v]) => [k, String(v)])).toString();
 }
 
+const BULK = y.object({ folder: rules.textOrNull(), visibility: visibility(), days: publicDays() });
 type Asked = { what: 'move' | 'share' | 'delete'; ids: string[] };
 
 function BulkDialog({ asked, folders, onClose, onDone }: Readonly<{ asked: Asked; folders: Folders; onClose: () => void; onDone: () => void }>) {
   const { org } = useLibrary();
-  const [folder, setFolder] = useState('');
-  const [visibility, setVisibility] = useState<Visibility>('team');
-  const [days, setDays] = useState('30');
-  const [problem, setProblem] = useState('');
   const count = `${asked.ids.length} ${asked.ids.length === 1 ? 'file' : 'files'}`;
   const run = async (action: object, done: string) => {
     const result = await request<BulkResult>(libraryApi(org, '/bulk'), { method: 'POST', body: { ids: asked.ids, ...action } });
     (result.failed.length ? notifyError : notifySuccess)(bulkText(done, result));
     onDone();
   };
+  const move = asked.what === 'move';
+  const form = useSchemaForm(BULK, {
+    defaultValues: { folder: '', visibility: 'team', days: '30' },
+    onSubmit: ({ folder, ...share }) => (move ? run({ action: 'move', folder }, 'Moved') : run({ action: 'share', ...share }, 'Changed')),
+  });
   if (asked.what === 'delete') {
     return <ReasonDialog title={`Move ${count} to the trash?`} description="They can be restored until the trash is emptied. Files of other portals are not deleted here." submitLabel="Delete" onClose={onClose} onSubmit={(reason) => run({ action: 'delete', reason }, 'Deleted')} />;
   }
-  const move = asked.what === 'move';
-  const save = async () => {
-    if (move) return run({ action: 'move', folder: folder || null }, 'Moved');
-    if (visibility !== 'public') return run({ action: 'share', visibility }, 'Changed');
-    const read = readDays(days);
-    setProblem(read.problem);
-    if (!read.problem) await run({ action: 'share', visibility, days: read.days }, 'Changed');
-  };
   return (
-    <FormDialog title={move ? `Move ${count}` : `Who can see ${count}`} submitLabel={move ? 'Move' : 'Save'} maxWidth="xs" onClose={onClose} onSubmit={save}>
-      {move ? <FolderSelect folders={folders.items} value={folder} onChange={setFolder} /> : <VisibilitySelect value={visibility} onChange={setVisibility} />}
-      {!move && visibility === 'public' && <DaysField value={days} onChange={setDays} problem={problem} hint="From today. After that only the team sees them." />}
+    <FormDialog title={move ? `Move ${count}` : `Who can see ${count}`} submitLabel={move ? 'Move' : 'Save'} maxWidth="xs" onClose={onClose} form={form}>
+      {move ? <FolderSelect folders={folders.items} /> : <VisibilitySelect />}
+      {!move && form.watch('visibility') === 'public' && <DaysField name="days" hint="From today. After that only the team sees them." />}
     </FormDialog>
   );
 }

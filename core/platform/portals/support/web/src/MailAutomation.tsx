@@ -4,29 +4,29 @@
  * Owners and admins change the rule in three steps: the mailbox, the reply (with a preview, worded by AI when that is
  * on), the reply time; they also keep its word rules and its incoming address (MailSorting.tsx). Below them, the latest emails with what became of each.
  */
-import { ApiError, canManage, Card, check, errorMessage, formatDateTime, FormDialog, moduleApi, request, ScrollBox, SectionHeader, sectionPath, useApi, usePortal, Wizard, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import {
+  canManage, Card, errorMessage, formatDateTime, FormDialog, FormNumber, FormSelect, FormSwitch, FormText, moduleApi, type PortalRecord, type RecordPage, request, ScrollBox,
+  SectionHeader, sectionPath, useApi, usePortal, useSchemaForm, Wizard,
+} from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { addressesPath, listPath, num, previewMail, saveMailRule, str, threadsPath, type MailSources, type MailThread } from './api.ts';
-import { Chip, Empty, Loading, Problem, SelectField } from './common.tsx';
+import { Chip, Empty, Loading, Problem } from './common.tsx';
 import { useLiveReload } from './live.ts';
 import { IncomingAddress, rowsOf, WordRules } from './MailSorting.tsx';
-import { replyTemplateSchema, slaSchema } from './schemas.ts';
+import { mailboxSchema, mailRuleSchema } from './schemas.ts';
 
 const TICKET_TYPES = [
   { value: 'support', label: 'A support ticket' },
@@ -177,23 +177,17 @@ function Threads() {
 
 function AddMailbox({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: () => void }>) {
   const { org } = usePortal();
-  const [mailbox, setMailbox] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(mailboxSchema, {
+    defaultValues: { mailbox: '', displayName: '' },
+    onSubmit: async (values) => {
+      await request(moduleApi(org.slug, 'mailboxes'), { method: 'POST', body: { values } });
+      onDone();
+    },
+  });
   return (
-    <FormDialog
-      title="Add mailbox"
-      submitLabel="Add"
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailbox.trim())) return { fields: { mailbox: 'Enter a valid email' } };
-        await request(moduleApi(org.slug, 'mailboxes'), { method: 'POST', body: { values: { mailbox: mailbox.trim(), displayName: displayName.trim() || null } } });
-        onDone();
-      }}
-    >
-      <TextField label="Mailbox address" value={mailbox} onChange={(e) => setMailbox(e.target.value)} size="small" error={Boolean(errors.mailbox)} helperText={errors.mailbox} />
-      <TextField label="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} size="small" />
+    <FormDialog form={form} title="Add mailbox" submitLabel="Add" onClose={onClose}>
+      <FormText name="mailbox" label="Mailbox address" size="small" />
+      <FormText name="displayName" label="Display name" size="small" />
     </FormDialog>
   );
 }
@@ -201,14 +195,21 @@ function AddMailbox({ onClose, onDone }: Readonly<{ onClose: () => void; onDone:
 export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord; onDone: () => void }>) {
   const { org } = usePortal();
   const v = mailbox.values;
-  const [active, setActive] = useState(v.active !== false);
-  const [ticketType, setTicketType] = useState(str(v.ticketType) || 'support');
-  const [fromInbox, setFromInbox] = useState(v.fromInbox === true);
-  const [aiEnabled, setAiEnabled] = useState(v.aiEnabled === true);
-  const [replyTemplate, setReplyTemplate] = useState(str(v.replyTemplate));
-  const [slaMinHours, setMin] = useState(String(num(v.slaMinHours) ?? 24));
-  const [slaMaxHours, setMax] = useState(String(num(v.slaMaxHours) ?? 48));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useSchemaForm(mailRuleSchema, {
+    defaultValues: {
+      active: v.active !== false,
+      fromInbox: v.fromInbox === true,
+      ticketType: str(v.ticketType) || 'support',
+      replyTemplate: str(v.replyTemplate),
+      aiEnabled: v.aiEnabled === true,
+      slaMinHours: String(num(v.slaMinHours) ?? 24),
+      slaMaxHours: String(num(v.slaMaxHours) ?? 48),
+    },
+    onSubmit: async (rule) => {
+      await saveMailRule(org.slug, mailbox.id, { ...rule, version: mailbox.version });
+      onDone();
+    },
+  });
   const [preview, setPreview] = useState<{ text: string; byAi: boolean; note?: string } | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewProblem, setPreviewProblem] = useState<string | null>(null);
@@ -217,8 +218,8 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
     setPreviewProblem(null);
     setPreviewing(true);
     try {
-      const made = await previewMail(org.slug, { mailbox: str(v.mailbox), replyTemplate, slaMinHours: Number(slaMinHours) || 24, slaMaxHours: Number(slaMaxHours) || 48, aiEnabled });
-      setPreview(made);
+      const { replyTemplate, aiEnabled, slaMinHours, slaMaxHours } = form.getValues();
+      setPreview(await previewMail(org.slug, { mailbox: str(v.mailbox), replyTemplate, slaMinHours: Number(slaMinHours) || 24, slaMaxHours: Number(slaMaxHours) || 48, aiEnabled }));
     } catch (error) {
       setPreviewProblem(errorMessage(error));
     } finally {
@@ -230,45 +231,31 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
     <Stack spacing={2}>
       <SectionHeader title={`Mail rule · ${str(v.mailbox)}`} description="What happens when an email arrives in this mailbox." />
       <Wizard
+        form={form}
         submitLabel="Save rule"
         onCancel={onDone}
-        onSubmit={async () => {
-          try {
-            await saveMailRule(org.slug, mailbox.id, {
-              replyTemplate: replyTemplate.trim(), aiEnabled, ticketType, active, fromInbox,
-              slaMinHours: Number(slaMinHours), slaMaxHours: Number(slaMaxHours), version: mailbox.version,
-            });
-          } catch (error) {
-            if (error instanceof ApiError) setErrors(error.fields);
-            throw error;
-          }
-          onDone();
-        }}
         steps={[
           {
             label: 'Mailbox',
             content: (
               <Stack spacing={1.5}>
-                <FormControlLabel control={<Switch checked={active} onChange={(e) => setActive(e.target.checked)} />} label="Answer new emails automatically" />
-                <FormControlLabel control={<Switch checked={fromInbox} onChange={(e) => setFromInbox(e.target.checked)} slotProps={{ input: { 'aria-describedby': 'from-inbox' } }} />} label="Take the emails of the connected inbox" />
-                <Typography id="from-inbox" variant="body2" color="text.secondary">
-                  Connect {str(v.mailbox)} in Integrations (Gmail or Microsoft 365) with Read incoming email on. Every new email then opens or answers a ticket. Newsletters, automatic replies and your own emails do not.
-                </Typography>
-                <SelectField label="Each new email opens" value={ticketType} onChange={setTicketType} options={TICKET_TYPES} />
+                <FormSwitch name="active" label="Answer new emails automatically" />
+                <FormSwitch
+                  name="fromInbox"
+                  label="Take the emails of the connected inbox"
+                  hint={`Connect ${str(v.mailbox)} in Integrations (Gmail or Microsoft 365) with Read incoming email on. Every new email then opens or answers a ticket. Newsletters, automatic replies and your own emails do not.`}
+                />
+                <FormSelect name="ticketType" label="Each new email opens" size="small" options={TICKET_TYPES} />
               </Stack>
             ),
           },
           {
             label: 'Reply',
-            validate: () => {
-              const checked = check(replyTemplateSchema, { replyTemplate });
-              setErrors(checked.errors);
-              return checked.ok;
-            },
+            fields: ['replyTemplate'],
             content: (
               <Stack spacing={1.5}>
-                <TextField label="Reply message" value={replyTemplate} onChange={(e) => setReplyTemplate(e.target.value)} multiline minRows={6} size="small" error={Boolean(errors.replyTemplate)} helperText={errors.replyTemplate ?? `You can use ${VARIABLES.join(' ')}`} />
-                <FormControlLabel control={<Switch checked={aiEnabled} onChange={(e) => setAiEnabled(e.target.checked)} />} label="Let AI word the reply (falls back to this message)" />
+                <FormText name="replyTemplate" label="Reply message" size="small" multiline minRows={6} hint={`You can use ${VARIABLES.join(' ')}`} />
+                <FormSwitch name="aiEnabled" label="Let AI word the reply (falls back to this message)" />
                 <Box><Button size="small" disabled={previewing} onClick={() => void showPreview()}>{previewing ? 'Writing…' : 'Preview'}</Button></Box>
                 {previewProblem && <Alert severity="error">{previewProblem}</Alert>}
                 {preview?.note && <Alert severity="warning">{preview.note}</Alert>}
@@ -283,15 +270,11 @@ export function RuleWizard({ mailbox, onDone }: Readonly<{ mailbox: PortalRecord
           },
           {
             label: 'Reply time',
-            validate: () => {
-              const checked = check(slaSchema, { slaMinHours, slaMaxHours });
-              setErrors(checked.errors);
-              return checked.ok;
-            },
+            fields: ['slaMinHours', 'slaMaxHours'],
             content: (
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <TextField label="Shortest (hours)" type="number" value={slaMinHours} onChange={(e) => setMin(e.target.value)} size="small" error={Boolean(errors.slaMinHours)} helperText={errors.slaMinHours} />
-                <TextField label="Longest (hours)" type="number" value={slaMaxHours} onChange={(e) => setMax(e.target.value)} size="small" error={Boolean(errors.slaMaxHours)} helperText={errors.slaMaxHours ?? 'The reply promises an answer within this time.'} />
+                <FormNumber name="slaMinHours" label="Shortest (hours)" size="small" />
+                <FormNumber name="slaMaxHours" label="Longest (hours)" size="small" hint="The reply promises an answer within this time." />
               </Stack>
             ),
           },

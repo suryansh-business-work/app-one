@@ -1,9 +1,8 @@
 /** Brings translations in from a file: choose it, look at it, save. */
-import { FormDialog, ScrollBox, t, tn, usePortal } from '@dashapp/platform-ui';
+import { FormCheckbox, FormDialog, ScrollBox, t, tn, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import FormHelperText from '@mui/material/FormHelperText';
 import LinearProgress from '@mui/material/LinearProgress';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -14,6 +13,8 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { languageName, reads, SOURCE, type ImportResult, type Language } from './api.ts';
 import { readFile, sendRows, type TextFile } from './textFile.ts';
+
+const IMPORT = y.object({ file: y.mixed<TextFile>().nullable(), approve: y.boolean().default(false) });
 
 type Props = Readonly<{ language: Language; manages: boolean; onClose: () => void; onDone: () => void }>;
 
@@ -30,27 +31,27 @@ function SmallTable({ label, head, rows }: Readonly<{ label: string; head: [stri
 
 export function ImportDialog({ language, manages, onClose, onDone }: Props) {
   const { org } = usePortal();
-  const [file, setFile] = useState<TextFile | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [approve, setApprove] = useState(false);
   const [done, setDone] = useState<number | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const form = useSchemaForm(IMPORT, {
+    defaultValues: { file: null as TextFile | null, approve: false },
+    onSubmit: async ({ approve }) => {
+      if (result) { onClose(); return; }
+      setDone(0);
+      setResult(await sendRows(org.slug, language.code, rows, approve, setDone));
+      onDone();
+    },
+  });
+  const file = form.watch('file');
   const rows = file?.rows ?? [];
 
   const choose = async (picked: File) => {
-    setFile(null);
-    setProblem(null);
+    form.resetField('file');
     try {
-      setFile(await readFile(org.slug, picked));
+      form.setValue('file', await readFile(org.slug, picked));
     } catch (error) {
-      setProblem((error as Error).message);
+      form.setError('file', { message: (error as Error).message });
     }
-  };
-  const submit = async () => {
-    if (result) { onClose(); return; }
-    setDone(0);
-    setResult(await sendRows(org.slug, language.code, rows, approve, setDone));
-    onDone();
   };
 
   return (
@@ -61,7 +62,7 @@ export function ImportDialog({ language, manages, onClose, onDone }: Props) {
       disabled={rows.length === 0}
       maxWidth="md"
       onClose={onClose}
-      onSubmit={submit}
+      form={form}
     >
       {!result && (
         <>
@@ -69,14 +70,14 @@ export function ImportDialog({ language, manages, onClose, onDone }: Props) {
             {t('Choose a file')}
             <input hidden type="file" accept=".csv,.xlsx,.xls,.json" aria-label={t('File with translations')} onChange={(e) => Array.from(e.target.files!).forEach((f) => void choose(f))} />
           </Button>
-          {problem && <Alert severity="error">{problem}</Alert>}
+          {form.errors.file && <FormHelperText error role="alert" sx={{ mx: 0 }}>{form.errors.file}</FormHelperText>}
           {file && rows.length === 0 && <Alert severity="info">{t('No row of this file has a translation.')}</Alert>}
           {file?.truncated && <Alert severity="warning">{t('The file is very long: only its first part was read. Import the rest as a second file.')}</Alert>}
           {rows.length > 0 && (
             <>
               <Typography variant="body2">{tn(rows.length, '{{count}} translation found.', '{{count}} translations found.')}</Typography>
               <SmallTable label={t('First rows of the file')} head={[t('English'), t('Translation')]} rows={rows.slice(0, 5).map((r) => [r.english || r.id!, reads(r.value)])} />
-              {manages && <FormControlLabel control={<Checkbox checked={approve} onChange={(e) => setApprove(e.target.checked)} />} label={t('Approve them right away')} />}
+              {manages && <FormCheckbox name="approve" label={t('Approve them right away')} />}
             </>
           )}
           {done !== null && <LinearProgress variant="determinate" value={(done / rows.length) * 100} aria-label={t('Importing')} />}
