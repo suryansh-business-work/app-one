@@ -2,7 +2,7 @@ import DarkMode from '@mui/icons-material/DarkModeOutlined';
 import LightMode from '@mui/icons-material/LightModeOutlined';
 import { Alert, Button, IconButton, Stack, Typography } from '@mui/material';
 import { useEffect, type ReactNode } from 'react';
-import { supportLabel, type PublicLoginPage } from '../../server/platform/loginPageSchemas.ts';
+import { supportLabel, type PublicLoginPage } from '../../server/platform/loginPageRules.ts';
 import { useAuth } from '../auth.tsx';
 import { useThemeMode } from '../themeMode.tsx';
 import { AuthLink, TAP } from './login/fields.tsx';

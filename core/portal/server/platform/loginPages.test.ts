@@ -179,7 +179,7 @@ test('organizations set up their own login page, and people sign in through it',
 
     const before = await db.collection('platformMembers').countDocuments();
     const stranger = await signIn('owner@beta.com');
-    assert.deepEqual((await call('GET', '/api/login-pages/acme-sons/access', { as: stranger })).body, { member: false, name: 'Acme & Sons' });
+    assert.deepEqual((await call('GET', '/api/login-pages/acme-sons/access', { as: stranger })).body, { member: false, name: 'Acme & Sons', partner: false });
     assert.equal(await db.collection('platformMembers').countDocuments(), before);
     const mine = (await call('GET', '/api/platform/me', { as: stranger })).body.orgs.map((o: { slug: string }) => o.slug);
     assert.deepEqual(mine, ['beta']);

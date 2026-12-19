@@ -1,6 +1,6 @@
 import { Box, Card, CardContent, Stack, ThemeProvider, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { LoginPanel, PublicLoginPage } from '../../../../server/platform/loginPageSchemas.ts';
+import type { LoginPanel, PublicLoginPage } from '../../../../server/platform/loginPageRules.ts';
 import { createPortalTheme, type ThemeMode } from '../../../theme.ts';
 import { useThemeMode } from '../../../themeMode.tsx';
 import { SignInFooter, signInWords } from '../../AuthShell.tsx';

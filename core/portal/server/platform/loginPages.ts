@@ -11,8 +11,9 @@ import { portalIds } from './catalog.ts';
 import { legalLinksOf, type LegalLinks } from './legalLinks.ts';
 import { DEFAULT_SETTINGS, linkFromName, linkSlugSchema, loginPageSaveSchema, type LoginPageSettings, type PublicLoginPage } from './loginPageSchemas.ts';
 import { IMAGE_PATH, loginPages, readImages, served, stamp, visitorLimit, WITHOUT_IMAGES, writePage, type ImageKind, type LoginPageDoc, type Served } from './loginPageStore.ts';
+import { partnerOrgs } from './partners.ts';
 import { portalLooks, publicPortalImage, withPortalLook } from './portalLooks.ts';
-import { isPlatformAdmin, members, orgs, type OrgDoc } from './tenants.ts';
+import { isMember, isPlatformAdmin, members, orgs, type OrgDoc } from './tenants.ts';
 
 /** One answer for "no such link", "switched off" and "suspended", so the address tells nobody which it is. */
 const notFound = () => new HttpError(404, 'Not found');
@@ -159,9 +160,11 @@ export async function publicLoginPageImage(slug: string, kind: ImageKind, ip: st
   return served(image);
 }
 
-/** Where a signed-in person goes from /login/<slug>: the organization, or `member: false` with nothing changed. */
-export async function loginAccess(slug: string, email: string): Promise<{ member: true; org: string } | { member: false; name: string }> {
+export type LoginAccess = { member: true; org: string } | { member: false; name: string; partner: boolean };
+
+/** Where a signed-in person goes from /login/<slug>: the organization, its partners to theirs, or nowhere, with nothing changed. */
+export async function loginAccess(slug: string, email: string): Promise<LoginAccess> {
   const { org } = await live(slug, { _id: 1 });
-  const member = isPlatformAdmin(email) || (await members().countDocuments({ _id: `${org._id}|${email.trim().toLowerCase()}` }, { limit: 1 })) > 0;
-  return member ? { member: true, org: org._id } : { member: false, name: org.name };
+  if (isPlatformAdmin(email) || (await isMember(email, org._id))) return { member: true, org: org._id };
+  return { member: false, name: org.name, partner: (await partnerOrgs(email)).some((p) => p.org === org._id) };
 }
