@@ -56,7 +56,7 @@ impl World {
         }
     }
 
-    async fn post(&self, who: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn post(&self, who: &str, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(who, Method::POST, path, Some(body)).await
     }
 

@@ -116,7 +116,7 @@ function DeletePerson({ actor, onClose, onDeleted }: Readonly<{ actor: string; o
       onClose={onClose}
     >
       <Loaded state={kept}>
-        {(d) => <Typography variant="body2">{`${d.events.toLocaleString()} events and ${d.sessions.toLocaleString()} visits from ${d.devices.toLocaleString()} devices.`}</Typography>}
+        {(d) => <Typography variant="body2">{`${d.events.toLocaleString()} events and ${d.sessions.toLocaleString()} visits from ${d.devices.toLocaleString()} devices${d.named ? ', and their name, email and phone number' : ''}.`}</Typography>}
       </Loaded>
       <FormText name="reason" label="Reason" hint="Like: asked to be forgotten on 12 December" required multiline minRows={2} />
     </FormDialog>
@@ -147,11 +147,12 @@ export function Profile({ actor, onClose, onDeleted }: Readonly<{ actor: string;
   const minutes = (ms: number) => Math.round(ms / 6000) / 10;
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md" aria-labelledby="profile-title">
-      <DialogTitle id="profile-title">{personLabel(actor)}</DialogTitle>
+      <DialogTitle id="profile-title">{state.data?.known?.name || personLabel(actor)}</DialogTitle>
       <DialogContent dividers>
         {asks ? <AskWhy onGiven={setWhy} /> : <Loaded state={state}>
-          {({ appTime: t, facts }) => (
+          {({ appTime: t, facts, known }) => (
             <Stack spacing={2}>
+              {known && <KeyValues columns={3} items={[['Id', actor], ['Email', known.email], ['Phone', known.phone]]} />}
               <KeyValues
                 columns={3}
                 items={[

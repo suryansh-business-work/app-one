@@ -20,8 +20,10 @@ use tower::ServiceExt;
 
 mod data;
 mod own;
+mod places;
 mod plan;
 mod saved;
+mod team;
 mod visitors;
 
 const DEFINITION: &str = include_str!("../../portal.json");

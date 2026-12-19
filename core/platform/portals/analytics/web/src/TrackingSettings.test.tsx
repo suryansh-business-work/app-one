@@ -6,7 +6,7 @@ import type { TrackingSettings as Settings } from './api.ts';
 import { API, member, show } from './fixtures.ts';
 import { TrackingSettings, utcLabel } from './TrackingSettings.tsx';
 
-const saved: Settings = { collecting: true, samplePercent: 100, excludedEvents: [], excludedPaths: ['/admin'], goalEvents: ['sign_up'], utcOffsetMinutes: null, retentionDays: null, membersSeePeople: true, reasonToOpenPeople: false };
+const saved: Settings = { collecting: true, samplePercent: 100, excludedEvents: [], excludedPaths: ['/admin'], goalEvents: ['sign_up'], utcOffsetMinutes: null, retentionDays: null, membersSeePeople: true, reasonToOpenPeople: false, keepNames: false };
 const URL = `${API}/settings`;
 
 async function choose(field: string, option: string) {
@@ -31,6 +31,7 @@ describe('TrackingSettings', () => {
     const sample = screen.getByRole('textbox', { name: 'Visitors to track (%)' });
     await userEvent.clear(sample);
     await userEvent.type(sample, '50');
+    await userEvent.click(screen.getByRole('switch', { name: /^Keep names/ }));
     await choose('Time zone of reports', 'UTC+05:30');
     await choose('Keep events and visits for', '90 days');
     await save();
@@ -39,7 +40,7 @@ describe('TrackingSettings', () => {
     await save();
     await userEvent.click(await screen.findByRole('button', { name: 'Delete older events' }));
     expect(await screen.findByText('Tracking settings saved')).toBeInTheDocument();
-    expect(api.to(`PUT ${URL}`)[0]?.body).toEqual({ collecting: true, samplePercent: 50, excludedEvents: ['ping'], excludedPaths: ['/admin'], goalEvents: ['purchase', 'booking_made'], utcOffsetMinutes: 330, retentionDays: 90, membersSeePeople: true, reasonToOpenPeople: false });
+    expect(api.to(`PUT ${URL}`)[0]?.body).toEqual({ collecting: true, samplePercent: 50, excludedEvents: ['ping'], excludedPaths: ['/admin'], goalEvents: ['purchase', 'booking_made'], utcOffsetMinutes: 330, retentionDays: 90, membersSeePeople: true, reasonToOpenPeople: false, keepNames: true });
   });
 
   it('asks before tracking stops, and needs no question to keep events longer', async () => {

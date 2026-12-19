@@ -82,7 +82,7 @@ fn said(v: &Value) -> String {
     }
 }
 
-const LABELS: [(&str, &str); 9] = [
+const LABELS: [(&str, &str); 10] = [
     ("collecting", "Tracking"),
     ("samplePercent", "Visitors tracked (%)"),
     ("excludedEvents", "Events left out"),
@@ -92,6 +92,7 @@ const LABELS: [(&str, &str); 9] = [
     ("retentionDays", "Days kept"),
     ("membersSeePeople", "Members see single people"),
     ("reasonToOpenPeople", "Reason asked before a person opens"),
+    ("keepNames", "Names, emails and phones kept"),
 ];
 
 /// What is different, in words: "Days kept: 365 to 90".

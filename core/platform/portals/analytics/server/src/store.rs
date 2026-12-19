@@ -75,6 +75,9 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     crate::activity::ensure_indexes(db).await?;
     crate::worktime::ensure_indexes(db).await?;
     crate::dashboards::ensure_indexes(db).await?;
+    crate::team_targets::ensure_indexes(db).await?;
+    crate::planner::ensure_indexes(db).await?;
+    crate::known::ensure_indexes(db).await?;
     coll(db, crate::history::VERSIONS)
         .create_index(index(doc! { "orgId": 1, "version": 1 }, true))
         .await?;

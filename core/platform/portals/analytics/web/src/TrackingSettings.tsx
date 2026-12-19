@@ -23,7 +23,7 @@ const lines = y.array(y.string().defined()).defined().transform((_, typed: strin
 const chosen = y.number().nullable().default(null);
 const schema = y.object({
   collecting: y.boolean().defined(), samplePercent: rules.whole(1, 100, 'Use 1 to 100 percent.'),
-  goalEvents: lines, excludedEvents: lines, excludedPaths: lines, utcOffsetMinutes: chosen, retentionDays: chosen, membersSeePeople: y.boolean().defined(), reasonToOpenPeople: y.boolean().defined(),
+  goalEvents: lines, excludedEvents: lines, excludedPaths: lines, utcOffsetMinutes: chosen, retentionDays: chosen, membersSeePeople: y.boolean().defined(), reasonToOpenPeople: y.boolean().defined(), keepNames: y.boolean().defined(),
 });
 
 function SettingsForm({ saved, onSaved }: Readonly<{ saved: Settings; onSaved: () => void }>) {
@@ -56,6 +56,7 @@ function SettingsForm({ saved, onSaved }: Readonly<{ saved: Settings; onSaved: (
       </Box>
       <FormSwitch name="membersSeePeople" label="Members may look at single people" hint="Off: they see reports without names, until somebody gives them access under Data access." />
       <FormSwitch name="reasonToOpenPeople" label="Ask for a reason before somebody’s page opens" hint="The audit log keeps who opened whom, when and why." />
+      <FormSwitch name="keepNames" label="Keep names, email addresses and phone numbers" hint="So that you find a person by them under Users. Your apps send them when somebody signs in. Off: what was kept is deleted." />
       <FormSubmit color="primary" sx={{ alignSelf: 'flex-start' }}>Save settings</FormSubmit>
     </Form>
   );

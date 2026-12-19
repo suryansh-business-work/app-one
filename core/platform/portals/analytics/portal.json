@@ -504,6 +504,19 @@
           "help": "A paused source keeps its data, but new events from it are refused."
         },
         {
+          "key": "googleTag",
+          "label": "Google tag",
+          "type": "text",
+          "help": "For a website: the id of its Google tag, like G-AB12CD34EF."
+        },
+        {
+          "key": "googleTagOn",
+          "label": "Load the Google tag",
+          "type": "boolean",
+          "defaultValue": false,
+          "help": "The tracking script on the site loads it, for visitors who may be tracked."
+        },
+        {
           "key": "owner",
           "label": "Owner",
           "type": "text",
@@ -1305,6 +1318,12 @@
           "help": "Email addresses mailed when it trips, then once a day while it stays tripped."
         },
         {
+          "key": "slackChannel",
+          "label": "Slack channel",
+          "type": "text",
+          "help": "A channel told at the same time, like #alerts. Connect Slack under Integrations and invite its app to the channel."
+        },
+        {
           "key": "active",
           "label": "Active",
           "type": "boolean",
@@ -1481,6 +1500,10 @@
             {
               "value": "alert",
               "label": "Alert"
+            },
+            {
+              "value": "target",
+              "label": "Target"
             }
           ]
         },
@@ -1510,6 +1533,84 @@
             {
               "value": "skipped",
               "label": "Skipped"
+            },
+            {
+              "value": "failed",
+              "label": "Failed"
+            }
+          ]
+        },
+        {
+          "key": "sentAt",
+          "label": "Sent",
+          "type": "datetime",
+          "list": true
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "alert-messages",
+      "name": "Slack notices",
+      "singular": "Slack notice",
+      "description": "Alert notices for Slack: the Communications portal hands them to Integrations, and how each went comes back here.",
+      "titleField": "subject",
+      "writes": "extension",
+      "boardField": "status",
+      "defaultSort": {
+        "field": "createdAt",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "subject",
+          "label": "Subject",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "channel",
+          "label": "Sent by",
+          "type": "text",
+          "required": true,
+          "defaultValue": "slack"
+        },
+        {
+          "key": "to",
+          "label": "Channel",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true
+        },
+        {
+          "key": "body",
+          "label": "Message",
+          "type": "longtext",
+          "required": true
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "defaultValue": "queued",
+          "list": true,
+          "filter": true,
+          "options": [
+            {
+              "value": "queued",
+              "label": "Queued"
+            },
+            {
+              "value": "sent",
+              "label": "Sent"
             },
             {
               "value": "failed",
@@ -1910,6 +2011,12 @@
       "group": "Product"
     },
     {
+      "id": "heatmaps",
+      "label": "Heatmaps",
+      "kind": "custom",
+      "group": "Product"
+    },
+    {
       "id": "funnels",
       "label": "Funnels",
       "kind": "custom",
@@ -1945,6 +2052,12 @@
       "label": "Tracking setup",
       "kind": "custom",
       "module": "sources",
+      "group": "Product"
+    },
+    {
+      "id": "google-tags",
+      "label": "Google tags",
+      "kind": "custom",
       "group": "Product"
     },
     {
@@ -1999,6 +2112,18 @@
       "group": "Business"
     },
     {
+      "id": "team-targets",
+      "label": "Team targets",
+      "kind": "custom",
+      "group": "Targets"
+    },
+    {
+      "id": "planner",
+      "label": "Growth planner",
+      "kind": "custom",
+      "group": "Targets"
+    },
+    {
       "id": "testing",
       "label": "Testing",
       "kind": "custom",
@@ -2046,6 +2171,13 @@
       "kind": "module",
       "module": "deliveries",
       "group": "Settings"
+    },
+    {
+      "id": "slack-notices",
+      "label": "Slack notices",
+      "kind": "module",
+      "module": "alert-messages",
+      "group": "Settings"
     }
   ],
   "subscribe": [
@@ -2087,6 +2219,26 @@
       "module": "deliveries",
       "set": {
         "status": "$values.status",
+        "error": "$values.error"
+      }
+    },
+    {
+      "on": "communications.slack-messages.updated",
+      "when": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "sent",
+            "failed"
+          ]
+        }
+      ],
+      "action": "update",
+      "module": "alert-messages",
+      "set": {
+        "status": "$values.status",
+        "sentAt": "$values.sentAt",
         "error": "$values.error"
       }
     },

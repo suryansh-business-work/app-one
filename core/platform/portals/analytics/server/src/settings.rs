@@ -5,6 +5,7 @@
 use crate::boards::{PURCHASE, SIGN_UP};
 use crate::history::{self, Plan, What};
 use crate::ingest::is_event_name;
+use crate::known;
 use crate::period::DAY_MS;
 use crate::store::{self, EVENTS, SESSIONS};
 use mongodb::Database;
@@ -42,6 +43,9 @@ pub struct Settings {
     pub members_see_people: bool,
     /// Who opens one person's page says why; the audit trail keeps it.
     pub reason_to_open_people: bool,
+    /// The names, email addresses and phone numbers the apps send with a person's id are kept, to find people by
+    /// (known.rs). Off, what was kept is deleted.
+    pub keep_names: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +60,7 @@ impl Default for Settings {
             retention_days: None,
             members_see_people: true,
             reason_to_open_people: false,
+            keep_names: false,
         }
     }
 }
@@ -169,7 +174,9 @@ pub async fn sweep(
     org: &str,
     now: i64,
 ) -> Result<(u64, u64), mongodb::error::Error> {
-    let Some(days) = load(db, org).await?.retention_days else {
+    let settings = load(db, org).await?;
+    known::sweep(db, org, &settings, now).await?;
+    let Some(days) = settings.retention_days else {
         return Ok((0, 0));
     };
     let cutoff = DateTime::from_millis(now - days * DAY_MS);

@@ -221,6 +221,8 @@ export type TimeSpentAnswer = {
   };
 };
 
+/** What apps told about a person, when the organization keeps it. */
+export type KnownPerson = { name: string; email: string; phone: string };
 export type UserRow = {
   actor: string;
   signedIn: boolean;
@@ -229,6 +231,7 @@ export type UserRow = {
   firstSeenAt: string;
   lastSeenAt: string;
   lastPlatform: string;
+  known?: KnownPerson | null;
 };
 export type UsersAnswer = { window: Window; total: number; users: UserRow[]; truncated: boolean };
 export type AppTime = {
@@ -263,8 +266,8 @@ export type Facts = {
   firstSource: string;
 };
 /** How much is kept about a person, before deleting it. */
-export type PersonData = { person: string; events: number; sessions: number; devices: number };
-export type ProfileAnswer = { actor: string; signedIn: boolean; facts: Facts | null; appTime: AppTime; sessions: SessionItem[]; events: EventItem[] };
+export type PersonData = { person: string; events: number; sessions: number; devices: number; /** Their name, email or phone number is kept too. */ named?: boolean };
+export type ProfileAnswer = { actor: string; signedIn: boolean; facts: Facts | null; appTime: AppTime; sessions: SessionItem[]; events: EventItem[]; known?: KnownPerson | null };
 
 export type IngestKey = {
   id: string;
@@ -324,6 +327,28 @@ export type TrackingSettings = {
   membersSeePeople: boolean;
   /** Who opens one person's page says why; the audit log keeps it. */
   reasonToOpenPeople: boolean;
+  /** Keeps the name, email and phone number apps send, to find people by them. */
+  keepNames: boolean;
+};
+
+/** Where one screen is clicked and how far it is seen. Rows and columns count from 0, at the top left. */
+export type Heat = {
+  clicks: number;
+  cells: Array<{ row: number; column: number; clicks: number; share: number; element: string }>;
+  /** Visits whose scrolling is known. */
+  visits: number;
+  averageDepth: number | null;
+  reach: Array<{ depth: number; visits: number; share: number }>;
+};
+export type HeatmapAnswer = {
+  window: Window;
+  screens: string[];
+  screen: string;
+  columns: number;
+  rows: number;
+  heat: Heat;
+  compared: Heat | null;
+  difference: Array<{ row: number; column: number; points: number }> | null;
 };
 
 export type TrackingRule = {

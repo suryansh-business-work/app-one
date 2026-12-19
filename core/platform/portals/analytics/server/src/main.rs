@@ -14,12 +14,17 @@ mod dashboards;
 mod erase;
 mod explain;
 mod explorer;
+mod formula;
+mod google;
 mod habits;
 mod health;
+mod heatmap;
 mod history;
 mod ingest;
 mod insights;
 mod intake;
+mod kept;
+mod known;
 mod letter;
 mod live;
 mod mails;
@@ -27,11 +32,13 @@ mod mcp;
 mod mcp_boards;
 mod mcp_data;
 mod mcp_plan;
+mod mcp_targets;
 mod metrics;
 mod notes;
 mod paths;
 mod period;
 mod plan;
+mod planner;
 mod predictions;
 mod product;
 mod reports;
@@ -39,7 +46,9 @@ mod routes;
 mod rules;
 mod settings;
 mod store;
+mod target_reminders;
 mod targets;
+mod team_targets;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -97,14 +106,15 @@ async fn sweep(records: &Records) -> Result<(), String> {
     Ok(())
 }
 
-/// One pass of the scheduler: every due alert, then every due mail.
+/// One pass of the scheduler: every due alert, then every due mail and target reminder.
 pub async fn tick(records: &Records, origin: &str) -> (usize, usize) {
     let now = store::now();
     let origin = origin.trim_end_matches('/').to_owned();
     let link = |org: &str| format!("{origin}/o/{org}");
     let checked = alerts::check_due(records, now, link).await;
     let sent = mails::run_due(records, now, link).await;
-    (checked, sent)
+    let reminded = target_reminders::run_due(records, now, link).await;
+    (checked, sent + reminded)
 }
 
 impl Extension for Analytics {
@@ -170,6 +180,10 @@ impl Extension for Analytics {
             let saved = matches!(draft.kind, WriteKind::Create | WriteKind::Update);
             if draft.module == "alerts" && saved {
                 dashboards::check_alert(records, draft).await?;
+                alerts::check_channel(draft)?;
+            }
+            if draft.module == "sources" && saved {
+                google::check_source(draft)?;
             }
             Ok(())
         })
