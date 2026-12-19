@@ -1,7 +1,7 @@
 //! MCP tools for help tickets, policies to accept and tracked hours (see `mcp.rs`).
 
 use super::{IdArgs, MonthArgs, NoArgs, me, shown};
-use crate::{policies, tickets, tracked};
+use crate::{policies, signing, tickets, tracked};
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
 
@@ -152,7 +152,7 @@ fn papers() -> Vec<McpTool> {
         McpTool::read(
             "list_my_policies",
             "The company's policies, which of them wait for you to accept them, and the documents and contracts Legal \
-             asked you to sign (those are signed with the link in Legal's email).",
+             asked you to sign (people sign those themselves, on the portal's page or with the link in Legal's email).",
             |c: ToolCall, _: NoArgs| async move { policies::page(&me(&c)?).await },
         ),
         McpTool::read(
@@ -172,6 +172,12 @@ fn papers() -> Vec<McpTool> {
             },
         )
         .confirmed(),
+        McpTool::read(
+            "read_paper",
+            "One document or contract Legal asked you to sign, with its wording. Signing and declining are done on the \
+             portal's page only.",
+            |c: ToolCall, a: IdArgs| async move { signing::read(&me(&c)?, &a.id).await },
+        ),
         McpTool::read(
             "get_my_tracked_hours",
             "A month of the hours the Time Tracker counted for you, by day, with the target. Screenshots stay there.",

@@ -2,7 +2,7 @@
 //! holds the records, which HR's events keep filled; this crate adds what acts on the signed-in person's own records
 //! across modules: the home page, leave with the days counted and a manager's answer, the calendar, contact details,
 //! target reports, bank-account changes, expense claims, goals, reviews, trainings, documents, attendance, checklists,
-//! announcements, requests, help tickets, policies to accept, tracked hours, a manager's team and hand-overs, notices and reminders, and the same as MCP tools.
+//! announcements, requests, help tickets, policies to accept, papers to sign, tracked hours, a manager's team and hand-overs, notices and reminders, and the same as MCP tools.
 
 #[cfg(test)]
 mod about_tests;
@@ -33,6 +33,9 @@ mod routes;
 mod routes_desk;
 mod routes_people;
 mod rules;
+mod signing;
+#[cfg(test)]
+mod signing_tests;
 mod store;
 mod targets;
 mod team;
@@ -166,6 +169,7 @@ impl Extension for Employee {
                 news::ensure_indexes(records).await,
                 people::ensure_indexes(records).await,
                 policies::ensure_indexes(records).await,
+                signing::ensure_indexes(records).await,
                 tickets::ensure_indexes(records).await,
                 tracked::ensure_indexes(records).await,
             ] {

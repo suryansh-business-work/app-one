@@ -67,6 +67,14 @@ export const acceptSchema = y.object({
   signedName: rules.text(120).required('Type your name to sign.'),
 });
 
+export const signSchema = y.object({
+  agree: y.boolean().required().oneOf([true], 'Read it first, then tick this.'),
+  signedName: rules.text(160).required('Type your name to sign.'),
+  designation: rules.text(160).required('Say what you are here, such as your job title.'),
+  initials: rules.text(12).required('Type your initials.'),
+});
+export const declineSchema = y.object({ reason: rules.text(1000).required('Say why you do not sign it.') });
+
 export const handOverSchema = (today: string) => y.object({
   toEmail: y.string().required('Choose who answers for you.'),
   startDate: rules.day().required('Choose the first day.').test('ahead', 'Choose today or a later day.', (d) => !d || d >= today),

@@ -25,7 +25,18 @@ export type Policy = {
   acceptedAt: string | null; signedName: string | null;
 };
 export type PolicyText = Policy & { content: string; contentHash: string };
-export type Paper = { id: string; title: string; kind: string; status: string; message: string | null; sentAt: string | null; answerBy: string | null; closedAt: string | null };
+export type Paper = {
+  id: string; title: string; kind: string; status: string; message: string | null; sentAt: string | null; answerBy: string | null; closedAt: string | null;
+  /** Its wording is here, so it can be read and signed here; otherwise only with the link in Legal's email. */
+  here: boolean;
+  /** My answer while Legal has not confirmed it; `refused`: why Legal could not take it. */
+  answer: { action: 'sign' | 'decline'; at: string; refused: string | null } | null;
+};
+export type PaperText = Paper & {
+  number: string | null; facts: Array<[string, string]>; content: string; fingerprint: string;
+  signatures: Array<{ name: string; designation: string; signedAt: string | null }>;
+  signerName: string | null; designation: string | null;
+};
 export type Papers = { policies: Policy[]; papers: Paper[] };
 
 export type Minutes = { workedMinutes: number; activeMinutes: number; offComputerMinutes: number; idleMinutes: number; targetMinutes: number };
@@ -47,5 +58,9 @@ export const escalateTicket = (org: string, id: string, reason: string) => post(
 export const policiesPath = (org: string) => `${mePath(org)}/policies`;
 export const policyPath = (org: string, id: string) => `${policiesPath(org)}/${at(id)}`;
 export const acceptPolicy = (org: string, id: string, body: { contentHash: string; signedName: string }) => post<PolicyText>(`${policyPath(org, id)}/accept`, body);
+
+export const paperPath = (org: string, id: string) => `${mePath(org)}/papers/${at(id)}`;
+export const signPaper = (org: string, id: string, body: { fingerprint: string; signedName: string; designation: string; initials: string; agree: boolean }) => post<PaperText>(`${paperPath(org, id)}/sign`, body);
+export const declinePaper = (org: string, id: string, reason: string) => post<PaperText>(`${paperPath(org, id)}/decline`, { reason });
 
 export const trackedPath = (org: string, month: string) => `${mePath(org)}/tracked?month=${at(month)}`;

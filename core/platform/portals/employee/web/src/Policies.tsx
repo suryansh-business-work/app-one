@@ -1,27 +1,21 @@
-/** Policies and papers: what I have to read and accept, and the papers Legal sent me to sign. */
+/** Policies and papers: what I have to read and accept, and the papers Legal sent me to read and sign. */
 import {
-  Card, DetailDrawer, Form, formatDate, formatDateTime, FormCheckbox, FormSubmit, FormText, KeyValues, notifySuccess, RichTextView, SectionHeader, StatusChip, useApi, useParam, usePortal,
+  Card, DetailDrawer, Form, formatDate, formatDateTime, FormCheckbox, FormSubmit, FormText, KeyValues, notifySuccess, SectionHeader, StatusChip, useApi, useParam, usePolling, usePortal,
   useSchemaForm,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Empty, Loaded, Said, Status } from './common.tsx';
 import { acceptPolicy, policiesPath, policyPath, type Paper, type Papers, type Policy, type PolicyText } from './desk.ts';
+import { AnswerNote, CONFIRM_MS, onItsWay, PaperReader, paperWaits, Wording } from './PaperReader.tsx';
 import { acceptSchema } from './peopleSchemas.ts';
 
 const day = (v: string | null) => v && formatDate(v);
 const PAPERS: Record<string, string> = { policy: 'Policy', document: 'Document', contract: 'Contract' };
 /** "acceptable-use" as "Acceptable use": the category's own name is Legal's. */
 const words = (v: string | null) => v && `${v.slice(0, 1).toUpperCase()}${v.slice(1).replaceAll('-', ' ')}`;
-const HTML = /^\s*<(p|h\d?|ul|ol|div|blockquote|table)[\s>]/i;
-
-/** Legal's wording: rich text as it is, plain text with its lines. */
-function Wording({ text }: Readonly<{ text: string }>) {
-  return HTML.test(text) ? <Box sx={{ overflowWrap: 'anywhere' }}><RichTextView html={text} /></Box> : <Said>{text}</Said>;
-}
 
 function AcceptForm({ policy, onDone }: Readonly<{ policy: PolicyText; onDone: () => void }>) {
   const { org } = usePortal();
@@ -83,14 +77,18 @@ function PolicyCard({ policy: p, onOpen }: Readonly<{ policy: Policy; onOpen: ()
   );
 }
 
-function PaperCard({ paper: p }: Readonly<{ paper: Paper }>) {
-  const waits = p.status === 'sent' || p.status === 'opened';
+/** One whose wording Legal keeps in a file, or may not be signed by name, opens with the link in Legal's email only. */
+function PaperCard({ paper: p, onOpen }: Readonly<{ paper: Paper; onOpen: () => void }>) {
+  const waits = paperWaits(p);
+  const sign = waits && !onItsWay(p);
   return (
     <Card title={p.title} action={<Status value={p.status} />}>
       <Stack spacing={1.5}>
         <KeyValues columns={3} items={[['Kind', PAPERS[p.kind]], ['Sent', day(p.sentAt)], waits ? ['Answer until', day(p.answerBy)] : ['Closed', day(p.closedAt)]]} />
         <Said label="Message">{p.message}</Said>
-        {waits && <Typography variant="body2" color="text.secondary">Sign it with your personal link in the email from Legal.</Typography>}
+        <AnswerNote paper={p} />
+        {p.here && <div><Button size="small" color="inherit" variant={sign ? 'contained' : 'outlined'} onClick={onOpen}>{sign ? 'Read and sign' : 'Read'}</Button></div>}
+        {waits && !p.here && <Typography variant="body2" color="text.secondary">Sign it with your personal link in the email from Legal.</Typography>}
       </Stack>
     </Card>
   );
@@ -100,6 +98,8 @@ export function Policies({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const state = useApi<Papers>(policiesPath(org.slug));
   const [open, setOpen] = useParam('policy');
+  const [paper, setPaper] = useParam('paper');
+  usePolling(state.reload, { intervalMs: CONFIRM_MS, enabled: state.data?.papers.some(onItsWay) ?? false });
   return (
     <Stack spacing={2}>
       <SectionHeader title={title} description="The rules everyone here accepts, and the papers that need your signature." />
@@ -114,12 +114,13 @@ export function Policies({ title }: Readonly<{ title: string }>) {
               {policies.map((p) => <PolicyCard key={p.id} policy={p} onOpen={() => setOpen(p.id)} />)}
               <Typography variant="h2" component="h2">Papers to sign</Typography>
               {papers.length === 0 && <Empty>Nothing to sign.</Empty>}
-              {papers.map((p) => <PaperCard key={p.id} paper={p} />)}
+              {papers.map((p) => <PaperCard key={p.id} paper={p} onOpen={() => setPaper(p.id)} />)}
             </Stack>
           );
         }}
       </Loaded>
       {open && <Reader key={open} id={open} onClose={() => setOpen(null)} onDone={state.reload} />}
+      {paper && <PaperReader key={paper} id={paper} onClose={() => setPaper(null)} onDone={state.reload} />}
     </Stack>
   );
 }

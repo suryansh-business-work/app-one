@@ -1,10 +1,10 @@
 //! Legal's policies to read and accept, and the papers Legal asked the person to sign. Legal keeps the wording, the
 //! requests and the proof; here are copies of what its events say (`_policies`, `_papers_to_sign`, `_accepted`).
-//! Accepting a policy sends `employee.policy-acceptances.created`. Documents and contracts are signed with the link in
-//! Legal's email.
+//! Accepting a policy sends `employee.policy-acceptances.created`. Documents and contracts are signed in `signing`.
 
 use crate::notices::{self, Notice};
 use crate::rules::{NAME_MAX, Problems, moment, text};
+use crate::signing;
 use crate::store::{self, Me, clash, refuse};
 use futures::TryStreamExt;
 use mongodb::bson::{doc, oid::ObjectId};
@@ -17,19 +17,25 @@ use serde_json::{Map, Value, json};
 
 const POLICIES: &str = "legal.policies.";
 const REQUESTS: &str = "legal.signature-requests.";
-const ACCEPTED: &str = "legal.acceptances.created";
-pub const EVENTS: [&str; 7] = [
+const ACCEPTED: &str = "legal.acceptances.";
+/// Legal tells what there was before (`.snapshot`) to a portal that starts: copied, and nobody is told of it.
+const BEFORE: &str = ".snapshot";
+pub const EVENTS: [&str; 10] = [
     "legal.policies.created",
     "legal.policies.updated",
     "legal.policies.deleted",
+    "legal.policies.snapshot",
     "legal.signature-requests.created",
     "legal.signature-requests.updated",
     "legal.signature-requests.deleted",
-    ACCEPTED,
+    "legal.signature-requests.snapshot",
+    "legal.acceptances.created",
+    "legal.acceptances.snapshot",
 ];
 /// Forms for customers and partners: shown here only to whom Legal or HR asked.
 const CONSENT: &str = "consent";
 const GONE: &str = "Policy not found";
+pub const LEFT: &str = "Your employment has ended, so you cannot sign";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,26 +58,26 @@ pub struct Policy {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Paper {
+pub struct Paper {
     #[serde(rename = "_id")]
     key: String,
     org_id: String,
-    id: String,
-    title: String,
+    pub id: String,
+    pub title: String,
     /// document, contract or policy
-    kind: String,
+    pub kind: String,
     /// Legal's record of it.
     paper: String,
     signer: String,
-    status: String,
-    message: Option<String>,
-    sent_at: Option<String>,
-    expires_at: Option<String>,
-    closed_at: Option<String>,
+    pub status: String,
+    pub message: Option<String>,
+    pub sent_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub closed_at: Option<String>,
 }
 
 impl Paper {
-    fn waits(&self) -> bool {
+    pub fn waits(&self) -> bool {
         matches!(self.status.as_str(), "sent" | "opened")
     }
 }
@@ -119,13 +125,17 @@ async fn for_everyone(records: &Records, org: &str) -> ApiResult<Vec<String>> {
 }
 
 pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    if ev.source != "legal" {
+        return Ok(());
+    }
+    let before = ev.kind.ends_with(BEFORE);
     let empty = Map::new();
     let v = ev.data["values"].as_object().unwrap_or(&empty);
     let id = ev.data["id"].as_str().unwrap_or_default();
     let title = ev.data["title"].as_str().unwrap_or_default().to_owned();
     let (org, key) = (ev.org_id.clone(), format!("{}|{id}", ev.org_id));
-    if ev.kind == ACCEPTED {
-        return accepted_there(records, &org, v).await;
+    if ev.kind.starts_with(ACCEPTED) {
+        return accepted_there(records, &org, v, before).await;
     }
     let one = doc! { "_id": &key };
     let gone = ev.kind.ends_with(".deleted");
@@ -133,6 +143,7 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
         policies(records).delete_one(one).await?;
     } else if gone {
         papers(records).delete_one(one).await?;
+        signing::closed(records, &org, id).await?;
     } else if ev.kind.starts_with(REQUESTS) {
         let kind = text(v, "kind").unwrap_or_default();
         let p = Paper {
@@ -150,7 +161,10 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
             org_id: org,
         };
         papers(records).replace_one(one, &p).upsert(true).await?;
-        if p.waits() {
+        if !p.waits() && p.status != "signed" {
+            signing::closed(records, &p.org_id, id).await?;
+        }
+        if p.waits() && !before {
             let to = [p.signer.clone()];
             let key = format!("paper:{}", p.id);
             tell(records, &p.org_id, &key, &to, &p.title, ev.hops + 1).await?;
@@ -171,7 +185,7 @@ pub async fn on_event(records: &Records, ev: &Envelope) -> ApiResult<()> {
             org_id: org,
         };
         policies(records).replace_one(one, &p).upsert(true).await?;
-        let all = p.published && p.must;
+        let all = p.published && p.must && !before;
         if all
             && for_everyone(records, &p.org_id)
                 .await?
@@ -212,9 +226,15 @@ async fn tell(
 }
 
 /// Someone who works here accepted a policy in Legal, by the link of an email.
-async fn accepted_there(records: &Records, org: &str, v: &Map<String, Value>) -> ApiResult<()> {
+async fn accepted_there(
+    records: &Records,
+    org: &str,
+    v: &Map<String, Value>,
+    before: bool,
+) -> ApiResult<()> {
     let email = text(v, "email").unwrap_or_default();
-    if store::profile_of(records, org, &email).await?.is_none() {
+    // Legal tells of earlier ones for members only, perhaps before HR told who works here.
+    if !before && store::profile_of(records, org, &email).await?.is_none() {
         return Ok(());
     }
     let hash = text(v, "contentHash").unwrap_or_default();
@@ -336,14 +356,19 @@ pub async fn page(me: &Me<'_>) -> ApiResult<Value> {
     all.sort_by_key(|m| !m.waits);
     let rest = asked.iter();
     let rest = rest.filter(|r| r.status != "cancelled" && !is_listed(r, &all));
-    let row = |r: &Paper| {
-        json!({ "id": r.id, "title": r.title, "kind": r.kind, "status": r.status, "message": r.message,
-            "sentAt": r.sent_at, "answerBy": r.expires_at, "closedAt": r.closed_at })
-    };
+    let texts = signing::of(me).await?;
+    let row = |r: &Paper| signing::row(r, texts.get(&r.id));
     Ok(json!({
         "policies": all.iter().map(Mine::view).collect::<Vec<_>>(),
         "papers": rest.map(row).collect::<Vec<_>>(),
     }))
+}
+
+/// One paper this person was asked to sign.
+pub async fn paper(me: &Me<'_>, id: &str) -> ApiResult<Paper> {
+    let all = papers_of(me).await?;
+    let found = all.into_iter().find(|p| p.id == id);
+    found.ok_or_else(|| ApiError::not_found("Paper not found"))
 }
 
 async fn one(me: &Me<'_>, id: &str) -> ApiResult<Mine> {
@@ -372,7 +397,7 @@ pub struct AcceptInput {
 
 pub async fn accept(me: &Me<'_>, id: &str, i: &AcceptInput) -> ApiResult<Value> {
     if me.profile().await?.is_some_and(|p| store::exited(&p)) {
-        return Err(refuse("Your employment has ended, so you cannot sign"));
+        return Err(refuse(LEFT));
     }
     let policy = one(me, id).await?.policy;
     let mut p = Problems::default();
@@ -402,12 +427,15 @@ pub async fn to_do(me: &Me<'_>) -> ApiResult<Vec<(&'static str, String, String, 
     let day = |at: &Option<String>| at.as_ref().and_then(|a| a.get(..10)).map(str::to_owned);
     let asked = papers_of(me).await?;
     let all = policies_of(me, &asked).await?;
+    let texts = signing::of(me).await?;
+    let answered = |r: &Paper| texts.get(&r.id).is_some_and(signing::Wording::answered);
     let mut out = Vec::new();
     for m in all.iter().filter(|m| m.waits) {
         let until = m.request.as_ref().and_then(|r| day(&r.expires_at));
         out.push(("policy", m.policy.id.clone(), m.policy.title.clone(), until));
     }
-    for r in asked.iter().filter(|r| r.waits() && !is_listed(r, &all)) {
+    let open = |r: &&Paper| r.waits() && !is_listed(r, &all) && !answered(r);
+    for r in asked.iter().filter(open) {
         out.push(("paper", r.id.clone(), r.title.clone(), day(&r.expires_at)));
     }
     Ok(out)

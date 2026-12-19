@@ -33,7 +33,7 @@ impl World {
     }
 
     /// HR changes one value of the record whose field holds a value.
-    async fn change(&self, (module, field, value): (&str, &str, &str), key: &str, to: Value) {
+    pub async fn change(&self, (module, field, value): (&str, &str, &str), key: &str, to: Value) {
         let mut r = self.only(module, field, value).await;
         r.values.insert(key.into(), to);
         let by = Actor::person("hr@events");
@@ -45,7 +45,7 @@ impl World {
     }
 
     /// Another organization with the same person in it, and what she sees at `path` there.
-    async fn elsewhere(&self, path: &str) -> (StatusCode, Value) {
+    pub async fn elsewhere(&self, path: &str) -> (StatusCode, Value) {
         self.h.send(org_event("other", 1, "Other")).await;
         let her = member_event("other", ASHA, "owner", &["employee"], 1);
         self.h.send(her).await;
@@ -247,12 +247,12 @@ async fn an_escalated_ticket_is_urgent_until_the_desk_answers() {
     w.h.drop().await;
 }
 
-fn policy(category: &str, hash: &str) -> Value {
+pub fn policy(category: &str, hash: &str) -> Value {
     json!({ "title": "Code of conduct", "category": category, "status": "published", "revision": "2",
         "content": format!("<p>Wording {hash}</p>"), "contentHash": hash, "requiresAcceptance": true })
 }
 
-fn request(kind: &str, of: &str, status: &str) -> Value {
+pub fn request(kind: &str, of: &str, status: &str) -> Value {
     json!({ "title": "To sign", "kind": kind, kind: of, "signerEmail": "Asha@acme.com", "status": status,
         "message": "By Friday", "sentAt": "2026-12-01T09:00:00Z", "expiresAt": "2999-12-20T09:00:00Z" })
 }

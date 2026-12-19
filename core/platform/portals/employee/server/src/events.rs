@@ -5,7 +5,7 @@
 use crate::notices::{self, Notice};
 use crate::rules::{self, same_email, text};
 use crate::{
-    attendance, checklists, growth, news, people, policies, requests, store, team, tracked,
+    attendance, checklists, growth, news, people, policies, requests, signing, store, team, tracked,
 };
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
@@ -29,6 +29,7 @@ pub fn bindings() -> Vec<String> {
         .chain(&news::EVENTS)
         .chain(&people::EVENTS)
         .chain(&policies::EVENTS)
+        .chain(&signing::EVENTS)
         .chain(&tracked::EVENTS)
         .chain(&requests::EVENTS)
         .map(|k| (*k).to_owned())
@@ -53,6 +54,9 @@ async fn handle(records: &Records, ev: &Envelope) -> ApiResult<()> {
     }
     if policies::EVENTS.contains(&kind) {
         return policies::on_event(records, ev).await;
+    }
+    if signing::EVENTS.contains(&kind) {
+        return signing::on_event(records, ev, actor.hops).await;
     }
     if tracked::EVENTS.contains(&kind) {
         return tracked::on_event(records, ev).await;

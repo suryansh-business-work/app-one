@@ -3,7 +3,7 @@
 
 use crate::routes::{Answer, viewer, who};
 use crate::store::view;
-use crate::{policies, tickets, tracked};
+use crate::{policies, signing, tickets, tracked};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -26,6 +26,9 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/me/policies", get(papers))
         .route("/o/{org}/me/policies/{id}", get(policy))
         .route("/o/{org}/me/policies/{id}/accept", post(accept))
+        .route("/o/{org}/me/papers/{id}", get(paper))
+        .route("/o/{org}/me/papers/{id}/sign", post(sign))
+        .route("/o/{org}/me/papers/{id}/decline", post(decline))
         .route("/o/{org}/me/tracked", get(hours))
 }
 
@@ -125,6 +128,33 @@ async fn accept(
     policies::accept(&who(&s, &org, &email), &id, &input)
         .await
         .map(Json)
+}
+
+async fn paper(State(s): State<AppState>, headers: HeaderMap, Path((org, id)): Ids) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    signing::read(&who(&s, &org, &email), &id).await.map(Json)
+}
+
+async fn sign(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Ids,
+    Json(input): Json<signing::SignInput>,
+) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    let me = who(&s, &org, &email);
+    signing::sign(&me, &id, &input).await.map(Json)
+}
+
+async fn decline(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Ids,
+    Json(input): Json<signing::DeclineInput>,
+) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    let me = who(&s, &org, &email);
+    signing::decline(&me, &id, &input).await.map(Json)
 }
 
 #[derive(Deserialize)]
