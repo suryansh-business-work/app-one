@@ -41,8 +41,8 @@ export function receive(routingKey: string, body: unknown): () => Promise<void> 
 
 const ORG_SLUG = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 
-/** The parts every record event of a portal has, checked: who sent it, the organization, the record and its values. */
-export function parseRecordEvent(routingKey: string, body: unknown, source: string) {
+/** The parts every event of a portal has, checked: who sent it, the organization, when, and its data. */
+export function parseEvent(routingKey: string, body: unknown, source: string) {
   if (!body || typeof body !== 'object') throw new Error('not a JSON object');
   const e = body as Record<string, unknown>;
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -52,11 +52,17 @@ export function parseRecordEvent(routingKey: string, body: unknown, source: stri
   const orgId = text(e.orgId);
   if (!ORG_SLUG.test(orgId)) throw new Error(`invalid orgId ${orgId}`);
   const data = e.data && typeof e.data === 'object' ? (e.data as Record<string, unknown>) : {};
-  const recordId = text(data.id);
-  if (!recordId || recordId.length > 200 || recordId.includes('/')) throw new Error('missing data.id');
   const occurredAt = new Date(text(e.occurredAt));
   if (Number.isNaN(occurredAt.getTime())) throw new Error('invalid occurredAt');
-  return { type, orgId, recordId, occurredAt, actor: text(e.actor), values: data.values && typeof data.values === 'object' ? (data.values as Record<string, unknown>) : {} };
+  return { type, orgId, occurredAt, actor: text(e.actor), data };
+}
+
+/** [parseEvent] of a change to a record: which record, and its values. */
+export function parseRecordEvent(routingKey: string, body: unknown, source: string) {
+  const { data, ...event } = parseEvent(routingKey, body, source);
+  const recordId = typeof data.id === 'string' ? data.id : '';
+  if (!recordId || recordId.length > 200 || recordId.includes('/')) throw new Error('missing data.id');
+  return { ...event, recordId, values: data.values && typeof data.values === 'object' ? (data.values as Record<string, unknown>) : {} };
 }
 
 const outbox = () => getDb().collection<OutboxDoc>('platformOutbox');
@@ -107,7 +113,7 @@ async function session(url: string): Promise<void> {
     await channel.bindQueue(`${QUEUE}.dead`, DLX, QUEUE);
     await channel.assertQueue(QUEUE, { durable: true, arguments: { 'x-dead-letter-exchange': DLX, 'x-dead-letter-routing-key': QUEUE } });
     await channel.bindQueue(QUEUE, EXCHANGE, SNAPSHOT);
-    // What the portals ask for: integration requests (requests.ts), access changes (memberChanges.ts).
+    // What the portals ask for: integration requests (requests.ts), access changes (memberChanges.ts); and the legal links of a brand (legalLinks.ts).
     for (const key of listeners.flatMap((l) => l.keys)) await channel.bindQueue(QUEUE, EXCHANGE, key);
     await channel.prefetch(5);
     let busy = Promise.resolve();

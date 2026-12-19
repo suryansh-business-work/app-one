@@ -8,6 +8,7 @@ import { Branding } from './Branding.tsx';
 import { Categories } from './Categories.tsx';
 import { EmailValidations } from './EmailValidations.tsx';
 import { Departments, Locations, Partners, Policies, Subscribers } from './Lists.tsx';
+import { LiveBoard } from './LiveBoard.tsx';
 import { Members } from './Members.tsx';
 import { Benefits, Plans } from './Membership.tsx';
 import { RoleHistory } from './RoleHistory.tsx';
@@ -22,6 +23,7 @@ export const custom: CustomSections = {
   'access-changes': AccessChanges,
   'member-history': MemberHistory,
   'users-dashboard': UsersDashboard,
+  live: LiveBoard,
   roles: Roles,
   'role-history': RoleHistory,
   approvals: Approvals,

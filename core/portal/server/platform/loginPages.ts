@@ -8,6 +8,7 @@ import { PORT } from '../config.ts';
 import { PUBLIC_MODE } from '../publicMode.ts';
 import { HttpError, parseInput } from '../validate.ts';
 import { portalIds } from './catalog.ts';
+import { legalLinksOf, type LegalLinks } from './legalLinks.ts';
 import { DEFAULT_SETTINGS, linkFromName, linkSlugSchema, loginPageSaveSchema, type LoginPageSettings, type PublicLoginPage } from './loginPageSchemas.ts';
 import { IMAGE_PATH, loginPages, readImages, served, stamp, visitorLimit, WITHOUT_IMAGES, writePage, type ImageKind, type LoginPageDoc, type Served } from './loginPageStore.ts';
 import { portalLooks, publicPortalImage, withPortalLook } from './portalLooks.ts';
@@ -37,7 +38,7 @@ export async function manageable(org: string, email: string): Promise<Omit<OrgDo
 }
 
 export type LoginPageView = {
-  org: { slug: string; name: string; logoUrl: string | null };
+  org: { slug: string; name: string; logoUrl: string | null } & LegalLinks;
   settings: LoginPageSettings;
   /** 0: nothing saved yet, the defaults are shown. */
   version: number;
@@ -55,7 +56,7 @@ export async function getLoginPage(org: string, email: string): Promise<LoginPag
   const page = await loginPages().findOne({ _id: org }, { projection: WITHOUT_IMAGES });
   const file = (kind: ImageKind) => (page?.[kind] ? `/api/platform/orgs/${org}/login-page/${IMAGE_PATH[kind]}?v=${stamp(page)}` : null);
   return {
-    org: { slug: org, name: owner.name, logoUrl: owner.hasLogo ? `/api/platform/orgs/${org}/logo?v=${owner.version}` : null },
+    org: { slug: org, name: owner.name, logoUrl: owner.hasLogo ? `/api/platform/orgs/${org}/logo?v=${owner.version}` : null, ...legalLinksOf(owner) },
     settings: page
       ? {
         enabled: page.enabled, slug: page.slug ?? '', heading: page.heading, text: page.text, imageAlt: page.imageAlt, imageSide: page.imageSide,
@@ -140,7 +141,7 @@ export async function publicLoginPage(slug: string, ip: string, portal: string |
     imageAlt: page.imageAlt, imageSide: page.imageSide, panelTitle: page.panelTitle ?? '', panelText: page.panelText ?? '',
     brandColor: page.brandColor,
     logoUrl: page.logo || org.logo ? `${base}/logo?v=${stamp(page)}.${org.version}` : null,
-    support: page.support, showSignUp: page.showSignUp,
+    support: page.support, showSignUp: page.showSignUp, ...legalLinksOf(org),
   };
   return portal ? withPortalLook(look, org._id, portal, base) : look;
 }

@@ -125,7 +125,9 @@ Every organization can have its own sign-in page at `https://app.dashapp.cloud/l
   their file signature, no SVG) with their description and position (left, right or behind the form), the title and
   subtitle on the panel (the organization's name when there is no title), heading and text of the form, logo (the organization's own
   unless another is uploaded, up to 256 KB), brand colour, a help contact (`mailto:` or `https:` only) and whether
-  "Create an account" is shown. Text on the brand colour is black or white, whichever reaches 4.5:1; one always does.
+  "Create an account" is shown. The organization's Terms and Privacy pages are linked under the form when it has them:
+  they are chosen under Branding in its Admin portal and arrive with `admin.brand.snapshot`
+  (`server/platform/legalLinks.ts`; only web addresses, the newest wins). Text on the brand colour is black or white, whichever reaches 4.5:1; one always does.
   The browser makes pictures smaller and encodes them again before upload, which drops camera metadata.
 - **The link**: **Create link** proposes a free one from the organization's name and turns the page on; it works after
   Save. 3 to 40 lowercase letters, digits and dashes, unique, not a reserved word, a portal's id or another
@@ -177,8 +179,7 @@ Set `PORTAL_MONGODB_URI` to use another MongoDB. The portal starts without the d
   Only its SHA-256 hash is stored (`passwordResets`), and the token is after the `#` of the address, so no log sees it.
   The answer is the same whether the address has an account or not. Limits: 10 requests and 20 tries per IP address in 15
   minutes, 3 emails per account in an hour. The new password ends every session of the account, and an email says so; a
-  portal of an organization that is already open closes once it handles `superadmin.sessions.revoked`, and at the latest
-  when its own sign-in expires (12 hours). Asking
+  portal of an organization that is already open closes as soon as it hears `superadmin.sessions.revoked`. Asking
   changes nothing, so a temporary password keeps working. Without a mail server a super-admin gives a new temporary
   password.
 - Every API route except sign-up, its rules, sign-in and its second step, the forgotten password, the app token, the session check and the public [login pages](#organization-login-pages) requires a signed-in user.

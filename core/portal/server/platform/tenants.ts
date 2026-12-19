@@ -21,6 +21,8 @@ import { loginPages } from './loginPageStore.ts';
 export type OrgDoc = {
   _id: string; name: string; status: 'active' | 'suspended'; version: number;
   logo: StoredImage | null; createdAt: Date; updatedAt: Date; createdBy: string;
+  /** Its Terms and Privacy pages, as the Admin portal last told them (legalLinks.ts). */
+  legal?: { termsUrl: string; privacyUrl: string; at: Date };
 };
 export type Role = 'owner' | 'admin' | 'member';
 export type MemberDoc = {

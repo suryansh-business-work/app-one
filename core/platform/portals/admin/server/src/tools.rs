@@ -3,9 +3,12 @@
 //! undo, or opens a door to someone, also needs `confirm: true`.
 
 use crate::Admin;
+use crate::access_requests;
 use crate::activity;
 use crate::awards;
 use crate::email_reports::{self, LogQuery};
+use crate::health::{self, Points};
+use crate::live::{self, Look};
 use crate::locations::{self, Place, Zone};
 use crate::partners::{self, Contact};
 use crate::people::{self, Ask, Caller, ProfileInput};
@@ -13,7 +16,6 @@ use crate::plans;
 use crate::rbac;
 use crate::roles;
 use crate::routes::{self, str_of};
-use crate::settings;
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use portal_engine::records::RecordView;
@@ -149,6 +151,17 @@ args!(StatsArgs {
     #[serde(default)]
     days: Option<i64>,
 });
+args!(LiveArgs {
+    /// Only people whose profile names this city; left out, everyone.
+    #[serde(default)]
+    city: String,
+    /// An earlier day (YYYY-MM-DD), at most 399 days ago; left out, now.
+    #[serde(default)]
+    date: String,
+    /// The time zone of the clock and the days, such as Asia/Kolkata; UTC when left out.
+    #[serde(default)]
+    timezone: String,
+});
 args!(LogArgs {
     /// Part of the address, or of who checked it.
     #[serde(default)]
@@ -182,6 +195,21 @@ args!(GiveArgs {
     badge: String,
     /// The email of the member who gets it.
     email: String,
+});
+args!(PointsArgs {
+    /// The person's email.
+    email: String,
+    /// 1 to 100 gives points, -1 to -100 takes them.
+    points: i64,
+    /// To correct points given before: their id, from get_member_health.
+    #[serde(default)]
+    id: Option<String>,
+});
+args!(EntryArgs {
+    /// The person's email.
+    email: String,
+    /// The id of the points, from get_member_health.
+    id: String,
 });
 args!(ValuesArgs {
     /// Only the values that change; list_records on the module shows the fields.
@@ -475,8 +503,22 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
         .for_members(),
         McpTool::write(
             "decide_approval",
-            "Approve or deny a pending request; the reason is kept as the review notes. Nobody approves their own.",
+            "Approve or deny a pending request; the reason is kept as the review notes. Nobody approves their own. \
+             A request with an accessAction (invite, access, suspend, restore, remove) changes that person's access on \
+             its dueDate, or at once without one: only an owner or admin of the organization approves it.",
             decide,
+        )
+        .confirmed(),
+        McpTool::write(
+            "cancel_approved_access",
+            "Take back a change of access that was approved for a later day and is still planned (accessStatus).",
+            |call: ToolCall, a: IdArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let records = &call.state.records;
+                access_requests::cancel(records, &call.org, &who, &a.id, why(&call))
+                    .await
+                    .map(|r| record(&r))
+            },
         )
         .confirmed(),
         McpTool::read(
@@ -497,7 +539,7 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
                 let saved =
                     routes::save_branding(records, &call.org, &who.email, a.values, None).await?;
                 let mut out = record(&saved);
-                out["warnings"] = json!(settings::hard_to_read(&saved.values));
+                out["warnings"] = json!(routes::brand_warnings(&saved.values));
                 Ok(out)
             },
         ),
@@ -592,6 +634,16 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
             },
         ),
         McpTool::read(
+            "get_live_figures",
+            "The live board: how many people are on now, in which portals and cities, by hour and by day. For one city, \
+             an earlier day, or both. Counts only, never who. Hours and portals are known for today and yesterday.",
+            |call: ToolCall, a: LiveArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let at = Look { city: a.city, date: a.date, tz: a.timezone };
+                live::look(&call.state.records, &call.org, &who, &at).await
+            },
+        ),
+        McpTool::read(
             "get_member_activity",
             "The days of the last year a person used DashApp. A plain member sees only their own.",
             |call: ToolCall, a: WhoseArgs| async move {
@@ -605,6 +657,39 @@ pub fn tools(ext: &Arc<Admin>) -> Vec<McpTool> {
             },
         )
         .for_members(),
+        McpTool::read(
+            "get_member_health",
+            "The health score of a person (everyone starts at 100), with every time points were given or taken, why, and the appeals against it. A plain member sees only their own.",
+            |call: ToolCall, a: WhoseArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let email = if a.email.trim().is_empty() { who.email.clone() } else { a.email };
+                health::read(&call.state.records, &call.org, &who, &email).await
+            },
+        )
+        .for_members(),
+        McpTool::write(
+            "change_member_points",
+            "Give points to a person or take them, or correct points given before (id). They see the reason. Nobody changes their own.",
+            |call: ToolCall, a: PointsArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let (records, org) = (&call.state.records, &call.org);
+                let input = Points { points: a.points, reason: why(&call).to_owned() };
+                match a.id {
+                    Some(id) => health::correct(records, org, &who, (&a.email, &id), &input).await,
+                    None => health::give(records, org, &who, &a.email, &input).await,
+                }
+            },
+        ),
+        McpTool::write(
+            "remove_member_points",
+            "Take back points given to or taken from a person: they stay in the list and no longer count.",
+            |call: ToolCall, a: EntryArgs| async move {
+                let who = Caller::of_tool(&call).await?;
+                let which = (a.email.as_str(), a.id.as_str());
+                health::remove(&call.state.records, &call.org, &who, which, why(&call)).await
+            },
+        )
+        .confirmed(),
         McpTool::read(
             "get_plan_interest",
             "How many people wait to hear about each membership plan, became members or unsubscribed.",

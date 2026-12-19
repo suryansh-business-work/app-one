@@ -27,6 +27,6 @@ export function previewOf(view: Pick<LoginPageView, 'org' | 'settings' | 'imageU
     name: view.org.name, heading: values.heading.trim(), text: values.text.trim(), showSignUp: values.showSignUp,
     brandColor: color.success ? color.data.brandColor : view.settings.brandColor,
     support: support.success ? support.data.support : '',
-    logoUrl: pick(images.logo, view.logoUrl) ?? view.org.logoUrl,
+    logoUrl: pick(images.logo, view.logoUrl) ?? view.org.logoUrl, termsUrl: view.org.termsUrl, privacyUrl: view.org.privacyUrl,
   };
 }

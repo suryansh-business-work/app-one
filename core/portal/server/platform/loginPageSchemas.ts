@@ -195,4 +195,6 @@ export type LoginPanel = { imageUrl: string | null; imageDarkUrl: string | null;
 /** What a visitor of /login/<slug> gets: only what the page shows. */
 export type PublicLoginPage = LoginPanel & {
   name: string; heading: string; text: string; brandColor: string; logoUrl: string | null; support: string; showSignUp: boolean;
+  /** The organization's own pages, or '' (legalLinks.ts). */
+  termsUrl: string; privacyUrl: string;
 };

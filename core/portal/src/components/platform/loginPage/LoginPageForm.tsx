@@ -102,7 +102,7 @@ export function LoginPageForm({ view, onView }: Props) {
                 )} />
                 <TextField
                   label="Help contact" placeholder="help@example.com" {...register('support')} error={!!errors.support}
-                  helperText={errors.support?.message ?? 'An email address or an https link, shown under the form.'} slotProps={{ inputLabel: { shrink: true } }}
+                  helperText={errors.support?.message ?? 'An email address or an https link, shown under the form. Terms and Privacy come from Branding in the Admin portal.'} slotProps={{ inputLabel: { shrink: true } }}
                 />
                 <Box>
                   <Controller control={control} name="showSignUp" render={({ field }) => (

@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LoginPanel, PublicLoginPage } from '../../../../server/platform/loginPageSchemas.ts';
 import { createPortalTheme, type ThemeMode } from '../../../theme.ts';
 import { useThemeMode } from '../../../themeMode.tsx';
-import { SignInHelp, signInWords } from '../../AuthShell.tsx';
+import { SignInFooter, signInWords } from '../../AuthShell.tsx';
 import { AuthField, AuthLink, FieldLink, FormNote, PasswordField, SubmitButton } from '../../login/fields.tsx';
 import { LoginFrame } from '../../login/LoginFrame.tsx';
 
@@ -53,7 +53,7 @@ export function LoginPreview({ page, standard }: Readonly<{ page: PublicLoginPag
                 <ThemeProvider theme={theme}>
                   <LoginFrame
                     preview look={page} standard={standard} {...signInWords(page)} height={`${size.height}px`}
-                    footer={<SignInHelp support={page?.support ?? ''} organization={page?.name ?? null} />}
+                    footer={<SignInFooter page={page} />}
                   >
                     <Stack spacing={2.5}>
                       <AuthField label="Email" autoComplete="off" />
