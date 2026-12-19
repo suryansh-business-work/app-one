@@ -21,6 +21,9 @@ macro_rules! args {
     };
 }
 
+#[path = "mcp_people.rs"]
+mod people;
+
 args!(NoArgs {});
 args!(IdArgs {
     /// The record's id, from the list tool.
@@ -145,6 +148,7 @@ fn leave_input(a: LeaveArgs) -> LeaveInput {
 pub fn tools() -> Vec<McpTool> {
     let mut tools = leave_tools();
     tools.extend(work_tools());
+    tools.extend(people::tools());
     tools.into_iter().map(McpTool::for_members).collect()
 }
 

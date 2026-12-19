@@ -6,6 +6,7 @@ use portal_engine::calendar::{
     weekday_numbers, working_days,
 };
 pub use portal_engine::calendar::{day_name, month_name};
+use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::values::{FieldErrors, is_date, is_email};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -57,6 +58,69 @@ pub fn now_rfc3339() -> String {
         rest % 3600 / 60,
         rest % 60
     )
+}
+
+/// Now as RFC 3339 with milliseconds: a second change in the same second is another moment.
+pub fn moment() -> String {
+    mongodb::bson::DateTime::now()
+        .try_to_rfc3339_string()
+        .unwrap_or_else(|_| now_rfc3339())
+}
+
+/// A link to a page on the web that a person typed.
+pub fn is_web_link(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.contains(char::is_whitespace))
+}
+
+/// What is wrong with a form, field by field.
+#[derive(Debug, Default)]
+pub struct Problems(FieldErrors);
+
+impl Problems {
+    /// Keeps the first problem of a field.
+    pub fn fail(&mut self, key: &str, message: impl Into<String>) {
+        self.0
+            .entry(key.to_owned())
+            .or_insert_with(|| message.into());
+    }
+
+    /// An optional text of at most `max` characters, trimmed.
+    pub fn longest(&mut self, key: &str, given: Option<&String>, max: usize) -> Option<String> {
+        let out = blank(given);
+        if out.as_ref().is_some_and(|t| t.chars().count() > max) {
+            self.fail(key, format!("At most {max} characters"));
+        }
+        out
+    }
+
+    /// A day that has to be given; "" when it is wrong.
+    pub fn day(&mut self, key: &str, given: Option<&String>) -> String {
+        let out = blank(given).filter(|d| is_date(d));
+        if out.is_none() {
+            self.fail(key, "Choose a day");
+        }
+        out.unwrap_or_default()
+    }
+
+    /// An email address that has to be given; "" when it is wrong.
+    pub fn email(&mut self, key: &str, given: Option<&String>) -> String {
+        let out = blank(given).filter(|e| is_email(e));
+        if out.is_none() {
+            self.fail(key, "Choose a person");
+        }
+        out.unwrap_or_default()
+    }
+
+    pub fn done(self) -> ApiResult<()> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::invalid(self.0))
+        }
+    }
 }
 
 /// Text of a value, trimmed; None when absent or blank.
@@ -184,7 +248,7 @@ pub struct LeaveDates {
     pub half_day: Option<String>,
 }
 
-fn blank(s: Option<&String>) -> Option<String> {
+pub fn blank(s: Option<&String>) -> Option<String> {
     s.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 

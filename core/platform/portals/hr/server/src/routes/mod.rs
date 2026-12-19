@@ -2,6 +2,7 @@
 //! people: owners and admins; members get 403 (their own record lives on the Employee portal).
 
 pub mod analytics;
+pub mod care;
 pub mod desk;
 pub mod directory;
 pub mod leave;
@@ -10,10 +11,10 @@ pub mod payroll;
 pub mod people;
 pub mod shares;
 
-use crate::Hr;
+use crate::{Hr, attendance, checklists, papers};
 use axum::Router;
 use axum::http::HeaderMap;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::Actor;
@@ -27,6 +28,32 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             get(desk::get_settings).put(desk::put_settings),
         )
         .route("/o/{org}/hr/analytics", get(analytics::analytics))
+        .route(
+            "/o/{org}/hr/attendance",
+            get(attendance::month).post(attendance::mark_people),
+        )
+        .route(
+            "/o/{org}/hr/checklists",
+            get(checklists::list).post(checklists::start),
+        )
+        .route(
+            "/o/{org}/hr/checklists/{id}",
+            get(checklists::read).delete(checklists::remove),
+        )
+        .route(
+            "/o/{org}/hr/checklists/{id}/steps/{key}",
+            put(checklists::put_step),
+        )
+        .route(
+            "/o/{org}/hr/checklist-templates",
+            post(checklists::add_template),
+        )
+        .route(
+            "/o/{org}/hr/checklist-templates/{id}",
+            put(checklists::put_template).delete(checklists::remove_template),
+        )
+        // Without a session: the grant of the Employee portal says who may open which file.
+        .route("/papers/{grant}", get(papers::open))
         .route("/o/{org}/hr/org/teams", get(org::teams))
         .route("/o/{org}/hr/org/teams/{id}", delete(org::remove_team))
         .route(
@@ -121,6 +148,7 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         )
         // The sealer for bank account numbers, for the handlers that seal or reveal them.
         .layer(axum::Extension(ext.sealer.clone()))
+        .layer(axum::Extension(ext))
 }
 
 /// Refuses what `actor` would decide about themselves (`employee` is the work email it is about), unless no other

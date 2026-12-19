@@ -49,7 +49,7 @@ impl World {
     }
 
     /// Changes `changes` of a record, keeping the rest.
-    async fn change(&self, module: &str, id: &str, changes: Value) -> (StatusCode, Value) {
+    pub async fn change(&self, module: &str, id: &str, changes: Value) -> (StatusCode, Value) {
         let rec = self.h.records.get(ORG, module, id).await.unwrap().unwrap();
         let mut values: Map<String, Value> = rec.values;
         values.extend(changes.as_object().unwrap().clone());

@@ -13,6 +13,12 @@ const overview = (patch: Partial<Overview> = {}): Overview => ({
   upcomingExits: [{ id: 'e9', name: 'Meera Shah', jobTitle: 'Designer', date: '2026-12-31' }],
   upcomingJoiners: [],
   probationEnding: [],
+  birthdays: [],
+  anniversaries: [],
+  work: {
+    reviewsOpen: 0, reviewsLate: 0, trainingsOpen: 0, trainingsLate: 0, checklistsOpen: 0, stepsLate: 0, ending: [],
+    attendance: { marks: [{ value: 'present', label: 'Present', count: 0 }, { value: 'remote', label: 'Working remotely', count: 0 }], unmarked: 11 },
+  },
   holidays: [{ id: 'h1', name: 'Christmas', date: '2026-12-25' }, { id: 'h2', name: 'New Year', date: '2027-01-01', optional: true }],
   payroll: { id: 'run1', month: '2026-12', status: 'draft', payOn: '2026-12-30', net: 450000, blocking: 2 },
   dueMonths: [],
@@ -71,6 +77,26 @@ describe('HR desk', () => {
     const rows = within(screen.getByRole('list', { name: 'People by department' })).getAllByRole('listitem').map((r) => r.textContent);
     expect(rows).toEqual(['Sales9', 'No department3']);
     expect(screen.queryByText(/without an employee record/)).not.toBeInTheDocument();
+  });
+
+  it('shows who is here today, open people work and the days that come round', async () => {
+    const work = {
+      reviewsOpen: 4, reviewsLate: 1, trainingsOpen: 3, trainingsLate: 0, checklistsOpen: 2, stepsLate: 5,
+      ending: [{ id: 'd1', title: 'Work permit', employee: 'ravi@acme.com', date: '2026-12-28' }],
+      attendance: { marks: [{ value: 'present', label: 'Present', count: 8 }, { value: 'absent', label: 'Absent', count: 0 }], unmarked: 3 },
+    };
+    const person = { id: 'e1', name: 'Asha Rao', jobTitle: 'Engineer', date: '2026-12-30' };
+    mockApi({ [`GET ${HR}/overview`]: overview({ work, birthdays: [{ ...person, years: 31 }], anniversaries: [{ ...person, years: 2 }, { ...person, id: 'e2', name: 'Ravi Kumar', years: 1 }] }) });
+    renderPage(<Desk title="Desk" />, admin);
+    fireEvent.click(await screen.findByRole('button', { name: 'Table' }));
+    expect(within(screen.getByRole('table', { name: 'By mark' })).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual(['Present8', 'No mark yet3']);
+    expect(screen.getByText(/^4 \(1 late\)/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See trainings' })).toHaveAttribute('href', '/o/acme/trainings');
+    expect(screen.getByText(`ravi@acme.com · ${formatDate('2026-12-28')}`)).toBeInTheDocument();
+    // A birthday says the day, never the age.
+    expect(screen.queryByText(/31 years/)).not.toBeInTheDocument();
+    expect(screen.getByText(`2 years · ${formatDate('2026-12-30')}`)).toBeInTheDocument();
+    expect(screen.getByText(`1 year · ${formatDate('2026-12-30')}`)).toBeInTheDocument();
   });
 
   it('says when nobody works here yet, and links members without a record to the hire form', async () => {

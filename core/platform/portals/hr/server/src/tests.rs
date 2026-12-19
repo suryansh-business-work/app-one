@@ -25,7 +25,7 @@ pub struct World {
 }
 
 /// The key the Employee portal seals with.
-fn transit() -> Sealer {
+pub fn transit() -> Sealer {
     Sealer::from_base64(&STANDARD.encode([5_u8; 32]), BANK_TRANSIT_VAR).unwrap()
 }
 
@@ -88,7 +88,12 @@ impl World {
 }
 
 pub async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_hr()))).await;
+    world_with(false).await
+}
+
+/// `events`: what the desk tells other portals is kept in the outbox.
+pub async fn world_with(events: bool) -> World {
+    let h = Harness::with_ext(DEFINITION, true, events, Some(Arc::new(test_hr()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     h.send(member_event(ORG, "hr@acme.com", "admin", &["hr"], 1))
         .await;

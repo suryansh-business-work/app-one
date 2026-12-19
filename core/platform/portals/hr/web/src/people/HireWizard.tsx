@@ -5,12 +5,17 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { hrPost, type Rec } from '../api.ts';
-import { Field } from '../common.tsx';
+import { hrPost, text, useEvery, type Rec } from '../api.ts';
+import { Choice, Field } from '../common.tsx';
 import { contactLine } from './contact.ts';
 import { BankFields, JobFields, PersonalFields, useEmployees, useSettings } from './fields.tsx';
 import { PayFields } from './PayLines.tsx';
 import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
+
+const BY_NAME = { sort: { field: 'name', dir: 'asc' } } as const;
+
+/** Candidates nobody has hired or turned down. */
+const isOpen = (c: Rec) => !text(c, 'employeeRecord') && !['hired', 'rejected'].includes(text(c, 'stage'));
 
 type Props = Readonly<{ org: string; email: string; onDone: (employee: Rec) => void; onCancel: () => void }>;
 
@@ -22,7 +27,20 @@ export function HireWizard({ org, email, onDone, onCancel }: Props) {
     employeeCode: '', personal: EMPTY_PERSONAL, job: { ...emptyJob(30), email, employmentType: employment.initial('full-time') }, includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
   }));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const candidates = (useEvery(org, 'candidates', BY_NAME).data ?? []).filter(isOpen);
+  const [candidateId, setCandidateId] = useState('');
   const set = <K extends keyof HireValues>(key: K, value: HireValues[K]) => setValues((v) => ({ ...v, [key]: value }));
+  /** Takes over what the candidate told us; what they left out stays as typed. */
+  const takeOver = (id: string) => {
+    setCandidateId(id);
+    const c = candidates.find((x) => x.id === id);
+    if (!c) return;
+    setValues((v) => ({
+      ...v,
+      personal: { ...v.personal, name: text(c, 'name'), phone: text(c, 'phone') || v.personal.phone, personalEmail: text(c, 'email') || v.personal.personalEmail },
+      job: { ...v.job, jobTitle: text(c, 'role') || v.job.jobTitle },
+    }));
+  };
   // Pay starts on the joining date until someone chooses another day.
   const setJob = (job: HireValues['job']) => setValues((v) => ({
     ...v, job, pay: v.pay.effectiveFrom === v.job.joinDate ? { ...v.pay, effectiveFrom: job.joinDate } : v.pay,
@@ -44,6 +62,10 @@ export function HireWizard({ org, email, onDone, onCancel }: Props) {
       label: 'Personal',
       content: (
         <Stack spacing={1.5}>
+          {candidates.length > 0 && (
+            <Choice label="From a candidate" value={candidateId} onChange={takeOver} allowEmpty="No candidate" help="Fills in what they told us, and marks them as hired."
+              options={candidates.map((c) => [c.id, [text(c, 'name'), text(c, 'role')].filter(Boolean).join(', ')])} />
+          )}
           <Field label="Employee code" value={values.employeeCode} onChange={(v) => set('employeeCode', v)} error={errors.employeeCode}
             help={settings.nextCode ? `Leave empty to use the next code, ${settings.nextCode}.` : 'Leave empty to use the next code.'} />
           <PersonalFields value={values.personal} onChange={(v) => set('personal', v)} errors={errors} prefix="personal." />
@@ -99,7 +121,7 @@ export function HireWizard({ org, email, onDone, onCancel }: Props) {
 
   const submit = async () => {
     // Every step checked its own group before the review, so the whole hire parses here.
-    const answer = await hrPost<{ employee: Rec }>(org, 'hire', hireSchema().parse(values));
+    const answer = await hrPost<{ employee: Rec }>(org, 'hire', { ...hireSchema().parse(values), ...(candidateId && { candidateId }) });
     onDone(answer.employee);
   };
 

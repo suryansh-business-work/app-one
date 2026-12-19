@@ -1,5 +1,8 @@
-/** The HR desk: head counts, what needs a decision, people by department, who joins or leaves soon, holidays and this month's payroll. */
-import { Card, SectionHeader, Stat, StatusChip, dates, formatDate, formatMoney, sectionPath, useApi } from '@dashapp/platform-ui';
+/**
+ * The HR desk: head counts, what needs a decision, today's attendance, open reviews, trainings and checklists, people by
+ * department, who joins or leaves soon, birthdays, holidays and this month's payroll.
+ */
+import { Card, KeyValues, PartsChart, SectionHeader, Stat, StatusChip, dates, formatDate, formatMoney, sectionPath, useApi } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,7 +13,7 @@ import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Link as RouterLink } from 'react-router-dom';
-import { hrApi, type Overview, type Person } from '../api.ts';
+import { hrApi, type Overview, type PeopleWork, type Person, type Yearly } from '../api.ts';
 import { Loaded, NoAccess, useHr } from '../common.tsx';
 import { RUN_STATUS, RUN_TONE, label } from '../labels.ts';
 
@@ -30,6 +33,43 @@ function People({ title, people, empty, org }: Readonly<{ title: string; people:
         </List>
       )}
     </Card>
+  );
+}
+
+const yearsOf = (p: Yearly): Person => ({ ...p, jobTitle: `${p.years} ${p.years === 1 ? 'year' : 'years'}` });
+/** A person's age is their own business: a birthday shows its day only. */
+const dayOnly = (p: Yearly): Person => ({ ...p, jobTitle: null });
+
+const openOf = (open: number, late: number) => (late > 0 ? `${open} (${late} late)` : String(open));
+
+/** What is open for people, each with its page, and who is here today. */
+function Work({ work, org }: Readonly<{ work: PeopleWork; org: string }>) {
+  const to = (section: string, label: string) => <Link variant="body2" component={RouterLink} to={sectionPath(org, section)}>{label}</Link>;
+  const { marks, unmarked } = work.attendance;
+  const marked = marks.reduce((sum, m) => sum + m.count, 0);
+  return (
+    <>
+      <Card title="Attendance today" action={<Button size="small" color="inherit" component={RouterLink} to={sectionPath(org, 'attendance-month')}>The month</Button>}>
+        {marked === 0 ? <Typography variant="body2" color="text.secondary">Nobody is marked yet today.</Typography> : (
+          <PartsChart title="By mark" parts={[...marks.filter((m) => m.count > 0).map((m) => ({ label: m.label, value: m.count })), { label: 'No mark yet', value: unmarked }]} />
+        )}
+      </Card>
+      <Card title="Open for people">
+        <KeyValues items={[
+          ['Onboarding and exit checklists', <>{work.checklistsOpen} {to('checklists', 'See checklists')}</>],
+          ['Checklist steps late', work.stepsLate],
+          ['Performance reviews', <>{openOf(work.reviewsOpen, work.reviewsLate)} {to('reviews', 'See reviews')}</>],
+          ['Trainings', <>{openOf(work.trainingsOpen, work.trainingsLate)} {to('trainings', 'See trainings')}</>],
+        ]} />
+      </Card>
+      <Card title="Documents and benefits that end soon" action={<Button size="small" color="inherit" component={RouterLink} to={sectionPath(org, 'documents')}>All documents</Button>}>
+        {work.ending.length === 0 ? <Typography variant="body2" color="text.secondary">Nothing ends in the next 30 days.</Typography> : (
+          <List dense disablePadding>
+            {work.ending.map((d) => <ListItem key={d.id} disableGutters><ListItemText primary={d.title} secondary={`${d.employee} · ${formatDate(d.date)}`} /></ListItem>)}
+          </List>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -97,6 +137,9 @@ export function Desk({ title }: Readonly<{ title: string }>) {
               <People org={org} title="Joining soon" people={o.upcomingJoiners} empty="Nobody joins in the next 30 days." />
               <People org={org} title="Leaving soon" people={o.upcomingExits} empty="Nobody leaves in the next 30 days." />
               <People org={org} title="Probation ending" people={o.probationEnding} empty="No probation ends in the next 30 days." />
+              <Work work={o.work} org={org} />
+              <People org={org} title="Birthdays" people={o.birthdays.map(dayOnly)} empty="No birthday in the next 30 days." />
+              <People org={org} title="Work anniversaries" people={o.anniversaries.map(yearsOf)} empty="No anniversary in the next 30 days." />
               <Card title="People by department">
                 {o.departments.length === 0 ? <Typography variant="body2" color="text.secondary">Nobody works here yet.</Typography> : (
                   <List dense disablePadding aria-label="People by department">

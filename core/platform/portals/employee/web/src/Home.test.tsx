@@ -9,7 +9,8 @@ import { definition, meAnswer, member, ME, profile } from './fixtures.ts';
 const Home = custom.overview!;
 const HOME = `GET ${ME}/home`;
 const quiet = {
-  profile, balances: null, unread: 0, notices: [], targets: [], targetsDue: [], payslip: null, upcoming: [], teamWaiting: 0, nextHoliday: null, claims: { submitted: 0, approved: 0 },
+  profile, balances: null, unread: 0, notices: [], targets: [], targetsDue: [], payslip: null, upcoming: [], teamWaiting: 0, approvals: 0, news: [], toDo: [], nextHoliday: null,
+  claims: { submitted: 0, approved: 0 },
 };
 const full = {
   ...quiet,
@@ -20,6 +21,12 @@ const full = {
   payslip: record({ month: '2026-11', net: 45000, payOn: '2026-11-30' }, { id: 's1' }),
   upcoming: [record({ leaveType: 'casual', startDate: '2026-12-21', endDate: '2026-12-22', status: 'approved' }, { id: 'l1' })],
   teamWaiting: 1,
+  approvals: 2,
+  news: [{ id: 'a1', title: 'New office', date: '2026-12-10' }, { id: 'a2', title: 'Thank you', date: null }],
+  toDo: [
+    { kind: 'step', id: 'c1:s1', title: 'Sign the contract', date: '2026-12-01', late: true }, { kind: 'training', id: 'g1', title: 'Fire safety', date: '2026-12-31', late: false },
+    { kind: 'review', id: 'r1', title: 'Year 2026', date: null, late: false },
+  ],
   nextHoliday: { date: '2026-12-25', name: 'Christmas', optional: false },
   claims: { submitted: 2, approved: 1 },
 };
@@ -32,6 +39,14 @@ describe('Home', () => {
     expect(await screen.findByRole('heading', { name: 'Hello, Asha Rao' })).toBeInTheDocument();
     expect(screen.getByText('1 leave request of your team waits for you.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Answer' })).toHaveAttribute('href', '/o/acme/leave?selectedtab=team');
+    expect(screen.getByText('1 request, review or step of your team waits for you.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'My team' })).toHaveAttribute('href', '/o/acme/team');
+    expect(screen.getByRole('link', { name: 'Sign the contract' })).toHaveAttribute('href', '/o/acme/checklists');
+    expect(screen.getByText(`Was due ${formatDate('2026-12-01')}`)).toBeInTheDocument();
+    expect(screen.getByText(`Due ${formatDate('2026-12-31')}`)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Year 2026' })).toHaveAttribute('href', '/o/acme/reviews');
+    expect(screen.getByText('New office')).toBeInTheDocument();
+    expect(screen.getByText(formatDate('2026-12-10'))).toBeInTheDocument();
     expect(screen.getByText('1 target of this month waits for your report.')).toBeInTheDocument();
     expect(screen.getByText(/2 with Finance, 1 approved and not paid yet/)).toBeInTheDocument();
     expect(screen.getByText('8 days')).toBeInTheDocument();
@@ -48,12 +63,13 @@ describe('Home', () => {
     const api = mockApi({ [HOME]: quiet });
     const { unmount } = page();
     expect(await screen.findByText('No payslip yet.')).toBeInTheDocument();
-    for (const text of ['HR has not set up leave types yet.', 'No holiday or leave ahead.', 'No targets this month.', 'Nothing yet.']) expect(screen.getByText(text)).toBeInTheDocument();
+    for (const text of ['HR has not set up leave types yet.', 'No holiday or leave ahead.', 'No targets this month.', 'Nothing yet.', 'Nothing to do right now.', 'No announcements yet.']) expect(screen.getByText(text)).toBeInTheDocument();
     unmount();
     const two = [record({ title: 'A', status: 'assigned' }, { id: 'a' }), record({ title: 'B', status: 'assigned' }, { id: 'b' })];
-    api.set(HOME, { ...quiet, teamWaiting: 2, targets: two, payslip: record({ month: '2026-11', net: 1 }, { id: 's' }) });
+    api.set(HOME, { ...quiet, teamWaiting: 2, approvals: 4, targets: two, payslip: record({ month: '2026-11', net: 1 }, { id: 's' }) });
     page();
     expect(await screen.findByText('2 leave requests of your team wait for you.')).toBeInTheDocument();
+    expect(screen.getByText('2 requests, reviews or steps of your team wait for you.')).toBeInTheDocument();
     expect(screen.getByText('2 targets of this month wait for your report.')).toBeInTheDocument();
     expect(screen.getByText('November 2026')).toBeInTheDocument();
   });

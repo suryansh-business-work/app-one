@@ -76,6 +76,41 @@ describe('Hiring with settings left at their defaults', () => {
   }, SLOW);
 });
 
+describe('Hiring a candidate', () => {
+  it('takes over what they told us and marks them as hired', async () => {
+    const lena = record({ name: 'Lena Park', role: 'Designer', email: 'lena@home.io', phone: '+44 20 7946 0958', stage: 'offer' }, { id: 'c1' });
+    const bare = record({ name: 'Tom', stage: 'applied' }, { id: 'c2' });
+    const gone = record({ name: 'Old Friend', stage: 'rejected' }, { id: 'c3' });
+    const api = mockApi({
+      [`GET ${M('employees')}`]: page([]), [`GET ${M('candidates')}`]: page([lena, bare, gone]), [`GET ${HR}/settings`]: { settings, nextCode: 'EMP-0003' },
+      [`POST ${HR}/hire`]: { status: 201, body: { employee: asha } }, [`GET ${HR}/employees/e1/profile`]: profile(),
+    });
+    open('/o/acme?hire=1&email=lena%40acme.com');
+    await userEvent.click(await screen.findByLabelText('From a candidate'));
+    expect(screen.queryByRole('option', { name: 'Old Friend' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: 'Lena Park, Designer' }));
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Lena Park');
+    expect(screen.getByLabelText('Personal email')).toHaveValue('lena@home.io');
+    // Someone who left nothing but a name keeps what is typed; "No candidate" changes nothing.
+    await pick(screen.getByLabelText('From a candidate'), 'Tom');
+    expect(screen.getByLabelText('Phone')).toHaveValue('+44 20 7946 0958');
+    await pick(screen.getByLabelText('From a candidate'), 'No candidate');
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Tom');
+    await pick(screen.getByLabelText('From a candidate'), 'Lena Park, Designer');
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByLabelText(/Job title/)).toHaveValue('Designer');
+    setDate(screen.getByLabelText(/Date of joining/), '2026-12-01');
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Add pay now' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByLabelText('Account holder name');
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Hire employee' }));
+    await vi.waitFor(() => expect(api.to(`POST ${HR}/hire`)).toHaveLength(1));
+    expect(api.to(`POST ${HR}/hire`)[0]!.body).toMatchObject({ name: 'Lena Park', jobTitle: 'Designer', email: 'lena@acme.com', candidateId: 'c1' });
+  }, SLOW);
+});
+
 describe('Pay revision lines', () => {
   const template = JSON.stringify([
     { label: 'Basic', kind: 'earning', amount: 40000 },

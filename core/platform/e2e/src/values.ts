@@ -1,4 +1,5 @@
 /** Realistic values for a module's fields, from its definition: every type, pattern and option list is respected. */
+import { people } from './people.ts';
 import type { Field, Module } from './portals.ts';
 
 const NAMES = ['Asha Rao', 'Bruno Almeida', 'Chen Li', 'Divya Menon'];
@@ -39,6 +40,8 @@ function text(field: Field, n: number, title: boolean): string {
 const SPECIAL: Readonly<Record<string, (n: number) => unknown>> = {
   // Where an alert goes, by its channel: Slack, email, WhatsApp.
   'alert-rules.destination': (n) => ['#support', 'person2@customer.example', '+91 98765 43213'][n - 1],
+  // Goals, trainings, documents and attendance are the owner's, and HR takes them only for a person on record.
+  'employees.email': (n) => (n === 1 ? people.owner.email : `person${n}@customer.example`),
   'videos.url': (n) => `https://www.youtube.com/watch?v=sample0000${n}`,
   'enrollments.history': () => JSON.stringify([{ at: day(-2), kind: 'enrolled', step: 0, text: 'Enrolled' }]),
 };

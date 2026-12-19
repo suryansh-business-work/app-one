@@ -1,22 +1,34 @@
 //! The Employee portal (employee.dashapp.cloud): self-service for every employee. The definition (`../portal.json`)
 //! holds the records, which HR's events keep filled; this crate adds what acts on the signed-in person's own records
 //! across modules: the home page, leave with the days counted and a manager's answer, the calendar, contact details,
-//! target reports, bank-account changes, expense claims, notices, and the same as MCP tools.
+//! target reports, bank-account changes, expense claims, goals, reviews, trainings, documents, attendance, checklists,
+//! announcements, requests, a manager's team and hand-overs, notices and reminders, and the same as MCP tools.
 
+mod attendance;
 mod bank;
+mod checklists;
 mod events;
 mod expenses;
+mod growth;
 mod home;
 mod leave;
 mod mcp;
+mod news;
 mod notices;
+mod papers;
 mod pay;
 #[cfg(test)]
 mod pay_tests;
+#[cfg(test)]
+mod people_tests;
+mod reminders;
+mod requests;
 mod routes;
+mod routes_people;
 mod rules;
 mod store;
 mod targets;
+mod team;
 #[cfg(test)]
 mod tests;
 
@@ -77,6 +89,9 @@ async fn remind_all(records: &Records) -> Result<(), String> {
         if let Err(e) = targets::remind(records, &org).await {
             tracing::warn!(org, error = %e.message, "targets not reminded");
         }
+        if let Err(e) = reminders::remind(records, &org).await {
+            tracing::warn!(org, error = %e.message, "people not reminded");
+        }
     }
     Ok(())
 }
@@ -98,6 +113,11 @@ impl Extension for Employee {
                     pay::mask_numbers(draft);
                     Ok(())
                 }
+                "goals" | "reviews" => {
+                    growth::before_write(draft);
+                    Ok(())
+                }
+                "requests" => requests::before_write(draft),
                 _ => Ok(()),
             }
         }
@@ -113,10 +133,7 @@ impl Extension for Employee {
     }
 
     fn bindings(&self) -> Vec<String> {
-        vec![
-            events::PAYROLL_DRAFTED.to_owned(),
-            events::PAYROLL_CHANGED.to_owned(),
-        ]
+        events::bindings()
     }
 
     fn schedules(self: Arc<Self>) -> Vec<Schedule> {
@@ -134,6 +151,9 @@ impl Extension for Employee {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         async move {
             notices::ensure_indexes(records)
+                .await
+                .map_err(|e| e.to_string())?;
+            news::ensure_indexes(records)
                 .await
                 .map_err(|e| e.to_string())?;
             let masked = mask_old_numbers(records).await.map_err(|e| e.to_string())?;

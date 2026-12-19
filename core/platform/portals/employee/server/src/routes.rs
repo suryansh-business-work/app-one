@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-type Answer = ApiResult<Json<Value>>;
+pub type Answer = ApiResult<Json<Value>>;
 
 /// The routes; the bank change seals its account number with the extension's key.
 pub fn router(ext: Arc<Employee>) -> Router<AppState> {
@@ -47,16 +47,17 @@ pub fn router(ext: Arc<Employee>) -> Router<AppState> {
             "/o/{org}/me/expense-claims/{id}/withdraw",
             post(withdraw_claim),
         )
+        .merge(crate::routes_people::router())
         .layer(Extension(ext))
 }
 
 /// The signed-in person's email, once they are a member of the organization.
-async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
+pub async fn viewer(state: &AppState, headers: &HeaderMap, org: &str) -> ApiResult<String> {
     let (user, _) = state.org(headers, org).await?;
     Ok(user.email)
 }
 
-fn who<'a>(state: &'a AppState, org: &'a str, email: &'a str) -> Me<'a> {
+pub fn who<'a>(state: &'a AppState, org: &'a str, email: &'a str) -> Me<'a> {
     Me {
         records: &state.records,
         org,

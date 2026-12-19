@@ -4,6 +4,7 @@
 use crate::notices::{self, Notice};
 use crate::rules::{self, Booked, LeaveInput, TeamDecision, same_email, text};
 use crate::store::{self, Me, clash, refuse, status_is};
+use crate::team::{self, answers_for};
 use portal_engine::calendar::total_days;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::RecordView;
@@ -185,12 +186,8 @@ async fn tell_deciders(
             notices::link("employee", me.org, "leave")
         ),
     };
-    let profiles = store::every(me.records, me.org, "profiles").await?;
-    let manager = notices::manager_of(&profiles, profile)
-        .and_then(|m| text(&m.values, "email"))
-        .filter(|m| !same_email(m, me.email));
     let key = format!("leave:{}:{key}", request.id);
-    let managers: Vec<String> = manager.into_iter().collect();
+    let managers = team::deciders(me.records, me.org, profile).await?;
     notices::tell_after(me, &key, &managers, &n).await;
     n.link = notices::link("hr", me.org, "leave");
     let mut admins = notices::admins(me.records, me.org, me.email).await?;
@@ -223,31 +220,23 @@ pub async fn cancel(me: &Me<'_>, id: &str) -> ApiResult<RecordView> {
     Ok(saved)
 }
 
-/// The people who report to this person, and their leave, newest first.
+/// The people this person answers for (their reports, and those of a manager they stand in for), and their leave, newest
+/// first.
 pub async fn team(me: &Me<'_>) -> ApiResult<(Vec<RecordView>, Vec<RecordView>)> {
-    let profiles = store::every(me.records, me.org, "profiles").await?;
-    let reports: Vec<RecordView> = store::reports_of(&profiles, me.email)
-        .into_iter()
-        .cloned()
-        .collect();
-    if reports.is_empty() {
-        return Ok((reports, Vec::new()));
-    }
-    let emails: Vec<String> = reports
-        .iter()
-        .filter_map(|p| text(&p.values, "email"))
-        .collect();
-    let mut leave: Vec<RecordView> = store::every(me.records, me.org, "leave-requests")
-        .await?
-        .into_iter()
-        .filter(|r| holds(&emails, r))
-        .collect();
+    let reports = answers_for(me).await?;
+    let mut leave = team::about(me, "leave-requests", &team::emails(&reports)).await?;
     leave.sort_by_key(|r| std::cmp::Reverse(text(&r.values, "startDate")));
     Ok((reports, leave))
 }
 
 pub fn holds(emails: &[String], r: &RecordView) -> bool {
     text(&r.values, "employee").is_some_and(|e| emails.iter().any(|x| same_email(x, &e)))
+}
+
+/// Does the leave cover `day`?
+pub fn covers(r: &RecordView, day: &str) -> bool {
+    text(&r.values, "startDate").is_some_and(|s| s.as_str() <= day)
+        && text(&r.values, "endDate").is_some_and(|e| e.as_str() >= day)
 }
 
 /// A team request that still waits for this manager's answer.
@@ -257,7 +246,6 @@ pub fn waits_for_manager(r: &RecordView) -> bool {
 
 /// The manager's answer on a report's pending request. Until HR decides, the manager may change it.
 pub async fn decide(me: &Me<'_>, id: &str, input: &TeamDecision) -> ApiResult<RecordView> {
-    let (decision, note) = rules::check_decision(input).map_err(ApiError::invalid)?;
     // Someone else's report answers like a request that does not exist.
     let r = team(me)
         .await?
@@ -265,34 +253,13 @@ pub async fn decide(me: &Me<'_>, id: &str, input: &TeamDecision) -> ApiResult<Re
         .into_iter()
         .find(|r| r.id == id)
         .ok_or_else(|| ApiError::not_found(NOT_FOUND))?;
-    if same_email(&text(&r.values, "employee").unwrap_or_default(), me.email) {
-        return Err(ApiError::forbidden(
-            "You cannot answer your own leave request. HR does.",
-        ));
-    }
     if !status_is(&r, "pending") {
         return Err(refuse("This request is already closed"));
     }
-    let by = me
-        .profile()
-        .await?
-        .and_then(|p| text(&p.values, "name"))
-        .unwrap_or_else(|| me.email.to_owned());
-    let saved = me
-        .save(
-            "leave-requests",
-            &r,
-            store::set([
-                ("managerDecision", json!(decision)),
-                ("managerNote", json!(note)),
-                ("managerBy", json!(by)),
-                ("managerAt", json!(rules::now_rfc3339())),
-            ]),
-        )
-        .await?;
+    let (saved, by, decision) = team::answer(me, "leave-requests", &r, input).await?;
     let v = &saved.values;
     let key = format!("leave:{}:manager:{}", saved.id, saved.version);
-    let said = note.map_or(String::new(), |n| format!(" Note: {n}"));
+    let said = notices::said(v, "managerNote");
     let employee: Vec<String> = text(v, "employee").into_iter().collect();
     let mut n = Notice {
         kind: "leave",

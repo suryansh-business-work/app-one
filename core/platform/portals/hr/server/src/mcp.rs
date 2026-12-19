@@ -2,6 +2,9 @@
 //! the same rules hold. No answer carries pay, bank details, tax numbers, home details or why someone is on leave:
 //! those stay on the desk's pages. Pay and bank accounts are changed there too, not from a tool.
 
+#[path = "mcp_care.rs"]
+mod care;
+
 use crate::routes::analytics;
 use crate::routes::desk::desk_overview;
 use crate::routes::directory::{self, DirectoryQuery};
@@ -267,6 +270,9 @@ struct HireArgs {
     /// Omit to use the notice days of the HR settings.
     #[serde(default)]
     notice_period_days: Option<f64>,
+    /// The candidate they were (a `candidates` id): their stage becomes hired and the two records are linked.
+    #[serde(default)]
+    candidate_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -422,6 +428,7 @@ pub fn tools(sealer: &Sealer) -> Vec<McpTool> {
     all.extend(people(sealer));
     all.extend(leave());
     all.extend(payroll());
+    all.extend(care::tools());
     all
 }
 
@@ -434,6 +441,10 @@ fn reads() -> Vec<McpTool> {
                 let mut out = desk_overview(&call.state, &call.org, &call.actor).await?;
                 if let Some(run) = out["payroll"].as_object_mut() {
                     run.remove("net");
+                }
+                // Dates of birth stay on the desk's page.
+                if let Some(o) = out.as_object_mut() {
+                    o.remove("birthdays");
                 }
                 Ok(out)
             },
@@ -598,6 +609,7 @@ fn people(sealer: &Sealer) -> Vec<McpTool> {
                         manager_id: a.manager_id,
                         probation_end_date: a.probation_end_date,
                         notice_period_days: a.notice_period_days,
+                        candidate_id: a.candidate_id,
                         ..HireInput::default()
                     };
                     hire_person(&call.state, &sealer, &call.org, &call.actor, &input)

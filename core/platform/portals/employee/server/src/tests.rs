@@ -17,7 +17,7 @@ const DEFINITION: &str = include_str!("../../portal.json");
 pub const ORG: &str = "acme";
 
 /// The extension with the transit key that the HR portal would hold too.
-fn test_employee() -> Employee {
+pub fn test_employee() -> Employee {
     Employee {
         transit: Sealer::from_base64(DEV_KEY, BANK_TRANSIT_VAR).unwrap(),
     }
@@ -62,6 +62,13 @@ impl World {
             .send(member_event(ORG, "boss@acme.com", "admin", &[], 1))
             .await;
         sso("boss@acme.com", false)
+    }
+
+    /// Plain members may use AI apps too.
+    pub async fn ai_for_everyone(&self) {
+        let all = json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] });
+        let ev = Envelope::new("mcp.access.snapshot", "mcp", "platform", "system", 0, all);
+        self.h.send(ev).await;
     }
 
     /// The subjects of a person's notices, oldest first.
@@ -1134,15 +1141,7 @@ async fn ai_apps_do_a_persons_own_work_and_see_no_salary() {
     let target = w
         .seed("targets", json!({ "title": "Ten deals", "employee": "asha@acme.com", "month": "2026-12", "status": "assigned" }))
         .await;
-    w.h.send(Envelope::new(
-        "mcp.access.snapshot",
-        "mcp",
-        "platform",
-        "system",
-        0,
-        json!({ "keys": [], "connections": [], "settings": [{ "org": ORG, "who": "everyone", "version": 1 }] }),
-    ))
-    .await;
+    w.ai_for_everyone().await;
     let mut asha = w.h.mcp_as(ORG, "asha@acme.com", true).await;
     let ask = json!({ "org": ORG, "leaveType": "casual", "startDate": monday });
     let p = asha.call("preview_my_leave", ask).await.unwrap();

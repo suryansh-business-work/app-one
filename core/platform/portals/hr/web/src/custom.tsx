@@ -1,6 +1,8 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Analytics } from './analytics/Analytics.tsx';
+import { AttendanceMonth } from './attendance/AttendanceMonth.tsx';
 import { BankRequests } from './bank/BankRequests.tsx';
+import { Checklists } from './checklists/Checklists.tsx';
 import { Desk } from './desk/Desk.tsx';
 import { Balances } from './leave/Balances.tsx';
 import { LeaveRequests } from './leave/LeaveRequests.tsx';
@@ -15,6 +17,8 @@ export const custom: CustomSections = {
   analytics: Analytics,
   people: People,
   'org-chart': OrgChart,
+  checklists: Checklists,
+  'attendance-month': AttendanceMonth,
   leave: LeaveRequests,
   'leave-balances': Balances,
   payroll: Payroll,

@@ -1,12 +1,13 @@
-//! What other portals' events mean for a person here, after the reactions of the definition wrote the records: a
-//! notice for what HR or Finance decided. Every notice has the event's id in its key, so an
-//! event that arrives twice tells once.
+//! What other portals' events mean for a person here, after the reactions of the definition wrote the records: copies
+//! of HR's attendance and checklists and of the announcements, and a notice for what HR or Finance decided. Every
+//! notice has the event's id in its key, so an event that arrives twice tells once.
 
 use crate::notices::{self, Notice};
 use crate::rules::{self, same_email, text};
+use crate::{attendance, checklists, growth, news, requests, store, team};
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::records::{RecordView, Records};
+use portal_engine::records::{Actor, RecordView, Records};
 use serde_json::{Map, Value};
 
 /// HR's payroll runs; no record here follows them, so the extension binds them itself.
@@ -15,20 +16,191 @@ pub const PAYROLL_CHANGED: &str = "hr.payroll-runs.updated";
 /// Who HR's own schedule writes as.
 const DRAFTED_BY: &str = "hr@schedule";
 
+/// Events that no reaction of the definition names.
+pub fn bindings() -> Vec<String> {
+    [PAYROLL_DRAFTED, PAYROLL_CHANGED]
+        .iter()
+        .chain(&attendance::EVENTS)
+        .chain(&checklists::EVENTS)
+        .chain(&news::EVENTS)
+        .chain(&requests::EVENTS)
+        .map(|k| (*k).to_owned())
+        .collect()
+}
+
 pub async fn on_event(records: &Records, ev: &Envelope) -> Result<(), String> {
-    if let Some((to, notice)) = notice_of(records, ev).await.map_err(|e| e.message)? {
-        notices::tell(
-            records,
-            &ev.org_id,
-            &format!("event:{}", ev.id),
-            &to,
-            &notice,
-            ev.hops + 1,
-        )
-        .await
-        .map_err(|e| e.message)?;
+    handle(records, ev).await.map_err(|e| e.message)
+}
+
+async fn handle(records: &Records, ev: &Envelope) -> ApiResult<()> {
+    let kind = ev.kind.as_str();
+    let actor = Actor {
+        email: notices::SYSTEM.into(),
+        hops: ev.hops + 1,
+    };
+    if attendance::EVENTS.contains(&kind) {
+        return attendance::on_event(records, ev, &actor).await;
+    }
+    if news::EVENTS.contains(&kind) {
+        return news::on_event(records, ev).await;
+    }
+    if checklists::EVENTS.contains(&kind) {
+        checklists::on_event(records, ev, &actor).await?;
+    }
+    let mine = format!("event:{}", ev.id);
+    let mut told: Vec<(String, Told)> = Vec::new();
+    if let Some(one) = notice_of(records, ev).await? {
+        told.push((mine.clone(), one));
+    }
+    if let Some((key, one)) = people_notice(records, ev).await? {
+        told.push((key.unwrap_or_else(|| mine.clone()), one));
+    }
+    if requests::EVENTS.contains(&kind) {
+        let decided = changed(ev, "status");
+        for one in requests::on_event(records, ev, &values_of(ev), decided).await? {
+            told.push((mine.clone(), one));
+        }
+    }
+    for (key, (to, n)) in told {
+        notices::tell(records, &ev.org_id, &key, &to, &n, actor.hops).await?;
     }
     Ok(())
+}
+
+fn values_of(ev: &Envelope) -> Map<String, Value> {
+    let values = ev.data.get("values").and_then(Value::as_object);
+    values.cloned().unwrap_or_default()
+}
+
+/// What HR did with a person's goals, trainings, reviews, records and checklists, with the key that tells it once (the
+/// event's own without one).
+async fn people_notice(
+    records: &Records,
+    ev: &Envelope,
+) -> ApiResult<Option<(Option<String>, Told)>> {
+    let values = values_of(ev);
+    let status = text(&values, "status").unwrap_or_default();
+    let title = text(&values, "title").unwrap_or_default();
+    let new = ev.kind.ends_with(".created");
+    let news = |kind: &'static str, section: &str, subject: String, said: String| {
+        let n = Notice {
+            kind,
+            subject,
+            text: said,
+            link: notices::link("employee", &ev.org_id, section),
+        };
+        let to: Vec<String> = text(&values, "employee").into_iter().collect();
+        Some((None, (to, n)))
+    };
+    Ok(match ev.kind.as_str() {
+        "hr.goals.created" | "hr.goals.updated"
+            if status == "active" && (new || changed(ev, "status")) =>
+        {
+            let said =
+                format!("HR set you a goal: \"{title}\". Tell how far you are on the Goals page.");
+            news("growth", "goals", format!("New goal: {title}"), said)
+        }
+        "hr.trainings.created" if status != "completed" => {
+            let said = format!("HR gave you a training: \"{title}\".");
+            news(
+                "growth",
+                "trainings",
+                format!("New training: {title}"),
+                said,
+            )
+        }
+        "hr.documents.created" | "hr.documents.updated"
+            if (new || changed(ev, "shared"))
+                && values.get("shared") != Some(&Value::Bool(false)) =>
+        {
+            let said = format!("HR added \"{title}\" to your records.");
+            news(
+                "record",
+                "records",
+                format!("New on your records: {title}"),
+                said,
+            )
+        }
+        "hr.reviews.created" | "hr.reviews.updated" => review_notice(records, ev).await?,
+        "hr.checklists.created" => checklist_notice(records, ev).await?,
+        _ => None,
+    })
+}
+
+async fn review_notice(
+    records: &Records,
+    ev: &Envelope,
+) -> ApiResult<Option<(Option<String>, Told)>> {
+    let source = format!("hr.reviews:{}", ev.data["id"].as_str().unwrap_or_default());
+    let Some(r) = records
+        .find_by_source(&ev.org_id, "reviews", &source)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if !ev.kind.ends_with(".created") && !changed(ev, "status") {
+        return Ok(None);
+    }
+    if store::status_is(&r, "completed") {
+        return Ok(Some((
+            Some(growth::done_key(&r)),
+            growth::finished(&ev.org_id, &r),
+        )));
+    }
+    if !growth::waits_for_self(&r) {
+        return Ok(None);
+    }
+    let cycle = text(&r.values, "title").unwrap_or_default();
+    let n = Notice {
+        kind: "growth",
+        subject: format!("Write your part of the review: {cycle}"),
+        text: format!(
+            "Your review {cycle} has started. Write your own part, then your manager writes theirs."
+        ),
+        link: notices::link("employee", &ev.org_id, "reviews"),
+    };
+    let to = text(&r.values, "employee").into_iter().collect();
+    Ok(Some((Some(format!("review-open:{source}")), (to, n))))
+}
+
+/// The person and their manager hear of a new checklist when some of its steps are theirs.
+async fn checklist_notice(
+    records: &Records,
+    ev: &Envelope,
+) -> ApiResult<Option<(Option<String>, Told)>> {
+    let source = format!(
+        "hr.checklists:{}",
+        ev.data["id"].as_str().unwrap_or_default()
+    );
+    let Some(r) = records
+        .find_by_source(&ev.org_id, "checklists", &source)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let steps = checklists::steps_of(&r);
+    let has = |owner: &str| steps.iter().any(|s| s.owner == owner);
+    let email = text(&r.values, "employee").unwrap_or_default();
+    let mut to = Vec::new();
+    if has("manager")
+        && let Some(p) = store::profile_of(records, &ev.org_id, &email).await?
+    {
+        to = team::deciders(records, &ev.org_id, &p).await?;
+    }
+    if has("employee") {
+        to.push(email);
+    }
+    let who = notices::name_of(&r.values, "employeeName", "employee");
+    let title = text(&r.values, "title").unwrap_or_default();
+    let n = Notice {
+        kind: "checklist",
+        subject: format!("Checklist for {who}: {title}"),
+        text: format!(
+            "HR started the checklist \"{title}\" for {who}. Some of its steps are yours."
+        ),
+        link: notices::link("employee", &ev.org_id, "checklists"),
+    };
+    Ok(Some((None, (to, n))))
 }
 
 fn changed(ev: &Envelope, key: &str) -> bool {
@@ -49,11 +221,6 @@ async fn origin(records: &Records, ev: &Envelope, module: &str) -> ApiResult<Opt
         Some(id) => records.get(&ev.org_id, module, id).await,
         None => Ok(None),
     }
-}
-
-/// The note of whoever decided, as a sentence of its own.
-fn note(values: &Map<String, Value>, key: &str) -> String {
-    text(values, key).map_or(String::new(), |n| format!(" Note: {n}"))
 }
 
 /// Who is told what.
@@ -133,7 +300,7 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> 
                 text: format!(
                     "HR {did} your leave for {}.{}",
                     notices::days_text(&r.values),
-                    note(values, "decisionNote")
+                    notices::said(values, "decisionNote")
                 ),
                 link: page("leave"),
             };
@@ -183,7 +350,7 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> 
             let n = Notice {
                 kind: "bank",
                 subject: format!("Your bank account change was {status}"),
-                text: format!("{said}{}", note(values, "decisionNote")),
+                text: format!("{said}{}", notices::said(values, "decisionNote")),
                 link: page("bank"),
             };
             (text(&r.values, "employee").unwrap_or_default(), n)
@@ -206,7 +373,7 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> 
                 subject: format!("Your target was reviewed: {title}"),
                 text: format!(
                     "HR reviewed your report on \"{title}\".{}",
-                    note(values, "reviewNote")
+                    notices::said(values, "reviewNote")
                 ),
                 link: page("targets"),
             };
@@ -229,7 +396,7 @@ async fn notice_of(records: &Records, ev: &Envelope) -> ApiResult<Option<Told>> 
                 subject: format!("Your expense claim was {status}: {what}"),
                 text: format!(
                     "Finance marked your claim {number}\"{what}\" as {status}.{}",
-                    note(values, "reviewNote")
+                    notices::said(values, "reviewNote")
                 ),
                 link: page("expenses"),
             };

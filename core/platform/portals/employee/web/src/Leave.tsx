@@ -16,9 +16,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FieldOption, PortalRecord } from '@dashapp/platform-ui';
+import { AnswerDialog } from './AnswerDialog.tsx';
 import { applyLeave, cancelLeave, decideTeamLeave, mePath, minePath, num, previewLeave, str, teamPath, type LeaveInput, type Me, type Mine, type Preview, type Team } from './api.ts';
 import { BalanceTable, daysText, Empty, HALF_DAYS, Loading, NoRecord, Problem, Status } from './common.tsx';
-import { leaveSchema, teamDecisionSchema } from './schemas.ts';
+import { leaveSchema } from './schemas.ts';
 
 /** Pending leave, and approved leave that has not started, can be taken back here; anything else only by HR. */
 export const canCancel = (r: PortalRecord, today = dates.todayKey()): boolean =>
@@ -182,6 +183,7 @@ function RequestTable({ rows, empty, who, action }: Readonly<{ rows: PortalRecor
 }
 
 function TeamLeave({ team }: Readonly<{ team: { data: Team | null; error: Error | null; loading: boolean; reload: () => void } }>) {
+  const { org } = usePortal();
   const [answering, setAnswering] = useState<{ request: PortalRecord; decision: 'approved' | 'declined' } | null>(null);
   if (team.error && !team.data) return <Problem error={team.error} retry={team.reload} />;
   if (!team.data) return <Loading />;
@@ -207,8 +209,11 @@ function TeamLeave({ team }: Readonly<{ team: { data: Team | null; error: Error 
         />
       </Card>
       {answering && (
-        <DecisionDialog
-          {...answering}
+        <AnswerDialog
+          what="leave"
+          decision={answering.decision}
+          about={`${str(answering.request.values.employeeName) || str(answering.request.values.employee)}, ${leaveRange(answering.request)}. HR sees your answer and has the last word.`}
+          send={(body) => decideTeamLeave(org.slug, answering.request.id, body)}
           onClose={() => setAnswering(null)}
           onDone={() => {
             setAnswering(null);
@@ -217,33 +222,6 @@ function TeamLeave({ team }: Readonly<{ team: { data: Team | null; error: Error 
         />
       )}
     </Stack>
-  );
-}
-
-function DecisionDialog({ request, decision, onClose, onDone }: Readonly<{ request: PortalRecord; decision: 'approved' | 'declined'; onClose: () => void; onDone: () => void }>) {
-  const { org } = usePortal();
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const yes = decision === 'approved';
-  return (
-    <FormDialog
-      title={yes ? 'Approve this leave?' : 'Decline this leave?'}
-      description={`${str(request.values.employeeName) || str(request.values.employee)}, ${leaveRange(request)}. HR sees your answer and has the last word.`}
-      submitLabel={yes ? 'Approve leave' : 'Decline leave'}
-      busyLabel="Sending…"
-      danger={!yes}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(teamDecisionSchema, { decision, note });
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        await decideTeamLeave(org.slug, request.id, checked.value);
-        onDone();
-      }}
-    >
-      <TextField label={yes ? 'Note (optional)' : 'Why'} value={note} onChange={(e) => setNote(e.target.value)} error={Boolean(errors.note)} helperText={errors.note} size="small" fullWidth multiline minRows={2} />
-    </FormDialog>
   );
 }
 

@@ -50,6 +50,61 @@
         { "value": "intern", "label": "Intern" },
         { "value": "consultant", "label": "Consultant" }
       ]
+    },
+    {
+      "id": "document-kinds", "name": "Kinds of documents, benefits and equipment",
+      "description": "What is kept on record for people. HR uses the same list.",
+      "options": [
+        { "value": "offer-letter", "label": "Offer letter" },
+        { "value": "contract", "label": "Contract" },
+        { "value": "id-proof", "label": "ID proof" },
+        { "value": "certificate", "label": "Certificate" },
+        { "value": "letter", "label": "Letter" },
+        { "value": "insurance", "label": "Insurance" },
+        { "value": "retirement", "label": "Retirement" },
+        { "value": "wellness", "label": "Wellness" },
+        { "value": "laptop", "label": "Laptop" },
+        { "value": "phone", "label": "Phone" },
+        { "value": "access-card", "label": "Access card" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "training-categories", "name": "Training categories",
+      "description": "How trainings are sorted. HR uses the same list.",
+      "options": [
+        { "value": "skills", "label": "Skills" },
+        { "value": "safety", "label": "Safety" },
+        { "value": "compliance", "label": "Compliance" },
+        { "value": "leadership", "label": "Leadership" },
+        { "value": "tools", "label": "Tools" },
+        { "value": "other", "label": "Other" }
+      ]
+    },
+    {
+      "id": "attendance-marks", "name": "Attendance marks",
+      "description": "What a day can be marked as. HR uses the same list.",
+      "options": [
+        { "value": "present", "label": "Present" },
+        { "value": "remote", "label": "Working remotely" },
+        { "value": "half-day", "label": "Half day" },
+        { "value": "absent", "label": "Absent" }
+      ]
+    },
+    {
+      "id": "request-types", "name": "Request types",
+      "description": "What people can ask for.",
+      "options": [
+        { "value": "it", "label": "IT" },
+        { "value": "admin", "label": "Admin & facilities" },
+        { "value": "hr", "label": "HR" },
+        { "value": "finance", "label": "Finance" },
+        { "value": "remote-work", "label": "Work remotely" },
+        { "value": "attendance", "label": "Correct my attendance" },
+        { "value": "letter", "label": "A letter or document" },
+        { "value": "travel", "label": "Travel" },
+        { "value": "other", "label": "Other" }
+      ]
     }
   ],
   "modules": [
@@ -265,13 +320,18 @@
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "title", "label": "Request", "type": "text", "required": true, "list": true, "search": true },
-        { "key": "type", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "it", "label": "IT" }, { "value": "admin", "label": "Admin & facilities" }, { "value": "hr", "label": "HR" }, { "value": "finance", "label": "Finance" }, { "value": "other", "label": "Other" }] },
+        { "key": "type", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "optionList": "request-types" },
         { "key": "priority", "label": "Priority", "type": "select", "required": true, "defaultValue": "medium", "list": true, "filter": true, "options": [{ "value": "low", "label": "Low" }, { "value": "medium", "label": "Medium" }, { "value": "high", "label": "High" }] },
-        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "declined", "label": "Declined" }] },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "in-progress", "label": "In progress" }, { "value": "done", "label": "Done" }, { "value": "declined", "label": "Declined" }, { "value": "withdrawn", "label": "Withdrawn" }] },
         { "key": "neededBy", "label": "Needed by", "type": "date", "list": true },
         { "key": "assignee", "label": "Handled by", "type": "text", "list": true, "search": true },
         { "key": "details", "label": "Details", "type": "longtext", "search": true },
-        { "key": "employee", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true, "help": "Filled in with the person who asks." }
+        { "key": "employee", "label": "Asked by", "type": "email", "required": true, "list": true, "search": true, "help": "Filled in with the person who asks." },
+        { "key": "decisionNote", "label": "Note from who handles it", "type": "longtext" },
+        { "key": "managerDecision", "label": "Manager's answer", "type": "select", "filter": true, "options": [{ "value": "approved", "label": "Approved" }, { "value": "declined", "label": "Declined" }] },
+        { "key": "managerNote", "label": "Manager's note", "type": "longtext" },
+        { "key": "managerBy", "label": "Answered by", "type": "text" },
+        { "key": "managerAt", "label": "Answered at", "type": "datetime" }
       ]
     },
     {
@@ -325,17 +385,186 @@
       ]
     },
     {
+      "id": "goals",
+      "name": "Goals",
+      "singular": "Goal",
+      "description": "What you work towards, as HR set it; you report the progress.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Goal", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "kpi", "label": "How it is measured", "type": "text", "list": true },
+        { "key": "description", "label": "Description", "type": "longtext" },
+        { "key": "weight", "label": "Weight (%)", "type": "number", "list": true },
+        { "key": "startDate", "label": "From", "type": "date" },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "active", "list": true, "filter": true, "options": [{ "value": "draft", "label": "Draft" }, { "value": "active", "label": "Active" }, { "value": "completed", "label": "Completed" }, { "value": "cancelled", "label": "Cancelled" }] },
+        { "key": "progress", "label": "Progress (%)", "type": "number", "list": true },
+        { "key": "progressNote", "label": "My note", "type": "longtext" },
+        { "key": "progressAt", "label": "Reported at", "type": "datetime" },
+        { "key": "managerNote", "label": "Manager's note", "type": "longtext" },
+        { "key": "managerBy", "label": "Manager who wrote", "type": "text" },
+        { "key": "managerAt", "label": "Manager wrote at", "type": "datetime" },
+        { "key": "removed", "label": "Taken back by HR", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "reviews",
+      "name": "Reviews",
+      "singular": "Review",
+      "description": "Your performance reviews: you write your part, then your manager.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "dueDate", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Cycle", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "employeeName", "label": "Name", "type": "text" },
+        { "key": "reviewer", "label": "Reviewer", "type": "text", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "not-started", "list": true, "filter": true, "options": [{ "value": "not-started", "label": "Not started" }, { "value": "self-review", "label": "Self review" }, { "value": "manager-review", "label": "Manager review" }, { "value": "completed", "label": "Completed" }] },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "selfAssessment", "label": "My assessment", "type": "longtext", "private": true },
+        { "key": "selfAt", "label": "My part sent at", "type": "datetime" },
+        { "key": "managerAssessment", "label": "Manager's assessment", "type": "longtext", "private": true },
+        { "key": "managerAt", "label": "Manager's part sent at", "type": "datetime" },
+        { "key": "rating", "label": "Rating", "type": "select", "options": [{ "value": "exceeds", "label": "Exceeds" }, { "value": "meets", "label": "Meets" }, { "value": "partly-meets", "label": "Partly meets" }, { "value": "below", "label": "Below" }] },
+        { "key": "score", "label": "Score (0 to 10)", "type": "number" },
+        { "key": "actionPlan", "label": "Action plan", "type": "longtext" },
+        { "key": "goals", "label": "Goals for next cycle", "type": "longtext" },
+        { "key": "summary", "label": "Summary", "type": "longtext" },
+        { "key": "removed", "label": "Taken back by HR", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "trainings",
+      "name": "Trainings",
+      "singular": "Training",
+      "description": "Trainings HR gave you.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "dueDate", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Training", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "category", "label": "Category", "type": "select", "list": true, "optionList": "training-categories" },
+        { "key": "provider", "label": "Provider", "type": "text" },
+        { "key": "link", "label": "Where it is", "type": "url" },
+        { "key": "mandatory", "label": "Must be done", "type": "boolean" },
+        { "key": "assignedOn", "label": "Given on", "type": "date" },
+        { "key": "dueDate", "label": "Due", "type": "date", "list": true },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "assigned", "list": true, "filter": true, "options": [{ "value": "assigned", "label": "Assigned" }, { "value": "in-progress", "label": "In progress" }, { "value": "completed", "label": "Completed" }] },
+        { "key": "completedOn", "label": "Finished on", "type": "date" },
+        { "key": "certificate", "label": "Certificate", "type": "url" },
+        { "key": "note", "label": "My note", "type": "longtext" },
+        { "key": "progressAt", "label": "Reported at", "type": "datetime" },
+        { "key": "removed", "label": "Taken back by HR", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "documents",
+      "name": "Documents and benefits",
+      "singular": "Record",
+      "description": "Documents, benefits and equipment HR keeps on record for you.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "title", "dir": "asc" },
+      "fields": [
+        { "key": "title", "label": "Name", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "area", "label": "This is a", "type": "select", "required": true, "defaultValue": "document", "list": true, "filter": true, "options": [{ "value": "document", "label": "Document" }, { "value": "benefit", "label": "Benefit" }, { "value": "equipment", "label": "Equipment" }] },
+        { "key": "kind", "label": "Kind", "type": "select", "list": true, "optionList": "document-kinds" },
+        { "key": "provider", "label": "Provider", "type": "text", "list": true },
+        { "key": "reference", "label": "Number", "type": "text", "private": true },
+        { "key": "coverage", "label": "Coverage", "type": "text", "private": true },
+        { "key": "fileLink", "label": "File on the HR portal", "type": "url", "help": "Set when HR added a file. You open it from your page." },
+        { "key": "link", "label": "Link", "type": "url" },
+        { "key": "issuedOn", "label": "Issued or given on", "type": "date" },
+        { "key": "expiresOn", "label": "Valid until", "type": "date", "list": true },
+        { "key": "returnedOn", "label": "Returned on", "type": "date" },
+        { "key": "note", "label": "Note", "type": "longtext" },
+        { "key": "removed", "label": "Taken back by HR", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "attendance",
+      "name": "Attendance",
+      "singular": "Attendance mark",
+      "description": "Your marked days. You can mark today yourself.",
+      "titleField": "employee",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "day", "dir": "desc" },
+      "unique": [["employee", "day"]],
+      "fields": [
+        { "key": "employee", "label": "Employee", "type": "email", "required": true, "list": true },
+        { "key": "day", "label": "Day", "type": "date", "required": true, "list": true },
+        { "key": "status", "label": "Mark", "type": "select", "required": true, "defaultValue": "present", "list": true, "filter": true, "optionList": "attendance-marks" },
+        { "key": "firstIn", "label": "First in", "type": "datetime" },
+        { "key": "lastOut", "label": "Last out", "type": "datetime" },
+        { "key": "hours", "label": "Hours worked", "type": "number", "list": true },
+        { "key": "markedFrom", "label": "Marked by", "type": "select", "options": [{ "value": "hr", "label": "HR" }, { "value": "employee", "label": "The employee" }, { "value": "tracker", "label": "Time tracker" }] },
+        { "key": "note", "label": "Note", "type": "longtext" },
+        { "key": "markedAt", "label": "Marked by you at", "type": "datetime" }
+      ]
+    },
+    {
+      "id": "checklists",
+      "name": "Checklists",
+      "singular": "Checklist",
+      "description": "What has to be done when you join or leave, and who does it.",
+      "titleField": "title",
+      "writes": "extension",
+      "owner": "employee",
+      "defaultSort": { "field": "createdAt", "dir": "desc" },
+      "fields": [
+        { "key": "title", "label": "Checklist", "type": "text", "required": true, "list": true, "search": true },
+        { "key": "employee", "label": "Employee", "type": "email", "required": true },
+        { "key": "employeeName", "label": "Name", "type": "text", "list": true },
+        { "key": "purpose", "label": "For", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "joining", "label": "Joining" }, { "value": "leaving", "label": "Leaving" }] },
+        { "key": "baseDate", "label": "Counted from", "type": "date" },
+        { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "open", "list": true, "filter": true, "options": [{ "value": "open", "label": "Open" }, { "value": "done", "label": "Done" }] },
+        { "key": "items", "label": "Steps", "type": "longtext", "maxLength": 40000, "help": "Each step with its owner, day and whether it is done, as JSON." },
+        { "key": "tick", "label": "Last change", "type": "longtext", "help": "The step changed here, for HR, as JSON." },
+        { "key": "tickedAt", "label": "Changed here at", "type": "datetime" },
+        { "key": "removed", "label": "Taken back by HR", "type": "boolean" }
+      ]
+    },
+    {
+      "id": "delegations",
+      "name": "Handed over approvals",
+      "singular": "Hand-over",
+      "description": "Who answers for a manager while the manager is away.",
+      "titleField": "fromEmail",
+      "writes": "extension",
+      "owner": "fromEmail",
+      "defaultSort": { "field": "startDate", "dir": "desc" },
+      "fields": [
+        { "key": "fromEmail", "label": "Manager", "type": "email", "required": true, "list": true },
+        { "key": "toEmail", "label": "Who answers", "type": "email", "required": true, "list": true },
+        { "key": "startDate", "label": "From", "type": "date", "required": true, "list": true },
+        { "key": "endDate", "label": "To", "type": "date", "required": true, "list": true },
+        { "key": "note", "label": "Note", "type": "longtext" },
+        { "key": "ended", "label": "Ended early", "type": "boolean" }
+      ]
+    },
+    {
       "id": "notices",
       "name": "Notices",
       "singular": "Notice",
-      "description": "What happened with your leave, salary, claims, bank account and targets.",
+      "description": "What happened with your leave, salary, claims, requests, reviews and records.",
       "titleField": "subject", "writes": "extension",
       "owner": "to",
       "defaultSort": { "field": "createdAt", "dir": "desc" },
       "fields": [
         { "key": "subject", "label": "Notice", "type": "text", "required": true, "list": true, "search": true },
         { "key": "to", "label": "For", "type": "email", "required": true, "list": true },
-        { "key": "kind", "label": "About", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "leave", "label": "Leave" }, { "value": "salary", "label": "Salary" }, { "value": "bank", "label": "Bank account" }, { "value": "target", "label": "Targets" }, { "value": "expense", "label": "Expenses" }] },
+        { "key": "kind", "label": "About", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "leave", "label": "Leave" }, { "value": "salary", "label": "Salary" }, { "value": "bank", "label": "Bank account" }, { "value": "target", "label": "Targets" }, { "value": "expense", "label": "Expenses" }, { "value": "request", "label": "Requests" }, { "value": "growth", "label": "Goals, reviews and training" }, { "value": "record", "label": "Records" }, { "value": "checklist", "label": "Checklists" }, { "value": "news", "label": "News" }] },
         { "key": "text", "label": "Text", "type": "longtext", "search": true },
         { "key": "link", "label": "Where to open it", "type": "url" },
         { "key": "readAt", "label": "Read at", "type": "datetime" },
@@ -361,20 +590,42 @@
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
     { "id": "notices", "label": "Notices", "kind": "custom", "module": "notices", "group": "Me" },
+    { "id": "announcements", "label": "Announcements", "kind": "custom", "group": "Me" },
     { "id": "my-record", "label": "My record", "kind": "custom", "module": "profiles", "group": "Me" },
     { "id": "leave", "label": "Leave", "kind": "custom", "module": "leave-requests", "group": "Me" },
     { "id": "calendar", "label": "Team calendar", "kind": "custom", "module": "holidays", "group": "Me" },
-    { "id": "targets", "label": "Targets", "kind": "custom", "module": "targets", "group": "Me" },
+    { "id": "attendance", "label": "Attendance", "kind": "custom", "module": "attendance", "group": "Me" },
+    { "id": "records", "label": "Documents and benefits", "kind": "custom", "module": "documents", "group": "Me" },
+    { "id": "checklists", "label": "Joining and leaving", "kind": "custom", "module": "checklists", "group": "Me" },
+    { "id": "targets", "label": "Targets", "kind": "custom", "module": "targets", "group": "Work" },
+    { "id": "goals", "label": "Goals", "kind": "custom", "module": "goals", "group": "Work" },
+    { "id": "reviews", "label": "Reviews", "kind": "custom", "module": "reviews", "group": "Work" },
+    { "id": "trainings", "label": "Trainings", "kind": "custom", "module": "trainings", "group": "Work" },
+    { "id": "team", "label": "My team", "kind": "custom", "module": "profiles", "group": "Work" },
+    { "id": "hand-over", "label": "Hand over approvals", "kind": "custom", "module": "delegations", "group": "Work" },
     { "id": "payslips", "label": "Payslips", "kind": "custom", "module": "payslips", "group": "Money" },
     { "id": "salary", "label": "Salary", "kind": "custom", "module": "pay-structures", "group": "Money" },
     { "id": "bank", "label": "Bank account", "kind": "custom", "module": "bank-changes", "group": "Money" },
     { "id": "expenses", "label": "Expense claims", "kind": "custom", "module": "expense-claims", "group": "Money" },
-    { "id": "requests", "label": "Requests", "kind": "module", "module": "requests", "group": "Help" },
+    { "id": "requests", "label": "Requests", "kind": "custom", "module": "requests", "group": "Help" },
     { "id": "leave-types", "label": "Leave types", "kind": "module", "module": "leave-types", "group": "Help" },
     { "id": "work-rules", "label": "Work rules", "kind": "module", "module": "work-rules", "group": "Help" },
     { "id": "lists", "label": "Lists", "kind": "lists", "group": "Help" }
   ],
   "reactions": [
+    { "on": "hr.goals.created", "action": "create", "module": "goals", "set": { "title": "$title", "employee": "$values.employee", "kpi": "$values.kpi", "description": "$values.description", "weight": "$values.weight", "startDate": "$values.startDate", "dueDate": "$values.dueDate", "status": "$values.status", "progress": "$values.progress", "progressNote": "$values.progressNote", "managerNote": "$values.managerNote", "managerBy": "$values.managerBy", "removed": false } },
+    { "on": "hr.goals.updated", "action": "create", "module": "goals", "set": { "title": "$title", "employee": "$values.employee", "kpi": "$values.kpi", "description": "$values.description", "weight": "$values.weight", "startDate": "$values.startDate", "dueDate": "$values.dueDate", "status": "$values.status", "progress": "$values.progress", "progressNote": "$values.progressNote", "managerNote": "$values.managerNote", "managerBy": "$values.managerBy", "removed": false } },
+    { "on": "hr.goals.deleted", "action": "update", "module": "goals", "set": { "removed": true } },
+    { "on": "hr.reviews.created", "when": [{ "field": "employeeEmail", "op": "ne", "value": null }], "action": "create", "module": "reviews", "set": { "title": "$values.cycle", "employee": "$values.employeeEmail", "employeeName": "$title", "reviewer": "$values.reviewer", "status": "$values.status", "dueDate": "$values.dueDate", "selfAssessment": "$values.selfAssessment", "managerAssessment": "$values.managerAssessment", "rating": "$values.rating", "score": "$values.score", "actionPlan": "$values.actionPlan", "goals": "$values.goals", "summary": "$values.summary", "removed": false } },
+    { "on": "hr.reviews.updated", "when": [{ "field": "employeeEmail", "op": "ne", "value": null }], "action": "create", "module": "reviews", "set": { "title": "$values.cycle", "employee": "$values.employeeEmail", "employeeName": "$title", "reviewer": "$values.reviewer", "status": "$values.status", "dueDate": "$values.dueDate", "selfAssessment": "$values.selfAssessment", "managerAssessment": "$values.managerAssessment", "rating": "$values.rating", "score": "$values.score", "actionPlan": "$values.actionPlan", "goals": "$values.goals", "summary": "$values.summary", "removed": false } },
+    { "on": "hr.reviews.deleted", "action": "update", "module": "reviews", "set": { "removed": true } },
+    { "on": "hr.trainings.created", "action": "create", "module": "trainings", "set": { "title": "$title", "employee": "$values.employee", "category": "$values.category", "provider": "$values.provider", "link": "$values.link", "mandatory": "$values.mandatory", "assignedOn": "$values.assignedOn", "dueDate": "$values.dueDate", "status": "$values.status", "completedOn": "$values.completedOn", "certificate": "$values.certificate", "note": "$values.note", "removed": false } },
+    { "on": "hr.trainings.updated", "action": "create", "module": "trainings", "set": { "title": "$title", "employee": "$values.employee", "category": "$values.category", "provider": "$values.provider", "link": "$values.link", "mandatory": "$values.mandatory", "assignedOn": "$values.assignedOn", "dueDate": "$values.dueDate", "status": "$values.status", "completedOn": "$values.completedOn", "certificate": "$values.certificate", "note": "$values.note", "removed": false } },
+    { "on": "hr.trainings.deleted", "action": "update", "module": "trainings", "set": { "removed": true } },
+    { "on": "hr.documents.created", "when": [{ "field": "shared", "op": "ne", "value": false }], "action": "create", "module": "documents", "set": { "title": "$title", "employee": "$values.employee", "area": "$values.area", "kind": "$values.kind", "provider": "$values.provider", "reference": "$values.reference", "coverage": "$values.coverage", "link": "$values.link", "issuedOn": "$values.issuedOn", "expiresOn": "$values.expiresOn", "returnedOn": "$values.returnedOn", "note": "$values.note", "fileLink": "$file.file", "removed": false } },
+    { "on": "hr.documents.updated", "when": [{ "field": "shared", "op": "ne", "value": false }], "action": "create", "module": "documents", "set": { "title": "$title", "employee": "$values.employee", "area": "$values.area", "kind": "$values.kind", "provider": "$values.provider", "reference": "$values.reference", "coverage": "$values.coverage", "link": "$values.link", "issuedOn": "$values.issuedOn", "expiresOn": "$values.expiresOn", "returnedOn": "$values.returnedOn", "note": "$values.note", "fileLink": "$file.file", "removed": false } },
+    { "on": "hr.documents.deleted", "action": "update", "module": "documents", "set": { "removed": true } },
+    { "on": "hr.documents.updated", "when": [{ "field": "shared", "op": "eq", "value": false }], "action": "update", "module": "documents", "set": { "removed": true } },
     {
       "on": "hr.employees.created",
       "action": "create",

@@ -18,6 +18,9 @@ import { daysText, Empty, Loading, NoRecord, Problem, Status } from './common.ts
 import { leaveRange } from './Leave.tsx';
 import { NoticeList } from './Notices.tsx';
 
+/** The page of each thing to do. */
+const TO_DO = { training: 'trainings', review: 'reviews', step: 'checklists' } as const;
+
 /** A line with something on its right. */
 function Line({ children, end }: Readonly<{ children: ReactNode; end: ReactNode }>) {
   return (
@@ -62,6 +65,18 @@ function widgetsOf(h: Answer, go: (section: string) => string, kindOf: (v: unkno
       ),
     },
     {
+      id: 'todo', title: 'To do', w: 6, h: 3,
+      render: () => h.toDo.length === 0 ? <Empty>Nothing to do right now.</Empty> : h.toDo.map((x) => (
+        <Line key={`${x.kind}-${x.id}`} end={x.date && <Typography variant="body2" component="span" color={x.late ? 'error' : undefined}>{`${x.late ? 'Was due' : 'Due'} ${formatDate(x.date)}`}</Typography>}>
+          <Link variant="body2" href={go(TO_DO[x.kind])}>{x.title}</Link>
+        </Line>
+      )),
+    },
+    {
+      id: 'news', title: 'Announcements', w: 6, h: 3, actions: open('announcements'),
+      render: () => h.news.length === 0 ? <Empty>No announcements yet.</Empty> : h.news.map((n) => <Line key={n.id} end={n.date && formatDate(n.date)}>{n.title}</Line>),
+    },
+    {
       id: 'targets', title: 'This month\'s targets', w: 6, h: 3, actions: open('targets'),
       render: () => h.targets.length === 0 ? <Empty>No targets this month.</Empty> : h.targets.map((t) => <Line key={t.id} end={<Status value={t.values.status} />}>{str(t.values.title)}</Line>),
     },
@@ -78,11 +93,17 @@ function Waiting({ h, go }: Readonly<{ h: Answer; go: (section: string) => strin
   const due = h.targetsDue;
   const late = due.some((t) => t.late);
   const claims = h.claims.submitted + h.claims.approved;
+  const others = h.approvals - h.teamWaiting;
   return (
     <>
       {h.teamWaiting > 0 && (
         <Alert severity="info" action={<Button color="inherit" size="small" href={`${go('leave')}?selectedtab=team`}>Answer</Button>}>
           {`${h.teamWaiting} leave ${h.teamWaiting === 1 ? 'request' : 'requests'} of your team ${h.teamWaiting === 1 ? 'waits' : 'wait'} for you.`}
+        </Alert>
+      )}
+      {others > 0 && (
+        <Alert severity="info" action={<Button color="inherit" size="small" href={go('team')}>My team</Button>}>
+          {`${others} ${others === 1 ? 'request, review or step' : 'requests, reviews or steps'} of your team ${others === 1 ? 'waits' : 'wait'} for you.`}
         </Alert>
       )}
       {due.length > 0 && (

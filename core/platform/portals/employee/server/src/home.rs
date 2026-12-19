@@ -6,7 +6,7 @@ use crate::notices;
 use crate::pay;
 use crate::rules::{self, ContactInput, same_email, text};
 use crate::store::{self, Me, changed_under_you, status_is, view, views};
-use crate::targets;
+use crate::{checklists, growth, news, targets, team};
 use portal_engine::calendar::add_days;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::RecordView;
@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 /// How far ahead the home page looks for a holiday.
 const AHEAD_DAYS: i64 = 366;
 const FEW: usize = 5;
+const NEWS: usize = 3;
 
 const EMERGENCY: [&str; 3] = ["emergencyName", "emergencyRelation", "emergencyPhone"];
 
@@ -54,7 +55,7 @@ pub async fn me(me: &Me<'_>) -> ApiResult<Value> {
             "backdateDays": rules.backdate_days,
         },
         "leaveTypes": types,
-        "reports": store::reports_of(&profiles, me.email).len(),
+        "reports": team::answers_for(me).await?.len(),
     }))
 }
 
@@ -75,6 +76,40 @@ pub async fn save_contact(me: &Me<'_>, input: &ContactInput) -> ApiResult<Value>
     }
     set.insert("contactUpdatedAt".into(), json!(rules::now_rfc3339()));
     Ok(own_view(&me.save("profiles", &profile, set).await?))
+}
+
+/// What the person still has to do: trainings, their part of a review, steps of a checklist.
+async fn to_do(me: &Me<'_>, today: &str) -> ApiResult<Vec<Value>> {
+    let row = |kind: &str, id: &str, title: Option<String>, date: Option<String>| {
+        let late = date.as_deref().is_some_and(|d| d < today);
+        json!({ "kind": kind, "id": id, "title": title, "date": date, "late": late })
+    };
+    let of = |kind: &str, r: &RecordView| {
+        row(
+            kind,
+            &r.id,
+            text(&r.values, "title"),
+            text(&r.values, "dueDate"),
+        )
+    };
+    let mut out: Vec<Value> = me
+        .mine("trainings")
+        .await?
+        .iter()
+        .filter(|t| !status_is(t, "completed"))
+        .map(|t| of("training", t))
+        .collect();
+    let reviews = me.mine("reviews").await?;
+    let waiting = reviews.iter().filter(|r| growth::waits_for_self(r));
+    out.extend(waiting.map(|r| of("review", r)));
+    let steps = checklists::own_steps(me).await?;
+    out.extend(steps.into_iter().map(|(list, s)| {
+        let id = format!("{}:{}", list.id, s.key);
+        row("step", &id, Some(s.label), Some(s.due))
+    }));
+    // Without a day last.
+    out.sort_by_key(|v| v["date"].as_str().unwrap_or("9999").to_owned());
+    Ok(out)
 }
 
 /// A target that waits for its report, on the home page and the calendar.
@@ -106,7 +141,8 @@ pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
         .filter(|r| leave::is_live(r) && text(&r.values, "endDate").is_some_and(|d| d >= today))
         .collect();
     upcoming.sort_by_key(|r| text(&r.values, "startDate"));
-    let team = leave::team(me).await?.1;
+    let waiting = team::waiting(me).await?;
+    let news = news::list(me).await?;
     let until = add_days(&today, AHEAD_DAYS);
     let holidays = rules::holidays_between(
         &store::holiday_values(me.records, me.org).await?,
@@ -124,7 +160,10 @@ pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
         "targetsDue": due,
         "payslip": payslip.as_ref().map(view),
         "upcoming": views(&upcoming[..upcoming.len().min(FEW)]),
-        "teamWaiting": team.iter().filter(|r| leave::waits_for_manager(r)).count(),
+        "teamWaiting": waiting.leave.len(),
+        "approvals": waiting.count(),
+        "news": news.iter().take(NEWS).map(news::News::view).collect::<Vec<_>>(),
+        "toDo": to_do(me, &today).await?,
         "nextHoliday": holidays.iter().find(|h| !h.2).or(holidays.first())
             .map(|(date, name, optional)| json!({ "date": date, "name": name, "optional": optional })),
         "claims": { "submitted": count("submitted"), "approved": count("approved") },

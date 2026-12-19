@@ -94,6 +94,15 @@ export const num = (rec: Rec | null | undefined, key: string): number | null => 
 // ---- Answers ----
 
 export type Person = { id: string; name: string; jobTitle?: string | null; date: string };
+/** A birthday or work anniversary that comes round soon: the day, and how many years it makes. */
+export type Yearly = Person & { years: number };
+/** Open people work, and today's attendance. */
+export type PeopleWork = {
+  reviewsOpen: number; reviewsLate: number; trainingsOpen: number; trainingsLate: number; checklistsOpen: number; stepsLate: number;
+  /** Documents and benefits that end in the next 30 days. */
+  ending: Array<{ id: string; title: string; employee: string; date: string }>;
+  attendance: { marks: Array<{ value: string; label: string; count: number }>; unmarked: number };
+};
 export type Overview = {
   counts: { headcount: number; onboarding: number; active: number; onNotice: number; exited: number; pendingLeave: number; pendingBank: number; draftRuns: number; joinedThisMonth: number; exitedThisMonth: number };
   /** People still here by department, largest first; "" is no department. */
@@ -103,6 +112,9 @@ export type Overview = {
   upcomingExits: Person[];
   upcomingJoiners: Person[];
   probationEnding: Person[];
+  birthdays: Yearly[];
+  anniversaries: Yearly[];
+  work: PeopleWork;
   holidays: Array<{ id: string; name: string; date: string; optional?: boolean }>;
   payroll: { id: string; month: string; status: string; payOn: string | null; net: number; blocking: number } | null;
   dueMonths: string[];

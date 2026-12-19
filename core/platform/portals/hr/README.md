@@ -13,14 +13,25 @@ The HR desk: people, pay, leave and payroll. Only the organization's owners and 
 | leave, leave-types, holidays, leave-adjustments | Leave requests come in from the Employee portal. A request also keeps what the manager answered (`managerDecision`, note, who and when) and when it was decided. HR also keeps the leave types, holidays and manual balance changes. |
 | payroll-runs, payroll-lines | One run per month. Each run has one line per employee, with breakdown, adjustments, holds, issues and published status. |
 | bank-requests | Bank-detail changes people ask for on the Employee portal, with a proof file. `accountNumber` holds the masked number; the full one is in the vault. One the employee takes back before HR decides becomes `withdrawn`. |
-| targets, candidates, reviews | Monthly targets, the hiring pipeline (every careers-page application from the Website portal arrives as an `applied` candidate) and reviews. |
+| targets | Monthly targets with the person's own report and HR's review. |
+| candidates | The hiring pipeline: every careers-page application from the Website portal arrives as an `applied` candidate. A rating (0 to 5), the interview day, a résumé file, and `stageLog` (JSON, who moved them when and why; written here only). `employeeRecord` is set when they are hired. |
+| reviews | Performance reviews: the goals of the cycle, the person's own part (`selfAssessment`), the manager's (rating, score 0 to 10, assessment, next steps) and a summary. |
+| goals | What someone works towards: measure, weight (the active goals of a person add up to 100 at most), days, progress. |
+| trainings | Trainings given to someone: category (the organization's own list), must be done or not, due day, status and certificate. |
+| documents | What is kept for a person, in three areas: `document` (with the day it ends), `benefit` (provider, number, what it covers) and `equipment` (given on, returned on). `shared` off keeps it from the person. |
+| attendance | One mark a day for each person (the marks are the organization's own list), with the first and last time and the hours a time tracker saw, and who made it (`markedFrom`). |
 | settings | Employee codes, notice and probation defaults, departments and locations, weekly offs, leave-year start, backdating, pay timing and pay day, whether runs are drafted on their own (`autoDraft`, off by default), whether a manager's answer decides leave (`managerDecides`, off by default), the time zone "today" is in, the reminders of targets (on or off, how many days before and after the due day) and the salary template. |
 
 Modules whose records follow the rules below are `"writes": "extension"`: employees, employee-history,
 compensation, leave, leave-adjustments, payroll-runs, payroll-lines, bank-requests and settings. The generic records
 API and MCP refuse to write them (403), so payslips, pay, decisions and bank details only change through the routes
-below (and the reactions). Team structures and seats, candidates, reviews, targets, leave types and holidays stay
-plain records; every write of a seat or a team structure is still checked (`routes/org.rs`).
+below (and the reactions). Team structures and seats, candidates, reviews, goals, trainings, documents, attendance,
+targets, leave types and holidays stay plain records; every write of them is still checked (`routes/org.rs`,
+`routes/care.rs`): the person must be on record, only HR writes about people, nobody rates their own review, days are in
+order, equipment alone is returned.
+
+Checklists and their templates are not modules (the portal is at its limit of modules): they live in the extension's own
+collections `_checklists` and `_checklist_templates`.
 
 ## Reactions (events in)
 
@@ -28,15 +39,26 @@ plain records; every write of a seat or a team structure is still checked (`rout
   `managerDecides` on it also decides the request, unless HR has, or the balance does not cover it.
 - `employee.bank-changes.created` creates a `bank-requests` record. `proofUrl` is `$file.proof`.
 - `employee.targets.updated` (when `submittedAt` changes) marks the target `submitted`.
+- `employee.goals.updated` (when `progressAt` or `managerAt` changes), `employee.trainings.updated` (`progressAt`) and
+  `employee.reviews.updated` (`selfAt` or `managerAt`) bring back what the person and their manager wrote.
 
 The extension also takes contact details from `employee.profiles.updated` (when `contactUpdatedAt` changed) into
 `employees`, with an entry in the history that names the person, and Admin's time zone from `admin.app-settings.*`: it is
 HR's until HR chooses its own, and a later change in Admin replaces it.
 
+`employee.checklists.updated` ticks a step that the person or their manager did. `employee.attendance.*` and the time
+tracker's `tracker.attendance.created` and `.updated` (`employee`, `day`, `at`) mark a day: a mark by HR is never
+changed by them, and the tracker only adds times to a mark that somebody made.
+
 It also listens to the leave-request events and refreshes that person's `leaveBalances`, to
 `employee.bank-changes.updated` (status `withdrawn`) and closes that request unless HR has decided, and to
 `finance.payroll.updated`: when Finance releases the payroll of an approved run, its payslips are published as if HR had
 pressed Release; a release or return by Finance is written in the run's history.
+
+## Events out
+
+Beside the records' own events: `hr.checklists.created`, `.updated` and `.deleted` (the whole checklist with its steps),
+which the Employee portal keeps a copy of.
 
 ## Schedules
 
@@ -51,9 +73,12 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 
 | Area | Routes |
 | --- | --- |
-| Overview | `GET overview`: counts (with who joined and left this month), people by department, upcoming joiners, exits and probation ends, the latest run, due months, and `unrecorded` (members of the Employee portal without an employee record) |
+| Overview | `GET overview`: counts (with who joined and left this month), people by department, upcoming joiners, exits and probation ends, the latest run, due months, `unrecorded` (members of the Employee portal without an employee record), birthdays and work anniversaries of the next 30 days, and `work`: open and late reviews, trainings and checklist steps, documents that end soon, and today's attendance |
 | Settings | `GET` (with `nextCode`, the next free employee code) and `PUT settings` |
-| People | `GET employees` (the directory: `q`, `status`, `department`, `type`, `manager`, `sort`, `dir`, `page`)<br>`POST hire`<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
+| People | `GET employees` (the directory: `q`, `status`, `department`, `type`, `manager`, `sort`, `dir`, `page`)<br>`POST hire` (with `candidateId` the candidate is marked as hired and linked to the record)<br>`GET employees/{id}/profile`<br>`POST employees/{id}/{job, personal, bank, exit, exit/cancel, rehire, compensation}`<br>`DELETE compensation/{id}` |
+| Attendance | `GET attendance?month`: everyone against every day, with marks, leave, days off and holidays<br>`POST attendance` (`employees`, `day`, `status`, `note`): marks a day for up to 500 people |
+| Checklists | `GET` and `POST checklists` (`employeeId`, `templateId`)<br>`GET` and `DELETE checklists/{id}`: with the equipment the person still has<br>`PUT checklists/{id}/steps/{key}` (`done`, `note`)<br>`POST checklist-templates`, `PUT` and `DELETE checklist-templates/{id}` (`name`, `purpose` joining or leaving, `auto`, `steps`) |
+| Files for the Employee portal | `GET /api/papers/{grant}`: one file of a document, for a person who got a five-minute grant from the Employee portal; no session |
 | Analytics | `GET analytics?days` (30, 90, 180 or 365): the period's figures and the ones before it, twelve months, departments, and the team's make-up; counts and days, no amounts |
 | Org chart | `GET org/teams`: every team with its seats counted and their monthly cost<br>`POST org/seats/{id}/remove` (`withTeam`): the seats under it move up or go too<br>`DELETE org/teams/{id}`: a team with its seats and its links<br>`GET` and `POST org/teams/{id}/shares` (`label`, `pay`, `scorecard`, `expiresInDays`): public links to a team's chart, 20 at most<br>`DELETE org/shares/{id}`: stops a link |
 | Leave | `GET leave/balances?year`<br>`POST leave/adjustments`<br>`POST leave/{id}/{decision, cancel}` |
@@ -81,6 +106,7 @@ Beside the generic record tools, with the same rules as the routes. Writes take 
 | Read | `get_hr_overview`, `get_hr_analytics`, `find_employees`, `get_employee_profile`, `list_team_structures`, `list_leave_balances`, `list_payroll_runs`, `get_payroll_run` |
 | People | `hire_employee`, `change_employee_job`, `record_employee_exit`*, `cancel_employee_exit`, `rehire_employee`* |
 | Org chart | `list_team_shares`, `share_team_structure`* (never with pay), `stop_team_share`*, `remove_team_seat`*, `remove_team_structure`* (seats are added and changed with the generic record tools, with the same checks) |
+| Attendance and checklists | `get_attendance_month`, `mark_attendance`, `list_checklists`, `start_checklist`, `tick_checklist_step`, `delete_checklist`*, `save_checklist_template`, `delete_checklist_template`* |
 | Leave | `decide_leave_request`*, `cancel_leave_request`*, `adjust_leave_balance`* |
 | Payroll | `prepare_payroll_run`, `recompute_payroll_run`, `approve_payroll_run`*, `return_payroll_run`*, `release_payroll_run`*, `delete_payroll_draft`*, `hold_salary`*, `release_salary_hold`* |
 
@@ -134,16 +160,25 @@ The calculation rules are pure functions, each with unit tests that use the refe
   - A run is prepared at most one month ahead.
   - A draft whose pay, leave, targets or bank details changed since it was worked out names the people (`stale`) and is not approved until it is recomputed.
   - A run moves draft → approved → released. Only a draft can be edited or deleted. An approved run can be sent back with a note. Releasing a run publishes the payable lines, and the Employee portal turns them into payslips.
+- **Checklists:**
+  - A new organization starts with one template for joining and one for leaving; both may be changed or removed.
+  - A template with `auto` starts by itself when someone is hired or their exit is recorded. One person has one open checklist of each purpose.
+  - Each step has who does it (HR, IT, the manager, the employee) and its days from the joining or last working day. When that day moves, the open steps move too.
+  - A cancelled exit removes its open checklist.
+  - An exit checklist is not finished while the person still has equipment.
+- **Candidates:** a change of stage is written in `stageLog` with the note given for it. A candidate is hired once.
 - **Exits:** a past last working day exits the person straight away; otherwise they serve notice. A scheduled exit can be cancelled. Only someone who has left can be rehired.
 
 ## Web (`web/src`)
 
 The custom sections are:
 
-- desk (overview)
+- desk (overview, with today's attendance, open people work, birthdays and anniversaries)
 - analytics (the period against the one before, charts, departments)
-- people (directory with filters kept in the address, hire wizard, profile, job, exit and rehire dialogs, compensation)
+- people (directory with filters kept in the address, hire wizard that can start from a candidate, profile, job, exit and rehire dialogs, compensation)
 - org-chart (the tree, a seat's details, pay and scorecard, undo and redo, all teams in a table). `?structure=` and `?seat=` open a team and a seat.
+- checklists (open and finished onboarding and exit checklists, their steps, templates)
+- attendance month (a grid of people and days; `?month=2026-11` opens a month; a click on a day marks it)
 - leave and leave balances
 - payroll (runs, run page, line drawer)
 - bank requests

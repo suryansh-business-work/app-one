@@ -1,5 +1,5 @@
 /** Pieces every Employee page shares: loading and error states, the "no record yet" state, labels and balances. */
-import { ScrollBox, StatusChip, type Tone } from '@dashapp/platform-ui';
+import { errorMessage, notifyError, ScrollBox, StatusChip, type Tone } from '@dashapp/platform-ui';
 import Paper from '@mui/material/Paper';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -7,12 +7,43 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import type { ReactNode } from 'react';
 import type { Balance } from './api.ts';
 
 // Loading, error and empty states are the shared kit's; re-exported so the pages keep importing them from here.
 import { Empty, Loading, Problem } from '@dashapp/platform-ui';
 
 export { Empty, Loading, Problem };
+
+type State<T> = { data: T | null; error: Error | null; reload: () => void };
+
+/** Loading, the error with a retry, or the page; while it loads again the last page stays. */
+export function Loaded<T>({ state, children }: Readonly<{ state: State<T>; children: (data: T) => ReactNode }>) {
+  if (state.data) return <>{children(state.data)}</>;
+  return state.error ? <Problem error={state.error} retry={state.reload} /> : <Loading />;
+}
+
+/** What someone wrote, with its lines and an optional label above; nothing when it is empty. */
+export function Said({ label, children }: Readonly<{ label?: string; children: unknown }>) {
+  if (typeof children !== 'string' || !children.trim()) return null;
+  return (
+    <div>
+      {label && <Typography variant="caption" color="text.secondary" component="div">{label}</Typography>}
+      <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{children}</Typography>
+    </div>
+  );
+}
+
+/** Does something at once; what goes wrong is a message. True when it worked. */
+export async function tried(work: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await work();
+    return true;
+  } catch (error) {
+    notifyError(errorMessage(error));
+    return false;
+  }
+}
 
 /** Shown until HR has put the signed-in person on record. */
 export function NoRecord() {
@@ -44,6 +75,14 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   assigned: { label: 'Assigned', tone: 'warn' },
   reviewed: { label: 'Reviewed', tone: 'good' },
   missed: { label: 'Missed', tone: 'bad' },
+  active: { label: 'Active', tone: 'info' },
+  completed: { label: 'Completed', tone: 'good' },
+  'not-started': { label: 'Self-assessment open', tone: 'warn' },
+  'self-review': { label: 'Self-assessment open', tone: 'warn' },
+  'manager-review': { label: 'With the manager', tone: 'info' },
+  'in-progress': { label: 'In progress', tone: 'info' },
+  open: { label: 'Open', tone: 'warn' },
+  done: { label: 'Done', tone: 'good' },
 };
 
 export function Status({ value, rejected = 'Declined' }: Readonly<{ value: unknown; rejected?: string }>) {

@@ -10,7 +10,7 @@ use axum::http::HeaderMap;
 use portal_engine::calendar::add_days;
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
-use portal_engine::records::{Actor, RecordView};
+use portal_engine::records::{Actor, RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -51,6 +51,83 @@ fn departments(people: &[RecordView]) -> Vec<Value> {
     rows.into_iter()
         .map(|(name, count)| json!({ "name": name, "count": count }))
         .collect()
+}
+
+/// Days of the year that come round again in the next 30 days (birthdays, work anniversaries), soonest first, with
+/// how many years it makes. The first time is no anniversary.
+fn coming_round(people: &[RecordView], field: &str, today: &str) -> Vec<Value> {
+    let until = add_days(today, 30);
+    let mut out: Vec<(String, Value)> = people
+        .iter()
+        .filter(|p| s(&p.values, "status") != "exited")
+        .filter_map(|p| {
+            let date = opt(&p.values, field)?;
+            let (year, day) = (date.get(..4)?.parse::<i64>().ok()?, date.get(4..)?);
+            let this: i64 = today[..4].parse().ok()?;
+            let on = [this, this + 1]
+                .into_iter()
+                .map(|y| yearly(y, day))
+                .find(|d| d.as_str() >= today && *d <= until)?;
+            let years = on[..4].parse::<i64>().ok()? - year;
+            let row = json!({ "id": p.id, "name": s(&p.values, "name"), "jobTitle": opt(&p.values, "jobTitle"), "date": on, "years": years });
+            (years > 0).then_some((on, row))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
+/// `day` ("-02-29") in `year`; 28 February where there is no 29th.
+fn yearly(year: i64, day: &str) -> String {
+    let date = format!("{year}{day}");
+    if portal_engine::values::is_date(&date) {
+        date
+    } else {
+        format!("{year}-02-28")
+    }
+}
+
+/// Open people work: reviews, trainings, records that end soon, checklists, and today's attendance.
+async fn people_work(
+    records: &Records,
+    org: &str,
+    today: &str,
+    working: usize,
+) -> ApiResult<Value> {
+    let none = Map::new();
+    let open = |r: &RecordView| s(&r.values, "status") != "completed";
+    let late = |r: &RecordView| opt(&r.values, "dueDate").is_some_and(|d| d < today);
+    let reviews = records.all(org, "reviews", &none).await?;
+    let trainings = records.all(org, "trainings", &none).await?;
+    let until = add_days(today, 30);
+    let mut ending: Vec<Value> = records
+        .all(org, "documents", &none)
+        .await?
+        .iter()
+        .filter(|d| opt(&d.values, "returnedOn").is_none())
+        .filter_map(|d| {
+            let on = opt(&d.values, "expiresOn").filter(|e| *e >= today && *e <= until.as_str())?;
+            Some(json!({ "id": d.id, "title": s(&d.values, "title"), "employee": s(&d.values, "employee"), "date": on }))
+        })
+        .collect();
+    ending.sort_by(|a, b| a["date"].as_str().cmp(&b["date"].as_str()));
+    let (checklists, steps_late) = crate::checklists::open_counts(records, org, today).await?;
+    let marks = crate::attendance::today_counts(records, org, today).await?;
+    let labels = records.choices(org, "attendance", "status");
+    let marked: usize = marks.values().sum();
+    let attendance: Vec<Value> = labels
+        .iter()
+        .map(|(value, label)| json!({ "value": value, "label": label, "count": marks.get(value).copied().unwrap_or(0) }))
+        .collect();
+    Ok(json!({
+        "reviewsOpen": reviews.iter().filter(|r| open(r)).count(),
+        "reviewsLate": reviews.iter().filter(|r| open(r) && late(r)).count(),
+        "trainingsOpen": trainings.iter().filter(|r| open(r)).count(),
+        "trainingsLate": trainings.iter().filter(|r| open(r) && late(r)).count(),
+        "checklistsOpen": checklists, "stepsLate": steps_late,
+        "ending": ending,
+        "attendance": { "marks": attendance, "unmarked": working.saturating_sub(marked) },
+    }))
 }
 
 /// Members who were given the Employee portal but have no employee record, so it has nothing to show them.
@@ -145,6 +222,9 @@ pub async fn desk_overview(st: &AppState, org: &str, actor: &Actor) -> ApiResult
         "upcomingExits": upcoming(&people, "exitDate", &day, |p| s(&p.values, "status") == "on-notice"),
         "upcomingJoiners": upcoming(&people, "joinDate", &day, working),
         "probationEnding": upcoming(&people, "probationEndDate", &day, working),
+        "birthdays": coming_round(&people, "dateOfBirth", &day),
+        "anniversaries": coming_round(&people, "joinDate", &day),
+        "work": people_work(records, org, &day, count("active") + count("on-notice")).await?,
         "holidays": holidays,
         "payroll": payroll,
         "dueMonths": due,

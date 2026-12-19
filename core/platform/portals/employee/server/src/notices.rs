@@ -1,6 +1,7 @@
 //! Notices: what happened with a person's leave, salary, bank account, targets and claims, for the Notices page.
-//! Every one is queued for an email too (`channel`, `status` and `body` of the record, for Communications). Texts
-//! never carry an amount or an account: an email is not a private place.
+//! Those kinds are queued for an email too (`channel`, `status` and `body` of the record, for Communications); requests,
+//! growth, records, checklists and news stay in the portal. Texts never carry an amount or an account: an email is not
+//! a private place.
 
 use crate::rules::{self, same_email, text};
 use crate::store::{self, Me};
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 /// Who writes what nobody in the portal wrote.
 pub const SYSTEM: &str = "employee@events";
+/// The kinds that Communications sends by email.
+const BY_EMAIL: [&str; 5] = ["leave", "salary", "bank", "target", "expense"];
 /// One key per notice and person, so that an event that arrives twice tells them once.
 const KEYS: &str = "_notice_keys";
 /// Keys are kept longer than any event may be sent again.
@@ -43,7 +46,7 @@ pub fn link(portal: &str, org: &str, section: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub struct Notice {
-    /// leave, salary, bank, target or expense.
+    /// leave, salary, bank, target, expense, request, growth, record, checklist or news.
     pub kind: &'static str,
     pub subject: String,
     pub text: String,
@@ -74,7 +77,14 @@ pub async fn tell(
             Err(e) if store::duplicate(&e) => continue,
             other => other?,
         };
+        let (channel, status) = if BY_EMAIL.contains(&n.kind) {
+            ("email", "queued")
+        } else {
+            ("none", "none")
+        };
         let values = store::set([
+            ("channel", json!(channel)),
+            ("status", json!(status)),
             ("subject", json!(n.subject)),
             ("to", json!(person)),
             ("kind", json!(n.kind)),
@@ -111,6 +121,11 @@ pub async fn admins(records: &Records, org: &str, except: &str) -> ApiResult<Vec
         .filter(|m| m.role != "member" && !same_email(&m.email, except))
         .map(|m| m.email)
         .collect())
+}
+
+/// The note of whoever decided, as a sentence of its own.
+pub fn said(values: &Map<String, Value>, key: &str) -> String {
+    text(values, key).map_or(String::new(), |n| format!(" Note: {n}"))
 }
 
 /// The manager of a person, while that manager works here.

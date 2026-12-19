@@ -49,10 +49,6 @@ export const targetSchema = z.object({
   achievements: z.array(z.object({ title: z.string().trim().min(1, 'Name it').max(120, tooLong(120)), details: z.string().trim().max(2000, tooLong(2000)) })).max(30, 'At most 30 achievements'),
 });
 
-export const teamDecisionSchema = z
-  .object({ decision: z.enum(['approved', 'declined']), note: z.string().trim().max(500, tooLong(500)) })
-  .refine((v) => v.decision === 'approved' || v.note.length >= 3, { message: 'Say why you decline it', path: ['note'] });
-
 export const bankSchema = z.object({
   accountName: z.string().trim().min(2, 'Enter the name on the account').max(120, 'That name is too long'),
   accountNumber: z.string().trim().regex(/^\d{6,18}$/, 'Account number is 6 to 18 digits'),

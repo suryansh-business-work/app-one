@@ -69,6 +69,7 @@ impl Me<'_> {
             .clone()
             .ok_or_else(|| ApiError::not_found("No such module."))?;
         let mut items = owned_by(self.records, self.org, module, &owner, self.email).await?;
+        items.retain(|r| !removed(r));
         let sort = &m.default_sort;
         items.sort_by(|a, b| {
             let order = if sort.field == "createdAt" {
@@ -97,7 +98,7 @@ impl Me<'_> {
         self.records
             .get(self.org, module, id)
             .await?
-            .filter(|r| r.deleted_at.is_none())
+            .filter(|r| r.deleted_at.is_none() && !removed(r))
             .filter(|r| text(&r.values, &owner).is_some_and(|e| same_email(&e, self.email)))
             .ok_or_else(gone)
     }
@@ -263,6 +264,11 @@ pub fn view(r: &RecordView) -> Value {
 
 pub fn views(all: &[RecordView]) -> Value {
     json!(all.iter().map(view).collect::<Vec<_>>())
+}
+
+/// Did HR take this record back (or is it not out yet)? It stays here, unseen.
+pub fn removed(r: &RecordView) -> bool {
+    r.values.get("removed").and_then(Value::as_bool) == Some(true)
 }
 
 /// The people who report to `email`.

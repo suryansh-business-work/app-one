@@ -383,6 +383,8 @@ pub struct HireInput {
     pub emergency_contact: Option<String>,
     pub bank: Option<BankInput>,
     pub compensation: Option<CompInput>,
+    /// The candidate this person was, when they applied.
+    pub candidate_id: Option<String>,
 }
 
 impl HireInput {

@@ -2,7 +2,13 @@
 //! this crate adds the HR desk: hiring, job and pay changes, exits and rehires with history, leave balances and
 //! decisions, bank-detail changes and monthly payroll runs.
 
+mod attendance;
 mod bank;
+#[cfg(test)]
+mod care_tests;
+#[cfg(test)]
+mod checklist_tests;
+mod checklists;
 #[cfg(test)]
 mod day_tests;
 #[cfg(test)]
@@ -10,6 +16,7 @@ mod desk_tests;
 mod mcp;
 #[cfg(test)]
 mod org_tests;
+mod papers;
 mod routes;
 mod rules;
 #[cfg(test)]
@@ -63,6 +70,9 @@ pub struct Hr {
 impl Extension for Hr {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         async move {
+            checklists::ensure_indexes(records)
+                .await
+                .map_err(|e| e.to_string())?;
             // Plain account numbers from before sealing: sealed before the API serves.
             let moved = bank::migrate(records, &self.sealer)
                 .await
@@ -78,7 +88,8 @@ impl Extension for Hr {
     fn bindings(&self) -> Vec<String> {
         LEAVE_EVENTS
             .iter()
-            .chain([&bank::CHANGE_UPDATED, &CONTACT_CHANGED])
+            .chain([&bank::CHANGE_UPDATED, &CONTACT_CHANGED, &checklists::TICKED])
+            .chain(&attendance::EVENTS)
             .map(|e| (*e).to_owned())
             .collect()
     }
@@ -88,7 +99,11 @@ impl Extension for Hr {
         records: &'a Records,
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
-        routes::org::before_write(records, draft).boxed()
+        async move {
+            routes::org::before_write(records, draft).await?;
+            routes::care::before_write(records, draft).await
+        }
+        .boxed()
     }
 
     fn on_event<'a>(
@@ -108,6 +123,16 @@ impl Extension for Hr {
             };
             if ev.kind.starts_with(ADMIN_SETTINGS) {
                 return store::admin_settings(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            if attendance::EVENTS.contains(&ev.kind.as_str()) {
+                return attendance::on_event(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            if ev.kind == checklists::TICKED {
+                return checklists::on_ticked(records, ev, &actor)
                     .await
                     .map_err(|e| e.message);
             }

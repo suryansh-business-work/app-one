@@ -1,7 +1,9 @@
 //! People: hire, the profile, job changes, personal and bank details, exits, rehires and pay revisions. Every
 //! change is saved on the employee record and written to its history.
 
+use super::care::stage_entry;
 use super::{desk_user, not_own};
+use crate::checklists;
 use crate::rules::employee::{
     Totals, can_cancel_exit, can_rehire, can_schedule_exit, compensation_totals, effective_on,
     exit_status_for, format_employee_code, is_editable, lines_of, status_on_joining,
@@ -307,6 +309,7 @@ pub async fn hire_person(
         check_pay_start(&mut c, "compensation.effectiveFrom", p, h.join_date.trim());
     }
     c.done()?;
+    let candidate = candidate_of(records, org, h.candidate_id.as_ref()).await?;
     let settings_rec = store::settings(records, org, actor).await?;
     let settings = Settings::from(&settings_rec);
     let join = h.join_date.trim().to_owned();
@@ -365,7 +368,50 @@ pub async fn hire_person(
     }
     refresh_balances(records, org, &created.id, actor).await?;
     let employee = employee(records, org, &created.id).await?;
+    if let Some(c) = candidate {
+        close_candidate(records, org, actor, &c, &created.id).await?;
+    }
+    checklists::follow(records, org, actor, &employee, checklists::JOINING).await;
     Ok(json!({ "employee": employee }))
+}
+
+/// The candidate a hire came from: one that nobody hired yet.
+async fn candidate_of(
+    records: &Records,
+    org: &str,
+    id: Option<&String>,
+) -> ApiResult<Option<RecordView>> {
+    let Some(id) = clean(id) else {
+        return Ok(None);
+    };
+    let found = store::live(records, org, "candidates", &id, "No such candidate.").await?;
+    if opt(&found.values, "employeeRecord").is_some() {
+        return Err(conflict("This candidate is already hired"));
+    }
+    Ok(Some(found))
+}
+
+/// The candidate is hired: the stage, the history and the employee's record.
+async fn close_candidate(
+    records: &Records,
+    org: &str,
+    actor: &Actor,
+    candidate: &RecordView,
+    employee: &str,
+) -> ApiResult<()> {
+    let v = &candidate.values;
+    let mut patch = Map::new();
+    if s(v, "stage") != "hired" {
+        let entry = stage_entry(&actor.email, s(v, "stage"), "hired", "");
+        patch.insert(
+            "stageLog".into(),
+            store::push_json(v.get("stageLog"), entry),
+        );
+    }
+    patch.insert("stage".into(), json!("hired"));
+    patch.insert("employeeRecord".into(), json!(employee));
+    save(records, org, "candidates", candidate, patch, actor).await?;
+    Ok(())
 }
 
 fn by_key<'a>(m: &'a str) -> impl Fn(&RecordView) -> String + 'a {
@@ -715,6 +761,7 @@ pub async fn record_exit(
         )
         .await?;
     }
+    checklists::follow(records, org, actor, &saved, checklists::LEAVING).await;
     Ok(json!({ "employee": saved, "handedOver": moved }))
 }
 
@@ -874,6 +921,7 @@ pub async fn undo_exit(
         actor,
     )
     .await?;
+    checklists::exit_cancelled(records, org, actor, id).await;
     Ok(json!({ "employee": saved }))
 }
 
@@ -983,6 +1031,7 @@ pub async fn rehire_person(
     )
     .await?;
     refresh_balances(records, org, id, actor).await?;
+    checklists::follow(records, org, actor, &saved, checklists::JOINING).await;
     Ok(json!({ "employee": saved }))
 }
 
