@@ -161,7 +161,10 @@ impl Extension for Crm {
     }
 
     fn public_pages(self: Arc<Self>) -> Vec<portal_engine::links::PublicPage> {
-        vec![leads::surveys::public_page()]
+        vec![
+            leads::surveys::public_page(),
+            leads::open_surveys::public_page(),
+        ]
     }
 
     fn media(&self) -> Vec<portal_engine::media::MediaSpec> {

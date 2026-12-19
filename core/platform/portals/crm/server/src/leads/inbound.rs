@@ -202,7 +202,7 @@ fn exactly(value: &str) -> Document {
 }
 
 /// The leads that have the address on one of their contact rows.
-async fn leads_with(records: &Records, org: &str, email: &str) -> ApiResult<Vec<RecordView>> {
+pub async fn leads_with(records: &Records, org: &str, email: &str) -> ApiResult<Vec<RecordView>> {
     let inside = doc! { "$regex": regex::escape(email), "$options": "i" };
     let by = doc! { "$or": [{ "values.email": inside.clone() }, { "values.contacts": inside }] };
     let mut leads = matching(records, org, service::MODULE, by).await?;

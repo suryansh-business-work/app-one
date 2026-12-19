@@ -28,6 +28,9 @@ pub mod mcp;
 pub mod media;
 pub mod model;
 pub mod notes;
+pub mod open_surveys;
+#[cfg(test)]
+mod open_tests;
 pub mod places;
 pub mod reminders;
 mod report_mcp;
@@ -38,6 +41,9 @@ mod routes;
 pub mod service;
 pub mod settings;
 pub mod social;
+mod survey_mcp;
+mod survey_numbers;
+mod survey_routes;
 pub mod surveys;
 mod tab_mcp;
 mod tab_routes;
@@ -65,6 +71,7 @@ pub fn router() -> Router<AppState> {
     routes::router()
         .merge(detail_routes::router())
         .merge(tab_routes::router())
+        .merge(survey_routes::router())
         .merge(reports::router())
         .merge(activity::router())
         .merge(audience_routes::router())
