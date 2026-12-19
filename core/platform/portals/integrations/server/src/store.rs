@@ -3,9 +3,11 @@
 
 use crate::providers::{self, AuthKind, Provider};
 use crate::vault::Vault;
+use futures::TryStreamExt;
 use mongodb::bson::{self, Binary, Bson, DateTime, Document, doc, spec::BinarySubtype};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, Database, IndexModel};
+use portal_engine::error::{ApiError, ApiResult};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -82,6 +84,24 @@ impl Conn {
 
 pub fn coll(db: &Database) -> Collection<Document> {
     db.collection(COLL)
+}
+
+/// The connections `due` finds, the one that waits longest first. `next` is the field that says when each is due.
+pub async fn waiting(db: &Database, due: Document, next: &str) -> Result<Vec<Document>, String> {
+    let found = coll(db).find(due).sort(doc! { next: 1 }).limit(200).await;
+    let all = found.map_err(|e| e.to_string())?.try_collect().await;
+    all.map_err(|e| e.to_string())
+}
+
+/// A connection that is switched off or broken cannot be used.
+pub fn must_work(d: &Document) -> ApiResult<()> {
+    let on = d.get_bool("active").unwrap_or(true);
+    if on && d.get_str("status") == Ok(Status::Connected.as_str()) {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(
+        "The connection is switched off or not working.",
+    ))
 }
 
 /// Migrates connections saved before slots, then builds the indexes.

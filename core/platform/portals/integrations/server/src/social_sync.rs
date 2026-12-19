@@ -6,11 +6,11 @@
 //! changes, so it is told once. The first time the last seven days are read.
 
 use crate::calls::logged;
-use crate::health::{TESTING, testing};
+use crate::health::tester;
 use crate::http::truncate;
 use crate::inbound::queue;
 use crate::oauth::{self, value_str};
-use crate::routes::{Ext, manager, opened};
+use crate::routes::{Ext, One, opened};
 use crate::social::{MENTIONS, MESSAGES, READ, on};
 use crate::social_read::{self as read, each, instant, iso, own, supported};
 use crate::store::{self, Conn, Status};
@@ -513,15 +513,7 @@ pub async fn sweep(ext: &Integrations, records: &Records) -> Result<(), String> 
         .collect();
     let due = doc! { "active": { "$ne": false }, "status": Status::Connected.as_str(), "$and": [{ "$or": on },
     { "$or": [{ "social.nextAt": { "$exists": false } }, { "social.nextAt": { "$lte": DateTime::now() } }] }] };
-    let all: Vec<Document> = store::coll(&records.db)
-        .find(due)
-        .sort(doc! { "social.nextAt": 1 })
-        .limit(200)
-        .await
-        .map_err(|e| e.to_string())?
-        .try_collect()
-        .await
-        .map_err(|e| e.to_string())?;
+    let all = store::waiting(&records.db, due, "social.nextAt").await?;
     futures::stream::iter(all)
         .for_each_concurrent(AT_ONCE, |d| async move {
             let (org, id) = (
@@ -856,13 +848,7 @@ pub async fn by_hand(
             "Reading is off: edit the connection and switch on \"Read figures and comments\".",
         ));
     }
-    if d.get_str("status") != Ok(Status::Connected.as_str())
-        || !d.get_bool("active").unwrap_or(true)
-    {
-        return Err(ApiError::bad_request(
-            "The connection is switched off or not working.",
-        ));
-    }
+    store::must_work(&d)?;
     let told = one(ext, &state.records, org, id)
         .await
         .map_err(ApiError::bad_request)?;
@@ -873,10 +859,9 @@ async fn read_route(
     State(state): State<AppState>,
     Extension(ext): Ext,
     headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
+    Path((org, id)): One,
 ) -> ApiResult<Json<Value>> {
-    manager(&state, &headers, &org).await?;
-    testing(&state, &headers, &org, TESTING)?;
+    tester(&state, &headers, &org).await?;
     Ok(Json(by_hand(&ext, &state, &org, &id).await?))
 }
 
@@ -884,9 +869,8 @@ async fn subscribe_route(
     State(state): State<AppState>,
     Extension(ext): Ext,
     headers: HeaderMap,
-    Path((org, id)): Path<(String, String)>,
+    Path((org, id)): One,
 ) -> ApiResult<Json<Value>> {
-    manager(&state, &headers, &org).await?;
-    testing(&state, &headers, &org, TESTING)?;
+    tester(&state, &headers, &org).await?;
     Ok(Json(subscribe(&ext, &state, &org, &id).await?))
 }

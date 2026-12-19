@@ -27,6 +27,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub type Ext = Extension<Arc<Integrations>>;
+/// The organization and the connection of an address.
+pub type One = Path<(String, String)>;
 
 /// Every connection test, passed or failed, with how long it took.
 pub const TESTS: &str = "tests";
