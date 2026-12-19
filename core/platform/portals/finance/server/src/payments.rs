@@ -349,7 +349,7 @@ pub async fn detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> 
     story.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
     Ok(json!({
         "record": r, "free": crate::billing::major(free_of(&r, &matches)), "invoices": on, "refunds": refunds,
-        "cases": cases, "story": story,
+        "cases": cases, "story": story, "progress": crate::steps::of(records, org, &r).await?,
     }))
 }
 
@@ -469,6 +469,113 @@ pub struct RefundRequest {
     pub mode: String,
     /// order (the default), cancellation, goodwill or other.
     pub kind: String,
+    /// For a cancellation: what of the payment is cancelled; 0 for all that is left. What is not given back of it is
+    /// kept as the deduction.
+    pub cancelled: f64,
+}
+
+/// How a refund was worked out, kept with it: what was cancelled, what the rule keeps, what was kept, and the refund's
+/// share of the payment's price, fee and tax.
+fn breakdown(payment: &RecordView, r: &RefundRequest, left: f64, rule: f64) -> Value {
+    use crate::billing::{major, minor};
+    let v = &payment.values;
+    let amount = minor(r.amount);
+    let cancelled = match (r.kind.as_str(), minor(r.cancelled)) {
+        ("cancellation", 0) => minor(left),
+        ("cancellation", some) => some,
+        _ => amount,
+    };
+    let total = minor(number(v, "total")).max(1);
+    let share = |key: &str| major(minor(number(v, key)) * amount / total);
+    let parts = [share("subtotal"), share("fee"), share("tax")];
+    let known = parts.iter().any(|p| *p > 0.0);
+    json!({
+        "paid": number(v, "total"), "before": number(v, "refundedAmount"), "cancelled": major(cancelled),
+        "rulePct": if r.kind == "cancellation" { rule } else { 0.0 },
+        "kept": major(cancelled - amount), "back": major(amount),
+        "price": parts[0], "fee": parts[1], "tax": parts[2], "known": known,
+    })
+}
+
+/// The breakdown kept with a refund; null for one made before it was kept.
+pub fn breakdown_of(r: &RecordView) -> Value {
+    text(&r.values, "breakdown")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct PlanQuery {
+    /// What of the payment is cancelled; 0 for all that is left.
+    pub cancelled: f64,
+}
+
+/// What a cancellation of a payment (or of a part of it) gives back by the organization's rule.
+pub async fn cancellation_plan(
+    records: &Records,
+    org: &str,
+    id: &str,
+    q: &PlanQuery,
+) -> ApiResult<Value> {
+    let p = one(records, org, "payments", id).await?;
+    let left = free_to_refund(&p);
+    let rule = rule_pct(records, org).await?;
+    let cancelled = if q.cancelled > 0.0 {
+        q.cancelled.min(left)
+    } else {
+        left
+    };
+    let kept = round2(cancelled * rule / 100.0);
+    let r = RefundRequest {
+        amount: round2(cancelled - kept),
+        kind: "cancellation".into(),
+        cancelled,
+        ..RefundRequest::default()
+    };
+    Ok(json!({ "left": left, "breakdown": breakdown(&p, &r, left, rule) }))
+}
+
+async fn rule_pct(records: &Records, org: &str) -> ApiResult<f64> {
+    let s = crate::routes::settings_of(records, org).await?;
+    Ok(number(&s, "cancellationDeductionPct"))
+}
+
+fn free_to_refund(p: &RecordView) -> f64 {
+    round2(number(&p.values, "total") - number(&p.values, "refundedAmount"))
+}
+
+/// One refund's page: how it was worked out, its payment, the other refunds of that payment, the shop order it is
+/// for, and since when it waits.
+pub async fn refund_detail(records: &Records, org: &str, id: &str) -> ApiResult<Value> {
+    let r = one(records, org, "refunds", id).await?;
+    let payment = match text(&r.values, "payment") {
+        Some(p) => records.get(org, "payments", &p).await?,
+        None => None,
+    };
+    let mut others = Vec::new();
+    let mut order = Value::Null;
+    if let Some(p) = &payment {
+        let mine = obj(json!({ "payment": p.id }));
+        others = records.all(org, "refunds", &mine).await?;
+        others.retain(|o| o.id != r.id);
+        let number = text(&p.values, "gatewayOrderId").unwrap_or_default();
+        let known = crate::orders::orders(records, org).await?;
+        if let Some(d) = known
+            .iter()
+            .find(|d| crate::orders::word(d, "number") == number)
+        {
+            order = crate::orders::facts(d);
+        }
+    }
+    let open = matches!(status_of(&r).as_str(), "requested" | "processing");
+    let since = text(&r.values, "statusAt").unwrap_or_else(|| r.created_at.clone());
+    let limit = portal_engine::calendar::add_days(&rules::today(), -crate::orders::STUCK_DAYS);
+    let stuck = open && since.get(..10).unwrap_or_default() <= limit.as_str();
+    Ok(json!({
+        "breakdown": breakdown_of(&r), "payment": payment, "others": others, "order": order,
+        "stuckSince": if stuck { json!(since) } else { Value::Null }, "record": r,
+    }))
 }
 
 /// Asks for a refund on a payment: takes the amount off the payment at once, so it is never given back twice.
@@ -496,9 +603,16 @@ pub async fn refund(
         }
         let total = number(&payment.values, "total");
         let refunded = number(&payment.values, "refundedAmount");
-        let left = round2(total - refunded);
+        let left = free_to_refund(&payment);
         let amount = round2(r.amount);
+        let rule = rule_pct(records, org).await?;
         let mut e = rules::check_refund_note(&r.note);
+        if r.cancelled < 0.0 || (r.cancelled > 0.0 && (r.cancelled < amount || round2(r.cancelled) > left)) {
+            e.insert(
+                "cancelled".into(),
+                format!("From what goes back up to the {left:.2} that is left."),
+            );
+        }
         if amount.is_nan() || amount <= 0.0 {
             e.insert("amount".into(), "Enter an amount greater than 0.".into());
         } else if amount > left {
@@ -526,7 +640,7 @@ pub async fn refund(
             "customer": payment.values.get("customer"),
             "customerEmail": payment.values.get("customerEmail"),
             "kind": kind, "orderTotal": total, "amount": amount, "mode": mode, "status": "requested", "attempts": 0,
-            "reason": r.note.trim(), "initiatedBy": by,
+            "reason": r.note.trim(), "initiatedBy": by, "breakdown": breakdown(&payment, r, left, rule).to_string(),
             "log": json!([{ "at": rules::now_rfc3339(), "by": by, "action": "asked", "note": r.note.trim() }]).to_string(),
         }));
         let refund = records

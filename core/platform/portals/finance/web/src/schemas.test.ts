@@ -1,6 +1,6 @@
 import { check, dates } from '@dashapp/platform-ui';
 import { describe, expect, it } from 'vitest';
-import { taxSchema, ledgerSchema, optionSchema, payrollReleaseSchema, releaseSchema, startupSettingsSchema, toOptionKey, transferSchema, withdrawalSchema } from './schemas.ts';
+import { taxSchema, ledgerSchema, optionSchema, payrollReleaseSchema, releaseSchema, toOptionKey, transferSchema, withdrawalSchema } from './schemas.ts';
 
 const transfer = {
   recipient: 'Ravi', recipientEmail: '', accountId: '', method: 'upi' as const, accountHolder: '', accountNumber: '', accountNumberConfirm: '', ifsc: '',
@@ -31,7 +31,7 @@ describe('schemas', () => {
 
   it('checks a UPI transfer and a link', () => {
     expect(check(transferSchema, transfer).ok).toBe(true);
-    expect(check(transferSchema, { ...transfer, upiId: 'ravi' }).errors.upiId).toBeDefined();
+    expect(check(transferSchema, { ...transfer, upiId: '' }).errors.upiId).toBeDefined();
     expect(check(transferSchema, { ...transfer, supportingUrl: 'ftp://x' }).errors.supportingUrl).toBe('Enter a link starting with https://');
     expect(check(transferSchema, { ...transfer, category: 'gift' }).errors.category).toBe('Choose a category.');
   });
@@ -64,8 +64,11 @@ describe('schemas', () => {
   it('checks a bank transfer to a typed account', () => {
     const bank = { ...transfer, method: 'neft' as const, upiId: '', accountHolder: 'Ravi Kumar', accountNumber: '123456789', accountNumberConfirm: '123456789', ifsc: 'hdfc0001234' };
     expect(check(transferSchema, bank).ok).toBe(true);
-    const missing = check(transferSchema, { ...bank, accountHolder: '', accountNumber: '12', ifsc: 'HDFC' }).errors;
-    expect(missing).toMatchObject({ accountHolder: 'Enter the name on the account.', accountNumber: 'An account number is 6 to 18 digits.', ifsc: 'Enter a valid IFSC (HDFC0001234).' });
+    const missing = check(transferSchema, { ...bank, accountHolder: '', accountNumber: '', ifsc: '' }).errors;
+    expect(missing).toMatchObject({ accountHolder: 'Enter the name on the account.', accountNumber: 'Enter the number.', ifsc: "Enter the bank's code." });
+    const iban = { ...bank, method: 'iban', accountNumber: 'DE89 3704 0044 0532 0130 00', accountNumberConfirm: 'de89370400440532013000', ifsc: '' };
+    expect(check(transferSchema, iban).ok).toBe(true);
+    expect(check(transferSchema, { ...iban, accountNumberConfirm: 'DE88' }).errors.accountNumberConfirm).toBe('The two numbers do not match.');
     expect(check(transferSchema, { ...bank, accountHolder: 'x'.repeat(121) }).errors.accountHolder).toBe('At most 120 characters.');
     expect(check(transferSchema, { ...bank, acknowledgeCustom: false }).errors.acknowledgeCustom).toBe('Confirm you checked this account with the recipient.');
     expect(check(transferSchema, { ...bank, accountId: 'w1', accountHolder: '', ifsc: '' }).ok).toBe(true);
@@ -87,25 +90,11 @@ describe('schemas', () => {
     expect(check(ledgerSchema, { ...entry, compensationDate: '2026-12-02' }).ok).toBe(true);
   });
 
-  it('checks the tax number by the tax and the currency', () => {
-    const tax = (taxName: string, gstRegistered: boolean, gstin: string, currency = 'INR') => check(taxSchema(currency), { taxName, gstRegistered, gstin, gstPct: 18 });
-    expect(tax('GST', true, '').errors.gstin).toBe('Enter the GST number to turn GST on.');
-    expect(tax('GST', false, 'abc').errors.gstin).toBe('A GSTIN is 15 characters, like 27AAAAA0000A1Z5.');
-    expect(tax('GST', true, '27aaaaa0000a1z5').ok).toBe(true);
-    expect(tax('GST', false, '').ok).toBe(true);
-    expect(tax('GST', true, '12-345-678', 'AUD').ok).toBe(true);
-    expect(tax('VAT', true, 'GB123456789', 'GBP').ok).toBe(true);
-    expect(tax('VAT', true, 'G*', 'GBP').errors.gstin).toContain('Use 4 to 30 letters');
+  it('needs a number to turn a tax on, and leaves its format to the server', () => {
+    const tax = (taxName: string, gstRegistered: boolean, gstin: string) => check(taxSchema, { taxKind: 'vat-eu', taxName, gstRegistered, gstin, gstPct: 18 });
+    expect(tax('VAT', true, '').errors.gstin).toBe('Enter the VAT number to turn VAT on.');
+    expect(tax('VAT', true, 'de136695976')).toMatchObject({ ok: true, value: { gstin: 'DE136695976' } });
+    expect(tax('VAT', false, '').ok).toBe(true);
     expect(tax('', false, '').errors.taxName).toBe('Name the tax, like GST or VAT.');
-  });
-
-  it('takes only a JSON object of numbers as manual metrics', () => {
-    const base = { cashInBank: '0', fixedExpensesMonthly: '0', adSpend: '0' };
-    const message = 'Use a JSON object of numbers, like {"nps": 42}.';
-    expect(check(startupSettingsSchema, { ...base, manualMetrics: '  ' }).ok).toBe(true);
-    expect(check(startupSettingsSchema, { ...base, manualMetrics: '{"nps": 42}' }).ok).toBe(true);
-    for (const bad of ['{nope', 'null', '[1]', '42', '{"nps": "high"}']) {
-      expect(check(startupSettingsSchema, { ...base, manualMetrics: bad }).errors.manualMetrics).toBe(message);
-    }
   });
 });

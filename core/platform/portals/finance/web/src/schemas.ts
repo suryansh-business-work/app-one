@@ -5,10 +5,8 @@ const twoDecimals = (s: string) => !/^[^.]*\.[^.]{3}/.test(s);
 const amountText = (min: number, message: string) =>
   z.string().trim().refine((s) => s !== '' && Number.isFinite(Number(s)) && Number(s) >= min, message).refine(twoDecimals, 'Use at most two decimal places.');
 
-export const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-export const UPI_ID = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{2,64}$/;
-export const ACCOUNT = /^\d{6,18}$/;
-export const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+/** An account number as banks read it: spaces and dashes do not count. */
+const plain = (number: string) => number.replace(/[\s-]/g, '').toUpperCase();
 
 /** FOOD_AND_BEVERAGE from "Food and beverage". */
 export const toOptionKey = (raw: string): string =>
@@ -72,7 +70,7 @@ export const transferSchema = z
     recipient: z.string().trim().min(1, 'Choose who receives the money.').max(120, 'At most 120 characters.'),
     recipientEmail: z.string().trim().refine((s) => !s || (s.includes('@') && s.includes('.')), 'Enter a valid email.'),
     accountId: z.string(),
-    method: z.enum(['upi', 'imps', 'neft']),
+    method: z.string(),
     accountHolder: z.string().trim(),
     accountNumber: z.string().trim(),
     accountNumberConfirm: z.string().trim(),
@@ -91,14 +89,15 @@ export const transferSchema = z
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
     if (!v.acknowledgeCustom) issue('acknowledgeCustom', 'Confirm you checked this account with the recipient.');
     if (v.method === 'upi') {
-      if (!UPI_ID.test(v.upiId)) issue('upiId', 'Enter a valid UPI ID (name@bank).');
+      if (!v.upiId) issue('upiId', 'Enter the UPI ID.');
       return;
     }
     if (!v.accountHolder) issue('accountHolder', 'Enter the name on the account.');
     else if (v.accountHolder.length > 120) issue('accountHolder', 'At most 120 characters.');
-    if (!ACCOUNT.test(v.accountNumber)) issue('accountNumber', 'An account number is 6 to 18 digits.');
-    else if (v.accountNumber !== v.accountNumberConfirm) issue('accountNumberConfirm', 'The two account numbers do not match.');
-    if (!IFSC.test(v.ifsc)) issue('ifsc', 'Enter a valid IFSC (HDFC0001234).');
+    // Whether the number and the bank's code are right for the country, the server says: they carry their own checks.
+    if (!v.accountNumber) issue('accountNumber', 'Enter the number.');
+    else if (plain(v.accountNumber) !== plain(v.accountNumberConfirm)) issue('accountNumberConfirm', 'The two numbers do not match.');
+    if (!v.ifsc && v.method !== 'iban') issue('ifsc', "Enter the bank's code.");
   });
 
 /** A pay date from today up to 60 days ahead. */
@@ -178,22 +177,19 @@ export const optionSchema = z.object({
 const pct = (max: number) => z.coerce.number({ message: `Enter a percentage from 0 to ${max}.` }).min(0, `Enter a percentage from 0 to ${max}.`).max(max, `Enter a percentage from 0 to ${max}.`);
 const whole = (min: number, max: number) => z.coerce.number().int(`Enter a whole number from ${min} to ${max}.`).min(min, `Enter a whole number from ${min} to ${max}.`).max(max, `Enter a whole number from ${min} to ${max}.`);
 
-/** The tax registration: any tax's name and number; Indian GST has its own number format. */
-export const taxSchema = (currency: string) => z
+/** The tax registration of any country. Whether its number is right, the server says: each country has its own check. */
+export const taxSchema = z
   .object({
+    taxKind: z.string(),
     taxName: z.string().trim().min(1, 'Name the tax, like GST or VAT.').max(30, 'At most 30 characters.'),
     gstRegistered: z.boolean(), gstin: z.string().trim().transform((s) => s.toUpperCase()), gstPct: pct(50),
   })
   .superRefine((v, ctx) => {
-    const wrong = (message: string) => ctx.addIssue({ code: 'custom', path: ['gstin'], message });
-    const indian = currency === 'INR' && v.taxName.toUpperCase() === 'GST';
-    if (!v.gstin) {
-      if (v.gstRegistered) wrong(`Enter the ${v.taxName} number to turn ${v.taxName} on.`);
-    } else if (indian && !GSTIN.test(v.gstin)) wrong('A GSTIN is 15 characters, like 27AAAAA0000A1Z5.');
-    else if (!/^[A-Z0-9][A-Z0-9 .\/-]{3,29}$/.test(v.gstin)) wrong('Use 4 to 30 letters and digits (spaces, dots, dashes and slashes are fine).');
+    if (v.gstRegistered && !v.gstin) ctx.addIssue({ code: 'custom', path: ['gstin'], message: `Enter the ${v.taxName} number to turn ${v.taxName} on.` });
   });
 
 export const deductionsSchema = z.object({
+  priceIncludes: z.enum(['both', 'tax', 'commission', 'none']),
   platformFeePct: pct(30),
   partnerCommissionPct: pct(100),
   supplierCommissionPct: pct(100),
@@ -230,13 +226,4 @@ export const startupSettingsSchema = z.object({
   cashInBank: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
   fixedExpensesMonthly: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
   adSpend: z.coerce.number().min(0, 'Enter an amount of 0 or more.'),
-  manualMetrics: z.string().refine((s) => {
-    if (!s.trim()) return true;
-    try {
-      const v: unknown = JSON.parse(s);
-      return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((n) => typeof n === 'number');
-    } catch {
-      return false;
-    }
-  }, 'Use a JSON object of numbers, like {"nps": 42}.'),
 });

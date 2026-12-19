@@ -1,8 +1,9 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { admin, byStatus, definition, FIN, M, member, toast } from './fixtures.ts';
+import { methodName, methodsFor } from './methods.ts';
 import { SendMoney } from './SendMoney.tsx';
 
 const queued = record({ recipient: 'Studio Nine', category: 'adjustment', reason: 'Overcharged', amount: 2500, method: 'neft', accountHolder: 'Studio Nine LLP', accountNumber: '•••• 7766', ifsc: 'SBIN0000001', status: 'queued' }, { id: 't1' });
@@ -14,7 +15,21 @@ const routes = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** Sends the form and answers its last question. */
+const queue = async (dialog: HTMLElement, answer = 'Queue it') => {
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+  await userEvent.click(within(await screen.findByRole('dialog', { name: /^Send .* to .*\?$/ })).getByRole('button', { name: answer }));
+};
+
 describe('SendMoney', () => {
+  it('offers the ways of the currency first', () => {
+    expect(methodsFor('INR')).toEqual(['imps', 'neft', 'upi', 'iban', 'uk-bank', 'us-bank', 'swift']);
+    expect(methodsFor('EUR').slice(0, 2)).toEqual(['iban', 'imps']);
+    expect(methodsFor('GBP')[0]).toBe('uk-bank');
+    expect(methodsFor('USD')).not.toContain('upi');
+    expect([methodName('iban'), methodName('cheque'), methodName(null), methodName('')]).toEqual(['IBAN transfer', 'cheque', '—', '—']);
+  });
+
   it('lists queued transfers; members cannot send', async () => {
     mockApi(routes());
     page(member);
@@ -37,7 +52,8 @@ describe('SendMoney', () => {
   }, 20_000);
 
   it('checks a typed account twice and needs the acknowledgement', async () => {
-    const api = mockApi(routes({ [`POST ${FIN}/transfers`]: { record: queued, repeated: false } }));
+    const bill = record({ reference: 'PAY-7', customer: 'Kiran', total: 450 }, { id: 'p7' });
+    const api = mockApi(routes({ [`POST ${FIN}/transfers`]: { record: queued, repeated: false }, [`GET ${M('payments')}`]: { items: [bill], total: 1, page: 1, pageSize: 10 } }));
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Send money' }));
     const dialog = screen.getByRole('dialog');
@@ -49,7 +65,7 @@ describe('SendMoney', () => {
     await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '10.555');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Cab to client');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
-    expect(await within(dialog).findByText('The two account numbers do not match.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('The two numbers do not match.')).toBeInTheDocument();
     expect(within(dialog).getByText('Confirm you checked this account with the recipient.')).toBeInTheDocument();
     expect(within(dialog).getByText('Use at most two decimal places.')).toBeInTheDocument();
     const again = within(dialog).getByLabelText('Account number again');
@@ -59,10 +75,18 @@ describe('SendMoney', () => {
     await userEvent.clear(amount);
     await userEvent.type(amount, '450');
     await userEvent.click(within(dialog).getByLabelText('I checked this account with the recipient'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+    const supporting = within(dialog).getByLabelText('Supporting reference');
+    await userEvent.type(supporting, 'PAY');
+    await userEvent.click(await screen.findByRole('option', { name: 'PAY-7 · Kiran · ₹450.00' }));
+    expect(supporting).toHaveValue('PAY-7');
+    expect(supporting).toHaveValue('PAY-7');
+    await queue(dialog, 'Cancel');
+    await waitFor(() => expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(1));
+    expect(api.to(`POST ${FIN}/transfers`)).toHaveLength(0);
+    await queue(dialog);
     expect(await screen.findByText('Transfer queued.')).toBeInTheDocument();
     const body = api.to(`POST ${FIN}/transfers`)[0]?.body as Record<string, unknown>;
-    expect(body).toMatchObject({ recipient: 'Asha', accountId: '', method: 'imps', accountNumber: '123456789012', ifsc: 'HDFC0001234', amount: '450', category: 'reimbursement', acknowledgeCustom: true });
+    expect(body).toMatchObject({ recipient: 'Asha', accountId: '', method: 'imps', accountNumber: '123456789012', ifsc: 'HDFC0001234', amount: '450', supportingReference: 'PAY-7', category: 'reimbursement', acknowledgeCustom: true });
     expect(typeof body.requestId).toBe('string');
   }, 20_000);
 
@@ -77,13 +101,13 @@ describe('SendMoney', () => {
     expect(within(dialog).getByLabelText('Recipient')).toHaveValue('Studio Nine');
     await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '2500');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Overcharged in November');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+    await queue(dialog);
     expect(await screen.findByText('This transfer was already queued.')).toBeInTheDocument();
     expect(api.to(`POST ${FIN}/transfers`)[0]?.body).toMatchObject({ accountId: 'w9', recipientEmail: 'hello@studio9.in' });
   });
 
   it('shows a server refusal in the form', async () => {
-    mockApi(routes({ [`POST ${FIN}/transfers`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { accountId: 'That account is not a verified one any more.' } } } }));
+    mockApi(routes({ [`POST ${FIN}/transfers`]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { accountId: 'That account is not a verified one any more.', supportingReference: 'Use at most 120 characters.' } } } }));
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Send money' }));
     const dialog = screen.getByRole('dialog');
@@ -91,12 +115,13 @@ describe('SendMoney', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Studio Nine · ••••7766' }));
     await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '2500');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Overcharged');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+    await queue(dialog);
     expect(await within(dialog).findByText('Check the highlighted fields.')).toBeInTheDocument();
+    expect(within(dialog).getByText('That account is not a verified one any more.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Use at most 120 characters.')).toBeInTheDocument();
   });
 
-  it('pays a UPI ID typed in, keeps the typed name for an account without a payee, and makes its own request id', async () => {
-    vi.stubGlobal('crypto', {});
+  it('pays a UPI ID typed in, keeps the typed name for an account without a payee', async () => {
     const upi = { id: 'w8', payee: null, payeeEmail: null, method: 'upi', holder: 'Meera K', account: 'meera@okaxis', ifsc: '' };
     const api = mockApi(routes({ [`GET ${FIN}/accounts`]: { accounts: [account, upi] }, [`POST ${FIN}/transfers`]: { record: queued, repeated: false } }));
     page();
@@ -106,7 +131,6 @@ describe('SendMoney', () => {
     await userEvent.click(within(dialog).getByLabelText('Pay to'));
     await userEvent.click(await screen.findByRole('option', { name: 'Meera K · meera@okaxis' }));
     expect(within(dialog).getByLabelText('Recipient')).toHaveValue('Meera');
-    expect(within(dialog).queryByLabelText('Payout method')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByLabelText('Pay to'));
     await userEvent.click(await screen.findByRole('option', { name: 'An account I type in' }));
     await userEvent.click(within(dialog).getByLabelText('Method'));
@@ -116,12 +140,11 @@ describe('SendMoney', () => {
     await userEvent.click(within(dialog).getByLabelText('I checked this account with the recipient'));
     await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '300');
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Team lunch');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Queue transfer' }));
+    await queue(dialog);
     const notice = await screen.findByText('Transfer queued.');
     const body = api.to(`POST ${FIN}/transfers`)[0]?.body as Record<string, unknown>;
     expect(body).toMatchObject({ recipient: 'Meera', accountId: '', method: 'upi', upiId: 'meera@okaxis', amount: '300' });
-    expect(body.requestId).toMatch(/^\d+-/);
-    await userEvent.click(within(notice.closest('.MuiAlert-root') as HTMLElement).getByRole('button', { name: 'Close' }));
+    await userEvent.click(await within(notice.closest('.MuiAlert-root') as HTMLElement).findByRole('button', { name: 'Close' }));
     expect(screen.queryByText('Transfer queued.')).not.toBeInTheDocument();
   }, 20_000);
 
@@ -143,8 +166,8 @@ describe('SendMoney', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
     expect(await within(dialog).findByText('99887766')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR123');
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR123');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${FIN}/transfers/t1/settle`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR123', note: '' });
@@ -161,7 +184,7 @@ describe('SendMoney', () => {
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByLabelText('Outcome'));
     await userEvent.click(await screen.findByRole('option', { name: 'Sent to the bank' }));
-    expect(within(dialog).queryByLabelText('Bank reference (UTR)')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Bank reference')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${FIN}/transfers/t1/settle`)[0]?.body).toEqual({ outcome: 'processing', reference: '', note: '' });

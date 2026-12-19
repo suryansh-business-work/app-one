@@ -1,0 +1,138 @@
+/** The money desk's API: refunds owed on orders, cancellations, reconciling, release requests, payees, account checks, figures and who may only read. */
+import { dates, request, withQuery, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import { financeApi, type Point, type ProfitEntry } from './api.ts';
+
+const to = (org: string, ...parts: string[]) => [financeApi(org), ...parts.map(encodeURIComponent)].join('/');
+const today = () => `today=${dates.todayKey()}`;
+const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body });
+const put = <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body });
+type Saved = { record: PortalRecord };
+
+// ---- Refunds owed on orders ----
+
+/** An order cancelled, or goods that came back, whose money is not all back yet. */
+export type OwedOrder = {
+  key: string; kind: 'cancelled' | 'return'; order: string; number: string; owed: number; customer: string; email: string; items: string; reason: string;
+  since: string; days: number; stuck: boolean; paid: number | null; refunded: number | null; asked: Array<{ id: string; reference: string; status: string; amount: number }>;
+};
+export type OwedOrders = { count: number; owed: number; stuck: number; rows: OwedOrder[] };
+export const owedOrdersPath = (org: string) => withQuery(to(org, 'order-refunds'), today());
+export const refundOrder = (org: string, key: string, body: { requestId: string; amount: number; note: string }) =>
+  post<{ refunds: PortalRecord[]; repeated: boolean }>(to(org, 'order-refunds', key, 'refund'), body);
+
+// ---- Cancellations ----
+
+type Group = { key: string; count: number; total: number };
+export type Cancellations = {
+  count: number; paid: number; back: number; waiting: number; kept: number; byMonth: Group[]; byReason: Group[];
+  rows: Array<{ id: string; from: 'order' | 'refund'; what: string; customer: string | null; reason: string | null; day: string; paid: number; back: number; kept: number; waiting: number }>;
+};
+export const cancellationsPath = (org: string, from: string, until: string) => withQuery(to(org, 'cancellations'), `from=${from}&to=${until}`);
+
+// ---- One refund, one payment ----
+
+/** How a refund is made up; `known` false when the payment does not say its price, fee and tax. */
+export type RefundParts = { paid: number; before: number; cancelled: number; rulePct: number; kept: number; back: number; price: number; fee: number; tax: number; known: boolean };
+export type RefundDetail = {
+  record: PortalRecord; breakdown: RefundParts | null; payment: PortalRecord | null; others: PortalRecord[]; stuckSince: string | null;
+  order: { number: string; status: string; customer: string; items: string; reason: string; total: number; paid: number; refunded: number } | null;
+};
+export const refundDetailPath = (org: string, id: string) => to(org, 'refunds', id);
+export const cancellationPlanPath = (org: string, payment: string, cancelled: number) => withQuery(to(org, 'payments', payment, 'cancellation-plan'), `cancelled=${cancelled}`);
+export type CancellationPlan = { left: number; breakdown: RefundParts };
+/** One step of a payment: money asked, received, failed or refunded, its invoice and its receipt. */
+export type PaymentStep = { step: string; state: 'done' | 'waiting' | 'stuck' | 'failed'; at?: string | null; by?: string | null; why?: string | null; amount?: number | null };
+export type Progress = { steps: PaymentStep[]; stuckSince: string | null };
+export const settlePayment = (org: string, id: string, body: { outcome: string; reference: string; note: string }) => post<Saved>(to(org, 'payments', id, 'settle'), body);
+
+// ---- Reconciling ----
+
+export type Difference = {
+  key: string; kind: 'payment' | 'refund' | 'waiting' | 'twice'; from: 'shop' | 'client' | 'finance'; number: string; reported: number | null; recorded: number;
+  difference: number | null; payment: string | null; since: string; note: { text: string; by: string; at: string } | null;
+};
+export type Explained = Difference & { note: NonNullable<Difference['note']> };
+export type Reconciled = { open: Difference[]; explained: Explained[]; gap: number; checked: number };
+export const reconcilePath = (org: string) => to(org, 'reconcile');
+export const explainDifference = (org: string, key: string, note: string) => post<Reconciled>(to(org, 'reconcile', 'explain'), { key, note });
+
+// ---- Failed payments ----
+
+export type Evidence = {
+  suggested: string; now: string | null; linked: { id: string; reference: string; status: string } | null;
+  same: Array<{ id: string; reference: string | null; total: number; status: string; day: string }>;
+};
+export const evidencePath = (org: string, id: string) => to(org, 'failed-payments', id, 'evidence');
+export const verifyFailed = (org: string, id: string, body: { verification: string; note: string }) => post<Saved>(to(org, 'failed-payments', id, 'verify'), body);
+
+// ---- Release requests ----
+
+export type Part = { label: string; amount: number };
+export type NewReleaseRow = { payee: string; payeeEmail: string; kind: string; description: string; collected: number | null; amount: number; breakdown: Part[] };
+export type NewRelease = { requestId: string; title: string; terms: string; periodStart: string; periodEnd: string; rows: NewReleaseRow[] };
+export type ReleasePage = {
+  request: string; title: string | null; terms: string | null; periodStart: string | null; periodEnd: string | null; createdAt: string; createdBy: string; waiting: number;
+  totals: { asked: number; approved: number; paid: number; toPay: number }; rows: Array<{ record: PortalRecord; breakdown: Part[] }>;
+};
+export const releasePath = (org: string, id: string) => to(org, 'releases', id);
+export const askReleases = (org: string, body: NewRelease) => post<ReleasePage>(to(org, 'releases'), body);
+export const approveReleases = (org: string, id: string, body: { note: string; fundingNote: string }) =>
+  post<{ approved: number; left: Array<{ id: string; payee: string; why: string }>; request: ReleasePage }>(to(org, 'releases', id, 'approve'), body);
+export const saveProof = (org: string, r: PortalRecord, evidence: FileValue[]) => post<Saved>(to(org, 'payouts', r.id, 'evidence'), { version: r.version, evidence });
+
+// ---- Payees, cycles and bank account checks ----
+
+export type PayeeItem = { module: 'payouts' | 'withdrawals'; id: string; amount: number; status: string; dueOn: string | null; day: string; what: string | null };
+export type PayeeAccount = { withdrawal: string; holder: string | null; method: string | null; account: string | null; verified: boolean };
+export type Payee = {
+  key: string; name: string; email: string; kind: string; asked: number; toPay: number; paid: number; balance: number; items: PayeeItem[]; account: PayeeAccount | null;
+  cycle: string; day: string; next: string;
+};
+export type Payees = { totals: { asked: number; toPay: number; paid: number }; rows: Payee[] };
+export const payeesPath = (org: string) => withQuery(to(org, 'payees'), today());
+export const saveCycle = (org: string, body: { payee: string; cycle: string; day: string; note: string }) => put<Payees>(to(org, 'payees', 'cycle'), body);
+
+export type BankCheck = {
+  id: string; withdrawal: string; payee: string | null; holder: string | null; registeredName: string | null; account: string | null; method: string | null; outcome: string;
+  match: number; reference: string | null; note: string | null; by: string; at: string;
+};
+export type WaitingAccount = PayeeAccount & { payee: string; amount: number; day: string };
+export type BankChecks = { waiting: WaitingAccount[]; checks: BankCheck[] };
+export const bankChecksPath = (org: string) => to(org, 'bank-checks');
+export const checkAccount = (org: string, withdrawal: string, body: { outcome: string; registeredName: string; reference: string; note: string }) =>
+  post<Saved & { match: number }>(to(org, 'withdrawals', withdrawal, 'check'), body);
+
+// ---- Figures ----
+
+export type MonthRow = { key: string; value: number; before: number; deltaPct: number | null; money: boolean };
+export type MonthAnswer = { from: string; to: string; beforeFrom: string; beforeTo: string; rows: MonthRow[] };
+export const monthPath = (org: string) => withQuery(to(org, 'month'), today());
+
+export type MetricUnit = 'number' | 'money' | 'pct';
+export type OwnFigure = { key: string; label: string; unit: MetricUnit; group: string; meaning: string; formula: string; values: Array<{ month: string; value: number }> };
+export type Meanings = { computed: Array<{ key: string; meaning: string; formula: string; setting: string }>; own: OwnFigure[] };
+/** An own figure as the Startup dashboard shows it for its period. */
+export type OwnInPeriod = OwnFigure & { metric: { value: number; deltaPct?: number | null; series?: Point[] } | null };
+export const metricsPath = (org: string) => to(org, 'metrics');
+export const saveFigure = (org: string, body: { key: string; label: string; unit: string; group: string; meaning: string; formula: string; month: string; value: number | null }) =>
+  put<Meanings>(metricsPath(org), body);
+export const deleteFigure = (org: string, key: string) => request<unknown>(to(org, 'metrics', key), { method: 'DELETE' });
+
+// ---- Reports, alerts, access ----
+
+/** The profit report of these offerings as a PDF file. */
+export async function profitPdf(org: string, body: { name: string; entries: ProfitEntry[]; notes: string }): Promise<Blob> {
+  const response = await fetch(to(org, 'profit', 'pdf'), {
+    method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-portal-request': '1' }, body: JSON.stringify(body),
+  });
+  if (response.ok) return response.blob();
+  const said = (await response.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(said?.error ?? 'The PDF could not be made. Please try again.');
+}
+export const mailScenario = (org: string, id: string, body: { to: string; note: string }) => post<{ sent: boolean; to: string }>(to(org, 'profit-scenarios', id, 'email'), body);
+export const testAlert = (org: string, rule: string) => post<{ to: string; channel: string }>(to(org, 'alert-rules', rule, 'test'));
+
+export type Person = { email: string; role: string; readOnly: boolean; by: string | null; at: string | null };
+export type Access = { people: Person[]; readOnly: boolean };
+export const accessPath = (org: string) => to(org, 'access');
+export const saveAccess = (org: string, body: { email: string; readOnly: boolean; note: string }) => put<Access>(accessPath(org), body);

@@ -348,7 +348,7 @@ pub async fn step(
         "processing" | "release" => {}
         "paid" => {
             if s.reference.trim().is_empty() || s.reference.trim().chars().count() > 200 {
-                return Err(one_error("reference", "Enter the bank reference (UTR)."));
+                return Err(one_error("reference", "Enter the bank reference."));
             }
         }
         "failed" => check(rules::required_note(
@@ -424,7 +424,7 @@ pub async fn run_paid(
     p: &RunPaid,
 ) -> ApiResult<Value> {
     if p.reference.trim().is_empty() || p.reference.trim().chars().count() > 200 {
-        return Err(one_error("reference", "Enter the bank reference (UTR)."));
+        return Err(one_error("reference", "Enter the bank reference."));
     }
     hold(records, org, &run_lock(id), async {
         let run = one(records, org, "payroll", id).await?;

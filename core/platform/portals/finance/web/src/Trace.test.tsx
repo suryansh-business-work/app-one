@@ -2,11 +2,11 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { admin, definition, FIN } from './fixtures.ts';
+import { admin, definition, FIN, noSteps } from './fixtures.ts';
 import { Trace } from './Trace.tsx';
 
 const T = `GET ${FIN}/trace`;
-const found = { record: record({ reference: 'PAY-1', status: 'success', total: 100 }, { id: 'p1' }), free: 100, invoices: [], refunds: [], cases: [], story: [] };
+const found = { record: record({ reference: 'PAY-1', status: 'success', total: 100 }, { id: 'p1' }), free: 100, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
 const find = async (words: string) => {
   const box = screen.getByLabelText('ID, reference or email');
   await userEvent.clear(box);

@@ -1,10 +1,10 @@
 /**
  * Send money: pay someone directly (a salary correction, a refund, a reimbursement). The money goes to a verified
  * account, or to one typed in here twice that Finance confirms they checked. A form sent twice (a double click, a
- * retry) makes one transfer. Every transfer is logged; Finance records what the bank did with it and
+ * retry) makes one transfer, and a last question says what goes where. Every transfer is logged; Finance records what the bank did with it and
  * sends a failed one again.
  */
-import { check, formatMoney, FormDialog, SectionHeader, useApi, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
+import { check, formatMoney, FormDialog, SectionHeader, useApi, useConfirm, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -14,10 +14,13 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
+import { newRequestId } from './billing.ts';
 import { accountsPath, num, sendMoney, settleTransfer, str, type Account } from './api.ts';
 import { Log, PaysTo, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
 import { FailedList } from './FailedList.tsx';
+import { METHODS, methodsFor } from './methods.ts';
 import { PaidList } from './PaidList.tsx';
+import { ReferencePicker } from './ReferencePicker.tsx';
 import { TRANSFER_CATEGORIES, transferSchema } from './schemas.ts';
 
 const COLUMNS: Column[] = [
@@ -65,14 +68,14 @@ export function SendMoney({ title }: Readonly<{ title: string }>) {
   );
 }
 
-const newRequestId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
-
 export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; onDone: (repeated: boolean) => void }>) {
   const { org } = usePortal();
   const accounts = useApi<{ accounts: Account[] }>(accountsPath(org.slug));
   const [requestId] = useState(newRequestId);
+  const methods = methodsFor();
+  const confirm = useConfirm();
   const [draft, setDraft] = useState({
-    recipient: '', recipientEmail: '', accountId: '', method: 'imps' as 'upi' | 'imps' | 'neft', accountHolder: '', accountNumber: '',
+    recipient: '', recipientEmail: '', accountId: '', method: methods[0]!, accountHolder: '', accountNumber: '',
     accountNumberConfirm: '', ifsc: '', upiId: '', acknowledgeCustom: false, amount: '', category: 'reimbursement', reason: '', notes: '',
     supportingReference: '', supportingUrl: '',
   });
@@ -82,7 +85,7 @@ export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
     <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
   );
   const list = accounts.data?.accounts ?? [];
-  const chosen = list.find((a) => a.id === draft.accountId);
+  const way = METHODS[draft.method];
 
   return (
     <FormDialog
@@ -95,6 +98,8 @@ export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
         const checked = check(transferSchema, draft);
         if (!checked.ok) return { fields: checked.errors };
         setErrors({});
+        const account = list.find((a) => a.id === draft.accountId)?.account ?? `${way.label}, ${draft.upiId || `•••• ${draft.accountNumber.slice(-4)}`}`;
+        if (!(await confirm({ title: `Send ${formatMoney(Number(draft.amount))} to ${draft.recipient.trim()}?`, message: `To ${account}. Money that is sent cannot be called back.`, confirmLabel: 'Queue it' }))) return undefined;
         const answer = await sendMoney(org.slug, { ...checked.value, requestId });
         onDone(answer.repeated);
       }}
@@ -118,27 +123,20 @@ export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
         {field('recipient', 'Recipient')}
         {field('recipientEmail', 'Recipient email')}
       </Stack>
-      {chosen && chosen.method !== 'upi' && (
-        <TextField select label="Payout method" value={draft.method} onChange={set('method')} size="small" fullWidth>
-          <MenuItem value="imps">IMPS</MenuItem>
-          <MenuItem value="neft">NEFT</MenuItem>
-        </TextField>
-      )}
+      {errors.accountId && <FormHelperText error>{errors.accountId}</FormHelperText>}
       {!draft.accountId && (
         <>
           <TextField select label="Method" value={draft.method} onChange={set('method')} size="small" fullWidth>
-            <MenuItem value="upi">UPI</MenuItem>
-            <MenuItem value="imps">IMPS</MenuItem>
-            <MenuItem value="neft">NEFT</MenuItem>
+            {methods.map((m) => <MenuItem key={m} value={m}>{METHODS[m].label}</MenuItem>)}
           </TextField>
-          {draft.method === 'upi' ? field('upiId', 'UPI ID') : (
+          {draft.method === 'upi' ? field('upiId', way.number) : (
             <>
               {field('accountHolder', 'Name on the account')}
               <Stack direction="row" spacing={1.5}>
-                {field('accountNumber', 'Account number')}
-                {field('accountNumberConfirm', 'Account number again')}
+                {field('accountNumber', way.number)}
+                {field('accountNumberConfirm', `${way.number} again`)}
               </Stack>
-              {field('ifsc', 'IFSC')}
+              {field('ifsc', way.code)}
             </>
           )}
           <FormControlLabel
@@ -157,7 +155,7 @@ export function SendDialog({ onClose, onDone }: Readonly<{ onClose: () => void; 
       {field('reason', 'Reason')}
       {field('notes', 'Notes', { multiline: true, minRows: 2 })}
       <Stack direction="row" spacing={1.5}>
-        {field('supportingReference', 'Supporting reference')}
+        <ReferencePicker label="Supporting reference" value={draft.supportingReference} onChange={(supportingReference) => setDraft((d) => ({ ...d, supportingReference }))} error={errors.supportingReference} />
         {field('supportingUrl', 'Supporting link')}
       </Stack>
     </FormDialog>
@@ -176,7 +174,7 @@ function SettleDialog({ transfer, onClose, onDone }: Readonly<{ transfer: Portal
       onClose={onClose}
       onFieldErrors={setErrors}
       onSubmit={async () => {
-        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } as Record<string, string> };
+        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } as Record<string, string> };
         if (draft.outcome === 'failed' && !draft.note.trim()) return { fields: { note: 'Say what went wrong.' } as Record<string, string> };
         await settleTransfer(org.slug, transfer.id, draft);
         onDone();
@@ -188,7 +186,7 @@ function SettleDialog({ transfer, onClose, onDone }: Readonly<{ transfer: Portal
         <MenuItem value="paid">Paid</MenuItem>
         <MenuItem value="failed">Failed</MenuItem>
       </TextField>
-      {draft.outcome === 'paid' && <TextField label="Bank reference (UTR)" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />}
+      {draft.outcome === 'paid' && <TextField label="Bank reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />}
       {draft.outcome === 'failed' && <TextField label="What went wrong" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} multiline minRows={2} size="small" fullWidth />}
     </FormDialog>
   );

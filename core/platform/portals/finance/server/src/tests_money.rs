@@ -11,7 +11,7 @@ use portal_engine::testing::{member_event, sso};
 use serde_json::{Map, Value, json};
 
 impl World {
-    async fn event(&self, kind: &str, id: &str, values: Value, changed: &[&str]) {
+    pub(crate) async fn event(&self, kind: &str, id: &str, values: Value, changed: &[&str]) {
         let portal = kind.split('.').next().unwrap();
         let data =
             json!({ "id": id, "title": "x", "values": values, "changed": changed, "source": null });
@@ -20,7 +20,7 @@ impl World {
             .await;
     }
 
-    async fn rows(&self, module: &str) -> Vec<RecordView> {
+    pub(crate) async fn rows(&self, module: &str) -> Vec<RecordView> {
         self.h.records.all(ORG, module, &Map::new()).await.unwrap()
     }
 
@@ -178,6 +178,34 @@ async fn a_payroll_run_is_paid_salary_by_salary() {
         .no(&format!("{path}/paid"), json!({ "reference": "UTR-ALL" }))
         .await;
     assert_eq!(e["error"], "Only a released run can be marked paid.");
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn the_newer_of_two_close_changes_wins() {
+    let w = world().await;
+    let run = w.run(&[("bela", json!({ "net": 500 }))]).await;
+    // Written a millisecond apart, the first without its last zero, as portals did before.
+    for (at, net) in [
+        ("2099-01-01T00:00:05.12Z", 550),
+        ("2099-01-01T00:00:05.121Z", 600),
+    ] {
+        let values = json!({ "run": "run1", "employeeName": "bela", "net": net, "issues": [] });
+        let data = json!({ "id": "bela", "values": values, "changed": ["net"] });
+        let mut ev = Envelope::new(
+            "hr.payroll-lines.updated",
+            "hr",
+            ORG,
+            "ravi@acme.com",
+            0,
+            data,
+        );
+        ev.occurred_at = at.into();
+        w.h.send(ev).await;
+    }
+    let path = format!("/payroll/{run}");
+    let (_, full) = w.ask(&w.priya, Method::GET, &path, Value::Null).await;
+    assert_eq!(full["totals"]["waiting"]["net"], 600.0);
     w.h.drop().await;
 }
 

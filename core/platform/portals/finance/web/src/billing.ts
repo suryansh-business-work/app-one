@@ -1,6 +1,7 @@
 /** Invoices, invoice settings, refunds, the payment search and the change history: their API and its shapes. Every total comes from the server. */
 import { ApiError, downloadBlob, request, withQuery, type PortalRecord } from '@dashapp/platform-ui';
 import { financeApi } from './api.ts';
+import type { Progress } from './desk.ts';
 
 export type TaxRate = { id: string; name: string; pct: number; parts: Array<{ name: string; pct: number }> };
 export type Line = { description: string; unit?: string; quantity: number; unitPrice: number; discountPct?: number; tax?: string; taxName?: string; taxPct?: number; amount: number };
@@ -76,7 +77,7 @@ export type PaymentTotals = { received: CountTotal; refunded: CountTotal; net: n
 export type PaymentFilter = { q: string; status: string; method: string; from: string; to: string };
 export type Step = { at: string; kind: string; what: string; by: string; amount: number | null };
 export type PaymentDetailData = {
-  record: PortalRecord; free: number; invoices: Array<{ id: string; number: string; amount: number; status: string }>; refunds: PortalRecord[]; cases: PortalRecord[]; story: Step[];
+  record: PortalRecord; free: number; invoices: Array<{ id: string; number: string; amount: number; status: string }>; refunds: PortalRecord[]; cases: PortalRecord[]; story: Step[]; progress: Progress;
 };
 /** `path?a=1` with only the words that are filled. */
 export const queryPath = (path: string, words: Record<string, string>) =>

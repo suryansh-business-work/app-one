@@ -3,6 +3,7 @@
 //! The Communications portal sends them (a reaction there turns each into a message or Slack message) and its
 //! reactions report the result back onto the alert message.
 
+use mongodb::bson::DateTime;
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
 use portal_engine::money::money;
@@ -192,12 +193,13 @@ pub async fn raise(records: &Records, ev: &Envelope) -> ApiResult<usize> {
     queue(records, &ev.org_id, by, &alert).await
 }
 
-/// A refund that was asked for or sent this many days ago and is still not finished is stuck.
-const STUCK_DAYS: i64 = 3;
+/// How long after a test the same rule may send another one.
+const TEST_EVERY_MS: i64 = 60_000;
 
 /// Alerts about refunds that do not move on. Each refund alerts once per rule.
 pub async fn stuck_refunds(records: &Records, org: &str) -> ApiResult<usize> {
-    let before = portal_engine::calendar::add_days(&crate::rules::today(), -STUCK_DAYS);
+    let before =
+        portal_engine::calendar::add_days(&crate::rules::today(), -crate::orders::STUCK_DAYS);
     let currency = records.currency(org);
     let mut queued = 0;
     for status in ["requested", "processing"] {
@@ -236,8 +238,44 @@ pub async fn stuck_refunds(records: &Records, org: &str) -> ApiResult<usize> {
     Ok(queued)
 }
 
+/// Sends one rule's alert as a trial, so the team sees where it arrives. A second click within a minute sends nothing.
+pub async fn test(records: &Records, org: &str, by: &str, id: &str) -> ApiResult<Value> {
+    let rule = crate::routes::one(records, org, "alert-rules", id).await?;
+    let word = |k: &str| crate::rules::text(&rule.values, k).unwrap_or_default();
+    let (channel, to) = (word("channel"), word("destination"));
+    crate::locks::hold(records, org, "alert-test", async {
+        let key = Map::from_iter([("record".to_owned(), json!(format!("alert-rules:{id}")))]);
+        let now = DateTime::now().timestamp_millis();
+        let just_now = records
+            .all(org, "alert-messages", &key)
+            .await?
+            .iter()
+            .any(|m| {
+                DateTime::parse_rfc3339_str(&m.created_at)
+                    .is_ok_and(|at| now - at.timestamp_millis() < TEST_EVERY_MS)
+            });
+        if just_now {
+            return Err(crate::routes::refuse(
+                "A test went out a moment ago. Try again in a minute.",
+            ));
+        }
+        let mut values = key;
+        values.extend(crate::routes::obj(json!({
+            "event": word("event"), "channel": channel, "to": to, "rule": word("name"), "status": "queued",
+            "subject": format!("Test of the alert \"{}\"", word("name")),
+            "body": "This is a test. Alerts of this rule arrive here. Nothing happened to any money.",
+        })));
+        let actor = Actor::person(by);
+        let sent = records
+            .create(org, "alert-messages", &values, None, &actor)
+            .await?;
+        Ok(json!({ "record": sent, "to": to, "channel": channel }))
+    })
+    .await
+}
+
 /// One message per enabled rule that takes the alert; a rule alerts once per record and event.
-async fn queue(records: &Records, org: &str, by: &str, alert: &Alert) -> ApiResult<usize> {
+pub async fn queue(records: &Records, org: &str, by: &str, alert: &Alert) -> ApiResult<usize> {
     let rules = records
         .all(
             org,

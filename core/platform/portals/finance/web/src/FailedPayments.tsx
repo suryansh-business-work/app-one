@@ -3,16 +3,18 @@
  * (a rejection, or a case with nothing to refund, needs a note the customer reads), then refunds the approved ones.
  * A case opens with the customer, the payment it is about, the proof the customer sent and what was decided.
  */
-import { check, DetailDrawer, fileUrl, formatMoney, FormDialog, KeyValues, PanelSection, SectionHeader, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import { check, DetailDrawer, formatDate, formatMoney, FormDialog, KeyValues, notifySuccess, PanelSection, SectionHeader, StatusChip, useApi, usePortal, type FileValue, type PortalRecord } from '@dashapp/platform-ui';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState } from 'react';
 import { num, refundFailed, reviewFailed, str } from './api.ts';
 import type { Step } from './billing.ts';
-import { Empty, Log, Queue, ReadOnlyNote, Status, useManager, type Column } from './common.tsx';
+import { Empty, FileLinks, Loaded, Log, Queue, ReadOnlyNote, Rows, Status, useManager, type Column } from './common.tsx';
+import { evidencePath, verifyFailed, type Evidence } from './desk.ts';
+import { Field } from './Field.tsx';
 import { PaymentDrawer } from './PaymentDetail.tsx';
 import { failedReviewSchema, refundNoteSchema } from './schemas.ts';
 import { Trail } from './Trail.tsx';
@@ -59,7 +61,7 @@ export function FailedPayments({ title }: Readonly<{ title: string }>) {
       <Queue title="Approved, to refund" module="failed-payments" status="approved" columns={COLUMNS} empty="Nothing approved is waiting for a refund." tick={tick}
         action={(record) => actions(record, 'refund')} />
       <Log module="failed-payments" title="All failed payments" />
-      {open && <CaseDrawer record={open} manager={manager} onClose={() => setOpen(null)} onAct={(kind) => setActing({ record: open, kind })} onChange={() => setTick((t) => t + 1)} />}
+      {open && <CaseDrawer record={open} manager={manager} onClose={() => setOpen(null)} onAct={(kind) => setActing({ record: open, kind })} onChange={() => setTick((t) => t + 1)} onVerified={() => { setOpen(null); notifySuccess('Recorded.'); setTick((t) => t + 1); }} />}
       {acting && (
         <FailedDialog
           record={acting.record}
@@ -76,18 +78,22 @@ export function FailedPayments({ title }: Readonly<{ title: string }>) {
   );
 }
 
-function CaseDrawer({ record: r, manager, onClose, onAct, onChange }: Readonly<{ record: PortalRecord; manager: boolean; onClose: () => void; onAct: (kind: 'review' | 'refund') => void; onChange: () => void }>) {
+function CaseDrawer({ record: r, manager, onClose, onAct, onChange, onVerified }: Readonly<{ record: PortalRecord; manager: boolean; onClose: () => void; onAct: (kind: 'review' | 'refund') => void; onChange: () => void; onVerified: () => void }>) {
   const { org } = usePortal();
   const [payment, setPayment] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const evidence = useApi<Evidence>(evidencePath(org.slug, r.id));
   const v = r.values;
+  const open = str(v.status) === 'open';
   const proof = Array.isArray(v.evidence) ? (v.evidence as FileValue[]) : [];
-  const next = str(v.status) === 'open' ? 'review' : 'refund';
+  const next = open ? 'review' : 'refund';
   return (
     <DetailDrawer
       open onClose={onClose} title={str(v.customer)} subtitle={formatMoney(num(v.amount))} actions={<Status value={v.status} />}
       footer={(
         <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: 'wrap' }}>
           {manager && <Button size="small" variant="contained" color="inherit" onClick={() => onAct(next)}>{next === 'review' ? 'Review' : 'Refund'}</Button>}
+          {manager && open && <Button size="small" color="inherit" onClick={() => setVerifying(true)}>Record what the bank says</Button>}
           {str(v.payment) && <Button size="small" color="inherit" onClick={() => setPayment(true)}>Open the payment</Button>}
         </Stack>
       )}
@@ -97,11 +103,50 @@ function CaseDrawer({ record: r, manager, onClose, onAct, onChange }: Readonly<{
         ['Refundable', str(v.mode) === 'not-refundable' ? 'No' : 'Yes'], ['Refund reference', str(v.refundReference)],
       ]} />
       <PanelSection title="Proof from the customer">
-        {proof.length === 0 ? <Empty>The customer sent no file.</Empty> : proof.map((f) => <Link key={f.id} sx={{ display: 'block' }} href={fileUrl(org.slug, f.id)} target="_blank" rel="noreferrer">{f.name}</Link>)}
+        <FileLinks files={proof} empty="The customer sent no file." />
+      </PanelSection>
+      <PanelSection title="What your own books say">
+        <Loaded from={evidence}>{(e) => <Books evidence={e} />}</Loaded>
       </PanelSection>
       <PanelSection title="What happened"><Trail steps={storyOf(r)} /></PanelSection>
+      {verifying && <VerifyDialog record={r} suggested={evidence.data?.suggested ?? 'not-captured'} onClose={() => setVerifying(false)} onDone={onVerified} />}
       {payment && <PaymentDrawer id={str(v.payment)} onClose={() => setPayment(false)} onChange={onChange} />}
     </DetailDrawer>
+  );
+}
+
+/** Is the claimed money here after all? The payment the case names, and others of the same customer and amount. */
+function Books({ evidence: e }: Readonly<{ evidence: Evidence }>) {
+  return (
+    <Stack spacing={1}>
+      <Box>It looks like: <StatusChip label={CHECKS[e.suggested]!} tone={e.suggested === 'captured' ? 'warn' : 'neutral'} /></Box>
+      {e.linked && <Box>{`Its payment ${e.linked.reference}: `}<Status value={e.linked.status} /></Box>}
+      <Rows
+        label="Payments that could be it" rows={e.same} keyOf={(p) => p.id} empty="No other payment of this customer has this amount."
+        columns={[{ label: 'Payment', value: (p) => p.reference || '—' }, { label: 'Day', value: (p) => formatDate(p.day) }, { label: 'Status', value: (p) => <Status value={p.status} /> }, { label: 'Amount', value: (p) => formatMoney(p.total), align: 'right' }]}
+      />
+    </Stack>
+  );
+}
+
+const FOUND = ['captured', 'not-captured', 'reversed-by-bank'].map((value) => ({ value, label: CHECKS[value]! }));
+
+function VerifyDialog({ record, suggested, onClose, onDone }: Readonly<{ record: PortalRecord; suggested: string; onClose: () => void; onDone: () => void }>) {
+  const { org } = usePortal();
+  const [draft, setDraft] = useState({ verification: suggested, note: '' });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  return (
+    <FormDialog
+      title={`What the bank says about ${str(record.values.customer)}`} description="Look the payment up at your bank or gateway, then write down what you found." submitLabel="Record" onClose={onClose} onFieldErrors={setErrors}
+      onSubmit={async () => {
+        if (!draft.note.trim()) return { fields: { note: 'Say where you looked.' } };
+        await verifyFailed(org.slug, record.id, { verification: draft.verification, note: draft.note.trim() });
+        onDone();
+      }}
+    >
+      <Field label="Found" value={draft.verification} options={FOUND} onChange={(verification) => setDraft((d) => ({ ...d, verification }))} error={errors.verification} />
+      <Field label="Where you looked" rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />
+    </FormDialog>
   );
 }
 

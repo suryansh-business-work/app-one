@@ -2,7 +2,7 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { admin, definition, FIN, M, member, mockDownloads, pdfResponse, toast } from './fixtures.ts';
+import { admin, definition, FIN, M, member, mockDownloads, pdfResponse, toast, noSteps } from './fixtures.ts';
 import { Payments, wordsOf } from './Payments.tsx';
 import { leftToRefund } from './RefundDialog.tsx';
 
@@ -11,7 +11,7 @@ const totals = { received: { count: 2, total: 2180 }, refunded: { count: 1, tota
 const detail = (over: object = {}) => ({
   record: paid, free: 400, invoices: [{ id: 'i1', number: 'INV/2627/0001', amount: 600, status: 'paid' }], cases: [],
   refunds: [record({ reference: 'REF-1', amount: 180, reason: 'Late', status: 'refunded' }, { id: 'r1' })],
-  story: [{ at: '2026-12-02T10:00:00Z', kind: 'paid', what: 'Paid by UPI', by: '', amount: 1180 }, { at: '2026-12-03T10:00:00Z', kind: 'email', what: 'Receipt sent', by: 'priya@acme.com', amount: null }], ...over,
+  story: [{ at: '2026-12-02T10:00:00Z', kind: 'paid', what: 'Paid by UPI', by: '', amount: 1180 }, { at: '2026-12-03T10:00:00Z', kind: 'email', what: 'Receipt sent', by: 'priya@acme.com', amount: null }], progress: noSteps, ...over,
 });
 const list = { items: [paid], total: 1, page: 1, pageSize: 25 };
 const routes = (over: Record<string, unknown> = {}) => ({
@@ -76,6 +76,60 @@ describe('Payments', () => {
     await waitFor(() => expect(api.to(`GET ${FIN}/payments/summary`).length).toBeGreaterThan(1));
   });
 
+  it('works out what goes back for a cancellation', async () => {
+    const plan = (back: number) => ({ left: 1000, breakdown: { ...{ paid: 1180, before: 0, cancelled: 500, rulePct: 10, kept: 50, back: 450, price: 380, fee: 20, tax: 50, known: true }, back } });
+    const api = mockApi(routes({
+      [`GET ${FIN}/payments/p1/cancellation-plan`]: (call: { query: URLSearchParams }) => plan(Number(call.query.get('cancelled')) * 0.9), [`POST ${FIN}/payments/p1/refund`]: { payment: paid, refund: paid },
+    }));
+    page();
+    await userEvent.click(await within(await open()).findByRole('button', { name: 'Refund' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Refund PAY-1' });
+    await userEvent.click(within(dialog).getByLabelText('For'));
+    await userEvent.click(await screen.findByRole('option', { name: 'A cancellation' }));
+    expect(await within(dialog).findByText('Kept by the rule (10%)')).toBeInTheDocument();
+    const worth = within(dialog).getByLabelText('Worth of what is cancelled (₹)');
+    await userEvent.clear(worth);
+    await waitFor(() => expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('0'));
+    await userEvent.type(worth, '500');
+    await waitFor(() => expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue('450'));
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Cancelled');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Refund' }));
+    await waitFor(() => expect(api.to(`POST ${FIN}/payments/p1/refund`)[0]?.body).toMatchObject({ amount: 450, cancelled: 500, kind: 'cancellation' }));
+  }, 20_000);
+
+  it('shows the steps of a stuck payment and records what happened to it', async () => {
+    const settle = `POST ${FIN}/payments/p1/settle`;
+    const steps = [{ step: 'made', state: 'done', at: '2026-12-01T10:00:00Z', by: 'shop', amount: 1180 }, { step: 'received', state: 'stuck', why: 'No answer' }, { step: 'checked', state: 'waiting' }];
+    const waiting = record({ reference: 'PAY-1', total: 10, status: 'pending' }, { id: 'p1' });
+    const api = mockApi(routes({
+      [`GET ${FIN}/payments/p1`]: detail({ record: waiting, progress: { steps, stuckSince: '2026-12-01T10:00:00Z' } }), [settle]: { status: 422, body: { error: 'Check the highlighted fields.', fields: { note: 'Say where you looked.' } } },
+    }));
+    page();
+    const drawer = await open();
+    expect(await within(drawer).findByText(/^Stuck: no answer about this payment since/)).toBeInTheDocument();
+    const list = within(drawer).getByRole('list', { name: 'Steps of the payment' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(list).getByText('Payment asked for · ₹1,180.00')).toBeInTheDocument();
+    expect(within(list).getByText('checked')).toBeInTheDocument();
+    const start = async () => {
+      await userEvent.click(within(drawer).getByRole('button', { name: 'Record what happened' }));
+      return screen.findByRole('dialog', { name: 'What happened to PAY-1' });
+    };
+    const closed = () => waitFor(() => expect(screen.queryByRole('dialog', { name: 'What happened to PAY-1' })).not.toBeInTheDocument());
+    await userEvent.click(within(await start()).getByRole('button', { name: 'Cancel' }));
+    await closed();
+    const dialog = await start();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Say where you looked.')).toBeInTheDocument();
+    api.set(settle, { record: waiting });
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'BANK-1');
+    await userEvent.type(within(dialog).getByLabelText('Where you looked'), 'The bank app');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await closed();
+    expect(api.to(settle)[1]?.body).toEqual({ outcome: 'received', reference: 'BANK-1', note: 'The bank app' });
+    expect(api.to(`GET ${FIN}/payments/p1`)).toHaveLength(2);
+  }, 20_000);
+
   it('closes the refund and the payment without saving', async () => {
     mockApi(routes());
     page();
@@ -112,7 +166,7 @@ describe('Payments', () => {
     expect(await within(drawer).findByRole('button', { name: 'Receipt PDF' })).toBeInTheDocument();
     expect(within(drawer).queryByRole('button', { name: 'Refund' })).not.toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
-    api.set(`GET ${FIN}/payments/p1`, detail({ record: waiting, invoices: [], refunds: [], story: [], free: 0 }));
+    api.set(`GET ${FIN}/payments/p1`, detail({ record: waiting, invoices: [], refunds: [], story: [], progress: noSteps, free: 0 }));
     await userEvent.click(await screen.findByText('PAY-1'));
     const second = await screen.findByRole('dialog', { name: 'Payment' });
     expect(await within(second).findByText('It pays no invoice.')).toBeInTheDocument();

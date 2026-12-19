@@ -1,6 +1,7 @@
 //! What Finance's forms may send: the same limits and messages the pages check, enforced again here because these
 //! are the decisions that move money. Each check answers the cleaned input, or the messages by field.
 
+use crate::accounts::{self, Account};
 use crate::money::{compensation_status, round2};
 use portal_engine::calendar::{add_days, day_number, last_day_of, weekday};
 use portal_engine::values::FieldErrors;
@@ -11,26 +12,10 @@ use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static IFSC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z]{4}0[A-Z0-9]{6}$").expect("ifsc"));
-static UPI_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{2,64}$").expect("upi")
-});
-static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{6,18}$").expect("account"));
-static GSTIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$").expect("gstin"));
-/// Any other country's tax number.
-static TAX_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z0-9][A-Z0-9 ./-]{3,29}$").expect("tax number"));
 static TIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([01]\d|2[0-3]):[0-5]\d$").expect("time"));
 
 const SECONDS_A_DAY: u64 = 86_400;
-
-/// A full bank account number: 6 to 18 digits.
-pub fn is_account(number: &str) -> bool {
-    ACCOUNT.is_match(number)
-}
 
 fn since_epoch() -> u64 {
     SystemTime::now()
@@ -157,18 +142,24 @@ pub fn payout_day(settings: &Map<String, Value>, payee_type: &str, today: &str) 
         "supplier" => text(settings, "supplierPayoutMode"),
         _ => None,
     };
-    match mode.as_deref() {
-        Some("weekly") => {
-            let name = text(settings, "payoutDay").unwrap_or_else(|| "mon".into());
+    let day = text(settings, "payoutDay").unwrap_or_else(|| "mon".into());
+    cycle_day(mode.as_deref().unwrap_or_default(), &day, today)
+}
+
+/// The next day of a payout cycle: `day` of the week for "weekly", the last of the month for "month-end", today for
+/// any other.
+pub fn cycle_day(cycle: &str, day: &str, today: &str) -> String {
+    match cycle {
+        "weekly" => {
             let wanted = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
                 .iter()
-                .position(|d| *d == name);
+                .position(|d| *d == day);
             (0..7)
                 .map(|n| add_days(today, n))
                 .find(|d| weekday(d).map(|w| w as usize) == wanted)
                 .unwrap_or_else(|| today.to_owned())
         }
-        Some("month-end") => last_day_of(today.get(..7).unwrap_or_default()),
+        "month-end" => last_day_of(today.get(..7).unwrap_or_default()),
         _ => today.to_owned(),
     }
 }
@@ -421,16 +412,6 @@ pub struct TransferInput {
     pub supporting_url: String,
 }
 
-/// A verified account a transfer may go to (from a verified withdrawal).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Account {
-    pub method: String,
-    pub holder: String,
-    pub number: String,
-    pub ifsc: String,
-    pub upi: String,
-}
-
 /// The Send Money form. The destination is a verified account, or one typed in here (twice for the number) that
 /// Finance confirms they checked. Answers the transfer's values.
 pub fn check_transfer(
@@ -539,55 +520,25 @@ fn custom_account(t: &TransferInput, e: &mut FieldErrors) -> Account {
             "Confirm you checked this account with the recipient.".into(),
         );
     }
-    let method = t.method.trim().to_lowercase();
-    if method == "upi" {
-        let upi = t.upi_id.trim();
-        if !UPI_ID.is_match(upi) {
-            e.insert("upiId".into(), "Enter a valid UPI ID (name@bank).".into());
-        }
-        return Account {
-            method,
-            holder: String::new(),
-            number: String::new(),
-            ifsc: String::new(),
-            upi: upi.into(),
-        };
-    }
-    if !matches!(method.as_str(), "imps" | "neft") {
-        e.insert("method".into(), "Choose UPI, IMPS or NEFT.".into());
-    }
-    let holder = t.account_holder.trim();
-    if holder.is_empty() {
-        e.insert(
-            "accountHolder".into(),
-            "Enter the name on the account.".into(),
-        );
-    } else if chars(holder) > 120 {
-        e.insert("accountHolder".into(), too_long(120));
-    }
-    let number = t.account_number.trim();
-    if !is_account(number) {
-        e.insert(
-            "accountNumber".into(),
-            "An account number is 6 to 18 digits.".into(),
-        );
-    } else if number != t.account_number_confirm.trim() {
+    let account = accounts::tidy(&Account {
+        method: t.method.clone(),
+        holder: t.account_holder.clone(),
+        number: t.account_number.clone(),
+        ifsc: t.ifsc.clone(),
+        upi: t.upi_id.clone(),
+    });
+    let wrong = accounts::problems(&account);
+    if account.method != "upi"
+        && !wrong.contains_key("accountNumber")
+        && account.number != accounts::plain(&t.account_number_confirm)
+    {
         e.insert(
             "accountNumberConfirm".into(),
             "The two account numbers do not match.".into(),
         );
     }
-    let ifsc = t.ifsc.trim().to_uppercase();
-    if !IFSC.is_match(&ifsc) {
-        e.insert("ifsc".into(), "Enter a valid IFSC (HDFC0001234).".into());
-    }
-    Account {
-        method,
-        holder: holder.into(),
-        number: number.into(),
-        ifsc,
-        upi: String::new(),
-    }
+    e.extend(wrong);
+    account
 }
 
 // ---- Payroll ----
@@ -910,11 +861,15 @@ fn whole_in(v: &Map<String, Value>, key: &str, min: i64, max: i64, e: &mut Field
     }
 }
 
+/// What a price holds already; the rest goes on top of it.
+pub const PRICE_INCLUDES: [&str; 4] = ["both", "tax", "commission", "none"];
 pub const MAX_MIN_WITHDRAWAL: i64 = 1_000_000;
 
 /// The keys each settings page may save, and their bounds. Unknown keys are refused.
 pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
-    const ALLOWED: [&str; 29] = [
+    const ALLOWED: [&str; 30] = [
+        "taxKind",
+        "priceIncludes",
         "taxName",
         "gstRegistered",
         "gstin",
@@ -943,7 +898,6 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
         "cashInBank",
         "fixedExpensesMonthly",
         "adSpend",
-        "manualMetrics",
     ];
     let mut e = FieldErrors::new();
     for key in v.keys() {
@@ -987,6 +941,14 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
             e.insert(key.into(), "Choose when payouts go out.".into());
         }
     }
+    if v.get("priceIncludes")
+        .is_some_and(|p| !p.as_str().is_some_and(|p| PRICE_INCLUDES.contains(&p)))
+    {
+        e.insert(
+            "priceIncludes".into(),
+            "Choose what a price includes.".into(),
+        );
+    }
     if v.get("payoutDay").is_some_and(|d| {
         !matches!(
             d.as_str(),
@@ -1012,52 +974,17 @@ pub fn check_settings(v: &Map<String, Value>) -> FieldErrors {
     e
 }
 
-/// Checks the tax registration as it will be saved (`s`: the settings with the change in them). Every country names
-/// its tax and writes its numbers its own way; only India's goods tax number has a shape that is checked.
-pub fn check_tax(s: &Map<String, Value>, currency: &str) -> FieldErrors {
-    let mut e = FieldErrors::new();
-    let name = text(s, "taxName").unwrap_or_default();
-    if name.is_empty() || chars(&name) > 30 {
-        e.insert(
-            "taxName".into(),
-            "Name the tax, like GST or VAT (up to 30 characters).".into(),
-        );
-    }
-    let number = text(s, "gstin").unwrap_or_default().to_uppercase();
-    if number.is_empty() {
-        if flag(s, "gstRegistered") == Some(true) {
-            e.insert(
-                "gstin".into(),
-                format!("Enter the {name} number to turn {name} on."),
-            );
-        }
-    } else if name.eq_ignore_ascii_case("GST") && currency == "INR" {
-        if !GSTIN.is_match(&number) {
-            e.insert(
-                "gstin".into(),
-                "A GSTIN is 15 characters, like 27AAAAA0000A1Z5.".into(),
-            );
-        }
-    } else if !TAX_NUMBER.is_match(&number) {
-        e.insert(
-            "gstin".into(),
-            "Use 4 to 30 letters and digits (spaces, dots, dashes and slashes are fine).".into(),
-        );
-    }
-    e
-}
-
 /// What a finance setting is until someone saves it.
 pub fn setting_defaults() -> Map<String, Value> {
     let v = json!({
         "name": "Finance settings",
-        "gstRegistered": false, "gstin": null, "gstPct": 18, "platformFeePct": 5, "partnerCommissionPct": 10,
+        "taxKind": null, "priceIncludes": "both", "gstRegistered": false, "gstin": null, "gstPct": 18, "platformFeePct": 5, "partnerCommissionPct": 10,
         "supplierCommissionPct": 10, "productCommissionPct": 5, "channelCutPct": 3, "cancellationDeductionPct": 0,
         "minWithdrawalPartner": 1000, "minWithdrawalSupplier": 1000, "minWithdrawalAffiliate": 1000, "minWithdrawalContractor": 1000,
         "partnerPayoutMode": "immediate", "supplierPayoutMode": "immediate", "payoutDay": "mon", "payoutTime": "18:00",
         "rentalsEnabled": true, "rentalCommissionPct": 10, "rentalCutoffHours": 2, "rentalAutoReleaseDays": 3,
         "rentRefundableOnCancel": true, "depositRefundable": true, "rentalTerms": null,
-        "cashInBank": 0, "fixedExpensesMonthly": 0, "adSpend": 0, "manualMetrics": null
+        "cashInBank": 0, "fixedExpensesMonthly": 0, "adSpend": 0
     });
     v.as_object().cloned().unwrap_or_default()
 }
@@ -1568,28 +1495,6 @@ mod tests {
             check_settings(&map(json!({ "minWithdrawalPartner": 1_000_001 })))
                 .contains_key("minWithdrawalPartner")
         );
-    }
-
-    #[test]
-    fn a_tax_registration_fits_its_country() {
-        let check = |name: &str, number: &str, currency: &str| {
-            check_tax(
-                &map(json!({ "taxName": name, "gstRegistered": true, "gstin": number })),
-                currency,
-            )
-        };
-        assert_eq!(
-            check("GST", "", "INR")["gstin"],
-            "Enter the GST number to turn GST on."
-        );
-        assert!(check("GST", "27aaaaa0000a1z5", "INR").is_empty());
-        assert!(check("GST", "27AAAAA0000A1Y5", "INR")["gstin"].contains("15 characters"));
-        // Australia's goods tax has another number; Europe has VAT.
-        assert!(check("GST", "51 824 753 556", "AUD").is_empty());
-        assert!(check("VAT", "GB123456789", "GBP").is_empty());
-        assert!(check("VAT", "?", "GBP").contains_key("gstin"));
-        assert!(check("", "GB123456789", "GBP").contains_key("taxName"));
-        assert!(check_tax(&map(json!({ "taxName": "VAT" })), "EUR").is_empty());
     }
 
     #[test]

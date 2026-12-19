@@ -6,9 +6,8 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import { useEffect } from 'react';
 import { duePath, type Due } from './api.ts';
-import { Empty, Loading, Problem } from './common.tsx';
+import { Empty, Loading, Problem, useTick } from './common.tsx';
 
 const many = (n: number) => `${n} ${n === 1 ? 'payment' : 'payments'}`;
 
@@ -16,9 +15,7 @@ export function DueCard({ tick }: Readonly<{ tick: number }>) {
   const { org } = usePortal();
   const due = useApi<Due>(duePath(org.slug));
   const { reload, data: d } = due;
-  useEffect(() => {
-    if (tick) reload();
-  }, [tick, reload]);
+  useTick(tick, reload);
   return (
     <Card title="Due to pay">
       {due.error ? <Problem error={due.error} retry={reload} /> : !d ? <Loading /> : (

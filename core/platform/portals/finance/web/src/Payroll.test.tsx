@@ -52,7 +52,7 @@ describe('Payroll', () => {
     await userEvent.click(within(await screen.findByRole('table', { name: 'Released, to pay' })).getByRole('button', { name: 'Salaries' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Mark the whole run paid' }));
     const dialog = await screen.findByRole('dialog', { name: 'Mark payroll for 2026-11 paid' });
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR-5');
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR-5');
     const before = api.to(`GET ${M('payroll')}`).length;
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
     await waitFor(() => expect(api.to(`GET ${M('payroll')}`).length).toBeGreaterThan(before));

@@ -2,7 +2,7 @@
  * Payment releases: what partners, suppliers and others ask to be paid for a period. Finance approves in full or in
  * part, or rejects; paying out more than was collected needs a note on who funds the gap. Approved releases are then
  * marked paid with the bank reference; one the bank sent back can be paid again. The payout schedule sits alongside
- * and gives each approved release the day it is due.
+ * and gives each approved release the day it is due. Several payees can be asked for in one request, which has its own page.
  */
 import { check, formatDate, formatMoney, FormDialog, SectionHeader, usePortal, moneyLabel, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
@@ -10,12 +10,14 @@ import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { num, payRelease, reviewRelease, str } from './api.ts';
 import { Log, Queue, ReadOnlyNote, useManager, type Column } from './common.tsx';
 import { DueCard } from './DueCard.tsx';
 import { FailedList } from './FailedList.tsx';
 import { PaidList } from './PaidList.tsx';
+import { AskDialog, ReleaseDrawer } from './ReleaseRequest.tsx';
 import { releaseSchema, scheduleSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
@@ -29,7 +31,7 @@ const SCHEDULE: SettingField[] = [
 ];
 
 const COLUMNS: Column[] = [
-  { label: 'Payee', value: (r) => str(r.values.payee) },
+  { label: 'Payee', value: (r) => <>{str(r.values.payee)}{str(r.values.requestTitle) && <Typography variant="caption" color="text.secondary" component="div">{str(r.values.requestTitle)}</Typography>}</> },
   { label: 'Period', value: (r) => [formatDate(str(r.values.periodStart)), formatDate(str(r.values.periodEnd))].filter((x) => x && x !== '—').join(' – ') || '—' },
   { label: 'Collected', value: (r) => formatMoney(num(r.values.collected)), align: 'right' },
   { label: 'Asked for', value: (r) => formatMoney(num(r.values.amountRequested)), align: 'right' },
@@ -40,7 +42,15 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
   const manager = useManager();
   const [reviewing, setReviewing] = useState<PortalRecord | null>(null);
   const [paying, setPaying] = useState<PortalRecord | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const details = (r: PortalRecord, act: string, start: (r: PortalRecord) => void) => (
+    <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+      <Button size="small" color="inherit" onClick={() => setOpen(r.id)}>Details</Button>
+      {manager && <Button size="small" onClick={() => start(r)}>{act}</Button>}
+    </Stack>
+  );
   const done = () => {
     setReviewing(null);
     setPaying(null);
@@ -48,7 +58,7 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
   };
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Release requests from partners, suppliers and contractors, and when payouts go out." />
+      <SectionHeader title={title} description="Release requests from partners, suppliers and contractors, and when payouts go out." actions={<Button variant="contained" color="inherit" onClick={() => setAsking(true)}>Ask for releases</Button>} />
       {!manager && <ReadOnlyNote />}
       <DueCard tick={tick} />
       <Queue
@@ -58,7 +68,7 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
         columns={COLUMNS}
         empty="No release is waiting for review."
         tick={tick}
-        action={(r) => manager && <Button size="small" onClick={() => setReviewing(r)}>Review</Button>}
+        action={(r) => details(r, 'Review', setReviewing)}
       />
       <Queue
         title="Approved, to pay"
@@ -67,12 +77,14 @@ export function Payouts({ title }: Readonly<{ title: string }>) {
         columns={[...COLUMNS.slice(0, 1), { label: 'Pay on', value: (r) => formatDate(str(r.values.dueOn)) }, { label: 'Approved', value: (r) => formatMoney(num(r.values.approvedAmount)), align: 'right' }]}
         empty="Nothing approved is waiting to be paid."
         tick={tick}
-        action={(r) => manager && <Button size="small" onClick={() => setPaying(r)}>Record payout</Button>}
+        action={(r) => details(r, 'Record payout', setPaying)}
       />
       <FailedList module="payouts" tick={tick} retryLabel="Pay again" retry={(r) => payRelease(org.slug, r.id, { outcome: 'retry', reference: '', note: '' })} onDone={done} />
       <SettingsForm title="Payout schedule" fields={SCHEDULE} schema={scheduleSchema} />
       <PaidList module="payouts" tick={tick} />
       <Log module="payouts" title="All payment releases" />
+      {asking && <AskDialog onClose={() => setAsking(false)} onDone={(request) => { setAsking(false); setOpen(request); done(); }} />}
+      {open && <ReleaseDrawer key={open} id={open} onClose={() => setOpen(null)} onChange={done} />}
       {reviewing && <ReviewDialog release={reviewing} onClose={() => setReviewing(null)} onDone={done} />}
       {paying && <PaidDialog release={paying} onClose={() => setPaying(null)} onDone={done} />}
     </Stack>
@@ -147,7 +159,7 @@ function PaidDialog({ release, onClose, onDone }: Readonly<{ release: PortalReco
       onClose={onClose}
       onFieldErrors={setErrors}
       onSubmit={async () => {
-        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } };
+        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } };
         await payRelease(org.slug, release.id, draft);
         onDone();
       }}
@@ -157,7 +169,7 @@ function PaidDialog({ release, onClose, onDone }: Readonly<{ release: PortalReco
         <MenuItem value="failed">Failed</MenuItem>
       </TextField>
       {draft.outcome === 'paid'
-        ? <TextField label="Bank reference (UTR)" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />
+        ? <TextField label="Bank reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />
         : <TextField label="What went wrong" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} multiline minRows={2} size="small" fullWidth />}
     </FormDialog>
   );

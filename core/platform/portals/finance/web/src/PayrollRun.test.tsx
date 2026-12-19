@@ -63,8 +63,8 @@ describe('PayrollRunDrawer', () => {
     expect(within(dialog).getByText(/^₹1,800\.10 in all\./)).toBeInTheDocument();
     expect(within(dialog).getByText('Asha, Bela')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
-    await userEvent.type(await within(dialog).findByLabelText('Bank reference (UTR)'), 'UTR-9');
-    expect(within(dialog).getByText('Enter the bank reference (UTR).')).toBeInTheDocument();
+    await userEvent.type(await within(dialog).findByLabelText('Bank reference'), 'UTR-9');
+    expect(within(dialog).getByText('Enter the bank reference.')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
     await toast('1 person updated. Left out: Bela: You cannot pay your own salary.');
     expect(api.to(`POST ${path}/salaries`)[0]?.body).toEqual({ ids: ['s1', 's2'], outcome: 'paid', reference: 'UTR-9', note: '' });
@@ -142,8 +142,8 @@ describe('PayrollRunDrawer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark the whole run paid' }));
     const dialog = await screen.findByRole('dialog', { name: 'Mark payroll for 2026-12 paid' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
-    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), ' UTR-ALL ');
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), ' UTR-ALL ');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark paid' }));
     await toast('The run is marked paid.');
     expect(api.to(`POST ${path}/paid`)[0]?.body).toEqual({ reference: 'UTR-ALL' });

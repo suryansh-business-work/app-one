@@ -1,17 +1,21 @@
 /**
  * Refunds: every one with its steps. Finance marks a refund sent, paid back or failed, sends a failed one again, or
- * drops it, which gives its amount back to the payment.
+ * drops it, which gives its amount back to the payment. An open refund shows how it is made up, the order it is for, the
+ * payment's other refunds and whether it is stuck.
  */
-import { DetailDrawer, formatMoney, FormDialog, KeyValues, ModuleDataTable, PanelSection, SectionHeader, StatusChip, usePortal, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
+import { DetailDrawer, formatDate, formatMoney, FormDialog, KeyValues, ModuleDataTable, PanelSection, SectionHeader, StatusChip, useApi, usePortal, type DataColumn, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useRef, useState } from 'react';
 import { jsonList, num, str } from './api.ts';
 import { stepRefund, type Step } from './billing.ts';
-import { ReadOnlyNote, Status, useManager } from './common.tsx';
+import { Loaded, ReadOnlyNote, Status, useManager } from './common.tsx';
+import { refundDetailPath, type RefundDetail } from './desk.ts';
 import { Field } from './Field.tsx';
+import { Row } from './Invoices.tsx';
 import { PaymentDrawer } from './PaymentDetail.tsx';
+import { RefundParts } from './RefundParts.tsx';
 import { Trail } from './Trail.tsx';
 
 type Outcome = 'processing' | 'refunded' | 'failed' | 'dropped';
@@ -66,12 +70,41 @@ export function Refunds({ title }: Readonly<{ title: string }>) {
             ['Amount', formatMoney(num(v.amount))], ['Of', formatMoney(num(v.orderTotal))], ['Part', isFull(open) ? 'Full' : 'Partial'], ['Times sent', num(v.attempts) ?? 0],
             ['Reason', str(v.reason)], ['Refund reference', str(v.gatewayRefundId)], ['Asked by', str(v.initiatedBy)], ['Customer email', str(v.customerEmail)],
           ]} />
+          <RefundPage key={open.version} id={open.id} />
           <PanelSection title="Steps"><Trail steps={stepsOf(open)} /></PanelSection>
         </DetailDrawer>
       )}
       {open && step && <StepDialog refund={open} step={step} onClose={() => setStep(null)} onDone={(r) => { setOpen(r); setStep(null); refetch.current!(); }} />}
       {payment && <PaymentDrawer id={payment} onClose={() => setPayment(null)} onChange={() => refetch.current!()} />}
     </Stack>
+  );
+}
+
+/** What the refund alone does not say: its parts, its order and the payment's other refunds. */
+function RefundPage({ id }: Readonly<{ id: string }>) {
+  const { org } = usePortal();
+  const detail = useApi<RefundDetail>(refundDetailPath(org.slug, id));
+  return (
+    <Loaded from={detail}>
+      {({ stuckSince, breakdown, order, others }) => (
+        <>
+          {stuckSince && <Alert severity="warning" sx={{ mt: 2 }}>{`Stuck: nothing happened since ${formatDate(stuckSince.slice(0, 10))}. Ask the bank or gateway, then mark it.`}</Alert>}
+          {breakdown && <PanelSection title="How it is made up"><RefundParts parts={breakdown} /></PanelSection>}
+          {order && (
+            <PanelSection title="The order">
+              <KeyValues items={[
+                ['Order', order.number], ['Items', order.items], ['Why', order.reason], ['Total', formatMoney(order.total)], ['Paid', formatMoney(order.paid)], ['Refunded so far', formatMoney(order.refunded)],
+              ]} />
+            </PanelSection>
+          )}
+          {others.length > 0 && (
+            <PanelSection title="Other refunds of this payment">
+              {others.map((r) => <Row key={r.id} title={`${str(r.values.reference)} · ${formatMoney(num(r.values.amount))}`} note={str(r.values.reason)}><Status value={r.values.status} /></Row>)}
+            </PanelSection>
+          )}
+        </>
+      )}
+    </Loaded>
   );
 }
 

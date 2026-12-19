@@ -2,9 +2,9 @@
  * The profit calculator: for one offering or several, what the customers pay, the tax inside it, the business's fee,
  * the channel's cut, the supplier's and the partner's shares, the expenses each side bears, and what each is left
  * with, per batch and over all batches. It starts from the default deductions; a scenario can be saved, opened again
- * and changed.
+ * and changed, and reported as charts, a PDF or an email.
  */
-import { Card, formatDateTime, formatMoney, SectionHeader, useApi, usePortal, moneyLabel, ScrollBox, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, formatDateTime, formatMoney, SectionHeader, useApi, useChoices, usePortal, moneyLabel, ScrollBox, type PortalRecord } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -20,10 +20,12 @@ import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
 import { calculateProfit, jsonList, listPath, num, saveScenario, settingsPath, str, updateScenario, type ProfitEntry, type ProfitResult, type ProfitTotals, type RecordPage, type SettingsAnswer } from './api.ts';
 import { Empty, Loading, Log, Problem } from './common.tsx';
+import { Field } from './Field.tsx';
+import { ProfitReport } from './ProfitReport.tsx';
 
-type NumberKey = Exclude<keyof ProfitEntry, 'label' | 'expenses'>;
+type NumberKey = Exclude<keyof ProfitEntry, 'label' | 'expenses' | 'priceIncludes'>;
 const NUMBERS: Array<[NumberKey, string]> = [
-  ['unitPrice', 'Price per unit ({currency}, tax included)'], ['units', 'Units sold'], ['freeUnits', 'Free units'], ['batches', 'Batches'],
+  ['unitPrice', 'Price per unit ({currency})'], ['units', 'Units sold'], ['freeUnits', 'Free units'], ['batches', 'Batches'],
   ['taxPct', 'Tax (%)'], ['platformFeePct', 'Our fee (%)'], ['channelCutPct', 'Channel cut (%)'],
   ['supplierAmount', 'Supplier fixed amount ({currency})'], ['supplierCommissionPct', 'Supplier commission (%)'], ['partnerCommissionPct', 'Partner commission (%)'],
 ];
@@ -31,7 +33,7 @@ const NUMBERS: Array<[NumberKey, string]> = [
 export function newEntry(settings: Record<string, unknown> | null, n = 1): ProfitEntry {
   const s = (key: string, fallback: number) => num(settings?.[key]) ?? fallback;
   return {
-    label: `Offering ${n}`, unitPrice: 1000, units: 30, freeUnits: 0, batches: 1, taxPct: s('gstPct', 18), platformFeePct: s('platformFeePct', 5),
+    label: `Offering ${n}`, unitPrice: 1000, priceIncludes: (settings?.priceIncludes ?? 'both') as ProfitEntry['priceIncludes'], units: 30, freeUnits: 0, batches: 1, taxPct: s('gstPct', 18), platformFeePct: s('platformFeePct', 5),
     channelCutPct: s('channelCutPct', 3), supplierAmount: 400, supplierCommissionPct: s('supplierCommissionPct', 10),
     partnerCommissionPct: s('partnerCommissionPct', 10), expenses: [],
   };
@@ -45,6 +47,7 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
   const settings = useApi<SettingsAnswer>(settingsPath(org.slug));
   const [entries, setEntries] = useState<ProfitEntry[] | null>(null);
   const [answer, setAnswer] = useState<{ results: ProfitResult[]; totals: ProfitTotals } | null>(null);
+  const includes = useChoices('settings', 'priceIncludes');
   const [name, setName] = useState('');
   const [opened, setOpened] = useState<PortalRecord | null>(null);
   const saved = useApi<RecordPage>(listPath(org.slug, 'profit-scenarios', {}, 'updatedAt'));
@@ -97,6 +100,7 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
               {NUMBERS.map(([key, text]) => [key, moneyLabel(text)] as const).map(([key, label]) => (
                 <TextField key={key} label={label} type="number" value={e[key]} onChange={(ev) => change(i, { [key]: Number(ev.target.value) || 0 })} size="small" />
               ))}
+              <Field label="The price includes" value={e.priceIncludes} options={includes.offered(e.priceIncludes)} onChange={(v) => change(i, { priceIncludes: v as ProfitEntry['priceIncludes'] })} />
             </Box>
             <Typography variant="subtitle2">Expenses per batch</Typography>
             {e.expenses.map((x, k) => (
@@ -124,6 +128,7 @@ export function ProfitCalculator({ title }: Readonly<{ title: string }>) {
       </Stack>
       {message && <Alert severity={message.tone}>{message.text}</Alert>}
       {answer && <Results entries={entries} answer={answer} />}
+      {answer && <ProfitReport name={name} entries={entries} notes={str(opened?.values.notes)} answer={answer} saved={opened} />}
       <Card title="Open a scenario">
         {saved.error ? <Problem error={saved.error} retry={saved.reload} /> : !saved.data ? <Loading /> : saved.data.items.length === 0 ? <Empty>No scenario saved yet.</Empty> : (
           <ScrollBox label="Scenarios to open">
@@ -155,7 +160,7 @@ export function Results({ entries, answer }: Readonly<{ entries: ProfitEntry[]; 
   const rows: Array<[string, (r: ProfitResult) => number | string]> = [
     ['Paying units', (r) => r.payableUnits],
     ['Collected', (r) => formatMoney(r.collectionTotal)],
-    ['Tax inside it', (r) => formatMoney(r.taxAmount)],
+    ['Tax in it', (r) => formatMoney(r.taxAmount)],
     ['Our fee', (r) => formatMoney(r.platformFeeAmount)],
     ['Channel cut', (r) => formatMoney(r.channelCutAmount)],
     ['Supplier receives', (r) => formatMoney(r.supplierReceives)],

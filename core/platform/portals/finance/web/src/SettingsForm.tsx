@@ -2,7 +2,7 @@
  * A card that edits some of the organization's finance settings (deductions, withdrawal minimums, payout schedule,
  * rentals, the startup dashboard's figures). Everyone sees the values; only owners and admins save them.
  */
-import { Card, check, moneyLabel, useApi, usePortal, type z } from '@dashapp/platform-ui';
+import { Card, check, moneyLabel, useApi, useConfirm, usePortal, type z } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -31,14 +31,16 @@ const draftOf = (fields: SettingField[], s: Settings): Draft =>
     return [f.key, v === null || v === undefined ? '' : String(v)];
   }));
 
-export function SettingsForm({ title, fields, schema, saveLabel = 'Save' }: Readonly<{
+export function SettingsForm({ title, fields, schema, warn }: Readonly<{
   title: string;
   fields: SettingField[];
   schema: z.ZodType<Record<string, unknown>>;
-  saveLabel?: string;
+  /** What to ask before saving a change that reaches further than this page; null when it does not. */
+  warn?: (was: Settings, next: Settings) => string | null;
 }>) {
   const { org } = usePortal();
   const manager = useManager();
+  const confirm = useConfirm();
   const loaded = useApi<SettingsAnswer>(settingsPath(org.slug));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -59,13 +61,15 @@ export function SettingsForm({ title, fields, schema, saveLabel = 'Save' }: Read
       return;
     }
     setErrors({});
+    const body: Settings = {};
+    for (const f of fields) {
+      const v = checked.value[f.key];
+      body[f.key] = v === '' ? null : v;
+    }
+    const question = warn?.(loaded.data!.settings, body);
+    if (question && !(await confirm({ title: 'Save this change?', message: question, confirmLabel: 'Save' }))) return;
     setState({ busy: true, saved: false, problem: null });
     try {
-      const body: Settings = {};
-      for (const f of fields) {
-        const v = checked.value[f.key];
-        body[f.key] = typeof v === 'string' && v === '' ? null : v;
-      }
       await saveSettings(org.slug, body);
       setState({ busy: false, saved: true, problem: null });
     } catch (error) {
@@ -76,7 +80,7 @@ export function SettingsForm({ title, fields, schema, saveLabel = 'Save' }: Read
   };
 
   return (
-    <Card title={title} action={manager && <Button variant="contained" color="inherit" size="small" disabled={state.busy} onClick={() => void save()}>{state.busy ? 'Saving…' : saveLabel}</Button>}>
+    <Card title={title} action={manager && <Button variant="contained" color="inherit" size="small" disabled={state.busy} onClick={() => void save()}>{state.busy ? 'Saving…' : 'Save'}</Button>}>
       <Stack spacing={1.5}>
         {state.saved && <Alert severity="success">Saved.</Alert>}
         {state.problem && <Alert severity="error">{state.problem}</Alert>}

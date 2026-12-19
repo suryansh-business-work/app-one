@@ -144,8 +144,8 @@ describe('Withdrawals', () => {
     await userEvent.click(within(part).getByRole('button', { name: 'Record payout' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR77');
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR77');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.to(`POST ${FIN}/withdrawals/w3/settle`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR77', note: '' });

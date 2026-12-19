@@ -4,6 +4,8 @@
 //! the expense dashboard and the profit calculator, and the alerts its alert rules raise. Invoices (`invoices.rs`) go
 //! from draft to paid, with the PDF, the customer's link and reminders; every change is kept (`history.rs`).
 
+mod access;
+mod accounts;
 mod alerts;
 mod api;
 mod bank;
@@ -15,25 +17,37 @@ mod intake;
 mod invoices;
 mod ledger;
 mod locks;
+mod metrics;
 mod money;
+mod money_api;
+mod month;
 mod notices;
+mod orders;
+mod payees;
 mod payments;
 mod pdf;
+mod reconcile;
+mod releases;
+mod report;
 mod routes;
 mod rules;
 mod salaries;
 mod startup;
+mod steps;
+mod tax;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_billing;
+#[cfg(test)]
+mod tests_desk;
 #[cfg(test)]
 mod tests_money;
 mod tools;
 
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
+use portal_engine::extension::{BoxFuture, Draft, Extension, Via, WriteKind};
 use portal_engine::links::PublicPage;
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
@@ -64,6 +78,10 @@ impl Extension for Finance {
             if old > 0 {
                 tracing::info!(old, "gave older invoices their lines and balances");
             }
+            let own = metrics::migrate(records).await.map_err(|e| e.message)?;
+            if own > 0 {
+                tracing::info!(own, "moved figures entered by hand to their own list");
+            }
             Ok(())
         })
     }
@@ -83,6 +101,9 @@ impl Extension for Finance {
         draft: &'a mut Draft,
     ) -> BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
+            if matches!(draft.via, Via::Api | Via::Workflow) {
+                access::may_write(records, &draft.org, &draft.actor).await?;
+            }
             match draft.module.as_str() {
                 "invoices" => invoices::before_write(records, draft).await?,
                 "payments" => payments::before_write(records, draft).await?,
@@ -119,6 +140,9 @@ impl Extension for Finance {
                     if let Err(e) = alerts::stuck_refunds(&records, &org).await {
                         tracing::warn!(org, error = %e.message, "refund round failed");
                     }
+                    if let Err(e) = orders::stuck(&records, &org).await {
+                        tracing::warn!(org, error = %e.message, "order refund round failed");
+                    }
                 }
                 Ok(())
             },
@@ -146,6 +170,7 @@ impl Extension for Finance {
                 return intake::take(records, ev).await.map_err(|e| e.message);
             }
             history::keep(records, ev).await.map_err(|e| e.message)?;
+            steps::keep(records, ev).await.map_err(|e| e.message)?;
             salaries::on_run(records, ev).await.map_err(|e| e.message)?;
             alerts::raise(records, ev)
                 .await
@@ -155,7 +180,9 @@ impl Extension for Finance {
     }
 
     fn routes(self: Arc<Self>) -> axum::Router<portal_engine::http::AppState> {
-        routes::router(self).merge(api::router())
+        routes::router(self)
+            .merge(api::router())
+            .merge(money_api::router())
     }
 }
 

@@ -2,13 +2,22 @@
 //! and admins may call them, every change needs a reason, and what moves money or leaves the organization also needs
 //! the user's yes (`confirm`). Full account numbers are never given or taken here.
 
+use crate::access::{self, Access};
 use crate::history::{self, HistoryQuery};
 use crate::invoices::{self, InvoiceInput, PaidInput};
 use crate::ledger::{self, LedgerQuery};
-use crate::payments::{self, LogQuery, RefundRequest, RefundStep};
+use crate::metrics::{self, OwnMetric};
+use crate::orders::{self, Days, OrderRefund};
+use crate::payees::{self, AccountCheck, Cycle};
+use crate::payments::{self, LogQuery, PlanQuery, RefundRequest, RefundStep};
+use crate::reconcile::{self, Explain};
+use crate::releases::{self, ApproveAll, NewRelease};
+use crate::report::{self, MailReport};
 use crate::routes::{self, Close, Decision, Paid, Release, Scenario, Settle, one, view};
 use crate::rules::{LedgerInput, ReleaseReview, TransferInput, WithdrawalDecision, today};
 use crate::salaries::{self, RunPaid, SalaryStep};
+use crate::steps::{self, Outcome, Verified};
+use crate::{alerts, month};
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall};
 use portal_engine::seal::Sealer;
@@ -160,6 +169,8 @@ struct DeleteExpense {
 
 pub fn all(sealer: &Sealer) -> Vec<McpTool> {
     let mut out = reads();
+    out.extend(desk_reads());
+    out.extend(desk_writes());
     out.extend(spend_tools());
     out.extend(invoice_tools());
     out.extend(money_tools(sealer));
@@ -253,6 +264,145 @@ fn reads() -> Vec<McpTool> {
             "The verified accounts money can be sent to. Account numbers show their last four digits only.",
             |c: ToolCall, _: Nothing| async move { routes::accounts_of(&c.state.records, &c.org).await },
         ),
+    ]
+}
+
+/// A tool that reads: `$run` with what was asked, and the day or id it needs.
+macro_rules! look {
+    ($name:literal, $about:literal, $run:path) => {
+        McpTool::read($name, $about, |c: ToolCall, _: Nothing| async move {
+            $run(&c.state.records, &c.org).await
+        })
+    };
+    ($name:literal, $about:literal, $run:path, id) => {
+        McpTool::read($name, $about, |c: ToolCall, a: Id| async move {
+            $run(&c.state.records, &c.org, &a.id).await
+        })
+    };
+    ($name:literal, $about:literal, $run:path, day) => {
+        McpTool::read($name, $about, |c: ToolCall, d: Day| async move {
+            $run(&c.state.records, &c.org, &d.or_today()).await
+        })
+    };
+}
+
+fn desk_reads() -> Vec<McpTool> {
+    vec![
+        look!(
+            "order_refunds",
+            "What the shop owes customers: cancelled orders and returns not refunded yet, the longest waiting first, with what is stuck.",
+            orders::queue,
+            day
+        ),
+        McpTool::read(
+            "cancellations",
+            "What cancellations cost between two days: money back, kept and waiting, by month and reason.",
+            |c: ToolCall, d: Days| async move {
+                orders::cancellations(&c.state.records, &c.org, &d).await
+            },
+        ),
+        McpTool::read(
+            "cancellation_plan",
+            "What cancelling a payment (or a part of it) gives back by the organization's rule. Changes nothing.",
+            |c: ToolCall, a: With<PlanQuery>| async move {
+                payments::cancellation_plan(&c.state.records, &c.org, &a.id, &a.what).await
+            },
+        ),
+        look!(
+            "refund_detail",
+            "One refund: how it was worked out, its payment, the other refunds of that payment, its order, and since when it is stuck.",
+            payments::refund_detail,
+            id
+        ),
+        look!(
+            "reconcile_payments",
+            "Where Finance's books differ from what the shop and the client portal reported, payments that wait too long, and money that came in twice.",
+            reconcile::list
+        ),
+        look!(
+            "failed_payment_evidence",
+            "What the books say about the money of a failed-payment case, and what that suggests.",
+            steps::evidence,
+            id
+        ),
+        look!(
+            "release_request",
+            "One request to pay several payees: terms, totals, and each release with its parts (`id` is the request's or a release's).",
+            releases::page,
+            id
+        ),
+        look!(
+            "payees",
+            "Everyone money goes out to: what they asked for, what is to be paid, what they got, their payout cycle and their account.",
+            payees::list,
+            day
+        ),
+        look!(
+            "bank_account_checks",
+            "Bank accounts nobody checked yet and the checks made. Account numbers show their last four characters only.",
+            payees::checks
+        ),
+        look!(
+            "month_comparison",
+            "This month so far against the same days of the last month: money in, refunds, spend, what is left, payouts.",
+            month::compare,
+            day
+        ),
+        look!(
+            "finance_metrics",
+            "What the dashboard's figures mean and how they are worked out, and the organization's own figures by month.",
+            metrics::list
+        ),
+        McpTool::read(
+            "finance_access",
+            "The people with Finance and who of them may only read.",
+            |c: ToolCall, _: Nothing| async move {
+                access::list(&c.state.records, &c.org, &c.actor.email).await
+            },
+        ),
+    ]
+}
+
+/// A tool for one of the portal's decisions: its route's core, with the record's id and the decision as arguments.
+macro_rules! decision {
+    ($name:literal, $input:ty, $run:path, $about:literal) => {
+        McpTool::write($name, $about, |c: ToolCall, a: With<$input>| async move {
+            $run(&c.state.records, &c.org, &c.actor.email, &a.id, &a.what).await
+        })
+        .confirmed()
+    };
+}
+
+/// A change of something that is no single record: its route's core with the same arguments.
+macro_rules! change {
+    ($name:literal, $input:ty, $run:path, $about:literal) => {
+        McpTool::write($name, $about, |c: ToolCall, i: $input| async move {
+            $run(&c.state.records, &c.org, &c.actor.email, &i).await
+        })
+    };
+}
+
+fn desk_writes() -> Vec<McpTool> {
+    vec![
+        decision!("refund_order", OrderRefund, orders::start, "Asks for the refund of one line of order_refunds (`id` is the line's key)."),
+        decision!("settle_payment", Outcome, steps::settle, "Ends the wait of a pending payment after you looked at the bank or gateway (outcome: received or failed)."),
+        decision!("verify_failed_payment", Verified, steps::verify, "Writes down on an open failed-payment case whether its money arrived (verification: captured, not-captured or reversed-by-bank)."),
+        change!("explain_difference", Explain, reconcile::explain, "Writes down why a difference of reconcile_payments is right, so it is not asked again."),
+        change!("request_releases", NewRelease, releases::create, "Asks to pay several payees in one request, each with an amount and its parts."),
+        decision!("approve_releases", ApproveAll, releases::approve_all, "Approves in full every release of a request that waits. Your own are left out."),
+        change!("set_payout_cycle", Cycle, payees::set_cycle, "Says when one payee is paid: at once, weekly on a day, at month end, or by the cycle of their kind.").confirmed(),
+        decision!("check_bank_account", AccountCheck, payees::check_account, "Writes down the check of a withdrawal's bank account: the name the bank holds and whether it is the payee's."),
+        change!("save_finance_metric", OwnMetric, metrics::save, "Adds a figure of the organization's own to the dashboard, or changes it and its value for a month."),
+        decision!("email_profit_report", MailReport, report::mail, "Emails what a saved profit scenario comes to, to someone of the organization."),
+        McpTool::write(
+            "test_alert",
+            "Sends a test of one alert rule to where it goes.",
+            |c: ToolCall, a: Id| async move {
+                alerts::test(&c.state.records, &c.org, &c.actor.email, &a.id).await
+            },
+        )
+        .confirmed(),
+        change!("set_finance_access", Access, access::set, "Lets a member only read Finance, or change things again.").confirmed(),
     ]
 }
 
@@ -372,16 +522,6 @@ fn invoice_tools() -> Vec<McpTool> {
             },
         ),
     ]
-}
-
-/// A tool for one of the portal's decisions: its route's core, with the record's id and the decision as arguments.
-macro_rules! decision {
-    ($name:literal, $input:ty, $run:path, $about:literal) => {
-        McpTool::write($name, $about, |c: ToolCall, a: With<$input>| async move {
-            $run(&c.state.records, &c.org, &c.actor.email, &a.id, &a.what).await
-        })
-        .confirmed()
-    };
 }
 
 async fn refund(

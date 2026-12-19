@@ -119,8 +119,8 @@ describe('Payouts', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Record payout' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
-    expect(await within(dialog).findByText('Enter the bank reference (UTR).')).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Bank reference (UTR)'), 'UTR123');
+    expect(await within(dialog).findByText('Enter the bank reference.')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Bank reference'), 'UTR123');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
     await screen.findByRole('table', { name: 'Waiting for review' });
     expect(api.to(`POST ${FIN}/payouts/p2/paid`)[0]?.body).toEqual({ outcome: 'paid', reference: 'UTR123', note: '' });

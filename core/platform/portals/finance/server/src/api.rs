@@ -9,7 +9,7 @@ use crate::invoices::{self, InvoiceInput, PaidInput, desk};
 use crate::notices::{self, STATEMENT};
 use crate::payments::{self, LogQuery, RECEIPT, RefundRequest, RefundStep};
 use crate::pdf;
-use crate::routes::{manager, member, one};
+use crate::routes::{manager, member, one, writer};
 use crate::rules::today;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -260,7 +260,7 @@ async fn create(
     Path(org): Org,
     Json(input): Json<InvoiceInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let by = member(&state, &headers, &org).await?;
+    let by = writer(&state, &headers, &org).await?;
     let r = invoices::create(&state.records, &org, &by, &input).await?;
     Ok((StatusCode::CREATED, record(&r)))
 }
@@ -297,7 +297,7 @@ async fn edit(
     Path((org, id)): OrgId,
     Json(e): Json<Edit>,
 ) -> ApiResult<Json<Value>> {
-    let by = member(&state, &headers, &org).await?;
+    let by = writer(&state, &headers, &org).await?;
     let r = invoices::edit(&state.records, &org, &by, &id, e.version, &e.invoice).await?;
     Ok(record(&r))
 }
@@ -414,7 +414,7 @@ async fn copy(
     headers: HeaderMap,
     Path((org, id)): OrgId,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let by = member(&state, &headers, &org).await?;
+    let by = writer(&state, &headers, &org).await?;
     let r = invoices::duplicate(&state.records, &org, &by, &id).await?;
     Ok((StatusCode::CREATED, record(&r)))
 }

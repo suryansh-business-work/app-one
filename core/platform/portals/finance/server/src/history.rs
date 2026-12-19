@@ -51,8 +51,8 @@ const SILENT: &[&str] = &[
     "taxBreakdown",
     "issuer",
     "log",
+    "breakdown",
     "refunds",
-    "manualMetrics",
 ];
 
 fn modules() -> impl Iterator<Item = &'static str> {
@@ -159,8 +159,32 @@ async fn put(records: &Records, l: Line<'_>) -> ApiResult<bool> {
     }
 }
 
-/// Writes a line for a change that is not a record's: the document settings.
+/// Writes a line for a change of the document settings.
 pub async fn note(records: &Records, org: &str, by: &str, changes: Vec<Value>) -> ApiResult<()> {
+    note_as(records, org, by, "Invoice settings", changes).await
+}
+
+/// Writes a line for one change and why it was made.
+pub async fn note_why(
+    records: &Records,
+    org: &str,
+    by: &str,
+    title: &str,
+    change: Value,
+    why: &str,
+) -> ApiResult<()> {
+    let why = json!({ "label": "Why", "from": null, "to": why.trim() });
+    note_as(records, org, by, title, vec![change, why]).await
+}
+
+/// Writes a line for a change that is not a record's: settings, a payee's cycle, who may only read.
+pub async fn note_as(
+    records: &Records,
+    org: &str,
+    by: &str,
+    title: &str,
+    changes: Vec<Value>,
+) -> ApiResult<()> {
     let id = portal_engine::seal::token(16);
     put(
         records,
@@ -169,7 +193,7 @@ pub async fn note(records: &Records, org: &str, by: &str, changes: Vec<Value>) -
             org,
             module: DOCUMENTS,
             record: DOCUMENTS,
-            title: "Invoice settings",
+            title,
             action: "updated",
             by,
             at: DateTime::now(),

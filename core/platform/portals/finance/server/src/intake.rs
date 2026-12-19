@@ -6,7 +6,9 @@
 use crate::billing::{major, minor};
 use crate::invoices::{MONEY_LOCK, matches_of};
 use crate::locks::hold;
+use crate::orders;
 use crate::payments::refunded_values;
+use crate::reconcile;
 use crate::routes::{obj, save, status_of};
 use crate::rules::{number, text};
 use mongodb::Collection;
@@ -17,7 +19,7 @@ use portal_engine::records::{Actor, RecordView, Records};
 use serde_json::{Map, Value, json};
 
 /// What other portals say about money customers paid.
-pub const EVENTS: [&str; 7] = [
+pub const EVENTS: [&str; 9] = [
     "client.invoices.created",
     "client.invoices.updated",
     "client.payments.created",
@@ -25,12 +27,14 @@ pub const EVENTS: [&str; 7] = [
     "ecomm.orders.created",
     "ecomm.orders.updated",
     "ecomm.payments.created",
+    "ecomm.returns.created",
+    "ecomm.returns.updated",
 ];
 /// Who a payment belongs to, as its invoice or order says: a payment's own event carries only the id of it.
 const ABOUT: &str = "_intake_about";
 /// Who wrote a payment that came by event.
 pub const BY: &str = "finance@events";
-const SHOP: &str = "Shop";
+pub const SHOP: &str = "Shop";
 const ONLINE: &str = "Razorpay";
 
 pub async fn take(records: &Records, ev: &Envelope) -> ApiResult<()> {
@@ -42,12 +46,25 @@ pub async fn take(records: &Records, ev: &Envelope) -> ApiResult<()> {
     };
     let id = ev.data["id"].as_str().unwrap_or_default();
     match ev.kind.as_str() {
-        "client.payments.created" | "client.payments.updated" => client(records, ev, id, v).await,
+        "client.payments.created" | "client.payments.updated" => {
+            reconcile::remember_payment(records, ev, id, v).await?;
+            client(records, ev, id, v).await
+        }
+        "ecomm.returns.created" | "ecomm.returns.updated" => {
+            orders::remember(records, ev, id, v).await
+        }
         "ecomm.payments.created" if text(v, "kind").as_deref() == Some("refund") => {
             shop_refund(records, ev, id, v).await
         }
         "ecomm.payments.created" => shop_payment(records, ev, id, v).await,
-        _ => remember(records, ev, id, v).await,
+        _ => {
+            remember(records, ev, id, v).await?;
+            if ev.source != "ecomm" {
+                return reconcile::remember_invoice(records, ev, id, v).await;
+            }
+            orders::remember(records, ev, id, v).await?;
+            orders::failed(records, ev, id, v).await
+        }
     }
 }
 
@@ -226,6 +243,33 @@ async fn shop_payment(
     put(records, org, &format!("ecomm.payments:{id}"), values).await
 }
 
+/// Finishes the refunds Finance asked for on the order, as far as the shop's refund pays them, and answers what is
+/// left of it. Their amounts are off the payments already.
+async fn finish_asked(
+    records: &Records,
+    ev: &Envelope,
+    (id, mut left): (&str, i64),
+    v: &Map<String, Value>,
+    order: &str,
+) -> ApiResult<i64> {
+    let org = &ev.org_id;
+    for r in orders::open_refunds(records, org, order).await? {
+        let amount = minor(number(&r.values, "amount"));
+        if amount > left {
+            continue;
+        }
+        left -= amount;
+        let set = obj(json!({
+            "status": "refunded", "refundedAt": ev.occurred_at, "error": null, "shopRefund": id,
+            "gatewayRefundId": text(v, "reference").or_else(|| text(&r.values, "gatewayRefundId")),
+            "attempts": number(&r.values, "attempts").max(1.0),
+            "log": crate::routes::log_line(&r, &ev.actor, "refunded in the shop", ""),
+        }));
+        save(records, org, "refunds", &r, set, BY).await?;
+    }
+    Ok(left)
+}
+
 /// Money the shop gave back: a finished refund here, taken off the order's payments, the latest first.
 async fn shop_refund(
     records: &Records,
@@ -237,11 +281,24 @@ async fn shop_refund(
     let source = format!("ecomm.payments:{id}");
     let order = text(v, "orderNumber").unwrap_or_default();
     hold(records, org, MONEY_LOCK, async {
+        let taken = obj(json!({ "shopRefund": id }));
         if records
             .find_by_source(org, "refunds", &source)
             .await?
             .is_some()
         {
+            return Ok(());
+        }
+        // The same event again goes on where it stopped.
+        let done: i64 = records
+            .all(org, "refunds", &taken)
+            .await?
+            .iter()
+            .map(|r| minor(number(&r.values, "amount")))
+            .sum();
+        let left = minor(number(v, "amount")) - done;
+        let amount = finish_asked(records, ev, (id, left), v, &order).await?;
+        if amount <= 0 {
             return Ok(());
         }
         let mine = obj(json!({ "gateway": SHOP, "gatewayOrderId": order }));
@@ -253,7 +310,6 @@ async fn shop_refund(
             .collect();
         paid.reverse();
         let first = paid.first();
-        let amount = minor(number(v, "amount"));
         let note = text(v, "note").unwrap_or_else(|| format!("Refund of order {order}"));
         let mode = match known_method(&text(v, "method").unwrap_or_default()) {
             "cash" => "cash",
@@ -262,7 +318,7 @@ async fn shop_refund(
             _ => "to-source",
         };
         let values = obj(json!({
-            "reference": numbered("SHOP", id),
+            "reference": numbered("SHOP", id), "shopRefund": id,
             "payment": first.map(|p| p.id.clone()),
             "paymentReference": first.and_then(|p| text(&p.values, "reference")),
             "customer": text(v, "customerName"),

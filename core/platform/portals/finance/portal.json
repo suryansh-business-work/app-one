@@ -211,6 +211,7 @@
         { "key": "decidedAt", "label": "Decided at", "type": "datetime" },
         { "key": "refundReference", "label": "Refund reference", "type": "text" },
         { "key": "ticketNo", "label": "Ticket", "type": "text", "search": true },
+        { "key": "log", "label": "History", "type": "longtext", "help": "Who checked the money, and what they found." },
         { "key": "evidence", "label": "Proof from the customer", "type": "file", "multiple": true, "accept": ["image/*", "application/pdf"], "maxSizeMb": 10 },
         { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
       ]
@@ -241,7 +242,9 @@
         { "key": "error", "label": "Error", "type": "text" },
         { "key": "refundedAt", "label": "Refunded at", "type": "datetime", "list": true },
         { "key": "paymentReference", "label": "Payment ID", "type": "text", "search": true, "help": "The payment the money came in with." },
-        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." },
+        { "key": "breakdown", "label": "How it was worked out", "type": "longtext", "help": "Kept by the Refunds page, as JSON." },
+        { "key": "shopRefund", "label": "Refund in the shop", "type": "text", "help": "The shop's own refund that finished this one." }
       ]
     },
     {
@@ -276,7 +279,11 @@
         { "key": "dueOn", "label": "Pay on", "type": "date", "list": true, "help": "The next payout day of the payee's payout cycle, set when the request is approved." },
         { "key": "attempts", "label": "Attempts", "type": "number" },
         { "key": "log", "label": "History", "type": "longtext", "help": "One line per step, kept as JSON." },
-        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." }
+        { "key": "statusAt", "label": "Status since", "type": "datetime", "help": "When the status last changed." },
+        { "key": "request", "label": "Request ID", "type": "text", "help": "Releases asked for together share it." },
+        { "key": "requestTitle", "label": "Request", "type": "text", "search": true },
+        { "key": "terms", "label": "Agreed terms", "type": "longtext" },
+        { "key": "breakdown", "label": "Parts", "type": "longtext", "help": "What the amount is made up of, as JSON." }
       ]
     },
     {
@@ -293,10 +300,10 @@
         { "key": "payeeType", "label": "Payee type", "type": "select", "required": true, "defaultValue": "partner", "list": true, "filter": true, "options": [{ "value": "partner", "label": "Partner" }, { "value": "supplier", "label": "Supplier" }, { "value": "affiliate", "label": "Affiliate" }, { "value": "contractor", "label": "Contractor" }] },
         { "key": "amountRequested", "label": "Requested", "type": "currency", "currency": "INR", "required": true, "list": true },
         { "key": "approvedAmount", "label": "Approved", "type": "currency", "currency": "INR", "list": true },
-        { "key": "method", "label": "Pay by", "type": "select", "required": true, "defaultValue": "imps", "filter": true, "options": [{ "value": "upi", "label": "UPI" }, { "value": "imps", "label": "IMPS" }, { "value": "neft", "label": "NEFT" }] },
+        { "key": "method", "label": "Pay by", "type": "select", "required": true, "filter": true, "options": [{ "value": "upi", "label": "UPI (India)" }, { "value": "imps", "label": "IMPS (India)" }, { "value": "neft", "label": "NEFT (India)" }, { "value": "iban", "label": "IBAN" }, { "value": "uk-bank", "label": "UK bank" }, { "value": "us-bank", "label": "US bank" }, { "value": "swift", "label": "Other bank (SWIFT)" }] },
         { "key": "accountHolder", "label": "Account holder", "type": "text", "private": true },
-        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^(\\d{6,18}|•••• \\d{4})$", "patternMessage": "An account number is 6 to 18 digits.", "help": "Only the last four digits stay in the record; the full number is kept encrypted.", "private": true },
-        { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (HDFC0001234).", "private": true },
+        { "key": "accountNumber", "label": "Account number or IBAN", "type": "text", "pattern": "^([A-Za-z0-9 -]{5,42}|•••• [A-Z0-9]{4})$", "patternMessage": "Use 5 to 34 letters and digits.", "help": "Only the last four characters stay in the record; the full number is kept encrypted.", "private": true },
+        { "key": "ifsc", "label": "Bank code", "type": "text", "pattern": "^[A-Za-z0-9 -]{6,14}$", "patternMessage": "Use 6 to 11 letters and digits.", "help": "IFSC, BIC (SWIFT), sort code or routing number.", "private": true },
         { "key": "upiId", "label": "UPI ID", "type": "text" },
         { "key": "accountVerified", "label": "Account verified", "type": "boolean", "filter": true },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "pending", "list": true, "filter": true, "options": [{ "value": "pending", "label": "Waiting for approval" }, { "value": "approved", "label": "Approved" }, { "value": "partially-approved", "label": "Partly approved" }, { "value": "rejected", "label": "Rejected" }, { "value": "processing", "label": "Processing" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }] },
@@ -304,7 +311,7 @@
         { "key": "decidedBy", "label": "Decided by", "type": "text" },
         { "key": "decidedAt", "label": "Decided at", "type": "datetime" },
         { "key": "acknowledgedUnverified", "label": "Unverified account acknowledged", "type": "boolean" },
-        { "key": "utr", "label": "Bank reference (UTR)", "type": "text", "search": true },
+        { "key": "utr", "label": "Bank reference", "type": "text", "search": true },
         { "key": "failureReason", "label": "Failure reason", "type": "text" },
         { "key": "log", "label": "History", "type": "longtext", "help": "Kept by the Withdrawals page: one line per step." },
         { "key": "dueOn", "label": "Pay on", "type": "date", "list": true, "help": "The next payout day of the payee's payout cycle, set when the request is approved." },
@@ -327,10 +334,10 @@
         { "key": "recipientEmail", "label": "Recipient email", "type": "email", "search": true },
         { "key": "category", "label": "Category", "type": "select", "required": true, "defaultValue": "salary", "list": true, "filter": true, "options": [{ "value": "salary", "label": "Salary" }, { "value": "refund", "label": "Refund" }, { "value": "reimbursement", "label": "Reimbursement" }, { "value": "adjustment", "label": "Adjustment" }, { "value": "other", "label": "Other" }] },
         { "key": "amount", "label": "Amount", "type": "currency", "currency": "INR", "required": true, "list": true },
-        { "key": "method", "label": "Pay by", "type": "select", "required": true, "defaultValue": "imps", "filter": true, "options": [{ "value": "upi", "label": "UPI" }, { "value": "imps", "label": "IMPS" }, { "value": "neft", "label": "NEFT" }] },
+        { "key": "method", "label": "Pay by", "type": "select", "required": true, "filter": true, "options": [{ "value": "upi", "label": "UPI (India)" }, { "value": "imps", "label": "IMPS (India)" }, { "value": "neft", "label": "NEFT (India)" }, { "value": "iban", "label": "IBAN" }, { "value": "uk-bank", "label": "UK bank" }, { "value": "us-bank", "label": "US bank" }, { "value": "swift", "label": "Other bank (SWIFT)" }] },
         { "key": "accountHolder", "label": "Account holder", "type": "text", "private": true },
-        { "key": "accountNumber", "label": "Account number", "type": "text", "pattern": "^(\\d{6,18}|•••• \\d{4})$", "patternMessage": "An account number is 6 to 18 digits.", "help": "Only the last four digits stay in the record; the full number is kept encrypted.", "private": true },
-        { "key": "ifsc", "label": "IFSC", "type": "text", "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$", "patternMessage": "Enter a valid IFSC (HDFC0001234).", "private": true },
+        { "key": "accountNumber", "label": "Account number or IBAN", "type": "text", "pattern": "^([A-Za-z0-9 -]{5,42}|•••• [A-Z0-9]{4})$", "patternMessage": "Use 5 to 34 letters and digits.", "help": "Only the last four characters stay in the record; the full number is kept encrypted.", "private": true },
+        { "key": "ifsc", "label": "Bank code", "type": "text", "pattern": "^[A-Za-z0-9 -]{6,14}$", "patternMessage": "Use 6 to 11 letters and digits.", "help": "IFSC, BIC (SWIFT), sort code or routing number.", "private": true },
         { "key": "upiId", "label": "UPI ID", "type": "text" },
         { "key": "customAccount", "label": "Typed-in account", "type": "boolean", "help": "The account was typed in rather than taken from a verified record.", "private": true },
         { "key": "reason", "label": "Reason", "type": "text", "required": true, "list": true, "search": true },
@@ -338,7 +345,7 @@
         { "key": "supportingReference", "label": "Supporting reference", "type": "text", "search": true },
         { "key": "supportingUrl", "label": "Supporting link", "type": "url" },
         { "key": "status", "label": "Status", "type": "select", "required": true, "defaultValue": "queued", "list": true, "filter": true, "options": [{ "value": "queued", "label": "Queued" }, { "value": "processing", "label": "Processing" }, { "value": "paid", "label": "Paid" }, { "value": "failed", "label": "Failed" }, { "value": "reversed", "label": "Reversed" }] },
-        { "key": "utr", "label": "Bank reference (UTR)", "type": "text", "search": true },
+        { "key": "utr", "label": "Bank reference", "type": "text", "search": true },
         { "key": "failureReason", "label": "Failure reason", "type": "text" },
         { "key": "initiatedBy", "label": "Initiated by", "type": "text", "list": true },
         { "key": "requestId", "label": "Request ID", "type": "text", "help": "One per form, so sending twice cannot pay twice." },
@@ -444,6 +451,7 @@
       "fields": [
         { "key": "name", "label": "Name", "type": "text", "required": true, "list": true },
         { "key": "taxName", "label": "Tax name", "type": "text", "help": "GST, VAT, Sales tax: what your invoices call it." },
+        { "key": "taxKind", "label": "Kind of registration", "type": "select", "options": [{ "value": "gst-in", "label": "GST, India (GSTIN)" }, { "value": "vat-eu", "label": "VAT, European Union" }, { "value": "vat-gb", "label": "VAT, United Kingdom" }, { "value": "ein-us", "label": "EIN, United States" }, { "value": "abn-au", "label": "ABN, Australia" }, { "value": "gst-ca", "label": "GST/HST, Canada" }, { "value": "trn-ae", "label": "TRN, United Arab Emirates" }, { "value": "other", "label": "Another country" }] },
         { "key": "gstRegistered", "label": "Registered for tax", "type": "boolean" },
         { "key": "gstin", "label": "Tax registration number", "type": "text", "pattern": "^[A-Z0-9][A-Z0-9 ./-]{3,29}$", "patternMessage": "A tax registration number is 4 to 30 letters and digits." },
         { "key": "gstPct", "label": "Tax %", "type": "number" },
@@ -453,6 +461,7 @@
         { "key": "productCommissionPct", "label": "Product commission %", "type": "number" },
         { "key": "channelCutPct", "label": "Channel cut %", "type": "number" },
         { "key": "cancellationDeductionPct", "label": "Cancellation deduction %", "type": "number" },
+        { "key": "priceIncludes", "label": "A price includes", "type": "select", "options": [{ "value": "both", "label": "Tax and the platform fee" }, { "value": "tax", "label": "Tax only" }, { "value": "commission", "label": "The platform fee only" }, { "value": "none", "label": "Neither: both go on top" }] },
         { "key": "minWithdrawalPartner", "label": "Minimum withdrawal: partners", "type": "currency", "currency": "INR" },
         { "key": "minWithdrawalSupplier", "label": "Minimum withdrawal: suppliers", "type": "currency", "currency": "INR" },
         { "key": "minWithdrawalAffiliate", "label": "Minimum withdrawal: affiliates", "type": "currency", "currency": "INR" },
@@ -470,8 +479,7 @@
         { "key": "rentalTerms", "label": "Rental terms", "type": "longtext" },
         { "key": "cashInBank", "label": "Cash in bank", "type": "currency", "currency": "INR" },
         { "key": "fixedExpensesMonthly", "label": "Fixed expenses a month", "type": "currency", "currency": "INR" },
-        { "key": "adSpend", "label": "Ad spend", "type": "currency", "currency": "INR" },
-        { "key": "manualMetrics", "label": "Entered metrics", "type": "longtext", "help": "Kept by the Startup dashboard: the values of metrics no record can give." }
+        { "key": "adSpend", "label": "Ad spend", "type": "currency", "currency": "INR" }
       ]
     },
     {
@@ -492,7 +500,7 @@
         { "key": "notes", "label": "Notes", "type": "longtext" }
       ]
     },
-    {"id":"alert-messages","name":"Messages","singular":"Message","description":"Every alert an alert rule raised and every email Finance sent to a customer or payee, queued for the Communications portal to send.","titleField":"subject", "writes": "extension","boardField":"status","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"event","label":"Event","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"withdrawal-requested","label":"A withdrawal is requested"},{"value":"withdrawal-failed","label":"A withdrawal payout fails"},{"value":"transfer-failed","label":"A transfer fails"},{"value":"payout-reversed","label":"The bank reverses a payout"},{"value":"release-submitted","label":"A payment release is submitted"},{"value":"payroll-approved","label":"HR approves a payroll run"},{"value":"payroll-payout-failed","label":"A salary payout fails"},{"value":"refund-stuck","label":"A refund is stuck"},{"value":"refund-refused","label":"The gateway refuses a refund"},{"value":"payment-claim","label":"A customer claims a failed payment"},{"value":"order-failed","label":"A paid order fails"},{"value":"cancellation-refund-due","label":"A cancellation refund is due"},{"value":"expense-claim","label":"An employee submits an expense"},{"value":"invoice-sent","label":"An invoice for a customer"},{"value":"invoice-reminder","label":"An invoice reminder"},{"value":"receipt","label":"A payment receipt"},{"value":"claim-decided","label":"A failed-payment claim is decided"},{"value":"refund-done","label":"A refund for a customer"},{"value":"payee-approved","label":"A payee: request approved"},{"value":"payee-rejected","label":"A payee: request turned down"},{"value":"payee-paid","label":"A payee: money sent"},{"value":"payee-failed","label":"A payee: payment failed"}]},{"key":"channel","label":"Channel","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"email","label":"Email"},{"value":"slack","label":"Slack"},{"value":"whatsapp","label":"WhatsApp"}]},{"key":"to","label":"To","type":"text","required":true,"list":true,"search":true},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"amount","label":"Amount","type":"currency","currency":"INR"},{"key":"rule","label":"Alert rule","type":"text"},{"key":"record","label":"About","type":"text","help":"The record the alert is about (module:id)."},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
+    {"id":"alert-messages","name":"Messages","singular":"Message","description":"Every alert an alert rule raised and every email Finance sent to a customer or payee, queued for the Communications portal to send.","titleField":"subject", "writes": "extension","boardField":"status","defaultSort":{"field":"createdAt","dir":"desc"},"fields":[{"key":"subject","label":"Subject","type":"text","required":true,"list":true,"search":true},{"key":"event","label":"Event","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"withdrawal-requested","label":"A withdrawal is requested"},{"value":"withdrawal-failed","label":"A withdrawal payout fails"},{"value":"transfer-failed","label":"A transfer fails"},{"value":"payout-reversed","label":"The bank reverses a payout"},{"value":"release-submitted","label":"A payment release is submitted"},{"value":"payroll-approved","label":"HR approves a payroll run"},{"value":"payroll-payout-failed","label":"A salary payout fails"},{"value":"refund-stuck","label":"A refund is stuck"},{"value":"refund-refused","label":"The gateway refuses a refund"},{"value":"payment-claim","label":"A customer claims a failed payment"},{"value":"order-failed","label":"A paid order fails"},{"value":"cancellation-refund-due","label":"A cancellation refund is due"},{"value":"expense-claim","label":"An employee submits an expense"},{"value":"invoice-sent","label":"An invoice for a customer"},{"value":"invoice-reminder","label":"An invoice reminder"},{"value":"receipt","label":"A payment receipt"},{"value":"claim-decided","label":"A failed-payment claim is decided"},{"value":"refund-done","label":"A refund for a customer"},{"value":"payee-approved","label":"A payee: request approved"},{"value":"payee-rejected","label":"A payee: request turned down"},{"value":"payee-paid","label":"A payee: money sent"},{"value":"payee-failed","label":"A payee: payment failed"},{"value":"profit-report","label":"A profit report"}]},{"key":"channel","label":"Channel","type":"select","required":true,"list":true,"filter":true,"options":[{"value":"email","label":"Email"},{"value":"slack","label":"Slack"},{"value":"whatsapp","label":"WhatsApp"}]},{"key":"to","label":"To","type":"text","required":true,"list":true,"search":true},{"key":"body","label":"Message","type":"longtext","required":true},{"key":"amount","label":"Amount","type":"currency","currency":"INR"},{"key":"rule","label":"Alert rule","type":"text"},{"key":"record","label":"About","type":"text","help":"The record the alert is about (module:id)."},{"key":"status","label":"Status","type":"select","required":true,"defaultValue":"queued","list":true,"filter":true,"options":[{"value":"queued","label":"Queued"},{"value":"sent","label":"Sent"},{"value":"failed","label":"Failed"}]},{"key":"sentAt","label":"Sent at","type":"datetime","list":true},{"key":"error","label":"Error","type":"text"}]},
     {
       "id": "profit-scenarios",
       "name": "Profit scenarios",
@@ -535,16 +543,22 @@
   ],
   "sections": [
     { "id": "overview", "label": "Overview", "kind": "overview" },
+    { "id": "month", "label": "This month", "kind": "custom", "module": "payments", "group": "Dashboards" },
     { "id": "startup", "label": "Startup dashboard", "kind": "custom", "module": "settings", "group": "Dashboards" },
     { "id": "expense-dashboard", "label": "Expense dashboard", "kind": "custom", "module": "ledger", "group": "Dashboards" },
+    { "id": "cancellations", "label": "Cancellations", "kind": "custom", "module": "refunds", "group": "Dashboards" },
     { "id": "payments", "label": "Payment logs", "kind": "custom", "module": "payments", "group": "Money in" },
     { "id": "failed-payments", "label": "Failed payments", "kind": "custom", "module": "failed-payments", "group": "Money in" },
     { "id": "refunds", "label": "Refunds", "kind": "custom", "module": "refunds", "group": "Money in" },
+    { "id": "order-refunds", "label": "Order refunds", "kind": "custom", "module": "refunds", "group": "Money in" },
     { "id": "round-offs", "label": "Round-offs", "kind": "custom", "module": "payments", "group": "Money in" },
     { "id": "invoices", "label": "Invoices", "kind": "custom", "module": "invoices", "group": "Money in" },
     { "id": "trace", "label": "Find a payment", "kind": "custom", "module": "payments", "group": "Money in" },
+    { "id": "reconcile", "label": "Reconcile", "kind": "custom", "module": "payments", "group": "Money in" },
     { "id": "payouts", "label": "Payment releases", "kind": "custom", "module": "payouts", "group": "Money out" },
     { "id": "withdrawals", "label": "Withdrawals", "kind": "custom", "module": "withdrawals", "group": "Money out" },
+    { "id": "payees", "label": "Payees and cycles", "kind": "custom", "module": "payouts", "group": "Money out" },
+    { "id": "bank-checks", "label": "Bank account checks", "kind": "custom", "module": "withdrawals", "group": "Money out" },
     { "id": "send-money", "label": "Send money", "kind": "custom", "module": "transfers", "group": "Money out" },
     { "id": "payroll", "label": "Payroll", "kind": "custom", "module": "payroll", "group": "Money out" },
     { "id": "salaries", "label": "Salary payments", "kind": "custom", "module": "salaries", "group": "Money out" },
@@ -556,8 +570,9 @@
     { "id": "profit-calculator", "label": "Profit calculator", "kind": "custom", "module": "profit-scenarios", "group": "Planning" },
     { "id": "documents", "label": "Invoice settings", "kind": "custom", "module": "invoices", "group": "Settings" },
     { "id": "deductions", "label": "Default deductions", "kind": "custom", "module": "settings", "group": "Settings" },
-    { "id": "alerts", "label": "Alert settings", "kind": "module", "module": "alert-rules", "group": "Settings" },
+    { "id": "alerts", "label": "Alert settings", "kind": "custom", "module": "alert-rules", "group": "Settings" },
     { "id": "alert-messages", "label": "Messages sent", "kind": "module", "module": "alert-messages", "group": "Settings" },
+    { "id": "access", "label": "Read-only people", "kind": "custom", "group": "Settings" },
     { "id": "history", "label": "Change history", "kind": "custom", "group": "Settings" },
     { "id": "lists", "label": "Lists", "kind": "lists", "group": "Settings" }
   ],

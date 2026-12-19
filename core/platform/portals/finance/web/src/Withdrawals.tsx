@@ -161,7 +161,7 @@ function SettleDialog({ withdrawal, onClose, onDone }: Readonly<{ withdrawal: Po
       onClose={onClose}
       onFieldErrors={setErrors}
       onSubmit={async () => {
-        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } as Record<string, string> };
+        if (draft.outcome === 'paid' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } as Record<string, string> };
         if (draft.outcome === 'failed' && !draft.note.trim()) return { fields: { note: 'Say why the payout failed.' } as Record<string, string> };
         await settleWithdrawal(org.slug, withdrawal.id, draft);
         onDone();
@@ -173,7 +173,7 @@ function SettleDialog({ withdrawal, onClose, onDone }: Readonly<{ withdrawal: Po
         <MenuItem value="paid">Paid</MenuItem>
         <MenuItem value="failed">Failed</MenuItem>
       </TextField>
-      {draft.outcome === 'paid' && <TextField label="Bank reference (UTR)" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />}
+      {draft.outcome === 'paid' && <TextField label="Bank reference" value={draft.reference} onChange={(e) => setDraft((d) => ({ ...d, reference: e.target.value }))} error={Boolean(errors.reference)} helperText={errors.reference} size="small" fullWidth />}
       {draft.outcome === 'failed' && <TextField label="Why it failed" value={draft.note} onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value }))} error={Boolean(errors.note)} helperText={errors.note} multiline minRows={2} size="small" fullWidth />}
     </FormDialog>
   );

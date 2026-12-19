@@ -114,11 +114,11 @@ async fn settings_start_from_defaults_and_only_admins_change_them() {
             &w.priya,
             Method::PUT,
             "/finance/settings",
-            Some(json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z5", "gstPct": 12 })),
+            Some(json!({ "gstRegistered": true, "gstin": "27aaaaa0000a1z2", "gstPct": 12 })),
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{ok}");
-    assert_eq!(ok["settings"]["gstin"], "27AAAAA0000A1Z5");
+    assert_eq!(ok["settings"]["gstin"], "27AAAAA0000A1Z2");
     assert_eq!(ok["settings"]["platformFeePct"], 5);
     let (_, again) = w
         .call(

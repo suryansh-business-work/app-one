@@ -1,12 +1,13 @@
-//! The account numbers money goes to. A withdrawal or a transfer keeps only the last four digits (`•••• 9012`); the
+//! The account numbers money goes to. A withdrawal or a transfer keeps only the last four characters (`•••• 9012`); the
 //! full number is sealed under `FINANCE_SEAL_KEY` in the portal's vault (`portal_engine::vault`), so events, the
 //! audit log and lists never carry it. An owner or admin can see it to make the payment, and every look is recorded.
 
+use crate::accounts::is_full;
 use futures::TryStreamExt;
 use mongodb::bson::{Document, doc};
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, RecordView, Records};
-use portal_engine::seal::{Sealer, is_plain_number, mask};
+use portal_engine::seal::{Sealer, mask};
 use portal_engine::vault;
 use serde_json::{Map, Value, json};
 
@@ -27,7 +28,7 @@ pub async fn create(
     let plain = values
         .get(FIELD)
         .and_then(Value::as_str)
-        .filter(|n| is_plain_number(n))
+        .filter(|n| is_full(n))
         .map(str::to_owned);
     if let Some(n) = &plain {
         values.insert(FIELD.into(), json!(mask(n)));

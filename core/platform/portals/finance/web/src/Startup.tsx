@@ -1,15 +1,17 @@
 /**
  * The startup dashboard: revenue (MRR, ARR, growth), profit, burn and runway, customers and payment health for a
  * period, each against the period before it. Worked out from payments, the ledger, approved claims and released
- * payroll; cash in the bank, fixed costs and ad spend are entered below by an owner or admin.
+ * payroll; cash in the bank, fixed costs and ad spend are entered below by an owner or admin, and so are figures no
+ * record holds. A drawer says what each figure means.
  */
 import { Card, formatMoney, SectionHeader, Stat, useApi, usePortal } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { startupPath, type Metric, type Startup as StartupAnswer } from './api.ts';
 import { Bars, deltaText, Loading, Problem, RangePicker, thisMonth } from './common.tsx';
+import { MetricsDrawer, OwnFigures } from './Metrics.tsx';
 import { startupSettingsSchema } from './schemas.ts';
 import { SettingsForm, type SettingField } from './SettingsForm.tsx';
 
@@ -17,7 +19,6 @@ const SETTINGS: SettingField[] = [
   { key: 'cashInBank', label: 'Cash in the bank ({currency})', kind: 'number', help: 'For runway.' },
   { key: 'fixedExpensesMonthly', label: 'Fixed costs a month ({currency})', kind: 'number' },
   { key: 'adSpend', label: 'Ad spend this period ({currency})', kind: 'number' },
-  { key: 'manualMetrics', label: 'Other figures (JSON)', kind: 'longtext', help: 'Numbers no record holds, like {"nps": 42}.' },
 ];
 
 type Tile = { key: string; label: string; format: 'money' | 'number' | 'pct' | 'months' | 'status' };
@@ -51,13 +52,18 @@ export function formatMetric(m: Metric | undefined, format: Tile['format']): str
   }
 }
 
+/** Every computed figure by its key: what the dashboard calls it and its value now. */
+const namesOf = (d: StartupAnswer | null) =>
+  Object.fromEntries(GROUPS.flatMap((g) => g.tiles).map((t) => [t.key, { label: t.label, now: d ? formatMetric(d.metrics[t.key], t.format) : '' }]));
+
 export function Startup({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const [range, setRange] = useState(thisMonth);
+  const [open, setOpen] = useState(false);
   const data = useApi<StartupAnswer>(startupPath(org.slug, range.from, range.to));
   return (
     <Stack spacing={2}>
-      <SectionHeader title={title} description="Revenue, profit, burn and runway for the period." actions={<RangePicker from={range.from} to={range.to} onChange={setRange} />} />
+      <SectionHeader title={title} description="Revenue, profit, burn and runway for the period." actions={<><RangePicker from={range.from} to={range.to} onChange={setRange} /><Button color="inherit" onClick={() => setOpen(true)}>What the figures mean</Button></>} />
       {data.error && !data.data ? <Problem error={data.error} retry={data.reload} /> : !data.data ? <Loading /> : (
         <>
           {GROUPS.map((g) => (
@@ -75,13 +81,10 @@ export function Startup({ title }: Readonly<{ title: string }>) {
               <Bars label="Spend by month" rows={(data.data.metrics.total_expenses?.series ?? []).map((p) => ({ key: p.label, total: p.value }))} format={formatMoney} />
             </Card>
           </Box>
-          {Object.keys(data.data.settings.manual).length > 0 && (
-            <Card title="Other figures">
-              {Object.entries(data.data.settings.manual).map(([k, v]) => <Typography key={k} variant="body2">{`${k}: ${v}`}</Typography>)}
-            </Card>
-          )}
+          <OwnFigures rows={data.data.own} />
         </>
       )}
+      {open && <MetricsDrawer names={namesOf(data.data)} onClose={() => setOpen(false)} onChange={data.reload} />}
       <SettingsForm title="Figures entered by hand" fields={SETTINGS} schema={startupSettingsSchema} />
     </Stack>
   );

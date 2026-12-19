@@ -128,7 +128,7 @@ function StepDialog({ run, step, salaries, money, onClose, onDone }: Readonly<{ 
       description={`${money ? `${formatMoney(total)} in all. ` : ''}This writes down what happened. The money itself moves at your bank.`}
       submitLabel={step.label} danger={step.destructive} onClose={onClose} onFieldErrors={setErrors}
       onSubmit={async () => {
-        if (step.needs === 'reference' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } as Record<string, string> };
+        if (step.needs === 'reference' && !draft.reference.trim()) return { fields: { reference: 'Enter the bank reference.' } as Record<string, string> };
         if (step.needs === 'note' && draft.note.trim().length < 3) return { fields: { note: 'Say why, in at least 3 characters.' } as Record<string, string> };
         // The server takes 200 at a time.
         let done = 0;
@@ -144,7 +144,7 @@ function StepDialog({ run, step, salaries, money, onClose, onDone }: Readonly<{ 
       }}
     >
       <StatusChip label={salaries.slice(0, 5).map((s) => str(s.values.employee)).join(', ') + (salaries.length > 5 ? ` and ${salaries.length - 5} more` : '')} />
-      {step.needs === 'reference' && <Field label="Bank reference (UTR)" value={draft.reference} onChange={(reference) => setDraft((d) => ({ ...d, reference }))} error={errors.reference} />}
+      {step.needs === 'reference' && <Field label="Bank reference" value={draft.reference} onChange={(reference) => setDraft((d) => ({ ...d, reference }))} error={errors.reference} />}
       {step.needs === 'note' && <Field label={step.outcome === 'hold' ? 'Why it is held' : 'What went wrong'} rows={2} value={draft.note} onChange={(note) => setDraft((d) => ({ ...d, note }))} error={errors.note} />}
     </FormDialog>
   );
@@ -158,13 +158,13 @@ function WholeDialog({ run, onClose, onDone }: Readonly<{ run: PortalRecord; onC
     <FormDialog
       title={`Mark payroll for ${str(run.values.month)} paid`} description={`Net pay ${formatMoney(num(run.values.net))} for ${people(num(run.values.employees) ?? 0)}.`} submitLabel="Mark paid" onClose={onClose} onFieldErrors={setErrors}
       onSubmit={async () => {
-        if (!reference.trim()) return { fields: { reference: 'Enter the bank reference (UTR).' } };
+        if (!reference.trim()) return { fields: { reference: 'Enter the bank reference.' } };
         await payRun(org.slug, run.id, reference.trim());
         notifySuccess('The run is marked paid.');
         onDone();
       }}
     >
-      <Field label="Bank reference (UTR)" value={reference} onChange={setReference} error={errors.reference} />
+      <Field label="Bank reference" value={reference} onChange={setReference} error={errors.reference} />
     </FormDialog>
   );
 }

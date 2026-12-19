@@ -1,5 +1,6 @@
 /** The Finance portal's own API (`/api/o/:org/finance/...`), the module lists its pages read, and the shapes they answer with. */
 import { dates, listQuery, moduleApi, orgApi, recordApi, request, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
+import type { OwnInPeriod } from './desk.ts';
 
 export const financeApi = (org: string) => `${orgApi(org)}/finance`;
 const one = (org: string, path: string, id: string, action: string) => `${financeApi(org)}/${path}/${encodeURIComponent(id)}/${action}`;
@@ -20,7 +21,9 @@ export type Startup = {
   from: string;
   to: string;
   metrics: Record<string, Metric>;
-  settings: { cashInBank: number; fixedExpensesMonthly: number; adSpend: number; manual: Record<string, number> };
+  settings: { cashInBank: number; fixedExpensesMonthly: number; adSpend: number };
+  /** The figures the organization enters itself, for this period. */
+  own: OwnInPeriod[];
 };
 export const startupPath = (org: string, from: string, to: string) => `${financeApi(org)}/startup?from=${from}&to=${to}`;
 
@@ -117,6 +120,7 @@ export const roundOffsPath = (org: string, words: Record<string, string>) => wit
 export type ProfitEntry = {
   label: string;
   unitPrice: number;
+  priceIncludes: 'both' | 'tax' | 'commission' | 'none';
   units: number;
   freeUnits: number;
   batches: number;

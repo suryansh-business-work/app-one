@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { FailedPayments, storyOf } from './FailedPayments.tsx';
-import { admin, byStatus, definition, FIN, M, member, toast } from './fixtures.ts';
+import { admin, byStatus, definition, FIN, M, member, toast, noSteps } from './fixtures.ts';
 
 const open = record({ customer: 'Kiran', amount: 499, verification: 'captured', mode: 'refundable', status: 'open' }, { id: 'f1' });
 const closedOut = record({ customer: 'Lata', amount: 99, verification: 'not-captured', mode: 'not-refundable', status: 'open' }, { id: 'f2' });
@@ -25,7 +25,7 @@ describe('FailedPayments', () => {
   it('opens a case with the proof, the payment and what happened', async () => {
     const proof = [{ id: 'f1', name: 'statement.pdf', mime: 'application/pdf', size: 10 }];
     const rich = record({ customer: 'Uma', amount: 80, mode: 'refundable', status: 'open', payment: 'p9', evidence: proof, verification: 'captured' }, { id: 'f9' });
-    const payment = { record: record({ reference: 'PAY-9', status: 'success', total: 80, customerEmail: 'uma@example.com' }, { id: 'p9' }), free: 0, invoices: [], refunds: [], cases: [], story: [] };
+    const payment = { record: record({ reference: 'PAY-9', status: 'success', total: 80, customerEmail: 'uma@example.com' }, { id: 'p9' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
     const api = mockApi(routes({
       [`GET ${M('failed-payments')}`]: byStatus({ open: [rich], approved: [approved] }), [`GET ${FIN}/payments/p9`]: payment, [`POST ${FIN}/failed-payments/f9/review`]: { record: rich }, [`POST ${FIN}/payments/p9/receipt`]: { sent: true },
     }));
@@ -54,6 +54,54 @@ describe('FailedPayments', () => {
     await userEvent.click(within(other).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   }, 30_000);
+
+  it('compares a case with the books and records what the bank says', async () => {
+    const verify = `POST ${FIN}/failed-payments/f2/verify`;
+    const evidence = {
+      suggested: 'captured', now: null, linked: { id: 'p1', reference: 'PAY-1', status: 'failed' },
+      same: [{ id: 'p2', reference: 'PAY-2', total: 99, status: 'success', day: '2026-12-01' }, { id: 'p3', reference: null, total: 99, status: 'pending', day: '2026-12-02' }],
+    };
+    const api = mockApi(routes({ [`GET ${FIN}/failed-payments/f2/evidence`]: evidence, [verify]: { record: closedOut } }));
+    page();
+    await userEvent.click(within(await screen.findByRole('table', { name: 'To review' })).getAllByRole('button', { name: 'Details' })[1]!);
+    const drawer = await screen.findByRole('dialog', { name: 'Lata' });
+    const books = await within(drawer).findByRole('table', { name: 'Payments that could be it' });
+    expect(within(books).getByText('PAY-2')).toBeInTheDocument();
+    expect(within(drawer).getByText(/Its payment PAY-1/)).toBeInTheDocument();
+    const start = async () => {
+      await userEvent.click(within(drawer).getByRole('button', { name: 'Record what the bank says' }));
+      return screen.findByRole('dialog', { name: 'What the bank says about Lata' });
+    };
+    await userEvent.click(within(await start()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^What the bank/ })).not.toBeInTheDocument());
+    const dialog = await start();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    expect(await within(dialog).findByText('Say where you looked.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText('Found'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Reversed by the bank' }));
+    await userEvent.type(within(dialog).getByLabelText('Where you looked'), 'Statement of 3 December');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Record' }));
+    await toast('Recorded.');
+    expect(api.to(verify)[0]?.body).toEqual({ verification: 'reversed-by-bank', note: 'Statement of 3 December' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('records what the bank says when the books do not answer', async () => {
+    mockApi(routes({ [`GET ${FIN}/failed-payments/f1/evidence`]: { status: 500, body: { error: 'Not now.' } } }));
+    page();
+    await userEvent.click(within(await screen.findByRole('table', { name: 'To review' })).getAllByRole('button', { name: 'Details' })[0]!);
+    const drawer = await screen.findByRole('dialog', { name: 'Kiran' });
+    expect(await within(drawer).findByText('Not now.')).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Record what the bank says' }));
+    expect(await screen.findByLabelText('Found')).toHaveTextContent('Not captured');
+  });
+
+  it('says when no other payment fits', async () => {
+    mockApi(routes({ [`GET ${FIN}/failed-payments/f1/evidence`]: { suggested: 'not-captured', now: null, linked: null, same: [] } }));
+    page(member);
+    await userEvent.click(within(await screen.findByRole('table', { name: 'To review' })).getAllByRole('button', { name: 'Details' })[0]!);
+    expect(await screen.findByText('No other payment of this customer has this amount.')).toBeInTheDocument();
+  });
 
   it('tells the story of a decided case', () => {
     const of = (values: Record<string, unknown>) => storyOf(record(values, { id: 'f0' })).map((s) => s.what);

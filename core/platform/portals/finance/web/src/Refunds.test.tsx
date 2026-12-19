@@ -2,13 +2,13 @@ import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { admin, definition, FIN, M, member } from './fixtures.ts';
+import { admin, definition, FIN, M, member, noSteps } from './fixtures.ts';
 import { isFull, Refunds, stepsOf, withShare } from './Refunds.tsx';
 
 const log = JSON.stringify([{ at: '2026-12-02T10:00:00Z', by: 'priya@acme.com', action: 'asked', note: 'Late' }, { at: '2026-12-03T10:00:00Z', by: 'priya@acme.com', action: 'checked' }]);
 const refund = (over: Record<string, unknown> = {}) => record({ reference: 'REF-1', customer: 'Kiran', amount: 180, orderTotal: 1180, status: 'requested', attempts: 0, payment: 'p1', log, ...over }, { id: 'r1' });
 const whole = record({ reference: 'REF-2', amount: 50, orderTotal: 50, status: 'failed', error: 'Bank said no', gatewayRefundId: 'rf_1' }, { id: 'r2' });
-const payment = { record: record({ reference: 'PAY-1', status: 'pending' }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [] };
+const payment = { record: record({ reference: 'PAY-1', status: 'pending' }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps };
 const routes = (over: Record<string, unknown> = {}) => ({
   [`GET ${M('refunds')}`]: { items: [refund(), whole], total: 2, page: 1, pageSize: 25 }, 'GET /api/o/acme/views/finance.refunds': { items: [] }, [`GET ${FIN}/payments/p1`]: payment, ...over,
 });
@@ -62,6 +62,26 @@ describe('Refunds', () => {
     expect(within(drawer).queryByRole('button', { name: 'Open the payment' })).not.toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole('button', { name: 'Drop' }));
     expect(await screen.findByText(/its amount can be refunded again/)).toBeInTheDocument();
+  });
+
+  it('shows how a stuck refund is made up, its order and the other refunds', async () => {
+    const breakdown = { paid: 1180, before: 0, cancelled: 500, rulePct: 10, kept: 50, back: 450, price: 380, fee: 20, tax: 50, known: true };
+    const order = { number: 'SO-9', status: 'cancelled', customer: 'Kiran', items: 'Vase x 2', reason: 'Too late', total: 1180, paid: 1180, refunded: 0 };
+    const api = mockApi(routes({ [`GET ${FIN}/refunds/r1`]: { record: refund(), breakdown, payment: null, others: [whole], stuckSince: '2026-12-03T10:00:00Z', order } }));
+    const first = page();
+    const drawer = await open('REF-1');
+    expect(await within(drawer).findByText(/^Stuck: nothing happened since/)).toBeInTheDocument();
+    expect(within(drawer).getByText('Kept by the rule (10%)')).toBeInTheDocument();
+    expect(within(drawer).getByText('Tax in it')).toBeInTheDocument();
+    expect(within(drawer).getByText('SO-9')).toBeInTheDocument();
+    expect(within(drawer).getByText('REF-2 · ₹50.00')).toBeInTheDocument();
+    first.unmount();
+    api.set(`GET ${FIN}/refunds/r1`, { record: refund(), breakdown: { ...breakdown, rulePct: 0, known: false }, payment: null, others: [], stuckSince: null, order: null });
+    page();
+    const second = await open('REF-1');
+    expect(await within(second).findByText('Kept')).toBeInTheDocument();
+    expect(within(second).queryByText('Tax in it')).not.toBeInTheDocument();
+    expect(within(second).queryByText('The order')).not.toBeInTheDocument();
   });
 
   it('opens its payment; members see no steps to take', async () => {

@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ExpenseDashboard } from './ExpenseDashboard.tsx';
-import { admin, definition, FIN, member, settingsAnswer } from './fixtures.ts';
+import { admin, definition, FIN, member, settingsAnswer, noSteps } from './fixtures.ts';
 import { RoundOffs } from './RoundOffs.tsx';
 import { formatMetric, Startup } from './Startup.tsx';
 
@@ -12,7 +12,11 @@ const metrics = {
   mrr: { value: 2000 }, arr: { value: 24000 }, runway_months: { value: 0 }, break_even_status: { value: 1 }, profit_margin_pct: { value: 12.5 },
   total_expenses: { value: 700, series: [{ label: 'Dec 26', value: 700 }] },
 };
-const startup = { from: '2026-12-01', to: '2026-12-12', metrics, settings: { cashInBank: 0, fixedExpensesMonthly: 0, adSpend: 0, manual: { nps: 42 } } };
+const startup = { from: '2026-12-01', to: '2026-12-12', metrics, settings: { cashInBank: 0, fixedExpensesMonthly: 0, adSpend: 0 }, own: [
+  { key: 'nps', label: 'NPS', unit: 'number', group: 'Product', meaning: '', formula: '', values: [], metric: { value: 42, deltaPct: 5 } },
+  { key: 'churn', label: 'Churn', unit: 'pct', group: 'Product', meaning: '', formula: '', values: [], metric: null },
+  { key: 'team', label: 'Team', unit: 'number', group: 'Product', meaning: '', formula: '', values: [], metric: { value: 7, deltaPct: null } },
+] };
 
 describe('Startup', () => {
   it('formats each kind of figure', () => {
@@ -28,16 +32,21 @@ describe('Startup', () => {
     renderPage(<Startup title="Startup dashboard" />, { session: admin, definition });
     expect(await screen.findByText('+33.33% on the previous period')).toBeInTheDocument();
     expect(screen.getByText('No burn')).toBeInTheDocument();
-    expect(screen.getByText('nps: 42')).toBeInTheDocument();
+    const own = screen.getByText('Product, entered by hand').closest('.MuiPaper-root') as HTMLElement;
+    expect(within(own).getByText('42')).toBeInTheDocument();
+    expect(within(own).getByText('+5% on the previous period')).toBeInTheDocument();
+    expect(within(own).getByText('No value for this period')).toBeInTheDocument();
     expect(api.to(`GET ${FIN}/startup`)[0]?.query.get('from')).toMatch(/^\d{4}-\d{2}-01$/);
   });
 
   it('checks the hand-entered figures', async () => {
     const api = mockApi({ [`GET ${FIN}/startup`]: startup, [`GET ${FIN}/settings`]: settingsAnswer(), [`PUT ${FIN}/settings`]: settingsAnswer() });
     renderPage(<Startup title="Startup dashboard" />, { session: admin, definition });
-    await userEvent.type(await screen.findByLabelText('Other figures (JSON)'), 'not json');
+    const cash = await screen.findByLabelText('Cash in the bank (₹)');
+    await userEvent.clear(cash);
+    await userEvent.type(cash, '-5');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Use a JSON object of numbers, like {"nps": 42}.')).toBeInTheDocument();
+    expect(await screen.findByText('Enter an amount of 0 or more.')).toBeInTheDocument();
     expect(api.to(`PUT ${FIN}/settings`)).toHaveLength(0);
   });
 
@@ -48,11 +57,11 @@ describe('Startup', () => {
   });
 
   it('shows no bars and no hand-entered figures when there are none', async () => {
-    mockApi({ [`GET ${FIN}/startup`]: { ...startup, metrics: { mrr: { value: 5 } }, settings: { ...startup.settings, manual: {} } }, [`GET ${FIN}/settings`]: settingsAnswer() });
+    mockApi({ [`GET ${FIN}/startup`]: { ...startup, metrics: { mrr: { value: 5 } }, own: [] }, [`GET ${FIN}/settings`]: settingsAnswer() });
     renderPage(<Startup title="Startup dashboard" />, { session: admin, definition });
     expect(await screen.findByText('Revenue by month')).toBeInTheDocument();
     expect(screen.getAllByText('Nothing in this period.')).toHaveLength(2);
-    expect(screen.queryByText('Other figures')).not.toBeInTheDocument();
+    expect(screen.queryByText(/, entered by hand$/)).not.toBeInTheDocument();
   });
 });
 
@@ -112,7 +121,7 @@ describe('RoundOffs', () => {
     const row = { id: 'p1', day: '2026-12-02', reference: 'PAY-1', customer: 'Kiran', total: 1180, roundOff: 0.4, status: 'success', method: 'upi' };
     const api = mockApi({
       [`GET ${FIN}/round-offs`]: { count: 1, total: 0.4, rows: [row] },
-      [`GET ${FIN}/payments/p1`]: { record: record({ reference: 'PAY-1', status: 'success', total: 1180 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [] },
+      [`GET ${FIN}/payments/p1`]: { record: record({ reference: 'PAY-1', status: 'success', total: 1180 }, { id: 'p1' }), free: 0, invoices: [], refunds: [], cases: [], story: [], progress: noSteps },
     });
     renderPage(<RoundOffs title="Round-offs" />, { session: admin, definition });
     await screen.findByText('PAY-1');
