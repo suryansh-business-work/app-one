@@ -1,15 +1,14 @@
 /** The small pieces of the people pages: the emergency contact's line, the salary template and the person picker. */
-import { check } from '@dashapp/platform-ui';
-import { record, renderPage } from '@dashapp/platform-ui/testing';
+import { Form, useSchemaForm, y } from '@dashapp/platform-ui';
+import { checkForm, record, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { admin, asha, ravi } from '../fixtures.ts';
 import { contactLine, contactParts, hasNumber } from './contact.ts';
 import { PayFields } from './PayLines.tsx';
 import { PersonPicker } from './PersonPicker.tsx';
-import { EMPTY_PERSONAL, MSG, personalSchema, type PayValues } from './schemas.ts';
+import { EMPTY_PERSONAL, emptyPay, MSG, paySchema, personalSchema } from './schemas.ts';
 import { applySalaryTemplate, fromTemplate, needsCtc, type TemplateLine } from './template.ts';
 
 describe('the emergency contact', () => {
@@ -28,7 +27,7 @@ describe('the emergency contact', () => {
   });
 
   it('needs a name and a number, or neither', () => {
-    const errors = (more: object) => check(personalSchema('2026-12-19'), { ...EMPTY_PERSONAL, name: 'Asha', ...more }).errors;
+    const errors = (more: object) => checkForm(personalSchema('2026-12-19'), { ...EMPTY_PERSONAL, name: 'Asha', ...more }).errors;
     expect(errors({})).toEqual({});
     expect(errors({ contactPhone: '9876543210' })).toEqual({ contactName: MSG.contactNameRequired });
     expect(errors({ contactName: 'Anil' })).toEqual({ contactPhone: MSG.contactPhoneRequired });
@@ -67,8 +66,8 @@ describe('the salary template', () => {
 
   it('fills the pay lines in from the CTC someone types', async () => {
     function Pay() {
-      const [value, setValue] = useState<PayValues>({ effectiveFrom: '2026-12-01', reason: 'hire', currency: 'INR', lines: [], note: '' });
-      return <PayFields value={value} onChange={setValue} errors={{}} template={[{ label: 'Basic', kind: 'earning', amount: 50000 }, template[4]!]} />;
+      const form = useSchemaForm(paySchema(), { defaultValues: { ...emptyPay('2026-12-01'), lines: [] } });
+      return <Form form={form}><PayFields template={[{ label: 'Basic', kind: 'earning', amount: 50000 }, template[4]!]} /></Form>;
     }
     renderPage(<Pay />, admin);
     const apply = () => userEvent.click(screen.getByRole('button', { name: 'Apply salary template' }));
@@ -89,12 +88,11 @@ describe('PersonPicker', () => {
   it('finds someone by part of their code or title, and goes back to nobody', async () => {
     const plain = record({ name: 'Nia Roy' }, { id: 'e3' });
     function Pick() {
-      const [id, setId] = useState('');
-      return <><PersonPicker label="Reports to" value={id} onChange={setId} people={[asha, ravi, plain]} empty="Nobody" error={id ? undefined : 'Choose someone'} /><p data-testid="picked">{id}</p></>;
+      const form = useSchemaForm(y.object({ boss: y.string().required('Choose someone') }), { defaultValues: { boss: '' } });
+      return <Form form={form}><PersonPicker name="boss" label="Reports to" people={[asha, ravi, plain]} empty="Nobody" /><p data-testid="picked">{form.watch('boss')}</p></Form>;
     }
     renderPage(<Pick />, admin);
     const box = screen.getByRole('combobox', { name: 'Reports to' });
-    expect(screen.getByText('Choose someone')).toBeInTheDocument();
     await userEvent.type(box, 'sales');
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Ravi KumarEMP-0002 · Sales lead']);
     await userEvent.clear(box);
@@ -107,5 +105,7 @@ describe('PersonPicker', () => {
     await userEvent.click(box);
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByTestId('picked')).toHaveTextContent(/^$/);
+    await userEvent.tab();
+    expect(await screen.findByText('Choose someone')).toBeInTheDocument();
   });
 });

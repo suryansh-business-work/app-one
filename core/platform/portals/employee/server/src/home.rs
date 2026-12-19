@@ -6,7 +6,7 @@ use crate::notices;
 use crate::pay;
 use crate::rules::{self, ContactInput, same_email, text};
 use crate::store::{self, Me, changed_under_you, status_is, view, views};
-use crate::{checklists, growth, news, targets, team};
+use crate::{checklists, growth, news, people, targets, team};
 use portal_engine::calendar::add_days;
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::records::RecordView;
@@ -34,11 +34,16 @@ fn own_view(p: &RecordView) -> Value {
 pub async fn me(me: &Me<'_>) -> ApiResult<Value> {
     let profiles = store::every(me.records, me.org, "profiles").await?;
     let profile = me.profile().await?;
-    let rules = store::work_rules(me.records, me.org).await?;
+    let today = store::today(me.records, me.org).await;
+    let (rules, _) = people::days_of(me, &today, &today).await?;
+    let not_here = people::of(me.records, me.org, me.email)
+        .await?
+        .not_offered();
     let types: Vec<Value> = store::every(me.records, me.org, "leave-types")
         .await?
         .iter()
         .filter(|t| t.values.get("active").and_then(Value::as_bool) != Some(false))
+        .filter(|t| text(&t.values, "code").is_none_or(|c| !not_here.contains(&c)))
         .map(view)
         .collect();
     let manager = profile
@@ -55,6 +60,7 @@ pub async fn me(me: &Me<'_>) -> ApiResult<Value> {
             "backdateDays": rules.backdate_days,
         },
         "leaveTypes": types,
+        "work": people::own(me).await?,
         "reports": team::answers_for(me).await?.len(),
     }))
 }
@@ -144,11 +150,7 @@ pub async fn home(me: &Me<'_>) -> ApiResult<Value> {
     let waiting = team::waiting(me).await?;
     let news = news::list(me).await?;
     let until = add_days(&today, AHEAD_DAYS);
-    let holidays = rules::holidays_between(
-        &store::holiday_values(me.records, me.org).await?,
-        &today,
-        &until,
-    );
+    let (_, holidays) = people::days_of(me, &today, &until).await?;
     let claims: Vec<RecordView> = me.mine("expense-claims").await?;
     let count = |status: &str| claims.iter().filter(|c| status_is(c, status)).count();
     Ok(json!({
@@ -181,7 +183,7 @@ pub async fn calendar(me: &Me<'_>, month: Option<String>) -> ApiResult<Value> {
         ApiError::invalid(e)
     })?;
     let (records, org) = (me.records, me.org);
-    let rules = store::work_rules(records, org).await?;
+    let (rules, holidays) = people::days_of(me, &from, &to).await?;
     let profiles = store::every(records, org, "profiles").await?;
     let email_is =
         |p: &RecordView, e: &str| text(&p.values, "email").is_some_and(|x| same_email(&x, e));
@@ -228,7 +230,6 @@ pub async fn calendar(me: &Me<'_>, month: Option<String>) -> ApiResult<Value> {
         })
         .collect();
     leave.sort_by(|a, b| a["from"].as_str().cmp(&b["from"].as_str()));
-    let holidays = rules::holidays_between(&store::holiday_values(records, org).await?, &from, &to);
     let targets: Vec<Value> = targets::waiting(&me.mine("targets").await?)
         .into_iter()
         .filter(|(_, day)| *day >= from && *day <= to)

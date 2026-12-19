@@ -345,6 +345,11 @@
         { "key": "name", "label": "Holiday", "type": "text", "required": true, "list": true },
         { "key": "date", "label": "Date", "type": "date", "required": true, "list": true },
         { "key": "optional", "label": "Optional", "type": "boolean", "list": true },
+        { "key": "description", "label": "What it is", "type": "longtext" },
+        { "key": "countries", "label": "Only in these countries", "type": "tags" },
+        { "key": "regions", "label": "Only in these states or regions", "type": "tags" },
+        { "key": "cities", "label": "Only in these cities", "type": "tags" },
+        { "key": "exceptCountries", "label": "Not in these countries", "type": "tags" },
         { "key": "cancelled", "label": "Removed by HR", "type": "boolean", "defaultValue": false, "filter": true }
       ]
     },
@@ -564,7 +569,7 @@
       "fields": [
         { "key": "subject", "label": "Notice", "type": "text", "required": true, "list": true, "search": true },
         { "key": "to", "label": "For", "type": "email", "required": true, "list": true },
-        { "key": "kind", "label": "About", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "leave", "label": "Leave" }, { "value": "salary", "label": "Salary" }, { "value": "bank", "label": "Bank account" }, { "value": "target", "label": "Targets" }, { "value": "expense", "label": "Expenses" }, { "value": "request", "label": "Requests" }, { "value": "growth", "label": "Goals, reviews and training" }, { "value": "record", "label": "Records" }, { "value": "checklist", "label": "Checklists" }, { "value": "news", "label": "News" }] },
+        { "key": "kind", "label": "About", "type": "select", "required": true, "list": true, "filter": true, "options": [{ "value": "leave", "label": "Leave" }, { "value": "salary", "label": "Salary" }, { "value": "bank", "label": "Bank account" }, { "value": "target", "label": "Targets" }, { "value": "expense", "label": "Expenses" }, { "value": "request", "label": "Requests" }, { "value": "growth", "label": "Goals, reviews and training" }, { "value": "record", "label": "Records" }, { "value": "checklist", "label": "Checklists" }, { "value": "news", "label": "News" }, { "value": "hr", "label": "From HR" }] },
         { "key": "text", "label": "Text", "type": "longtext", "search": true },
         { "key": "link", "label": "Where to open it", "type": "url" },
         { "key": "readAt", "label": "Read at", "type": "datetime" },
@@ -601,6 +606,7 @@
     { "id": "goals", "label": "Goals", "kind": "custom", "module": "goals", "group": "Work" },
     { "id": "reviews", "label": "Reviews", "kind": "custom", "module": "reviews", "group": "Work" },
     { "id": "trainings", "label": "Trainings", "kind": "custom", "module": "trainings", "group": "Work" },
+    { "id": "people", "label": "People", "kind": "custom", "group": "Work" },
     { "id": "team", "label": "My team", "kind": "custom", "module": "profiles", "group": "Work" },
     { "id": "hand-over", "label": "Hand over approvals", "kind": "custom", "module": "delegations", "group": "Work" },
     { "id": "payslips", "label": "Payslips", "kind": "custom", "module": "payslips", "group": "Money" },
@@ -706,13 +712,13 @@
       "on": "hr.holidays.created",
       "action": "create",
       "module": "holidays",
-      "set": { "name": "$title", "date": "$values.date", "optional": "$values.optional", "cancelled": false }
+      "set": { "name": "$title", "date": "$values.date", "optional": "$values.optional", "description": "$values.description", "countries": "$values.countries", "regions": "$values.regions", "cities": "$values.cities", "exceptCountries": "$values.exceptCountries", "cancelled": false }
     },
     {
       "on": "hr.holidays.updated",
       "action": "create",
       "module": "holidays",
-      "set": { "name": "$title", "date": "$values.date", "optional": "$values.optional", "cancelled": false }
+      "set": { "name": "$title", "date": "$values.date", "optional": "$values.optional", "description": "$values.description", "countries": "$values.countries", "regions": "$values.regions", "cities": "$values.cities", "exceptCountries": "$values.exceptCountries", "cancelled": false }
     },
     {
       "on": "hr.holidays.deleted",

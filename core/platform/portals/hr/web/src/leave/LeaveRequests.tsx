@@ -1,5 +1,5 @@
 /** Leave requests: search, the waiting ones first, approve with an optional note, decline or cancel with the reason; `?status=` filters. */
-import { FormDialog, SectionHeader, StatusChip, check, formatDate, listQuery, moduleApi, ScrollBox, useApi, useChoices, useDebounced, withQuery, type RecordPage } from '@dashapp/platform-ui';
+import { SectionHeader, StatusChip, formatDate, listQuery, moduleApi, ScrollBox, useApi, useChoices, useDebounced, withQuery, type RecordPage } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -12,9 +12,9 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, num, text, type Rec } from '../api.ts';
-import { Choice, Field, Loaded, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
-import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, MANAGER_ANSWER, label, options } from '../labels.ts';
-import { cancelSchema, decisionSchema } from './schemas.ts';
+import { Choice, Loaded, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
+import { HALF_DAY, LEAVE_STATUS, LEAVE_TONE, MANAGER_ANSWER, label, picks } from '../labels.ts';
+import { NoteDialog } from '../NoteDialog.tsx';
 import { useLeaveTypes } from './types.ts';
 
 /** Waiting requests first, then the newest. */
@@ -52,8 +52,8 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="Leave employees asked for in the Employee portal. Decide the waiting ones, or cancel leave that is not taken; the employee sees the decision." />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         <TextField size="small" label="Search by employee, reason or who decided" value={q} onChange={(e) => { setQ(e.target.value); setPageNo(1); }} sx={{ flexGrow: 1 }} />
-        <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={options(LEAVE_STATUS)} allowEmpty="All" />
-        <Choice label="Manager’s answer" value={answer} onChange={(v) => { setAnswer(v); setPageNo(1); }} options={options(MANAGER_ANSWER)} allowEmpty="Any" />
+        <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={picks(LEAVE_STATUS)} none="All" />
+        <Choice label="Manager’s answer" value={answer} onChange={(v) => { setAnswer(v); setPageNo(1); }} options={picks(MANAGER_ANSWER)} none="Any" />
       </Stack>
       <Loaded state={state}>
         {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status || answer ? 'No request matches.' : 'No leave has been asked for yet.'}</Typography> : (
@@ -108,45 +108,30 @@ export function LeaveRequests({ title }: Readonly<{ title: string }>) {
   );
 }
 
-export function DecisionDialog({ org, rec, approve, onClose, onDone }: Readonly<{ org: string; rec: Rec; approve: boolean; onClose: () => void; onDone: () => void }>) {
-  const [note, setNote] = useState('');
+type DialogProps = Readonly<{ org: string; rec: Rec; onClose: () => void; onDone: () => void }>;
+
+export function DecisionDialog({ org, rec, approve, ...dialog }: DialogProps & Readonly<{ approve: boolean }>) {
   const kinds = useChoices('leave', 'leaveType');
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const name = nameOf(rec);
-  const days = num(rec, 'days');
-  const save = async () => {
-    const r = check(decisionSchema, { approve, note });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `leave/${encodeURIComponent(rec.id)}/decision`, r.value);
-    onDone();
-  };
   return (
-    <FormDialog
-      title={approve ? `Approve ${dayCount(days)} of ${kinds.label(rec.values.leaveType)} for ${name}` : `Decline leave for ${name}`}
+    <NoteDialog
+      {...dialog} danger={!approve} submitLabel={approve ? 'Approve' : 'Decline'}
+      title={approve ? `Approve ${dayCount(num(rec, 'days'))} of ${kinds.label(rec.values.leaveType)} for ${name}` : `Decline leave for ${name}`}
       description={approve ? 'The employee is told it is approved.' : 'The employee is told it is declined, with your reason.'}
-      submitLabel={approve ? 'Approve' : 'Decline'} danger={!approve} onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
+      label={approve ? 'Note for the employee (optional)' : 'Why it is declined'} why={approve ? undefined : 'Say why the request is declined'}
+      send={(note) => hrPost(org, `leave/${encodeURIComponent(rec.id)}/decision`, { approve, note })}
     >
       {managerSaid(rec) && <Typography variant="body2">{managerSaid(rec)}</Typography>}
-      <Field label={approve ? 'Note for the employee (optional)' : 'Why it is declined'} value={note} onChange={setNote} error={errors.note} multiline />
-    </FormDialog>
+    </NoteDialog>
   );
 }
 
-export function CancelLeaveDialog({ org, rec, onClose, onDone }: Readonly<{ org: string; rec: Rec; onClose: () => void; onDone: () => void }>) {
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(cancelSchema, { note });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `leave/${encodeURIComponent(rec.id)}/cancel`, r.value);
-    onDone();
-  };
+export function CancelLeaveDialog({ org, rec, ...dialog }: DialogProps) {
   return (
-    <FormDialog title={`Cancel leave for ${nameOf(rec)}`} submitLabel="Cancel leave" danger onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
-      description={rec.values.status === 'approved' ? 'The days go back to their balance, and the employee sees your reason.' : 'The request is closed without a decision, and the employee sees your reason.'}>
-      <Field label="Why it is cancelled" value={note} onChange={setNote} error={errors.note} multiline />
-    </FormDialog>
+    <NoteDialog
+      {...dialog} danger title={`Cancel leave for ${nameOf(rec)}`} submitLabel="Cancel leave" label="Why it is cancelled" why="Say why the leave is cancelled"
+      description={rec.values.status === 'approved' ? 'The days go back to their balance, and the employee sees your reason.' : 'The request is closed without a decision, and the employee sees your reason.'}
+      send={(note) => hrPost(org, `leave/${encodeURIComponent(rec.id)}/cancel`, { note })}
+    />
   );
 }

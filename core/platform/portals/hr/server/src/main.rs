@@ -10,15 +10,23 @@ mod care_tests;
 mod checklist_tests;
 mod checklists;
 #[cfg(test)]
+mod company_tests;
+#[cfg(test)]
 mod day_tests;
 #[cfg(test)]
 mod desk_tests;
+mod details;
+#[cfg(test)]
+mod exit_tests;
+mod exits;
 mod mcp;
+mod notify;
 #[cfg(test)]
 mod org_tests;
 mod papers;
 mod routes;
 mod rules;
+mod setup;
 #[cfg(test)]
 mod share_tests;
 mod store;
@@ -70,9 +78,14 @@ pub struct Hr {
 impl Extension for Hr {
     fn init<'a>(&'a self, records: &'a Records) -> BoxFuture<'a, Result<(), String>> {
         async move {
-            checklists::ensure_indexes(records)
-                .await
-                .map_err(|e| e.to_string())?;
+            for made in [
+                checklists::ensure_indexes(records).await,
+                setup::ensure_indexes(records).await,
+                details::ensure_indexes(records).await,
+                exits::ensure_indexes(records).await,
+            ] {
+                made.map_err(|e| e.to_string())?;
+            }
             // Plain account numbers from before sealing: sealed before the API serves.
             let moved = bank::migrate(records, &self.sealer)
                 .await
@@ -88,7 +101,12 @@ impl Extension for Hr {
     fn bindings(&self) -> Vec<String> {
         LEAVE_EVENTS
             .iter()
-            .chain([&bank::CHANGE_UPDATED, &CONTACT_CHANGED, &checklists::TICKED])
+            .chain([
+                &bank::CHANGE_UPDATED,
+                &CONTACT_CHANGED,
+                &checklists::TICKED,
+                &details::ABOUT_CHANGED,
+            ])
             .chain(&attendance::EVENTS)
             .map(|e| (*e).to_owned())
             .collect()
@@ -133,6 +151,11 @@ impl Extension for Hr {
             }
             if ev.kind == checklists::TICKED {
                 return checklists::on_ticked(records, ev, &actor)
+                    .await
+                    .map_err(|e| e.message);
+            }
+            if ev.kind == details::ABOUT_CHANGED {
+                return details::about_changed(records, ev, &actor)
                     .await
                     .map_err(|e| e.message);
             }

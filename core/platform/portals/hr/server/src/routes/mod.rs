@@ -11,7 +11,7 @@ pub mod payroll;
 pub mod people;
 pub mod shares;
 
-use crate::{Hr, attendance, checklists, papers};
+use crate::{Hr, attendance, checklists, details, exits, notify, papers, setup};
 use axum::Router;
 use axum::http::HeaderMap;
 use axum::routing::{delete, get, post, put};
@@ -54,6 +54,17 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         )
         // Without a session: the grant of the Employee portal says who may open which file.
         .route("/papers/{grant}", get(papers::open))
+        .route("/o/{org}/hr/setup", get(setup::list))
+        .route("/o/{org}/hr/setup/{kind}", post(setup::add))
+        .route(
+            "/o/{org}/hr/setup/{kind}/{id}",
+            put(setup::change).delete(setup::remove),
+        )
+        .route("/o/{org}/hr/exits", get(exits::list).post(exits::start))
+        .route("/o/{org}/hr/exits/{id}", put(exits::change))
+        .route("/o/{org}/hr/exits/{id}/stage", post(exits::step))
+        .route("/o/{org}/hr/notices", get(notify::list).post(notify::send))
+        .route("/o/{org}/hr/reporting", get(directory::reporting))
         .route("/o/{org}/hr/org/teams", get(org::teams))
         .route("/o/{org}/hr/org/teams/{id}", delete(org::remove_team))
         .route(
@@ -65,6 +76,11 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
         .route("/o/{org}/hr/hire", post(people::hire))
         .route("/o/{org}/hr/employees", get(directory::list))
         .route("/o/{org}/hr/employees/{id}/profile", get(people::profile))
+        .route(
+            "/o/{org}/hr/employees/{id}/details",
+            get(details::read).put(details::save),
+        )
+        .route("/o/{org}/hr/employees/{id}/photo", get(details::photo))
         .route("/o/{org}/hr/employees/{id}/job", post(people::job))
         .route(
             "/o/{org}/hr/employees/{id}/personal",
@@ -105,6 +121,7 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             "/o/{org}/hr/bank-requests/{id}/decision",
             post(leave::bank_decision),
         )
+        .route("/o/{org}/hr/payroll/plan", get(payroll::plan))
         .route(
             "/o/{org}/hr/payroll/runs",
             get(payroll::runs).post(payroll::create_run),

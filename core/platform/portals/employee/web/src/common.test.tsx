@@ -1,4 +1,4 @@
-import { renderPage } from '@dashapp/platform-ui/testing';
+import { checkForm, renderPage } from '@dashapp/platform-ui/testing';
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import portal from '../../portal.json';
@@ -45,11 +45,12 @@ describe('Shared pieces', () => {
     expect(jsonList('[not json')).toEqual([]);
   });
 
-  it('allows a half day only on a single date', () => {
-    const base = { summary: 'Dentist', leaveType: 'casual', startDate: '2026-12-14', endDate: '2026-12-14', halfDay: 'first-half' as const, handover: '' };
-    expect(leaveSchema.safeParse(base).success).toBe(true);
-    const twoDays = leaveSchema.safeParse({ ...base, endDate: '2026-12-15' });
-    expect(twoDays.error?.issues.map((i) => i.message)).toEqual(['A half day must start and end on the same date']);
+  it('keeps a half day only on a single date', () => {
+    const base = { summary: 'Dentist', leaveType: 'casual', startDate: '2026-12-14', endDate: '2026-12-14', halfDay: 'first-half', handover: '' };
+    expect(leaveSchema.validateSync(base).halfDay).toBe('first-half');
+    expect(leaveSchema.validateSync({ ...base, endDate: '2026-12-15' }).halfDay).toBe('');
+    expect(checkForm(leaveSchema, { ...base, endDate: '2026-12-13' }).errors).toMatchObject({ endDate: 'The last day cannot be before the first day' });
+    expect(checkForm(leaveSchema, { ...base, endDate: '2027-12-13' }).errors).toMatchObject({ endDate: expect.stringContaining('at most') });
   });
 
   it('has a page for every custom section of the portal', () => {

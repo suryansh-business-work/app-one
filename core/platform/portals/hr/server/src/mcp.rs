@@ -4,6 +4,8 @@
 
 #[path = "mcp_care.rs"]
 mod care;
+#[path = "mcp_company.rs"]
+mod company;
 
 use crate::routes::analytics;
 use crate::routes::desk::desk_overview;
@@ -173,6 +175,9 @@ struct FindArgs {
     status: Option<String>,
     #[serde(default)]
     department: Option<String>,
+    /// The name of a team.
+    #[serde(default)]
+    team: Option<String>,
     /// An `employees.employmentType` value, e.g. "full-time".
     #[serde(default)]
     employment_type: Option<String>,
@@ -409,6 +414,17 @@ struct MonthArgs {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "portal_engine::mcp::schemars")]
 #[serde(deny_unknown_fields)]
+struct PrepareArgs {
+    /// YYYY-MM, at most one month ahead.
+    month: String,
+    /// Only these people (ids from get_payroll_plan that are ready); everyone who is ready without it.
+    #[serde(default)]
+    employee_ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "portal_engine::mcp::schemars")]
+#[serde(deny_unknown_fields)]
 struct RunArgs {
     /// The run's id (a `payroll-runs` record).
     run_id: String,
@@ -429,6 +445,7 @@ pub fn tools(sealer: &Sealer) -> Vec<McpTool> {
     all.extend(leave());
     all.extend(payroll());
     all.extend(care::tools());
+    all.extend(company::tools());
     all
 }
 
@@ -455,7 +472,7 @@ fn reads() -> Vec<McpTool> {
             |call: ToolCall, a: EmployeeArgs| async move {
                 let p = read_profile(&call.state, &call.org, &call.actor, &a.employee_id).await?;
                 Ok(json!({
-                    "employee": person(&p["employee"]), "manager": p["manager"], "reports": p["reports"], "seats": p["seats"],
+                    "employee": person(&p["employee"]), "work": company::work_of(&p["details"]), "manager": p["manager"], "reports": p["reports"], "seats": p["seats"],
                     "hasPay": !p["current"].is_null(), "balances": p["balances"],
                     "leave": only_each(&p["leave"], &LEAVE), "history": only_each(&p["history"], &HISTORY),
                 }))
@@ -506,6 +523,7 @@ fn org_chart() -> Vec<McpTool> {
                     q: a.search.unwrap_or_default(),
                     status: a.status.unwrap_or_default(),
                     department: a.department.unwrap_or_default(),
+                    team: a.team.unwrap_or_default(),
                     employment_type: a.employment_type.unwrap_or_default(),
                     manager: a.manager_id.unwrap_or_default(),
                     sort: a.sort.unwrap_or_default(),
@@ -748,9 +766,9 @@ fn payroll() -> Vec<McpTool> {
     vec![
         McpTool::write(
             "prepare_payroll_run",
-            "Drafts a month's payroll run and works out everyone's salary. One run a month.",
-            |call: ToolCall, a: MonthArgs| async move {
-                let month = MonthBody { month: a.month };
+            "Drafts a month's payroll run and works out the salaries of everyone who can be paid, or of the people you choose. Nobody is paid twice for a month.",
+            |call: ToolCall, a: PrepareArgs| async move {
+                let month = MonthBody { month: a.month, employees: a.employee_ids };
                 prepare_month(&call.state.records, &call.org, &call.actor, &month, None)
                     .await
                     .map(|out| run_answer(&out))

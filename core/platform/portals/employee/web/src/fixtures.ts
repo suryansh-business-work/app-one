@@ -33,6 +33,7 @@ export function meAnswer(over: Partial<Me> = {}): Me {
       record({ name: 'Casual', code: 'casual', paid: true, allowHalfDay: true, active: true }, { id: 't1' }),
       record({ name: 'Unpaid', code: 'unpaid', paid: false, allowHalfDay: false, active: true }, { id: 't2' }),
     ],
+    work: { photo: null, links: [] },
     reports: 0,
     ...over,
   };

@@ -3,11 +3,11 @@
  * Finance has decided it. A receipt is not required: Finance chases a missing one before deciding.
  */
 import {
-  Card, check, dates, type FileValue, formatDate, formatMoney, FormDialog, moduleApi, recordApi, request, SectionHeader, Stat, UrlTabs, useApi, useChoices, usePortal, moneyLabel, ScrollBox, type PortalRecord,
+  Card, dates, formatDate, formatMoney, FormDate, FormDialog, FormMoney, FormSelect, FormText, moduleApi, recordApi, request, SectionHeader, Stat, UrlTabs, useApi, useChoices, usePortal, useSchemaForm,
+  ScrollBox, type FileValue, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -20,7 +20,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { minePath, num, str, withdrawClaim, type Mine } from './api.ts';
 import { Empty, Loading, Problem, Status } from './common.tsx';
-import { FileButton } from './FileButton.tsx';
+import { FormUpload } from './FormUpload.tsx';
 import { expenseSchema } from './schemas.ts';
 
 export const canEdit = (claim: PortalRecord): boolean => claim.values.status === 'submitted';
@@ -166,9 +166,7 @@ function ClaimTable({ claims, onEdit, onWithdraw }: Readonly<{ claims: PortalRec
   );
 }
 
-type Draft = { description: string; date: string; category: string; amount: string; merchant: string; paymentMethod: string; billNumber: string; notes: string };
-
-const draftOf = (claim: PortalRecord | null, category: string): Draft => {
+const draftOf = (claim: PortalRecord | null, category: string) => {
   const v = claim?.values ?? {};
   return {
     description: str(v.description),
@@ -178,6 +176,7 @@ const draftOf = (claim: PortalRecord | null, category: string): Draft => {
     merchant: str(v.merchant),
     paymentMethod: str(v.paymentMethod),
     billNumber: str(v.billNumber),
+    bill: (v.bill as FileValue | null | undefined) ?? null,
     notes: str(v.notes),
   };
 };
@@ -186,75 +185,41 @@ export function ExpenseDialog({ claim, onClose, onDone }: Readonly<{ claim: Port
   const { org, session } = usePortal();
   const categories = useChoices('expense-claims', 'category');
   const methods = useChoices('expense-claims', 'paymentMethod');
-  const [draft, setDraft] = useState<Draft>(() => draftOf(claim, categories.initial('travel')));
-  const [bill, setBill] = useState<FileValue | null>(() => (claim?.values.bill as FileValue | null | undefined) ?? null);
   const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof Draft) => (e: { target: { value: string } }) => setDraft((old) => ({ ...old, [key]: e.target.value }));
-  const field = (key: keyof Draft, label: string, extra: object = {}) => (
-    <TextField label={label} value={draft[key]} onChange={set(key)} error={Boolean(errors[key])} helperText={errors[key]} size="small" fullWidth {...extra} />
-  );
+  const form = useSchemaForm(expenseSchema, {
+    defaultValues: draftOf(claim, categories.initial('travel')),
+    onSubmit: async (checked) => {
+      const values = {
+        ...checked,
+        employee: str(claim?.values.employee) || session.user.email,
+        // A link given before receipts were uploaded here; the server fills it from an uploaded one.
+        receipt: str(claim?.values.receipt) || null,
+        status: 'submitted',
+      };
+      if (claim) await request(recordApi(org.slug, 'expense-claims', claim.id), { method: 'PUT', body: { values, version: claim.version } });
+      else await request(moduleApi(org.slug, 'expense-claims'), { method: 'POST', body: { values } });
+      onDone();
+    },
+  });
+  const row = { direction: { xs: 'column', sm: 'row' }, spacing: 1.5 } as const;
 
   return (
-    <FormDialog
-      title={claim ? 'Edit expense claim' : 'New expense claim'}
-      submitLabel={claim ? 'Save' : 'Submit claim'}
-      disabled={uploading}
-      onClose={onClose}
-      onFieldErrors={setErrors}
-      onSubmit={async () => {
-        const checked = check(expenseSchema, draft);
-        if (!checked.ok) return { fields: checked.errors };
-        setErrors({});
-        const v = checked.value;
-        const values = {
-          description: v.description,
-          employee: str(claim?.values.employee) || session.user.email,
-          amount: Number(v.amount),
-          category: v.category,
-          date: v.date,
-          merchant: v.merchant || null,
-          paymentMethod: v.paymentMethod || null,
-          billNumber: v.billNumber || null,
-          bill,
-          // A link given before receipts were uploaded here; the server fills it from an uploaded one.
-          receipt: str(claim?.values.receipt) || null,
-          notes: v.notes || null,
-          status: 'submitted',
-        };
-        if (claim) await request(recordApi(org.slug, 'expense-claims', claim.id), { method: 'PUT', body: { values, version: claim.version } });
-        else await request(moduleApi(org.slug, 'expense-claims'), { method: 'POST', body: { values } });
-        onDone();
-      }}
-    >
-      {field('description', 'What was it for')}
-      <Stack direction="row" spacing={1.5}>
-        {field('date', 'Date spent', { type: 'date', slotProps: { inputLabel: { shrink: true } } })}
-        {field('amount', moneyLabel('Amount ({currency})'), { type: 'number' })}
+    <FormDialog title={claim ? 'Edit expense claim' : 'New expense claim'} submitLabel={claim ? 'Save' : 'Submit claim'} disabled={uploading} form={form} onClose={onClose}>
+      <FormText name="description" label="What was it for" />
+      <Stack {...row}>
+        <FormDate name="date" label="Date spent" />
+        <FormMoney name="amount" label="Amount" />
       </Stack>
-      <Stack direction="row" spacing={1.5}>
-        <TextField select label="Category" value={draft.category} onChange={set('category')} error={Boolean(errors.category)} helperText={errors.category} size="small" fullWidth>
-          {categories.offered(draft.category).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
-        </TextField>
-        <TextField select label="Paid with" value={draft.paymentMethod} onChange={set('paymentMethod')} error={Boolean(errors.paymentMethod)} helperText={errors.paymentMethod} size="small" fullWidth>
-          <MenuItem value="">Not said</MenuItem>
-          {methods.offered(draft.paymentMethod).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
-        </TextField>
+      <Stack {...row}>
+        <FormSelect name="category" label="Category" options={categories.offered(str(claim?.values.category))} />
+        <FormSelect name="paymentMethod" label="Paid with" none="Not said" options={methods.offered(str(claim?.values.paymentMethod))} />
       </Stack>
-      <Stack direction="row" spacing={1.5}>
-        {field('merchant', 'Paid to')}
-        {field('billNumber', 'Bill number')}
+      <Stack {...row}>
+        <FormText name="merchant" label="Paid to" />
+        <FormText name="billNumber" label="Bill number" />
       </Stack>
-      <FileButton
-        label="Receipt"
-        empty="Upload the receipt (image or PDF)"
-        target={{ module: 'expense-claims', field: 'bill' }}
-        value={bill}
-        onChange={setBill}
-        onBusy={setUploading}
-        error={errors.bill}
-      />
-      {field('notes', 'Notes', { multiline: true, minRows: 2 })}
+      <FormUpload name="bill" label="Receipt" empty="Upload the receipt (image or PDF)" module="expense-claims" onBusy={setUploading} />
+      <FormText name="notes" label="Notes" multiline minRows={2} />
     </FormDialog>
   );
 }

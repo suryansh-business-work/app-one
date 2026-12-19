@@ -1,5 +1,6 @@
 /** The Employee portal's own API (`/api/o/:org/me/...`) and the shapes it answers with. */
 import { orgApi, request, type PortalRecord } from '@dashapp/platform-ui';
+import type { Work } from './people.ts';
 
 /** One leave type's figures for a leave year, as HR worked them out. `available` is null for unpaid types. */
 export type Balance = {
@@ -23,6 +24,7 @@ export type Me = {
   balances: LeaveBalances | null;
   rules: WorkRules;
   leaveTypes: PortalRecord[];
+  work: Work;
   reports: number;
 };
 

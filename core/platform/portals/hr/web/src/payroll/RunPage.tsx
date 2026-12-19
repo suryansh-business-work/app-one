@@ -1,5 +1,5 @@
 /** One payroll run: its summary and steps, the salaries with their issues, and the actions its status allows. */
-import { Card, FormDialog, KeyValues, StatusChip, check, dates, errorMessage, formatDate, formatDateTime, formatMoney, OpenRow, ScrollBox, useApi } from '@dashapp/platform-ui';
+import { Card, KeyValues, StatusChip, dates, errorMessage, formatDate, formatDateTime, formatMoney, OpenRow, ScrollBox, useApi } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -15,11 +15,11 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrApi, hrDelete, hrPost, num, parseJson, text, type Rec, type RunAnswer, type RunEvent } from '../api.ts';
-import { Choice, Field, Loaded, someNames } from '../common.tsx';
-import { RUN_EVENT, RUN_STATUS, RUN_TONE, label, options } from '../labels.ts';
+import { Choice, Loaded, someNames } from '../common.tsx';
+import { RUN_EVENT, RUN_STATUS, RUN_TONE, label, picks } from '../labels.ts';
+import { NoteDialog } from '../NoteDialog.tsx';
 import { LineDrawer } from './LineDrawer.tsx';
 import { IssueChips, SHOW, blockingLines, matching } from './parts.tsx';
-import { returnSchema } from './schemas.ts';
 
 type Props = Readonly<{ org: string; id: string; onBack: () => void }>;
 
@@ -104,7 +104,7 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
         {lines.length === 0 ? <Typography color="text.secondary">Nobody is in this run.</Typography> : (
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
             <TextField size="small" label="Search by name, code or department" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flexGrow: 1 }} />
-            <Choice label="Show" value={show} onChange={setShow} options={options(SHOW)} allowEmpty="Everyone" />
+            <Choice label="Show" value={show} onChange={setShow} options={picks(SHOW)} none="Everyone" />
           </Stack>
         )}
         {lines.length > 0 && shown.length === 0 && <Typography color="text.secondary">No salary matches.</Typography>}
@@ -154,20 +154,12 @@ function RunBody({ org, data, reload, onDeleted }: Readonly<{ org: string; data:
   );
 }
 
-export function ReturnDialog({ org, run, onClose, onDone }: Readonly<{ org: string; run: Rec; onClose: () => void; onDone: () => void }>) {
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(returnSchema, { note });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `payroll/runs/${encodeURIComponent(run.id)}/return`, r.value);
-    onDone();
-  };
+export function ReturnDialog({ org, run, ...dialog }: Readonly<{ org: string; run: Rec; onClose: () => void; onDone: () => void }>) {
   return (
-    <FormDialog title={`Send payroll for ${dates.formatMonth(text(run, 'month'))} back to draft`} description="It cannot be released until it is approved again."
-      submitLabel="Send back" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}>
-      <Field label="What needs to change" value={note} onChange={setNote} error={errors.note} multiline />
-    </FormDialog>
+    <NoteDialog
+      {...dialog} title={`Send payroll for ${dates.formatMonth(text(run, 'month'))} back to draft`} description="It cannot be released until it is approved again."
+      submitLabel="Send back" label="What needs to change" why="Say what needs to change"
+      send={(note) => hrPost(org, `payroll/runs/${encodeURIComponent(run.id)}/return`, { note })}
+    />
   );
 }

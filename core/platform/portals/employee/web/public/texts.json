@@ -1,0 +1,16 @@
+{
+  "screen": [],
+  "message": [
+    "Finance already has this claim. Withdraw it instead of deleting it.",
+    "No such checklist.",
+    "No such module.",
+    "No such record.",
+    "No such step.",
+    "Only Finance decides an expense claim, on the Finance portal.",
+    "That record no longer exists.",
+    "There is no photo.",
+    "This record has no file.",
+    "This record was changed a moment ago. Reload it and try again.",
+    "Your last request is still being saved. Try again in a moment."
+  ]
+}

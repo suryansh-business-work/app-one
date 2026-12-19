@@ -45,6 +45,9 @@ describe('Bank account', () => {
     fireEvent.change(within(dialog).getByLabelText('Proof'), { target: { files: [new File(['x'], 'notes.txt', { type: 'text/plain' })] } });
     expect(await within(dialog).findByText('Upload the proof as an image or a PDF')).toBeInTheDocument();
     expect(upload).not.toHaveBeenCalled();
+    const choose = vi.spyOn(within(dialog).getByLabelText('Proof'), 'click');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Upload proof (image or PDF)' }));
+    expect(choose).toHaveBeenCalled();
   });
 
   it('uploads the proof and sends the change', async () => {

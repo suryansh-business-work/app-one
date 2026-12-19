@@ -4,6 +4,8 @@
 //! target reports, bank-account changes, expense claims, goals, reviews, trainings, documents, attendance, checklists,
 //! announcements, requests, a manager's team and hand-overs, notices and reminders, and the same as MCP tools.
 
+#[cfg(test)]
+mod about_tests;
 mod attendance;
 mod bank;
 mod checklists;
@@ -19,6 +21,7 @@ mod papers;
 mod pay;
 #[cfg(test)]
 mod pay_tests;
+mod people;
 #[cfg(test)]
 mod people_tests;
 mod reminders;
@@ -153,9 +156,12 @@ impl Extension for Employee {
             notices::ensure_indexes(records)
                 .await
                 .map_err(|e| e.to_string())?;
-            news::ensure_indexes(records)
-                .await
-                .map_err(|e| e.to_string())?;
+            for made in [
+                news::ensure_indexes(records).await,
+                people::ensure_indexes(records).await,
+            ] {
+                made.map_err(|e| e.to_string())?;
+            }
             let masked = mask_old_numbers(records).await.map_err(|e| e.to_string())?;
             if masked > 0 {
                 tracing::info!(masked, "masked stored bank account numbers");

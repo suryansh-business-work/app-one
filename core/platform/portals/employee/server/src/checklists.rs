@@ -116,6 +116,7 @@ pub async fn page(me: &Me<'_>) -> ApiResult<Value> {
         "team": manager_steps(me, &people).await?,
         "leaving": last_day.map(|d| json!({ "lastDay": d, "daysLeft": left })),
         "held": held(me).await?,
+        "exit": crate::people::exit_of(me).await?,
     }))
 }
 

@@ -3,7 +3,6 @@
 
 use super::care::stage_entry;
 use super::{desk_user, not_own};
-use crate::checklists;
 use crate::rules::employee::{
     Totals, can_cancel_exit, can_rehire, can_schedule_exit, compensation_totals, effective_on,
     exit_status_for, format_employee_code, is_editable, lines_of, status_on_joining,
@@ -18,6 +17,7 @@ use crate::store::{
     self, Change, Entry, Settings, b, changes, conflict, employee, history, leave_data, opt,
     refresh_balances, s, save, today,
 };
+use crate::{checklists, details, exits, setup};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -367,6 +367,7 @@ pub async fn hire_person(
         create_compensation(records, org, &created, p, actor).await?;
     }
     refresh_balances(records, org, &created.id, actor).await?;
+    details::tell_about(records, org, actor, &created).await?;
     let employee = employee(records, org, &created.id).await?;
     if let Some(c) = candidate {
         close_candidate(records, org, actor, &c, &created.id).await?;
@@ -472,8 +473,10 @@ pub async fn read_profile(st: &AppState, org: &str, actor: &Actor, id: &str) -> 
         .map(|r| json!({ "id": r.id, "name": s(&r.values, "name"), "jobTitle": opt(&r.values, "jobTitle") }))
         .collect();
     let seats = super::org::seats_of(records, org, id).await?;
+    let more = details::of(records, org, id).await?;
+    let more = more.view(&setup::all(records, org).await?);
     Ok(json!({
-        "seats": seats,
+        "seats": seats, "details": more,
         "employee": emp, "history": hist, "compensation": comp, "current": current, "balances": balances,
         "adjustments": adjustments, "leave": leave, "targets": targets, "lines": lines,
         "manager": manager, "reports": reports,
@@ -544,6 +547,9 @@ pub async fn change_job(
         return Err(conflict("Nothing in the job changed"));
     }
     let saved = save(records, org, "employees", &emp, patch, actor).await?;
+    if details.iter().any(|d| d.0 == "location") {
+        details::tell_about(records, org, actor, &saved).await?;
+    }
     let entry = Entry {
         kind: "job-changed",
         summary: "Job changed",
@@ -762,6 +768,7 @@ pub async fn record_exit(
         .await?;
     }
     checklists::follow(records, org, actor, &saved, checklists::LEAVING).await;
+    exits::exit_recorded(records, org, actor, &saved).await;
     Ok(json!({ "employee": saved, "handedOver": moved }))
 }
 
@@ -922,6 +929,7 @@ pub async fn undo_exit(
     )
     .await?;
     checklists::exit_cancelled(records, org, actor, id).await;
+    exits::cancelled(records, org, actor, id).await;
     Ok(json!({ "employee": saved }))
 }
 
@@ -1031,6 +1039,7 @@ pub async fn rehire_person(
     )
     .await?;
     refresh_balances(records, org, id, actor).await?;
+    exits::came_back(records, org, actor, id).await;
     checklists::follow(records, org, actor, &saved, checklists::JOINING).await;
     Ok(json!({ "employee": saved }))
 }

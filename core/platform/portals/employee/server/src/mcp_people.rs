@@ -4,7 +4,7 @@
 use super::{IdArgs, MonthArgs, NoArgs, all, me, shown, strip};
 use crate::rules::TeamDecision;
 use crate::store::{self, Me};
-use crate::{attendance, checklists, growth, news, requests, team};
+use crate::{attendance, checklists, growth, news, notices, people, requests, team};
 use portal_engine::error::ApiResult;
 use portal_engine::mcp::{McpTool, ToolCall, schemars};
 use serde::Deserialize;
@@ -53,6 +53,28 @@ args!(StepArgs {
     done: bool,
     #[serde(default)]
     note: Option<String>,
+});
+args!(LinkArgs {
+    /// What it is, such as Portfolio.
+    label: String,
+    /// https://…
+    url: String,
+});
+args!(AboutArgs {
+    /// A few words about you; "" takes them away. Left out, they stay.
+    #[serde(default)]
+    bio: Option<String>,
+    /// All of your links; the ones you leave out go. Without it they stay.
+    #[serde(default)]
+    links: Option<Vec<LinkArgs>>,
+});
+args!(WayArgs {
+    /// A kind from get_my_notice_settings.
+    kind: String,
+    /// It rings the bell of the portal.
+    bell: bool,
+    /// It comes by email too, when that kind can.
+    email: bool,
 });
 args!(AskArgs {
     /// What you need, in a few words.
@@ -108,6 +130,7 @@ args!(HandOverArgs {
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = own();
+    all.extend(around());
     all.extend(days());
     all.extend(managers());
     all
@@ -180,6 +203,60 @@ fn own() -> Vec<McpTool> {
             "list_announcements",
             "The announcements of the organization that are out and meant for you.",
             |c: ToolCall, _: NoArgs| async move { news::page(&me(&c)?).await },
+        ),
+    ]
+}
+
+/// Who works here, what you show of yourself, and which notices reach you.
+fn around() -> Vec<McpTool> {
+    vec![
+        McpTool::read(
+            "list_colleagues",
+            "Everyone who works here: name, work email, job, department, team, manager, place, and the bio and links they show.",
+            |c: ToolCall, _: NoArgs| async move { people::directory(&me(&c)?).await },
+        ),
+        McpTool::read(
+            "get_my_work_arrangement",
+            "How you work as HR has it: position, team, shift, hours a day, work days, place, and the bio and links you show.",
+            |c: ToolCall, _: NoArgs| async move { people::own(&me(&c)?).await },
+        ),
+        McpTool::write(
+            "change_my_bio",
+            "Changes the bio and links your colleagues see. A photo is changed on the portal's page.",
+            |c: ToolCall, a: AboutArgs| async move {
+                let links = a.links.map(|all| {
+                    let one = |l: LinkArgs| people::Shown {
+                        label: l.label,
+                        url: l.url,
+                    };
+                    all.into_iter().map(one).collect()
+                });
+                let input = people::AboutInput {
+                    bio: a.bio,
+                    links,
+                    photo: None,
+                };
+                people::save_about(&me(&c)?, &input).await
+            },
+        ),
+        McpTool::read(
+            "get_my_notice_settings",
+            "Which kinds of notices reach you, and whether by the bell, by email or both.",
+            |c: ToolCall, _: NoArgs| async move { notices::choices(&me(&c)?).await },
+        ),
+        McpTool::write(
+            "change_my_notice_settings",
+            "Chooses how one kind of notice reaches you. Notices about your bank account always come.",
+            |c: ToolCall, a: WayArgs| async move {
+                let way = notices::Way {
+                    bell: a.bell,
+                    email: a.email,
+                };
+                let input = notices::ChoicesInput {
+                    ways: [(a.kind, way)].into(),
+                };
+                notices::choose(&me(&c)?, &input).await
+            },
         ),
     ]
 }

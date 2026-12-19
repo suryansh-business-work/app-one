@@ -7,19 +7,19 @@ use crate::routes::care::held;
 use crate::routes::desk_user;
 use crate::rules::input::Check;
 use crate::rules::now;
-use crate::store::{self, conflict, opt, s};
+use crate::store::{self, conflict, duplicate, opt, s};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::TryStreamExt;
-use mongodb::bson::{self, Document, doc};
-use mongodb::error::{Error, ErrorKind, WriteFailure};
+use mongodb::bson::{self, doc};
+use mongodb::error::Error;
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 use portal_engine::calendar::add_days;
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::events::{Envelope, OUTBOX};
+use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::seal::token;
@@ -122,10 +122,6 @@ fn templates(records: &Records) -> Collection<Template> {
 
 fn lists(records: &Records) -> Collection<Checklist> {
     records.db.collection(LISTS)
-}
-
-fn duplicate(e: &Error) -> bool {
-    matches!(&*e.kind, ErrorKind::Write(WriteFailure::WriteError(w)) if w.code == 11000)
 }
 
 pub async fn ensure_indexes(records: &Records) -> Result<(), Error> {
@@ -315,9 +311,6 @@ pub async fn drop_template(records: &Records, org: &str, id: &str) -> ApiResult<
 
 /// Tells the Employee portal (and whoever listens) how a checklist stands now.
 async fn announce(records: &Records, list: &Checklist, what: &str, actor: &Actor) -> ApiResult<()> {
-    if !records.events {
-        return Ok(());
-    }
     let data = json!({
         "id": list.id, "title": list.title, "source": null, "changed": ["status", "items"],
         "values": {
@@ -326,14 +319,7 @@ async fn announce(records: &Records, list: &Checklist, what: &str, actor: &Actor
         },
     });
     let kind = format!("hr.checklists.{what}");
-    let ev = Envelope::new(&kind, "hr", &list.org_id, &actor.email, actor.hops, data);
-    records
-        .db
-        .collection::<Document>(OUTBOX)
-        .insert_one(ev.outbox_doc())
-        .await?;
-    records.outbox_ready.notify_one();
-    Ok(())
+    store::tell(records, &list.org_id, &kind, data, actor).await
 }
 
 fn base_of(emp: &RecordView, purpose: &str) -> Option<String> {
@@ -652,6 +638,18 @@ pub async fn open_counts(records: &Records, org: &str, today: &str) -> ApiResult
         .try_collect()
         .await?;
     Ok((open.len(), open.iter().map(|l| l.late(today)).sum()))
+}
+
+/// How far someone's exit checklist is, the newest one; null without any.
+pub async fn leaving_progress(records: &Records, org: &str, emp: &str) -> ApiResult<Value> {
+    let newest = lists(records)
+        .find_one(doc! { "orgId": org, "employeeId": emp, "purpose": LEAVING })
+        .sort(doc! { "createdAt": -1 })
+        .await?;
+    Ok(newest.map_or(
+        Value::Null,
+        |l| json!({ "id": l.id, "done": l.done(), "total": l.steps.len() }),
+    ))
 }
 
 pub async fn list(

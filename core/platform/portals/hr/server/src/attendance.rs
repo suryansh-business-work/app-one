@@ -7,7 +7,7 @@ use crate::store::{self, Settings, employee_by_email, leave_data, n, opt, s, sav
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use portal_engine::calendar::{first_day_of, last_day_of, parse_month};
+use portal_engine::calendar::{each_day, first_day_of, is_working_day, last_day_of, parse_month};
 use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
 use portal_engine::http::AppState;
@@ -229,21 +229,28 @@ pub async fn read_month(
     let mut people = records.all(org, "employees", &none).await?;
     people.retain(|p| employed(&p.values));
     people.sort_by_key(|p| s(&p.values, "name").to_lowercase());
+    let days = each_day(&from, &to);
     let rows: Vec<Value> = people
         .iter()
         .map(|p| {
             let email = s(&p.values, "email").to_lowercase();
+            let (offs, holidays) = data.days_off(&email, &settings);
+            let off: Vec<&String> = days
+                .iter()
+                .filter(|d| !is_working_day(d, &offs, &holidays))
+                .collect();
             json!({
                 "id": p.id, "name": s(&p.values, "name"), "email": email, "department": opt(&p.values, "department"),
                 "joinDate": opt(&p.values, "joinDate"), "exitDate": opt(&p.values, "exitDate"),
                 "marks": marks.remove(&email).unwrap_or_default(),
-                "leave": away.remove(&email).unwrap_or_default(),
+                "leave": away.remove(&email).unwrap_or_default(), "off": off,
             })
         })
         .collect();
     let holidays: Vec<&String> = data
         .holidays
         .iter()
+        .map(|h| &h.date)
         .filter(|h| **h >= from && **h <= to)
         .collect();
     Ok(json!({

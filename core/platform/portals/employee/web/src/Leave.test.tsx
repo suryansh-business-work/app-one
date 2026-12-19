@@ -210,6 +210,16 @@ describe('Leave, the less common paths', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('forgets the half day when the leave type has none', async () => {
+    const api = mockApi(routes());
+    page();
+    const dialog = await openDialog();
+    await pick(dialog, 'Half day', 'First half');
+    await pick(dialog, 'Leave type', 'Unpaid');
+    expect(within(dialog).queryByLabelText('Half day')).not.toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${ME}/leave/preview`).at(-1)?.body).toMatchObject({ leaveType: 'unpaid', halfDay: null }));
+  }, 30_000);
+
   it('asks for half a day only on one date and sends the handover notes', async () => {
     const api = mockApi(routes({ [`POST ${ME}/leave`]: { status: 201, body: { request: mine } } }));
     page();
@@ -223,8 +233,7 @@ describe('Leave, the less common paths', () => {
     expect(within(dialog).queryByLabelText('Half day')).not.toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Moving house');
     await userEvent.type(within(dialog).getByLabelText('Handover notes'), 'Ravi covers reviews');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
-    expect(await within(dialog).findByText('A half day must start and end on the same date')).toBeInTheDocument();
+    await waitFor(() => expect(api.to(`POST ${ME}/leave/preview`).at(-1)?.body).toMatchObject({ endDate: dates.addDays(today, 1), halfDay: null }));
     fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: today } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send to HR' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

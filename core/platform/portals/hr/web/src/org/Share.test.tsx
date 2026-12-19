@@ -56,7 +56,7 @@ describe('Share a team', () => {
     await openDialog();
     fireEvent.change(screen.getByLabelText('Who it is for'), { target: { value: 'x'.repeat(81) } });
     await press(dialog(), 'Make a link');
-    expect(await screen.findByText('At most 80 characters')).toBeInTheDocument();
+    expect(await screen.findByText('Use at most 80 characters')).toBeInTheDocument();
     expect(api.to(`POST ${SHARES}`)).toHaveLength(0);
   });
 

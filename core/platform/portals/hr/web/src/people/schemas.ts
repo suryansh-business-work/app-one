@@ -1,9 +1,10 @@
 /**
  * The employee forms' rules: the same ones the HR desk re-checks on every write, so anything it would refuse is marked
- * here first, on the field that is wrong. Each schema reads the form's strings and transforms into the API's input.
+ * here first, on the field that is wrong. What is left empty is left out of what the schema gives.
  */
-import { dates, z, orgCurrency } from '@dashapp/platform-ui';
-import type { CompLine, CompTotals, LineKind } from '../api.ts';
+import { dates, orgCurrency, rules, y, type InferType } from '@dashapp/platform-ui';
+import type { CompTotals, LineKind } from '../api.ts';
+import { optional, reasonRule } from '../rules.ts';
 import { contactLine, hasNumber, type ContactValues } from './contact.ts';
 
 export const EMPLOYEE_LIMITS = {
@@ -13,7 +14,6 @@ export const EMPLOYEE_LIMITS = {
   locationMax: 80,
   addressMax: 500,
   relationMax: 40,
-  noteMax: 1000,
   codeMax: 24,
   componentsMax: 20,
   componentLabelMax: 60,
@@ -26,7 +26,6 @@ const L = EMPLOYEE_LIMITS;
 
 export const MSG = {
   required: 'This field is required',
-  tooLong: (max: number) => `Must be at most ${max} characters`,
   dateInvalid: 'Choose a valid date',
   emailInvalid: 'Enter a valid email address',
   phoneInvalid: 'Enter 6 to 15 digits',
@@ -59,19 +58,18 @@ export const MSG = {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[\d\s-]{6,20}$/;
-export const ACCOUNT_NUMBER = /^\d{6,18}$/;
-export const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-export const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-export const UAN = /^\d{12}$/;
+const ACCOUNT_NUMBER = /^\d{6,18}$/;
+const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const UAN = /^\d{12}$/;
 const CODE = /^[A-Za-z0-9-]*$/;
 const CURRENCY = /^[A-Za-z]{3}$/;
 
-const blank = (v: string) => v.trim() || undefined;
-const text = (max: number) => z.string().trim().max(max, MSG.tooLong(max));
-const requiredText = (max: number) => text(max).min(1, MSG.required);
-const day = z.string().refine(dates.isDay, MSG.dateInvalid);
-const optionalDay = z.string().refine((v) => !v || dates.isDay(v), MSG.dateInvalid);
-const digitsOnly = (v: string) => v.replace(/[\s-]/g, '');
+const shaped = (shape: RegExp, message: string) => optional().matches(shape, message);
+const day = () => optional().test('day', MSG.dateInvalid, (v) => !v || dates.isDay(v));
+const needed = () => day().required(MSG.dateInvalid);
+const isPhone = (v: string) => PHONE.test(v) && v.replace(/\D/g, '').length >= 6 && v.replace(/\D/g, '').length <= 15;
+const phone = () => optional().test('phone', MSG.phoneInvalid, (v) => !v || isPhone(v));
 
 // ---- Personal ----
 
@@ -80,43 +78,25 @@ export const EMPTY_PERSONAL: PersonalValues = {
   name: '', phone: '', personalEmail: '', dateOfBirth: '', gender: '', address: '', permanentAddress: '', contactName: '', contactRelation: '', contactPhone: '',
 };
 
-const digitCount = (v: string) => digitsOnly(v).replace('+', '').length;
-const isPhone = (v: string) => PHONE.test(v) && digitCount(v) >= 6 && digitCount(v) <= 15;
+const personalShape = (today: string) => ({
+  name: optional(L.nameMax * 2).required(MSG.required),
+  phone: phone(),
+  personalEmail: shaped(EMAIL, MSG.emailInvalid).lowercase(),
+  dateOfBirth: day().test('age', MSG.dateOfBirth, (v) => !v || !dates.isDay(v) || yearsBetween(v, today) >= L.minAgeYears),
+  gender: optional(),
+  address: optional(L.addressMax),
+  permanentAddress: optional(L.addressMax),
+  // An emergency contact needs a name and a number; an older one kept in one box may have the number in it.
+  contactName: optional(L.nameMax * 2).test('who', MSG.contactNameRequired, function who(v) { return !!v || !contactLine(this.parent); }),
+  contactRelation: optional(L.relationMax).matches(/^[^()]*$/, MSG.contactNoBrackets),
+  contactPhone: phone().test('number', MSG.contactPhoneRequired, function number(v) { return !!v || !contactLine(this.parent) || hasNumber(this.parent.contactName); }),
+});
 
-export function personalSchema(today: string = dates.todayKey()) {
-  return z
-    .object({
-      name: requiredText(L.nameMax * 2),
-      phone: z.string().trim().refine((v) => !v || isPhone(v), MSG.phoneInvalid),
-      personalEmail: z.string().trim().refine((v) => !v || EMAIL.test(v), MSG.emailInvalid),
-      dateOfBirth: optionalDay,
-      gender: z.string(),
-      address: text(L.addressMax),
-      permanentAddress: text(L.addressMax),
-      contactName: text(L.nameMax * 2),
-      contactRelation: text(L.relationMax).refine((v) => !/[()]/.test(v), MSG.contactNoBrackets),
-      contactPhone: z.string().trim().refine((v) => !v || isPhone(v), MSG.phoneInvalid),
-    })
-    .superRefine((v, ctx) => {
-      // An emergency contact needs a name and a number; an older one kept in one box may have the number in it.
-      if (!v.contactName && contactLine(v)) ctx.addIssue({ code: 'custom', path: ['contactName'], message: MSG.contactNameRequired });
-      if (contactLine(v) && !v.contactPhone && !hasNumber(v.contactName)) ctx.addIssue({ code: 'custom', path: ['contactPhone'], message: MSG.contactPhoneRequired });
-      if (!v.dateOfBirth || !dates.isDay(v.dateOfBirth)) return;
-      if (v.dateOfBirth >= today || yearsBetween(v.dateOfBirth, today) < L.minAgeYears) {
-        ctx.addIssue({ code: 'custom', path: ['dateOfBirth'], message: MSG.dateOfBirth });
-      }
-    })
-    .transform((v) => ({
-      name: v.name,
-      phone: blank(v.phone),
-      personalEmail: blank(v.personalEmail)?.toLowerCase(),
-      dateOfBirth: blank(v.dateOfBirth),
-      gender: blank(v.gender),
-      address: blank(v.address),
-      permanentAddress: blank(v.permanentAddress),
-      emergencyContact: blank(contactLine(v)),
-    }));
-}
+export const personalSchema = (today: string = dates.todayKey()) => y.object(personalShape(today));
+
+/** The personal details as the API takes them: the emergency contact in one line. */
+export const personalBody = <T extends Partial<ContactValues>>({ contactName, contactRelation, contactPhone, ...rest }: T) =>
+  ({ ...rest, emergencyContact: contactLine({ contactName, contactRelation, contactPhone }) || undefined });
 
 /** Whole years from one day to another, the way a birthday counts them. */
 export function yearsBetween(from: string, to: string): number {
@@ -128,79 +108,60 @@ export function yearsBetween(from: string, to: string): number {
 // ---- Job ----
 
 export type JobValues = {
-  email: string; jobTitle: string; department: string; location: string; managerId: string; employmentType: string;
-  joinDate: string; probationEndDate: string; noticePeriodDays: string;
+  jobTitle: string; department: string; location: string; managerId: string; employmentType: string; probationEndDate: string; noticePeriodDays: string;
 };
-export const emptyJob = (noticeDays = 30): JobValues => ({
-  email: '', jobTitle: '', department: '', location: '', managerId: '', employmentType: 'full-time', joinDate: '', probationEndDate: '', noticePeriodDays: String(noticeDays),
+
+/** The job block; probation ends on or after the joining date, the one on record or the one of the same form. */
+const jobShape = (joined?: string) => ({
+  jobTitle: optional(L.titleMax).required(MSG.required),
+  department: optional(L.departmentMax),
+  location: optional(L.locationMax),
+  managerId: optional(),
+  employmentType: optional().required('Choose an employment type'),
+  probationEndDate: day().test('probation', MSG.probationBeforeJoining, function probation(v) { return !v || !(v < (joined ?? this.parent.joinDate)); }),
+  noticePeriodDays: rules.whole(0, L.noticeDaysMax, MSG.noticeInvalid),
 });
 
-/** The job block. `withEmail` asks for the work email too (hire); a job change keeps the one on record. */
-export function jobSchema(withEmail = false) {
-  return z
-    .object({
-      email: withEmail ? z.string().trim().refine((v) => EMAIL.test(v), MSG.emailInvalid) : z.string(),
-      jobTitle: requiredText(L.titleMax),
-      department: text(L.departmentMax),
-      location: text(L.locationMax),
-      managerId: z.string(),
-      employmentType: z.string().min(1, 'Choose an employment type'),
-      joinDate: day,
-      probationEndDate: optionalDay,
-      noticePeriodDays: z.string().trim().refine((v) => /^\d+$/.test(v) && Number(v) <= L.noticeDaysMax, MSG.noticeInvalid),
-    })
-    .superRefine((v, ctx) => {
-      if (v.probationEndDate && v.probationEndDate < v.joinDate) {
-        ctx.addIssue({ code: 'custom', path: ['probationEndDate'], message: MSG.probationBeforeJoining });
-      }
-    })
-    .transform((v) => ({
-      email: withEmail ? v.email.toLowerCase() : undefined,
-      jobTitle: v.jobTitle,
-      department: blank(v.department),
-      location: blank(v.location),
-      managerId: blank(v.managerId),
-      employmentType: v.employmentType,
-      joinDate: v.joinDate,
-      probationEndDate: blank(v.probationEndDate),
-      noticePeriodDays: Number(v.noticePeriodDays),
-    }));
-}
+/** A job change of someone who joined on `joined`, dated today or earlier. */
+export const jobChangeSchema = (joined: string, today: string = dates.todayKey()) => y.object({
+  ...jobShape(joined),
+  reason: y.string().required(),
+  effectiveDate: needed().test('past', MSG.futureNotAllowed, (v) => !(v > today)),
+  note: optional(),
+});
+
+/** A rehire: the whole job from the new joining date (after the last working day, '' when none is on record), and why. */
+export const rehireSchema = (lastWorkingDay: string) => y.object({
+  ...jobShape(),
+  joinDate: needed().test('after', MSG.rejoinAfterExit, (v) => !(v <= lastWorkingDay)),
+  reason: reasonRule(MSG.reasonRequired),
+});
 
 // ---- Pay ----
 
 export type PayLineValues = { label: string; kind: LineKind; amount: string; targetLinked: boolean };
 export type PayValues = { currency: string; effectiveFrom: string; reason: string; note: string; lines: PayLineValues[] };
-export const emptyPay = (effectiveFrom = '', reason = 'revision'): PayValues => ({
-  currency: orgCurrency(), effectiveFrom, reason, note: '', lines: [{ label: 'Basic', kind: 'earning', amount: '', targetLinked: false }],
+export const emptyLine = (label = ''): PayLineValues => ({ label, kind: 'earning', amount: '', targetLinked: false });
+export const emptyPay = (effectiveFrom = '', reason = 'revision'): PayValues => ({ currency: orgCurrency(), effectiveFrom, reason, note: '', lines: [emptyLine('Basic')] });
+
+const payLine = y.object({
+  label: optional(L.componentLabelMax).required(MSG.payLabelRequired),
+  kind: y.string().required(),
+  amount: y.number().typeError(MSG.amountInvalid).required(MSG.amountInvalid).min(0, MSG.amountInvalid).max(L.amountMax, MSG.amountInvalid),
+  targetLinked: y.boolean().transform((v: boolean) => v || undefined)
+    .test('earning', MSG.targetOnlyEarning, function earning(v) { return !v || this.parent.kind === 'earning'; }),
 });
 
-const payLine = z
-  .object({
-    label: z.string().trim().min(1, MSG.payLabelRequired).max(L.componentLabelMax, MSG.tooLong(L.componentLabelMax)),
-    kind: z.enum(['earning', 'deduction', 'employer']),
-    amount: z.string().trim().refine((v) => v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= L.amountMax, MSG.amountInvalid),
-    targetLinked: z.boolean(),
-  })
-  .superRefine((line, ctx) => {
-    if (line.targetLinked && line.kind !== 'earning') ctx.addIssue({ code: 'custom', path: ['targetLinked'], message: MSG.targetOnlyEarning });
-  })
-  .transform((line): CompLine => ({ label: line.label, kind: line.kind, amount: Number(line.amount), ...(line.targetLinked ? { targetLinked: true } : {}) }));
-
-export function paySchema() {
-  return z
-    .object({
-      currency: z.string().trim().refine((v) => CURRENCY.test(v), MSG.currencyInvalid),
-      effectiveFrom: day,
-      reason: z.enum(['hire', 'revision', 'promotion', 'correction']),
-      note: text(L.noteMax),
-      lines: z.array(payLine).max(L.componentsMax, MSG.payLinesMax),
-    })
-    .superRefine((v, ctx) => {
-      if (!v.lines.some((line) => line.kind === 'earning' && line.amount > 0)) ctx.addIssue({ code: 'custom', path: ['lines'], message: MSG.earningRequired });
-    })
-    .transform((v) => ({ effectiveFrom: v.effectiveFrom, reason: v.reason, currency: v.currency.toUpperCase(), lines: v.lines, ...(blank(v.note) ? { note: v.note.trim() } : {}) }));
-}
+export const paySchema = () => y.object({
+  currency: shaped(CURRENCY, MSG.currencyInvalid).uppercase().required(MSG.currencyInvalid),
+  // Inside a hire, never before the joining date.
+  effectiveFrom: needed().test('joined', MSG.payBeforeJoining, function joined(v) { return !(v < this.from?.[1]?.value.joinDate); }),
+  reason: y.string().required(),
+  note: optional(),
+  lines: y.array().of(payLine).required().max(L.componentsMax, MSG.payLinesMax)
+    // What is wrong in a line comes first.
+    .test('earning', MSG.earningRequired, (lines) => !lines.every((line) => payLine.isValidSync(line)) || lines.some((line) => line.kind === 'earning' && line.amount > 0)),
+});
 
 /** The month's totals of pay lines as typed (unparseable amounts count as 0); the same sums the server keeps. */
 export function payTotals(lines: ReadonlyArray<{ kind: LineKind; amount: string | number; targetLinked?: boolean }>): CompTotals {
@@ -219,145 +180,59 @@ export function payTotals(lines: ReadonlyArray<{ kind: LineKind; amount: string 
 export type BankValues = { accountName: string; accountNumber: string; ifsc: string; bankName: string; pan: string; uan: string };
 export const EMPTY_BANK: BankValues = { accountName: '', accountNumber: '', ifsc: '', bankName: '', pan: '', uan: '' };
 
-/** Bank and statutory details. `required` (the bank dialog) needs an account; in the hire they are all optional. */
-export function bankSchema(required = false) {
-  const upper = (rx: RegExp, message: string) => z.string().trim().refine((v) => !v || rx.test(v.toUpperCase()), message);
-  return z
-    .object({
-      accountName: text(L.nameMax * 2),
-      accountNumber: z.string().trim().refine((v) => !v || ACCOUNT_NUMBER.test(v), MSG.accountNumberInvalid),
-      ifsc: upper(IFSC, MSG.ifscInvalid),
-      bankName: text(L.bankNameMax),
-      pan: upper(PAN, MSG.panInvalid),
-      uan: z.string().trim().refine((v) => !v || UAN.test(v), MSG.uanInvalid),
-    })
-    .superRefine((v, ctx) => {
-      const any = v.accountName || v.accountNumber || v.ifsc;
-      if (!required && !any) return;
-      if (!v.accountName) ctx.addIssue({ code: 'custom', path: ['accountName'], message: MSG.holderRequired });
-      if (!v.accountNumber) ctx.addIssue({ code: 'custom', path: ['accountNumber'], message: MSG.accountNumberInvalid });
-      if (!v.ifsc) ctx.addIssue({ code: 'custom', path: ['ifsc'], message: MSG.ifscInvalid });
-    })
-    .transform((v) => (v.accountNumber
-      ? {
-          accountName: v.accountName,
-          accountNumber: v.accountNumber,
-          ifsc: v.ifsc.toUpperCase(),
-          ...(blank(v.bankName) ? { bankName: v.bankName } : {}),
-          ...(blank(v.pan) ? { pan: v.pan.toUpperCase() } : {}),
-          ...(blank(v.uan) ? { uan: v.uan } : {}),
-        }
-      : null));
-}
+/** Bank and statutory details. `account` (the bank dialog) needs the account; in a hire all is optional, but half an account is none. */
+const bankShape = (account: boolean) => {
+  const whole = (part: ReturnType<typeof optional>, message: string) => part.test('whole', message, function whole(v) {
+    const { accountName, accountNumber, ifsc } = this.parent as Partial<BankValues>;
+    return !!v || !(account || accountName || accountNumber || ifsc);
+  });
+  return {
+    accountName: whole(optional(L.nameMax * 2), MSG.holderRequired),
+    accountNumber: whole(shaped(ACCOUNT_NUMBER, MSG.accountNumberInvalid), MSG.accountNumberInvalid),
+    ifsc: whole(shaped(IFSC, MSG.ifscInvalid).uppercase(), MSG.ifscInvalid),
+    bankName: optional(L.bankNameMax),
+    pan: shaped(PAN, MSG.panInvalid).uppercase(),
+    uan: shaped(UAN, MSG.uanInvalid),
+  };
+};
+
+/** The bank dialog: the account and why it changes. */
+export const bankChangeSchema = () => y.object({ ...bankShape(true), reason: reasonRule(MSG.reasonRequired) });
 
 // ---- Hire ----
 
-export const codeSchema = z.string().trim().max(L.codeMax, MSG.tooLong(L.codeMax)).refine((v) => CODE.test(v), MSG.codeInvalid);
+export type HireValues = PersonalValues & JobValues & {
+  candidateId: string; employeeCode: string; email: string; joinDate: string; includePay: boolean; compensation: PayValues; bank: BankValues;
+};
 
-/** The pay step of a hire: the pay rules, and never before the joining date. Messages by the pay form's keys. */
-export function hirePayErrors(pay: PayValues, joinDate: string): Record<string, string> {
-  const parsed = paySchema().safeParse(pay);
-  if (!parsed.success) {
-    const out: Record<string, string> = {};
-    for (const issue of parsed.error.issues) out[issue.path.map(String).join('.')] ??= issue.message;
-    return out;
-  }
-  return joinDate && parsed.data.effectiveFrom < joinDate ? { effectiveFrom: MSG.payBeforeJoining } : {};
+/** The whole hire: a valid code, the personal details, the job, pay only when added now, bank. */
+export const hireSchema = (today: string = dates.todayKey()) => y.object({
+  candidateId: optional(),
+  employeeCode: optional(L.codeMax).matches(CODE, MSG.codeInvalid).uppercase(),
+  ...personalShape(today),
+  email: shaped(EMAIL, MSG.emailInvalid).lowercase().required(MSG.emailInvalid),
+  ...jobShape(),
+  joinDate: needed(),
+  includePay: y.boolean().required(),
+  compensation: y.mixed().when('includePay', ([on]) => (on ? paySchema() : y.mixed().strip())),
+  bank: y.object(bankShape(false)),
+});
+
+/** What a hire sends. */
+export function hireBody({ includePay: _pay, bank, ...rest }: InferType<ReturnType<typeof hireSchema>>) {
+  return { ...personalBody(rest), bank: Object.keys(bank).length > 0 ? bank : undefined };
 }
 
-export type HireValues = { employeeCode: string; personal: PersonalValues; job: JobValues; includePay: boolean; pay: PayValues; bank: BankValues };
-
-/** The whole hire: a valid code, the personal and job groups, pay only when added now (never before joining), bank. */
-export function hireSchema(today?: string) {
-  const personal = personalSchema(today);
-  const job = jobSchema(true);
-  const pay = paySchema();
-  const bank = bankSchema(false);
-  return z
-    .object({
-      employeeCode: codeSchema,
-      personal,
-      job,
-      includePay: z.boolean(),
-      pay: z.custom<PayValues>(),
-      bank,
-    })
-    .superRefine((v, ctx) => {
-      if (!v.includePay) return;
-      for (const [key, message] of Object.entries(hirePayErrors(v.pay, v.job.joinDate))) ctx.addIssue({ code: 'custom', path: ['pay', ...key.split('.')], message });
-    })
-    .transform((v) => {
-      const { email, ...job } = v.job;
-      const body: Record<string, unknown> = { ...strip(v.personal), email, ...strip(job) };
-      if (v.employeeCode) body.employeeCode = v.employeeCode.toUpperCase();
-      if (v.bank) body.bank = v.bank;
-      if (v.includePay) body.compensation = { ...pay.parse(v.pay), reason: 'hire' };
-      return body;
-    });
-}
-
-/** Drops undefined keys, so the JSON sent names only what was filled in. */
-export function strip<T extends Record<string, unknown>>(value: T): Partial<T> {
-  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
-}
-
-// ---- Job change, exit, rehire ----
-
-export function jobChangeSchema(today: string = dates.todayKey()) {
-  return z
-    .object({
-      job: jobSchema(false),
-      reason: z.enum(['promotion', 'transfer', 'role-change', 'manager-change', 'correction']),
-      effectiveDate: day.refine((v) => v <= today, MSG.futureNotAllowed),
-      note: text(L.noteMax),
-    })
-    .transform((v) => {
-      const { email: _email, joinDate: _join, ...job } = v.job;
-      return strip({ ...job, effectiveDate: v.effectiveDate, reason: v.reason, note: blank(v.note) });
-    });
-}
-
-export type ExitValues = { exitType: string; resignationDate: string; exitDate: string; reason: string; eligibleForRehire: boolean; handOverTo: string };
+// ---- Exit ----
 
 /** An exit: the type, the dates (never before joining or the resignation), why, rehire eligibility and, for a manager, who takes their reports. */
-export function exitSchema(joinDate: string, hasReports = false) {
-  return z
-    .object({
-      exitType: z.string().min(1, 'Choose an exit type'),
-      resignationDate: optionalDay,
-      exitDate: day,
-      reason: text(L.noteMax),
-      eligibleForRehire: z.boolean(),
-      handOverTo: z.string().refine((v) => v !== '' || !hasReports, MSG.handOverRequired),
-    })
-    .superRefine((v, ctx) => {
-      if (v.resignationDate && v.exitDate && v.exitDate < v.resignationDate) ctx.addIssue({ code: 'custom', path: ['exitDate'], message: MSG.lastDayBeforeResignation });
-      if (joinDate && v.exitDate && v.exitDate < joinDate) ctx.addIssue({ code: 'custom', path: ['exitDate'], message: MSG.lastDayBeforeJoining });
-    })
-    .transform((v) => strip({ exitType: v.exitType, resignationDate: blank(v.resignationDate), exitDate: v.exitDate, reason: blank(v.reason), eligibleForRehire: v.eligibleForRehire, handOverTo: blank(v.handOverTo) }));
-}
-
-export const reasonSchema = z.object({ reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)) });
-
-/** A rehire: the whole job from the new joining date (after the last working day), and why. What is left empty is cleared. */
-export function rehireSchema(lastWorkingDay: string | null) {
-  return z
-    .object({
-      job: jobSchema(false),
-      reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)),
-    })
-    .superRefine((v, ctx) => {
-      if (lastWorkingDay && v.job.joinDate <= lastWorkingDay) ctx.addIssue({ code: 'custom', path: ['job', 'joinDate'], message: MSG.rejoinAfterExit });
-    })
-    .transform((v) => {
-      const { email: _email, department = '', location = '', managerId = '', ...job } = v.job;
-      return strip({ ...job, department, location, managerId, reason: v.reason });
-    });
-}
-
-/** The bank dialog: the account and why it changes. */
-export function bankChangeSchema() {
-  return z
-    .object({ bank: bankSchema(true), reason: z.string().trim().min(3, MSG.reasonRequired).max(L.noteMax, MSG.tooLong(L.noteMax)) })
-    .transform((v) => ({ ...v.bank, reason: v.reason }));
-}
+export const exitSchema = (joinDate: string, hasReports = false) => y.object({
+  exitType: optional().required('Choose an exit type'),
+  resignationDate: day(),
+  exitDate: needed()
+    .test('resigned', MSG.lastDayBeforeResignation, function resigned(v) { return !(v < this.parent.resignationDate); })
+    .test('joined', MSG.lastDayBeforeJoining, (v) => !(v < joinDate)),
+  reason: optional(),
+  eligibleForRehire: y.boolean().required(),
+  handOverTo: hasReports ? optional().required(MSG.handOverRequired) : optional(),
+});

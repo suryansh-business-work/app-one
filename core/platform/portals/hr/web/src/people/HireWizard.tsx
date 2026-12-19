@@ -1,16 +1,13 @@
 /** Hire someone in steps: personal details, job, pay, bank and IDs, then a review. */
-import { KeyValues, SectionHeader, Wizard, check, formatMoney, type WizardStep, useChoices } from '@dashapp/platform-ui';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import { FormCheckbox, formatMoney, FormSelect, FormText, KeyValues, SectionHeader, useChoices, useSchemaForm, Wizard, type WizardStep } from '@dashapp/platform-ui';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { hrPost, text, useEvery, type Rec } from '../api.ts';
-import { Choice, Field } from '../common.tsx';
 import { contactLine } from './contact.ts';
-import { BankFields, JobFields, PersonalFields, useEmployees, useSettings } from './fields.tsx';
+import { BankFields, JobFields, PersonalFields, useEmployees, useFollowing, useSettings } from './fields.tsx';
 import { PayFields } from './PayLines.tsx';
-import { EMPTY_BANK, EMPTY_PERSONAL, bankSchema, codeSchema, emptyJob, emptyPay, hirePayErrors, hireSchema, jobSchema, payTotals, personalSchema, type HireValues } from './schemas.ts';
+import { EMPTY_BANK, EMPTY_PERSONAL, emptyPay, hireBody, hireSchema, payTotals, type HireValues } from './schemas.ts';
 
 const BY_NAME = { sort: { field: 'name', dir: 'asc' } } as const;
 
@@ -22,134 +19,99 @@ type Props = Readonly<{ org: string; email: string; onDone: (employee: Rec) => v
 export function HireWizard({ org, email, onDone, onCancel }: Props) {
   const employment = useChoices('employees', 'employmentType');
   const settings = useSettings(org);
-  const employees = useEmployees(org);
-  const [values, setValues] = useState<HireValues>(() => ({
-    employeeCode: '', personal: EMPTY_PERSONAL, job: { ...emptyJob(30), email, employmentType: employment.initial('full-time') }, includePay: true, pay: emptyPay('', 'hire'), bank: EMPTY_BANK,
-  }));
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const managers = useEmployees(org).filter((e) => e.values.status !== 'exited');
   const candidates = (useEvery(org, 'candidates', BY_NAME).data ?? []).filter(isOpen);
-  const [candidateId, setCandidateId] = useState('');
-  const set = <K extends keyof HireValues>(key: K, value: HireValues[K]) => setValues((v) => ({ ...v, [key]: value }));
+  const form = useSchemaForm(hireSchema(), {
+    defaultValues: {
+      ...EMPTY_PERSONAL, candidateId: '', employeeCode: '', email, jobTitle: '', department: '', location: '', managerId: '', employmentType: employment.initial('full-time'),
+      joinDate: '', probationEndDate: '', noticePeriodDays: '30', includePay: true, compensation: emptyPay('', 'hire'), bank: EMPTY_BANK,
+    } satisfies HireValues,
+    onSubmit: async (values) => onDone((await hrPost<{ employee: Rec }>(org, 'hire', hireBody(values))).employee),
+  });
+  const { setValue } = form;
+  useEffect(() => setValue('noticePeriodDays', String(settings.noticeDays)), [setValue, settings.noticeDays]);
+  // Pay starts on the joining date until someone chooses another day.
+  const joined = useFollowing(form, 'compensation.effectiveFrom', (day) => day);
+  const values = form.watch();
+
   /** Takes over what the candidate told us; what they left out stays as typed. */
   const takeOver = (id: string) => {
-    setCandidateId(id);
-    const c = candidates.find((x) => x.id === id);
-    if (!c) return;
-    setValues((v) => ({
-      ...v,
-      personal: { ...v.personal, name: text(c, 'name'), phone: text(c, 'phone') || v.personal.phone, personalEmail: text(c, 'email') || v.personal.personalEmail },
-      job: { ...v.job, jobTitle: text(c, 'role') || v.job.jobTitle },
-    }));
-  };
-  // Pay starts on the joining date until someone chooses another day.
-  const setJob = (job: HireValues['job']) => setValues((v) => ({
-    ...v, job, pay: v.pay.effectiveFrom === v.job.joinDate ? { ...v.pay, effectiveFrom: job.joinDate } : v.pay,
-  }));
-  const managers = employees.filter((e) => e.values.status !== 'exited');
-
-  // Each step checks its own group with the group's schema and shows the messages under its fields.
-  const stepCheck = (prefix: string, run: () => Record<string, string>) => () => {
-    const found = run();
-    setErrors((current) => {
-      const kept = Object.fromEntries(Object.entries(current).filter(([k]) => !k.startsWith(prefix)));
-      return { ...kept, ...Object.fromEntries(Object.entries(found).map(([k, v]) => [`${prefix}${k}`, v])) };
-    });
-    return Object.keys(found).length === 0;
+    const told = candidates.find((c) => c.id === id);
+    for (const [name, key] of [['name', 'name'], ['phone', 'phone'], ['personalEmail', 'email'], ['jobTitle', 'role']] as const) {
+      if (told && text(told, key)) setValue(name, text(told, key), { shouldValidate: name in form.errors });
+    }
   };
 
   const steps: WizardStep[] = [
     {
       label: 'Personal',
+      fields: ['candidateId', 'employeeCode', ...Object.keys(EMPTY_PERSONAL)],
       content: (
-        <Stack spacing={1.5}>
+        <Stack spacing={2}>
           {candidates.length > 0 && (
-            <Choice label="From a candidate" value={candidateId} onChange={takeOver} allowEmpty="No candidate" help="Fills in what they told us, and marks them as hired."
-              options={candidates.map((c) => [c.id, [text(c, 'name'), text(c, 'role')].filter(Boolean).join(', ')])} />
+            <FormSelect name="candidateId" label="From a candidate" none="No candidate" hint="Fills in what they told us, and marks them as hired." onChange={takeOver}
+              options={candidates.map((c) => ({ value: c.id, label: [text(c, 'name'), text(c, 'role')].filter(Boolean).join(', ') }))} />
           )}
-          <Field label="Employee code" value={values.employeeCode} onChange={(v) => set('employeeCode', v)} error={errors.employeeCode}
-            help={settings.nextCode ? `Leave empty to use the next code, ${settings.nextCode}.` : 'Leave empty to use the next code.'} />
-          <PersonalFields value={values.personal} onChange={(v) => set('personal', v)} errors={errors} prefix="personal." />
+          <FormText name="employeeCode" label="Employee code" hint={settings.nextCode ? `Leave empty to use the next code, ${settings.nextCode}.` : 'Leave empty to use the next code.'} />
+          <PersonalFields />
         </Stack>
       ),
-      validate: () => {
-        const code = stepCheck('', (): Record<string, string> => {
-          const [message] = Object.values(check(codeSchema, values.employeeCode).errors);
-          return message ? { employeeCode: message } : {};
-        })();
-        const personal = stepCheck('personal.', () => check(personalSchema(), values.personal).errors)();
-        return code && personal;
-      },
     },
     {
       label: 'Job',
-      content: (
-        <Stack spacing={1.5}>
-          <JobFields value={values.job} onChange={setJob} errors={errors} prefix="job." managers={managers}
-            departments={settings.departments} locations={settings.locations} withEmail />
-        </Stack>
-      ),
-      validate: stepCheck('job.', () => check(jobSchema(true), values.job).errors),
+      fields: ['email', 'jobTitle', 'department', 'location', 'managerId', 'employmentType', 'joinDate', 'probationEndDate', 'noticePeriodDays'],
+      content: <Stack spacing={2}><JobFields managers={managers} departments={settings.departments} locations={settings.locations} withEmail withJoinDate onJoined={joined} /></Stack>,
     },
     {
       label: 'Pay',
       optional: true,
+      fields: ['includePay', 'compensation'],
       content: (
-        <Stack spacing={1.5}>
+        <Stack spacing={2}>
           <Typography variant="body2" color="text.secondary">Add pay now or later from their profile.</Typography>
-          <FormControlLabel control={<Checkbox checked={values.includePay} onChange={(e) => set('includePay', e.target.checked)} />} label="Add pay now" />
-          {values.includePay && <PayFields value={values.pay} onChange={(v) => set('pay', v)} errors={errors} prefix="pay." template={settings.template} hideReason />}
+          <FormCheckbox name="includePay" label="Add pay now" />
+          {values.includePay && <PayFields at="compensation." template={settings.template} />}
         </Stack>
       ),
-      validate: stepCheck('pay.', () => (values.includePay ? hirePayErrors(values.pay, values.job.joinDate) : {})),
     },
     {
       label: 'Bank & IDs',
       optional: true,
+      fields: ['bank'],
       content: (
-        <Stack spacing={1.5}>
+        <Stack spacing={2}>
           <Typography variant="body2" color="text.secondary">Optional — HR can add these later.</Typography>
-          <BankFields value={values.bank} onChange={(v) => set('bank', v)} errors={errors} prefix="bank." />
+          <BankFields at="bank." />
         </Stack>
       ),
-      validate: stepCheck('bank.', () => check(bankSchema(false), values.bank).errors),
     },
-    {
-      label: 'Review',
-      content: <Review values={values} managerName={managers.find((m) => m.id === values.job.managerId)?.values.name as string | undefined} />,
-    },
+    { label: 'Review', content: <Review values={values} managerName={text(managers.find((m) => m.id === values.managerId), 'name')} /> },
   ];
-
-  const submit = async () => {
-    // Every step checked its own group before the review, so the whole hire parses here.
-    const answer = await hrPost<{ employee: Rec }>(org, 'hire', { ...hireSchema().parse(values), ...(candidateId && { candidateId }) });
-    onDone(answer.employee);
-  };
 
   return (
     <Stack spacing={2}>
       <SectionHeader title="Add employee" description="Hire someone: their details, job and pay. They get the Employee portal as soon as you save." />
-      <Wizard steps={steps} submitLabel="Hire employee" onSubmit={submit} onCancel={onCancel} />
+      <Wizard steps={steps} submitLabel="Hire employee" form={form} onCancel={onCancel} />
     </Stack>
   );
 }
 
-function Review({ values, managerName }: Readonly<{ values: HireValues; managerName?: string }>) {
+function Review({ values, managerName }: Readonly<{ values: HireValues; managerName: string }>) {
   const employment = useChoices('employees', 'employmentType');
-  const totals = payTotals(values.pay.lines);
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2}>
       <Typography variant="body2" color="text.secondary">Check the details, then hire.</Typography>
       <KeyValues items={[
-        ['Name', values.personal.name],
-        ['Work email', values.job.email],
+        ['Name', values.name],
+        ['Work email', values.email],
         ['Employee code', values.employeeCode.toUpperCase() || 'Next in sequence'],
-        ['Job title', values.job.jobTitle],
-        ['Department', values.job.department],
-        ['Emergency contact', contactLine(values.personal)],
-        ['Reports to', managerName ?? ''],
-        ['Employment type', employment.label(values.job.employmentType)],
-        ['Date of joining', values.job.joinDate],
-        ['Pay', values.includePay ? `${formatMoney(totals.gross)} gross a month, from ${values.pay.effectiveFrom}` : 'No pay yet'],
+        ['Job title', values.jobTitle],
+        ['Department', values.department],
+        ['Emergency contact', contactLine(values)],
+        ['Reports to', managerName],
+        ['Employment type', employment.label(values.employmentType)],
+        ['Date of joining', values.joinDate],
+        ['Pay', values.includePay ? `${formatMoney(payTotals(values.compensation.lines).gross)} gross a month, from ${values.compensation.effectiveFrom}` : 'No pay yet'],
         ['Bank account', values.bank.accountNumber ? `${values.bank.accountName} · ${values.bank.ifsc.toUpperCase()}` : 'No bank details yet'],
       ]} />
     </Stack>

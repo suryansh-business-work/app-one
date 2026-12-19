@@ -2,6 +2,7 @@
 //! manager's answer is for HR to read.
 
 use crate::notices::{self, Notice};
+use crate::people;
 use crate::rules::{self, Booked, LeaveInput, TeamDecision, same_email, text};
 use crate::store::{self, Me, clash, refuse, status_is};
 use crate::team::{self, answers_for};
@@ -26,12 +27,7 @@ pub struct Costed {
 
 async fn cost(me: &Me<'_>, input: &LeaveInput, need_summary: bool) -> ApiResult<Costed> {
     let dates = rules::check_leave(input, need_summary).map_err(ApiError::invalid)?;
-    let rules = store::work_rules(me.records, me.org).await?;
-    let holidays = rules::holidays_between(
-        &store::holiday_values(me.records, me.org).await?,
-        &dates.start,
-        &dates.end,
-    );
+    let (rules, holidays) = people::days_of(me, &dates.start, &dates.end).await?;
     let keys: Vec<String> = holidays.iter().map(|h| h.0.clone()).collect();
     let days = rules::request_days(&dates, &rules, &keys);
     Ok(Costed {
@@ -64,6 +60,10 @@ async fn check(me: &Me<'_>, c: &Costed, profile: &RecordView) -> ApiResult<()> {
             return Err(refuse(format!("{name} cannot be taken as a half day")));
         }
         _ => {}
+    }
+    let here = people::of(me.records, me.org, me.email).await?;
+    if here.not_offered().contains(&c.dates.leave_type) {
+        return Err(refuse(format!("{name} is not offered where you work")));
     }
     rules::check_window(
         &c.dates,

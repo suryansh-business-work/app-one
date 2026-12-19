@@ -5,13 +5,13 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Balance, Profile as ProfileData, Rec } from '../api.ts';
-import { HR, M, admin, asha, page, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, page, settings } from '../fixtures.ts';
 import { Profile } from './Profile.tsx';
 
 const PROFILE = `${HR}/employees/e1/profile`;
 const base = (employee: Rec = asha, patch: Partial<ProfileData> = {}): ProfileData => ({
   employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [],
-  manager: null, reports: [], seats: [], ...patch,
+  manager: null, reports: [], seats: [], details, ...patch,
 });
 const routes = (p: ProfileData) => ({ [`GET ${PROFILE}`]: p, [`GET ${HR}/settings`]: { settings }, [`GET ${M('employees')}`]: page([asha]) });
 const open = (canAct = true) => renderPage(<Profile org="acme" id="e1" canAct={canAct} onBack={() => undefined} />, admin);

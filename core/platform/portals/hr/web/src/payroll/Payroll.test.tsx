@@ -1,9 +1,10 @@
 import { formatDateTime } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HR, admin, member } from '../fixtures.ts';
+import { plan } from './fixtures.ts';
 import { Payroll } from './Payroll.tsx';
 import { blockingLines, matching } from './parts.tsx';
 
@@ -43,16 +44,17 @@ describe('Payroll runs', () => {
       [`GET ${HR}/payroll/runs`]: { runs: [], dueMonths: [] },
       [`POST ${HR}/payroll/runs`]: { status: 201, body: { run: draft, lines: [] } },
       [`GET ${RUN}`]: { run: draft, lines: [] },
+      [`GET ${HR}/payroll/plan`]: (call: { query: URLSearchParams }) => plan(call.query.get('month')!),
     });
     open();
     expect(await screen.findByText('No payroll has been prepared yet.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Prepare payroll' }));
     const dialog = screen.getByRole('dialog');
-    const month = within(dialog).getByLabelText('Month');
+    const month = within(dialog).getByLabelText(/^Month/);
     await userEvent.clear(month);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Prepare' }));
-    expect(within(dialog).getByText('Choose a month')).toBeInTheDocument();
-    await userEvent.type(month, '2026-12');
+    expect(within(dialog).getByRole('button', { name: 'Prepare' })).toBeDisabled();
+    fireEvent.change(month, { target: { value: '2026-12' } });
+    expect(await within(dialog).findByText('1 of 1')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Prepare' }));
     expect(await screen.findByText('Payroll for December 2026')).toBeInTheDocument();
     expect(api.to(`POST ${HR}/payroll/runs`)[0]!.body).toEqual({ month: '2026-12' });
@@ -135,7 +137,7 @@ describe('Payroll runs', () => {
     await userEvent.type(within(dialog).getByLabelText('Label'), 'Laptop damage');
     await userEvent.click(within(dialog).getByLabelText('Type'));
     await userEvent.click(screen.getByRole('option', { name: 'Deduction' }));
-    await userEvent.type(within(dialog).getByLabelText('Amount (INR)'), '2500.50');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '2500.50');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     await vi.waitFor(() => expect(api.to(`POST ${HR}/payroll/lines/l1/adjustments`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/payroll/lines/l1/adjustments`)[0]!.body).toEqual({ label: 'Laptop damage', kind: 'deduction', amount: 2500.5 });

@@ -5,13 +5,13 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile as ProfileData, Rec } from '../api.ts';
-import { HR, M, admin, asha, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const SLOW = 30_000;
 const bare = record({ name: 'default' }, { id: 's1' });
 const profile = (employee: Rec = asha): ProfileData => ({
-  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [],
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [], details,
 });
 const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
 const dialog = () => screen.getByRole('dialog');

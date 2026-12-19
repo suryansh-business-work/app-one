@@ -33,6 +33,7 @@ pub async fn before_write(records: &Records, draft: &mut Draft) -> ApiResult<()>
         "attendance" => check_attendance(records, draft, &mut c).await?,
         "reviews" => check_review(records, draft, &mut c).await?,
         "candidates" => check_candidate(draft, &mut c),
+        "holidays" => check_holiday(draft, &mut c),
         _ => {}
     }
     c.done()
@@ -76,6 +77,30 @@ async fn check_person(
         None => c.fail(key, NOBODY),
     }
     Ok(())
+}
+
+/// The kind says whether a holiday is optional (and the other way round where only that is sent). Regions and cities
+/// need their country.
+fn check_holiday(draft: &mut Draft, c: &mut Check) {
+    let was_optional = draft
+        .current
+        .as_ref()
+        .is_some_and(|r| b(&r.values, "optional"));
+    let optional = b(&draft.values, "optional");
+    let same_kind = draft.text("kind") == draft.was("kind") || draft.text("kind").is_empty();
+    if same_kind && (optional != was_optional || draft.text("kind").is_empty()) {
+        let kind = if optional { "optional" } else { "public" };
+        draft.values.insert("kind".into(), json!(kind));
+    }
+    let optional = draft.text("kind") != "public";
+    draft.values.insert("optional".into(), json!(optional));
+    let empty = |key: &str| {
+        let list = draft.values.get(key).and_then(Value::as_array);
+        list.is_none_or(Vec::is_empty)
+    };
+    if empty("countries") && !(empty("regions") && empty("cities")) {
+        c.fail("countries", "Choose the country of these places");
+    }
 }
 
 fn range(c: &mut Check, v: &Map<String, Value>, key: &str, max: f64) {

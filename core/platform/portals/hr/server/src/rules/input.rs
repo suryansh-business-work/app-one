@@ -134,6 +134,22 @@ pub fn is_pan(s: &str) -> bool {
 pub fn is_uan(s: &str) -> bool {
     s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit())
 }
+/// A time of the day: 09:30.
+pub fn is_clock(s: &str) -> bool {
+    let Some((h, m)) = s.split_once(':') else {
+        return false;
+    };
+    let two =
+        |part: &str, below: u32| part.len() == 2 && part.parse::<u32>().is_ok_and(|n| n < below);
+    two(h, 24) && two(m, 60)
+}
+/// A web address that can be opened.
+pub fn is_link(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    s.len() <= 500 && !s.contains(char::is_whitespace) && rest.is_some_and(|r| r.len() > 2)
+}
 pub fn is_month(s: &str) -> bool {
     portal_engine::calendar::parse_month(s).is_some() && s.len() == 7
 }

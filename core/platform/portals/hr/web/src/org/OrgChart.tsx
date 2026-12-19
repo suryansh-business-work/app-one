@@ -1,5 +1,5 @@
-/** The org chart: one team as a tree of seats, and all teams in a table. `?structure=` opens a team, `?seat=` a seat in it. */
-import { SectionHeader, UrlTabs } from '@dashapp/platform-ui';
+/** The org chart: one team as a tree of seats, all teams in a table, and who reports to whom. `?structure=` opens a team, `?seat=` a seat in it. */
+import { Empty, SectionHeader, UrlTabs } from '@dashapp/platform-ui';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { text, useEvery, type Rec } from '../api.ts';
 import { Choice, Loaded, NoAccess, useHr } from '../common.tsx';
+import { Reporting } from './Reporting.tsx';
 import { Seats } from './Seats.tsx';
 import { ShareDialog } from './ShareDialog.tsx';
 import { RemoveTeamDialog, TeamDialog } from './TeamDialogs.tsx';
@@ -27,14 +28,13 @@ export function OrgChart({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="The seats each team has, filled or open, who reports to whom and what they cost."
         actions={<Button variant="outlined" color="inherit" onClick={() => setCreating(true)}>New team structure</Button>} />
       <Loaded state={teams}>
-        {(all) => all.length === 0
-          ? <Typography color="text.secondary">No team structures yet. Create one to start the org chart.</Typography>
-          : (
-            <UrlTabs label="Org chart" items={[
-              { value: 'chart', label: 'Chart', content: <Chart org={org} teams={all} onOpen={open} reload={teams.reload} /> },
-              { value: 'teams', label: 'All teams', content: <Teams org={org} onOpen={open} /> },
-            ]} />
-          )}
+        {(all) => (
+          <UrlTabs label="Org chart" items={[
+            { value: 'chart', label: 'Chart', content: all.length === 0 ? <Empty>No team structures yet. Create one to start the org chart.</Empty> : <Chart org={org} teams={all} onOpen={open} reload={teams.reload} /> },
+            { value: 'teams', label: 'All teams', content: <Teams org={org} onOpen={open} />, disabled: all.length === 0 },
+            { value: 'reporting', label: 'Reporting lines', content: <Reporting org={org} /> },
+          ]} />
+        )}
       </Loaded>
       {creating && <TeamDialog org={org} onClose={() => setCreating(false)} onDone={(rec) => { setCreating(false); teams.reload(); open(rec.id); }} />}
     </Stack>
@@ -52,7 +52,7 @@ function Chart({ org, teams, onOpen, reload }: Readonly<{ org: string; teams: Re
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
         <Box sx={{ width: { sm: 360 } }}>
           <Choice label="Team structure" value={team.id} onChange={onOpen}
-            options={teams.map((s) => [s.id, `${text(s, 'name')}${s.values.active === false ? ' (not current)' : ''}`])} />
+            options={teams.map((s) => ({ value: s.id, label: `${text(s, 'name')}${s.values.active === false ? ' (not current)' : ''}` }))} />
         </Box>
         <Button color="inherit" onClick={() => setDialog('edit')}>Edit team</Button>
         <Button color="inherit" onClick={() => setDialog('share')}>Share</Button>

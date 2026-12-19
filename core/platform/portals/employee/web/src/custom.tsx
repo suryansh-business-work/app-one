@@ -8,6 +8,7 @@ import { Home } from './Home.tsx';
 import { Leave } from './Leave.tsx';
 import { MyRecord } from './MyRecord.tsx';
 import { Notices, NoticesBell } from './Notices.tsx';
+import { People } from './People.tsx';
 import { Payslips } from './Payslips.tsx';
 import { Requests } from './Requests.tsx';
 import { Salary } from './Salary.tsx';
@@ -31,6 +32,7 @@ export const custom: CustomSections = {
   goals: Goals,
   reviews: Reviews,
   trainings: Trainings,
+  people: People,
   team: TeamPage,
   'hand-over': HandOver,
   requests: Requests,

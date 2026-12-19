@@ -1,10 +1,9 @@
-import { check } from '@dashapp/platform-ui';
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { HR, M, admin, asha, member, page } from '../fixtures.ts';
-import { BankRequests, bankDecisionSchema, masked } from './BankRequests.tsx';
+import { BankRequests, masked } from './BankRequests.tsx';
 
 const waiting = record({
   employee: 'asha@acme.com', employeeName: 'Asha Rao', accountName: 'Asha Rao', accountNumber: '•••• 5544', ifsc: 'ICIC0000001', bankName: 'ICICI',
@@ -17,11 +16,9 @@ const routes = { [`GET ${M('bank-requests')}`]: page([decided, waiting]), [`GET 
 const open = (path = '/o/acme') => renderPage(<BankRequests title="Bank changes" />, { ...admin, path });
 
 describe('Bank changes', () => {
-  it('masks account numbers and declines only with a reason', () => {
+  it('masks account numbers', () => {
     expect(masked('998877665544')).toBe('••••5544');
     expect(masked('123')).toBe('123');
-    expect(check(bankDecisionSchema, { approve: false, note: '' }).errors).toEqual({ note: 'Say why the request is rejected' });
-    expect(check(bankDecisionSchema, { approve: true, note: '' }).value).toEqual({ approve: true });
   });
 
   it('lists the waiting change first with the account masked', async () => {

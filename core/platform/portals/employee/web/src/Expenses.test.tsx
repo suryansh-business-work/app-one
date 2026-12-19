@@ -43,7 +43,7 @@ describe('Expenses', () => {
     expect(await within(dialog).findByText('Say what the money was spent on')).toBeInTheDocument();
     expect(within(dialog).getByText('Enter an amount greater than 0')).toBeInTheDocument();
     await userEvent.type(within(dialog).getByLabelText('What was it for'), 'Client lunch');
-    await userEvent.type(within(dialog).getByLabelText('Amount (₹)'), '1200');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '1200');
     await userEvent.type(within(dialog).getByLabelText('Paid to'), 'Cafe One');
     await userEvent.click(within(dialog).getByLabelText('Paid with'));
     await userEvent.click(screen.getByRole('option', { name: 'UPI' }));
@@ -60,7 +60,7 @@ describe('Expenses', () => {
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
-    const amount = within(dialog).getByLabelText('Amount (₹)');
+    const amount = within(dialog).getByLabelText('Amount');
     await userEvent.clear(amount);
     await userEvent.type(amount, '1350');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -88,7 +88,7 @@ describe('Expenses', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Edit expense claim' })).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Amount (₹)')).toHaveValue(null);
+    expect(within(dialog).getByLabelText('Amount')).toHaveValue('');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.to(`PUT ${MODULE}/e4`)).toHaveLength(0);

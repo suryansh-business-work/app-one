@@ -7,6 +7,7 @@ import { HR, admin } from '../fixtures.ts';
 import { Settings } from './Settings.tsx';
 
 const SLOW = 30_000;
+const line = (n: number) => within(screen.getByRole('group', { name: `Line ${n}` }));
 const open = () => renderPage(<Settings title="Settings" />, admin);
 const bare = record({ name: 'default' }, { id: 's1', version: 1 });
 const pick = async (field: HTMLElement, option: string) => {
@@ -24,15 +25,13 @@ describe('HR settings, more', () => {
     const api = mockApi({ [`GET ${HR}/settings`]: { settings: bare }, [`PUT ${HR}/settings`]: { settings: bare } });
     open();
     expect(await screen.findByLabelText('Code prefix')).toHaveValue('EMP');
-    expect(screen.getByText('No departments yet.')).toBeInTheDocument();
-    expect(screen.getByText('No locations yet.')).toBeInTheDocument();
-    expect(screen.getByText('No template lines.')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Line 1' })).not.toBeInTheDocument();
     expect(screen.getByText('January')).toBeInTheDocument();
     expect(screen.getByText('In the same month')).toBeInTheDocument();
 
     await retype('Code prefix', '');
-    await retype('Next code number', '');
     await retype('Digits in the code', '');
+    await retype('Next code number', '');
     expect(screen.getByText('The next hire gets EMP-0001.')).toBeInTheDocument();
     await retype('Code prefix', 'hr');
     await retype('Digits in the code', '3');
@@ -41,15 +40,9 @@ describe('HR settings, more', () => {
 
     await retype('Notice period (days)', '45');
     await retype('Probation (months)', '3');
-    await userEvent.click(screen.getByRole('button', { name: 'Add Departments' }));
-    expect(screen.getByText('No departments yet.')).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Add to departments'), 'Ops{Enter}');
-    await userEvent.type(screen.getByLabelText('Add to departments'), 'Ops{Enter}');
-    await userEvent.type(screen.getByLabelText('Add to departments'), 'Legal{Enter}');
-    const departments = screen.getByLabelText('Departments');
-    expect(within(departments).getAllByText('Ops')).toHaveLength(1);
-    await userEvent.click(within(within(departments).getByText('Legal').closest('.MuiChip-root') as HTMLElement).getByTestId('CancelIcon'));
-    expect(within(departments).queryByText('Legal')).not.toBeInTheDocument();
+    await retype('Working hours a day', '7.5');
+    await pick(screen.getByLabelText('Country'), 'United Kingdom');
+    await retype('Payroll of a month opens on day', '25');
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'Sunday' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'A manager’s answer decides leave' }));
@@ -65,7 +58,7 @@ describe('HR settings, more', () => {
     await retype('Draft the run (days before)', '3');
 
     await userEvent.click(screen.getByRole('button', { name: 'Add template line' }));
-    await userEvent.type(screen.getByLabelText('Line 1 name'), 'Basic');
+    await userEvent.type(line(1).getByLabelText(/^Name/), 'Basic');
     await userEvent.click(screen.getByRole('checkbox', { name: 'Linked to targets' }));
     await pick(screen.getByLabelText('Kind'), 'Deduction');
     expect(screen.getByRole('checkbox', { name: 'Linked to targets' })).not.toBeChecked();
@@ -76,7 +69,7 @@ describe('HR settings, more', () => {
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect(api.to(`PUT ${HR}/settings`)[0]!.body).toEqual({
       values: {
-        codePrefix: 'HR', codeDigits: 3, nextCode: 7, defaultNoticeDays: 45, probationMonths: 3, departments: ['Ops'], locations: [],
+        codePrefix: 'HR', codeDigits: 3, nextCode: 7, defaultNoticeDays: 45, probationMonths: 3, hoursPerDay: 7.5, country: 'gb', runFromDay: 25,
         weeklyOffDays: ['sun'], leaveYearStartMonth: '4', backdateDays: 10, trackingStartYear: 2024, payTiming: 'next-month', payDay: 5, draftLeadDays: 3, autoDraft: false, managerDecides: true,
         timeZone: 'Europe/London', targetReminders: true, targetRemindBefore: 5, targetRemindAfter: 0,
         salaryTemplate: JSON.stringify([{ label: 'Basic', kind: 'earning', amount: 25000 }]),
@@ -128,11 +121,11 @@ describe('HR settings, more', () => {
     await pick(screen.getAllByLabelText('Worked out as')[1]!, 'Balance of CTC');
     expect(screen.getByLabelText('Amount')).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Add template line' }));
-    await userEvent.type(screen.getByLabelText('Line 3 name'), 'Bonus');
+    await userEvent.type(line(3).getByLabelText(/^Name/), 'Bonus');
     await pick(screen.getAllByLabelText('Worked out as')[2]!, 'Balance of CTC');
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Only one line can take the balance, and it must be an earning')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Remove template line 3' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Line 3' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
     expect(JSON.parse((api.to(`PUT ${HR}/settings`)[0]!.body as { values: { salaryTemplate: string } }).values.salaryTemplate)).toEqual([

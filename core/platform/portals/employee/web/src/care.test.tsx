@@ -64,7 +64,7 @@ describe('Joining and leaving', () => {
       steps: [step, { ...step, key: 's2', label: 'Order a laptop', owner: 'it', done: true, note: 'On your desk' }, { ...step, key: 's3', label: 'Say hello', owner: 'manager', due: '2026-06-20' }, { ...step, key: 's4', label: 'Get a badge', owner: 'guard', due: '2026-06-20' }],
     }],
     team: [{ checklist: 'c9', title: 'First week', employeeName: 'Ravi Kumar', key: 'm1', label: 'Plan the first day', due: '2026-06-01', late: true }, { checklist: 'c8', title: 'Goodbye', employeeName: null, key: 'm2', label: 'Plan the handover', due: '2026-06-30', late: false }],
-    leaving: { lastDay: '2026-06-30', daysLeft: 20 },
+    leaving: { lastDay: '2026-06-30', daysLeft: 20 }, exit: { stage: 'notice', resignedOn: '2026-05-31', lastDay: '2026-06-30' },
     held: ['Laptop', 'Badge'],
   };
 
@@ -80,6 +80,8 @@ describe('Joining and leaving', () => {
     await waitFor(() => expect(api.to(`GET ${ME}/checklists`)).toHaveLength(2));
     expect(api.to(`POST ${ME}/checklists/c1/steps/s1`)[0]!.body).toEqual({ done: true });
 
+    expect(screen.getByText('Serving notice')).toBeInTheDocument();
+    expect(screen.getByText(formatDate('2026-05-31'))).toBeInTheDocument();
     expect(screen.getByText(`For Ravi Kumar · was due ${formatDate('2026-06-01')}`)).toBeInTheDocument();
     expect(screen.getByText(`For Goodbye · due ${formatDate('2026-06-30')}`)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Done: Plan the first day' }));
@@ -97,9 +99,10 @@ describe('Joining and leaving', () => {
     expect(screen.getByRole('checkbox', { name: 'Sign the contract' })).not.toBeChecked();
     expect(screen.queryByText('For your team')).not.toBeInTheDocument();
     unmount();
-    api.set(`GET ${ME}/checklists`, { today: '2026-06-10', items: [], team: [], leaving: null, held: [] });
+    api.set(`GET ${ME}/checklists`, { today: '2026-06-10', items: [], team: [], leaving: null, held: [], exit: { stage: 'resigned', resignedOn: null, lastDay: null } });
     page(<Checklists title="Joining and leaving" />);
     expect(await screen.findByText('You have no checklist.')).toBeInTheDocument();
+    expect(screen.getByText('HR sets it when it approves')).toBeInTheDocument();
   });
 });
 

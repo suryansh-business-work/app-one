@@ -1,5 +1,5 @@
 /** Words for the values HR records keep (the options of portal.json, with the tone their chips take). */
-import type { Choices, Tone } from '@dashapp/platform-ui';
+import type { FormOption, Tone } from '@dashapp/platform-ui';
 
 type Labels = Record<string, string>;
 export const label = (labels: Labels, value: unknown): string => (typeof value === 'string' && labels[value]) || (typeof value === 'string' ? value : '');
@@ -75,7 +75,5 @@ export const WEEKDAYS: Array<[string, string]> = [['mon', 'Monday'], ['tue', 'Tu
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const PAY_TIMING: Labels = { 'same-month': 'In the same month', 'next-month': 'In the next month' };
 
-export const options = (labels: Labels): Array<[string, string]> => Object.entries(labels);
-
-/** An organization's choices (`useChoices`) as `Choice` takes them, with the value the form already has. */
-export const choicesOf = (choices: Choices, current = ''): Array<[string, string]> => choices.offered(current).map((o) => [o.value, o.label]);
+/** The words as the choices of a form or a filter. */
+export const picks = (labels: Labels): FormOption[] => Object.entries(labels).map(([value, label]) => ({ value, label }));

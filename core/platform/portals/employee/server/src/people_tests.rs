@@ -21,27 +21,34 @@ const RAVI: &str = "ravi@acme.com";
 const MEERA: &str = "meera@acme.com";
 
 impl World {
-    async fn day(&self) -> String {
+    pub async fn day(&self) -> String {
         today(&self.h.records, ORG).await
     }
 
-    async fn post(&self, who: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    pub async fn post(&self, who: &str, path: &str, body: Value) -> (StatusCode, Value) {
         self.call(who, Method::POST, path, Some(body)).await
     }
 
-    async fn see(&self, who: &str, path: &str) -> Value {
+    pub async fn see(&self, who: &str, path: &str) -> Value {
         let (s, v) = self.call(who, Method::GET, path, None).await;
         assert_eq!(s, OK, "{path}: {v}");
         v
     }
 
     /// An event about record `id` of another portal, sent twice as a queue may do.
-    async fn hears(&self, kind: &str, id: &str, changed: &[&str], values: Value) {
+    pub async fn hears(&self, kind: &str, id: &str, changed: &[&str], values: Value) {
         self.hears_from(kind, "hr@acme.com", id, changed, values)
             .await;
     }
 
-    async fn hears_from(&self, kind: &str, by: &str, id: &str, changed: &[&str], values: Value) {
+    pub async fn hears_from(
+        &self,
+        kind: &str,
+        by: &str,
+        id: &str,
+        changed: &[&str],
+        values: Value,
+    ) {
         let portal = kind.split('.').next().unwrap();
         let data = json!({ "id": id, "title": values["title"], "changed": changed, "source": null, "values": values });
         let ev = Envelope::new(kind, portal, ORG, by, 0, data);
@@ -50,7 +57,7 @@ impl World {
     }
 
     /// The fields that a refused form names.
-    async fn refused(&self, who: &str, path: &str, body: Value, fields: &[&str]) {
+    pub async fn refused(&self, who: &str, path: &str, body: Value, fields: &[&str]) {
         let (s, v) = self.post(who, path, body).await;
         assert_eq!(s, WRONG, "{path}: {v}");
         for f in fields {
@@ -58,7 +65,7 @@ impl World {
         }
     }
 
-    async fn says(&self, who: &str, part: &str) -> usize {
+    pub async fn says(&self, who: &str, part: &str) -> usize {
         let all = self.told(who).await;
         all.iter().filter(|s| s.contains(part)).count()
     }

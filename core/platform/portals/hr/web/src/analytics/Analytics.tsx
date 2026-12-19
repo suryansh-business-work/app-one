@@ -12,12 +12,12 @@ import { hrApi, type Analytics as Answer, type Counted } from '../api.ts';
 import { Choice, Loaded, NoAccess, useHr, useParam } from '../common.tsx';
 import { BANK_STATUS, LEAVE_STATUS, TENURE, label } from '../labels.ts';
 
-const PERIODS: Array<[string, string]> = [['30', 'Last 30 days'], ['90', 'Last 90 days'], ['180', 'Last 180 days'], ['365', 'Last 365 days']];
+const PERIODS = ['30', '90', '180', '365'].map((value) => ({ value, label: `Last ${value} days` }));
 
 export function Analytics({ title }: Readonly<{ title: string }>) {
   const { org, canAct } = useHr();
   const [asked, setAsked] = useParam('days');
-  const days = PERIODS.some(([d]) => d === asked) ? asked! : '90';
+  const days = PERIODS.some((p) => p.value === asked) ? asked! : '90';
   const state = useApi<Answer>(canAct ? hrApi(org, `analytics?days=${days}`) : null);
   if (!canAct) return <Stack spacing={2}><SectionHeader title={title} /><NoAccess /></Stack>;
   return (

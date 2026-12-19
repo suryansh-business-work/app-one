@@ -347,12 +347,7 @@ mod tests {
                 "2026-06-11T10:00:00Z",
                 json!({ "status": "pending" }),
             )],
-            data: LeaveData {
-                types: vec![],
-                holidays: vec![],
-                leave: vec![],
-                adjustments: vec![],
-            },
+            data: LeaveData::default(),
             settings: Settings::from(&record("s", "", json!({}))),
             today: "2026-06-30".into(),
         }

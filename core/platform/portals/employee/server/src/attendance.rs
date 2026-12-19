@@ -151,12 +151,7 @@ pub async fn month(me: &Me<'_>, month: Option<String>) -> ApiResult<Value> {
             })
         })
         .collect();
-    let rules = store::work_rules(me.records, me.org).await?;
-    let holidays = rules::holidays_between(
-        &store::holiday_values(me.records, me.org).await?,
-        &from,
-        &to,
-    );
+    let (rules, holidays) = crate::people::days_of(me, &from, &to).await?;
     let days: Vec<Value> = holidays
         .iter()
         .map(|(date, name, optional)| json!({ "date": date, "name": name, "optional": optional }))

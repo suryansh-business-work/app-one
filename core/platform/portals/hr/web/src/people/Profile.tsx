@@ -2,6 +2,7 @@
 import { Card, KeyValues, StatusChip, UrlTabs, dates, errorMessage, formatDate, formatDateTime, formatMoney, sectionPath, useApi, useChoices } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
+import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -18,11 +19,14 @@ import { Loaded } from '../common.tsx';
 import { RevealNumber } from '../bank/Reveal.tsx';
 import { AdjustDialog } from '../leave/AdjustDialog.tsx';
 import { BalanceTable } from '../leave/BalanceTable.tsx';
-import { HISTORY, LEAVE_STATUS, LEAVE_TONE, JOB_REASON, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, label } from '../labels.ts';
+import { HISTORY, LEAVE_STATUS, LEAVE_TONE, JOB_REASON, LINE_KIND, PAY_REASON, STATUS, STATUS_TONE, WEEKDAYS, label } from '../labels.ts';
 import { BankDialog, CancelExitDialog, ExitDialog, JobDialog, PayDialog, PersonalDialog, RehireDialog } from './dialogs.tsx';
+import { AboutDialog, WorkDialog } from './DetailDialogs.tsx';
+import { WORK_FROM, WORK_TIME, type Details } from './details.ts';
 import { useEmployees, useSettings } from './fields.tsx';
+import { photoUrl } from './photo.ts';
 
-type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | null;
+type Dialog = 'personal' | 'job' | 'pay' | 'bank' | 'exit' | 'cancel-exit' | 'rehire' | 'adjust' | 'work' | 'about' | null;
 
 /** Someone else's name, opening their profile. */
 const PersonLink = ({ id, name }: Readonly<{ id: string; name: string }>) => <Link component={RouterLink} to={`?employee=${encodeURIComponent(id)}`}>{name}</Link>;
@@ -55,6 +59,7 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
   return (
     <Stack spacing={2}>
       <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Avatar src={photoUrl(org, e.id, profile.details.photo)} alt="" aria-hidden sx={{ width: 56, height: 56 }}>{text(e, 'name').slice(0, 1)}</Avatar>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h1">{text(e, 'name')}</Typography>
           <Typography variant="body2" color="text.secondary">
@@ -69,6 +74,8 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
           {status !== 'exited' && <>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('personal')}>Edit personal details</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('job')}>Change job</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('work')}>Work arrangement</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('about')}>Photo and bio</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('pay')}>Revise pay</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('bank')}>Edit bank details</Button>
             <Button size="small" variant="outlined" color="inherit" onClick={() => setDialog('adjust')}>Adjust leave</Button>
@@ -89,6 +96,8 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
       ]} />
 
       {dialog === 'personal' && <PersonalDialog {...base} />}
+      {dialog === 'work' && <WorkDialog {...base} details={profile.details} />}
+      {dialog === 'about' && <AboutDialog {...base} details={profile.details} />}
       {dialog === 'job' && <JobDialog {...base} {...lists} />}
       {dialog === 'pay' && settingsReady && <PayDialog {...base} template={settings.template} revisions={profile.compensation} />}
       {dialog === 'bank' && <BankDialog {...base} />}
@@ -103,7 +112,7 @@ function ProfileBody({ org, profile, canAct, reload }: Readonly<{ org: string; p
 function OverviewTab({ org, profile }: Readonly<{ org: string; profile: ProfileData }>) {
   const exits = useChoices('employees', 'exitType');
   const genders = useChoices('employees', 'gender');
-  const e = profile.employee;
+  const { employee: e, details } = profile;
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
       <Card title="Personal details">
@@ -130,6 +139,14 @@ function OverviewTab({ org, profile }: Readonly<{ org: string; profile: ProfileD
           </List>
         </Card>
       )}
+      {(details.bio || details.links.length > 0) && (
+        <Card title="About">
+          <Stack spacing={1}>
+            {details.bio && <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{details.bio}</Typography>}
+            {details.links.map((l) => <Link key={l.url} variant="body2" href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</Link>)}
+          </Stack>
+        </Card>
+      )}
       {text(e, 'exitDate') && (
         <Card title="Exit">
           <KeyValues items={[
@@ -147,12 +164,29 @@ function JobTab({ profile }: Readonly<{ profile: ProfileData }>) {
   const employment = useChoices('employees', 'employmentType');
   const e = profile.employee;
   return (
-    <Card title="Job">
+    <Stack spacing={1.5}>
+      <Card title="Job">
       <KeyValues items={[
         ['Job title', text(e, 'jobTitle')], ['Department', text(e, 'department')], ['Work location', text(e, 'location')],
         ['Reports to', profile.manager ? <PersonLink id={profile.manager.id} name={profile.manager.name} /> : ''], ['Employment type', employment.label(e.values.employmentType)],
         ['Date of joining', text(e, 'joinDate') && formatDate(text(e, 'joinDate'))], ['Probation ends', text(e, 'probationEndDate') && formatDate(text(e, 'probationEndDate'))],
         ['Notice period (days)', num(e, 'noticePeriodDays') ?? ''],
+      ]} />
+    </Card>
+    <WorkCard details={profile.details} />
+    </Stack>
+  );
+}
+
+function WorkCard({ details: d }: Readonly<{ details: Details }>) {
+  const countries = useChoices('holidays', 'countries');
+  return (
+    <Card title="Work arrangement">
+      <KeyValues items={[
+        ['Position', d.names.position], ['Team', d.names.team], ['Grade', d.names.grade], ['Shift', d.names.shift],
+        ['Working time', label(WORK_TIME, d.workTime)], ['Works from', [label(WORK_FROM, d.workFrom), d.workNote].filter(Boolean).join(' · ')],
+        ['Hours a day', d.hoursPerDay ?? 'As the company'], ['Work days', WEEKDAYS.filter(([day]) => d.workDays.includes(day)).map(([, name]) => name).join(', ') || 'As the company'],
+        ['Place', [d.city, d.region, countries.label(d.country)].filter(Boolean).join(', ') || 'As the company'],
       ]} />
     </Card>
   );

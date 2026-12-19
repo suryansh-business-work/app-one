@@ -1,5 +1,5 @@
 /** One salary of a run: days paid, the breakdown, one-off adjustments, holds and the payslip preview. */
-import { FormDialog, check, errorMessage, formatDateTime, formatMoney } from '@dashapp/platform-ui';
+import { errorMessage, formatDateTime, FormDialog, formatMoney, FormMoney, FormSelect, FormText, useSchemaForm } from '@dashapp/platform-ui';
 import Close from '@mui/icons-material/Close';
 import Delete from '@mui/icons-material/DeleteOutlined';
 import Alert from '@mui/material/Alert';
@@ -12,10 +12,11 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrDelete, hrPost, num, parseJson, text, type Adjustment, type BreakdownLine, type Rec } from '../api.ts';
-import { Choice, Field, Row } from '../common.tsx';
+import { Row } from '../common.tsx';
+import { NoteDialog } from '../NoteDialog.tsx';
 import { Amounts, IssueChips } from './parts.tsx';
 import { Payslip } from './Payslip.tsx';
-import { PAYROLL_LIMITS, adjustmentSchema, holdSchema, type AdjustmentValues } from './schemas.ts';
+import { adjustmentSchema } from './schemas.ts';
 
 type Props = Readonly<{ org: string; run: Rec; line: Rec; onClose: () => void; onChanged: () => void }>;
 
@@ -85,43 +86,36 @@ export function LineDrawer({ org, run, line, onClose, onChanged }: Props) {
   );
 }
 
-export function AdjustmentDialog({ org, line, onClose, onDone }: Readonly<{ org: string; line: Rec; onClose: () => void; onDone: () => void }>) {
-  const [values, setValues] = useState<AdjustmentValues>({ label: '', kind: 'earning', amount: '', note: '' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const set = (key: keyof AdjustmentValues) => (v: string) => setValues((c) => ({ ...c, [key]: v }));
-  const save = async () => {
-    const r = check(adjustmentSchema, values);
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `payroll/lines/${encodeURIComponent(line.id)}/adjustments`, r.value);
-    onDone();
-  };
+type DialogProps = Readonly<{ org: string; line: Rec; onClose: () => void; onDone: () => void }>;
+
+const KINDS = [{ value: 'earning', label: 'Earning' }, { value: 'deduction', label: 'Deduction' }];
+
+export function AdjustmentDialog({ org, line, onClose, onDone }: DialogProps) {
+  const form = useSchemaForm(adjustmentSchema, {
+    defaultValues: { label: '', kind: 'earning', amount: '', note: '' },
+    onSubmit: async (values) => {
+      await hrPost(org, `payroll/lines/${encodeURIComponent(line.id)}/adjustments`, values);
+      onDone();
+    },
+  });
   return (
-    <FormDialog title="Add adjustment" submitLabel="Add" onClose={onClose} onFieldErrors={setErrors} onSubmit={save}>
-      <Field label="Label" value={values.label} onChange={set('label')} error={errors.label} help="What the payslip calls it, for example Festival bonus." maxLength={PAYROLL_LIMITS.labelMax} />
+    <FormDialog title="Add adjustment" submitLabel="Add" form={form} onClose={onClose}>
+      <FormText name="label" label="Label" hint="What the payslip calls it, for example Festival bonus." />
       <Row>
-        <Choice label="Type" value={values.kind} onChange={set('kind')} options={[['earning', 'Earning'], ['deduction', 'Deduction']]} />
-        <Field label="Amount (INR)" type="number" value={values.amount} onChange={set('amount')} error={errors.amount} />
+        <FormSelect name="kind" label="Type" options={KINDS} />
+        <FormMoney name="amount" label="Amount" />
       </Row>
-      <Field label="Note (optional)" value={values.note} onChange={set('note')} error={errors.note} multiline maxLength={PAYROLL_LIMITS.noteMax} />
+      <FormText name="note" label="Note (optional)" multiline minRows={2} />
     </FormDialog>
   );
 }
 
-export function HoldDialog({ org, line, onClose, onDone }: Readonly<{ org: string; line: Rec; onClose: () => void; onDone: () => void }>) {
-  const [reason, setReason] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(holdSchema, { reason });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `payroll/lines/${encodeURIComponent(line.id)}/hold`, r.value);
-    onDone();
-  };
+export function HoldDialog({ org, line, ...dialog }: DialogProps) {
   return (
-    <FormDialog title={`Hold the salary of ${text(line, 'employeeName')}`} description="A held salary is left out of the payout and its payslip is not published." submitLabel="Hold salary"
-      onClose={onClose} onFieldErrors={setErrors} onSubmit={save}>
-      <Field label="Reason" value={reason} onChange={setReason} error={errors.reason} multiline />
-    </FormDialog>
+    <NoteDialog
+      {...dialog} title={`Hold the salary of ${text(line, 'employeeName')}`} description="A held salary is left out of the payout and its payslip is not published."
+      submitLabel="Hold salary" label="Reason" why="Say why this salary is held"
+      send={(reason) => hrPost(org, `payroll/lines/${encodeURIComponent(line.id)}/hold`, { reason })}
+    />
   );
 }

@@ -3,11 +3,11 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Profile } from '../api.ts';
-import { HR, M, admin, asha, directory, member, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, directory, member, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const profile = (employee = asha): Profile => ({
-  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [],
+  employee, history: [], compensation: [], current: null, balances: null, adjustments: [], leave: [], targets: [], lines: [], manager: null, reports: [], seats: [], details,
 });
 const open = (path = '/o/acme') => renderPage(<People title="People" />, { ...admin, path });
 const setDate = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -129,7 +129,7 @@ describe('Hiring', () => {
     setDate(await screen.findByLabelText(/Effective from/), '2026-11-01');
     await userEvent.click(screen.getByRole('button', { name: 'Apply salary template' }));
     await next();
-    expect(screen.getAllByText('Enter an amount from 0 to 100000000')).toHaveLength(2);
+    expect(await screen.findAllByText('Enter an amount from 0 to 100000000')).toHaveLength(2);
     const amounts = screen.getAllByLabelText('Monthly amount');
     await userEvent.type(amounts[0]!, '50000');
     await userEvent.type(amounts[1]!, '20000');

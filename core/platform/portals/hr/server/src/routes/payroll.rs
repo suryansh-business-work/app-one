@@ -12,15 +12,16 @@ use crate::rules::payroll::{
     months_due_for_draft, pay_date_for, variable_for,
 };
 use crate::rules::{now, to_paise, to_rupees};
+use crate::setup;
 use crate::store::{
     self, LeaveData, Settings, b, conflict, event, leave_data, n, opt, push_json, s, save,
 };
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use mongodb::bson::doc;
-use portal_engine::calendar::{first_day_of, last_day_of, shift_month};
+use portal_engine::calendar::{first_day_of, last_day_of, month_length, month_name, shift_month};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::files;
 use portal_engine::http::AppState;
@@ -61,6 +62,13 @@ struct Kept {
 
 /// Everything a month's lines are worked out from, loaded in a fixed number of reads.
 struct MonthInputs {
+    /// Everyone who works on a day of the month.
+    employed: Vec<RecordView>,
+    /// Whose employment type is not paid in payroll.
+    not_paid: HashSet<String>,
+    /// Employee to the other run that pays them this month.
+    taken: HashMap<String, String>,
+    /// The ones this run can pay.
     people: Vec<RecordView>,
     revisions: HashMap<String, Vec<Revision>>,
     /// email → day → unpaid share
@@ -84,7 +92,7 @@ async fn load_inputs(
     let none = Map::new();
     let currency = records.currency(org);
     let (first, last) = (first_day_of(month), last_day_of(month));
-    let people: Vec<RecordView> = records
+    let employed: Vec<RecordView> = records
         .all(org, "employees", &none)
         .await?
         .into_iter()
@@ -110,9 +118,24 @@ async fn load_inputs(
                 lines: lines_of(c.values.get("lines")),
             });
     }
-    let people: Vec<RecordView> = people
-        .into_iter()
+    let lines = records.all(org, "payroll-lines", &none).await?;
+    let taken: HashMap<String, String> = lines
+        .iter()
+        .map(|l| &l.values)
+        .filter(|v| s(v, "month") == month && s(v, "run") != run_id)
+        .map(|v| (s(v, "employee").to_owned(), s(v, "run").to_owned()))
+        .collect();
+    let kinds = setup::all(records, org).await?;
+    let not_paid: HashSet<String> = employed
+        .iter()
+        .filter(|p| !setup::is_paid(&kinds, s(&p.values, "employmentType")))
+        .map(|p| p.id.clone())
+        .collect();
+    let people: Vec<RecordView> = employed
+        .iter()
         .filter(|p| revisions.contains_key(&p.id))
+        .filter(|p| !not_paid.contains(&p.id) && !taken.contains_key(&p.id))
+        .cloned()
         .collect();
     // Variable pay never reaches back before the first run: earlier months were paid outside payroll.
     let other_runs = records.all(org, "payroll-runs", &none).await?;
@@ -144,9 +167,7 @@ async fn load_inputs(
             }
         }
     }
-    let claimed: HashSet<String> = records
-        .all(org, "payroll-lines", &none)
-        .await?
+    let claimed: HashSet<String> = lines
         .iter()
         .filter(|l| s(&l.values, "run") != run_id)
         .flat_map(|l| {
@@ -174,6 +195,9 @@ async fn load_inputs(
         }
     }
     Ok(MonthInputs {
+        employed,
+        not_paid,
+        taken,
         currency,
         people,
         revisions,
@@ -390,7 +414,11 @@ async fn work_out(
     let month = s(&run.values, "month").to_owned();
     let settings = Settings::from(&store::settings(records, org, actor).await?);
     let data = leave_data(records, org).await?;
-    let inputs = load_inputs(records, org, &month, &run.id, &settings, &data).await?;
+    let mut inputs = load_inputs(records, org, &month, &run.id, &settings, &data).await?;
+    let chosen: Option<Vec<String>> = serde_json::from_str(s(&run.values, "people")).ok();
+    if let Some(chosen) = chosen {
+        inputs.people.retain(|p| chosen.contains(&p.id));
+    }
     let pay_on = pay_date_for(&month, settings.schedule.timing, settings.schedule.pay_day);
     let existing = records.all(org, "payroll-lines", &by_run(&run.id)).await?;
     let mut by_employee: HashMap<String, RecordView> = existing
@@ -520,18 +548,134 @@ pub async fn list_runs(st: &AppState, org: &str, actor: &Actor) -> ApiResult<Val
     let mut runs = records.all(org, "payroll-runs", &Map::new()).await?;
     runs.sort_by(|a, b| s(&b.values, "month").cmp(s(&a.values, "month")));
     let settings = Settings::from(&store::settings(records, org, actor).await?);
-    let due: Vec<String> =
-        months_due_for_draft(&store::today(records, org).await, &settings.schedule)
-            .into_iter()
-            .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
-            .collect();
+    let due = due_months(&store::today(records, org).await, &settings, &runs);
     Ok(json!({ "runs": runs, "dueMonths": due }))
+}
+
+/// The months whose drafting day has come, that may be prepared and have no run yet.
+pub fn due_months(today: &str, settings: &Settings, runs: &[RecordView]) -> Vec<String> {
+    months_due_for_draft(today, &settings.schedule)
+        .into_iter()
+        .filter(|m| closed_until(m, today, settings).is_none())
+        .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
+        .collect()
+}
+
+/// The day a month opens for payroll, while it is still ahead.
+fn closed_until(month: &str, today: &str, settings: &Settings) -> Option<String> {
+    let day = settings.run_from_day?.min(month_length(month));
+    let opens = format!("{month}-{day:02}");
+    (today < opens.as_str()).then_some(opens)
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct MonthBody {
     pub month: String,
+    /// Only these employees (record ids); everyone who can be paid without it.
+    pub employees: Option<Vec<String>>,
+}
+
+/// Can this month's payroll be prepared today?
+async fn check_month(
+    records: &Records,
+    org: &str,
+    month: &str,
+    settings: &Settings,
+) -> ApiResult<()> {
+    let today = store::today(records, org).await;
+    let mut c = Check::default();
+    if !is_month(month) {
+        c.fail("month", "Use a YYYY-MM month");
+    } else if let Some(opens) = closed_until(month, &today, settings) {
+        let name = month_name(month);
+        c.fail("month", format!("The payroll of {name} opens on {opens}"));
+    } else if month > shift_month(&today[..7], 1).as_str() {
+        c.fail("month", "Prepare payroll at most one month ahead");
+    }
+    c.done()
+}
+
+/// Everyone who works in a month and whether a run can pay them: ready (with the pay it comes to), already in a run,
+/// without a salary, or of an employment type that payroll does not pay.
+pub async fn plan_month(
+    records: &Records,
+    org: &str,
+    actor: &Actor,
+    month: &str,
+) -> ApiResult<Value> {
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
+    check_month(records, org, month, &settings).await?;
+    let data = leave_data(records, org).await?;
+    let inputs = load_inputs(records, org, month, "", &settings, &data).await?;
+    let mut totals = [0_i64; 2];
+    let mut rows: Vec<Value> = Vec::new();
+    for p in &inputs.employed {
+        let v = &p.values;
+        let line = inputs
+            .people
+            .iter()
+            .find(|r| r.id == p.id)
+            .and_then(|p| line_for(p, month, "", "", &inputs, None));
+        let status = if inputs.taken.contains_key(&p.id) {
+            "already-run"
+        } else if inputs.not_paid.contains(&p.id) {
+            "not-in-payroll"
+        } else if line.is_some() {
+            "ready"
+        } else {
+            "no-salary"
+        };
+        let amount = |key: &str| line.as_ref().and_then(|l| n(l, key));
+        for (total, key) in totals.iter_mut().zip(["gross", "net"]) {
+            *total += to_paise(amount(key).unwrap_or(0.0));
+        }
+        rows.push(json!({
+            "id": p.id, "name": s(v, "name"), "employeeCode": opt(v, "employeeCode"), "department": opt(v, "department"),
+            "employmentType": opt(v, "employmentType"), "status": status, "run": inputs.taken.get(&p.id),
+            "gross": amount("gross"), "net": amount("net"), "issues": line.as_ref().map(issues_of).unwrap_or_default(),
+        }));
+    }
+    rows.sort_by_key(|r| r["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(json!({
+        "month": month, "people": rows, "currency": inputs.currency,
+        "gross": to_rupees(totals[0]), "net": to_rupees(totals[1]),
+    }))
+}
+
+pub async fn plan(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    let actor = desk_user(&st, &headers, &org).await?;
+    let month = q.get("month").map_or("", String::as_str);
+    plan_month(&st.records, &org, &actor, month).await.map(Json)
+}
+
+/// The chosen people, every one of them ready to be paid.
+fn check_chosen(plan: &Value, chosen: &[String]) -> ApiResult<()> {
+    let empty = Vec::new();
+    let rows = plan["people"].as_array().unwrap_or(&empty);
+    let ready = |id: &String| {
+        rows.iter()
+            .any(|r| r["id"] == **id && r["status"] == "ready")
+    };
+    let mut c = Check::default();
+    if chosen.is_empty() {
+        c.fail("employees", "Choose at least one person");
+    } else if let Some(other) = chosen.iter().find(|id| !ready(id)) {
+        let row = rows.iter().find(|r| r["id"] == **other);
+        let name = row
+            .and_then(|r| r["name"].as_str())
+            .unwrap_or("Someone you chose");
+        c.fail(
+            "employees",
+            format!("{name} cannot be paid in this run. Reload the plan"),
+        );
+    }
+    c.done()
 }
 
 pub async fn create_run(
@@ -554,22 +698,22 @@ pub async fn prepare_month(
     note: Option<&str>,
 ) -> ApiResult<Value> {
     let month = body.month.trim().to_owned();
-    let mut c = Check::default();
-    if !is_month(&month) {
-        c.fail("month", "Use a YYYY-MM month");
-    } else if month > shift_month(&store::today(records, org).await[..7], 1) {
-        c.fail("month", "Prepare payroll at most one month ahead");
-    }
-    c.done()?;
-    let mut same = Map::new();
-    same.insert("month".into(), json!(month));
-    if !records.all(org, "payroll-runs", &same).await?.is_empty() {
+    let settings = Settings::from(&store::settings(records, org, actor).await?);
+    let plan = plan_month(records, org, actor, &month).await?;
+    let has = |status: &str| {
+        let rows = plan["people"].as_array();
+        rows.is_some_and(|all| all.iter().any(|r| r["status"] == status))
+    };
+    if has("already-run") && !has("ready") {
         return Err(conflict(format!(
-            "There is already a payroll run for {month}"
+            "There is already a payroll run for {month}, and nobody else to pay"
         )));
     }
-    let settings = Settings::from(&store::settings(records, org, actor).await?);
     let mut v = Map::new();
+    if let Some(chosen) = &body.employees {
+        check_chosen(&plan, chosen)?;
+        v.insert("people".into(), json!(json!(chosen).to_string()));
+    }
     v.insert("month".into(), json!(month));
     v.insert("status".into(), json!("draft"));
     v.insert(
@@ -871,9 +1015,10 @@ pub async fn draft_due(records: &Records, org: &str, actor: &Actor) -> ApiResult
         return Ok(0);
     }
     let mut made = 0;
-    for month in months_due_for_draft(
+    for month in due_months(
         &store::today(records, org).await,
-        &Settings::from(&rec).schedule,
+        &Settings::from(&rec),
+        &[],
     ) {
         let ever = records
             .coll("payroll-runs")
@@ -882,7 +1027,10 @@ pub async fn draft_due(records: &Records, org: &str, actor: &Actor) -> ApiResult
         if ever > 0 {
             continue;
         }
-        let body = MonthBody { month };
+        let body = MonthBody {
+            month,
+            employees: None,
+        };
         prepare_month(records, org, actor, &body, Some("On schedule")).await?;
         made += 1;
     }

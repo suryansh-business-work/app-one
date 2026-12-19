@@ -11,11 +11,11 @@ export function contactParts(line: string): ContactValues {
 }
 
 /** The line the parts make, '' without any. */
-export function contactLine({ contactName, contactRelation, contactPhone }: ContactValues): string {
+export function contactLine({ contactName = '', contactRelation = '', contactPhone = '' }: Partial<ContactValues>): string {
   const relation = contactRelation.trim();
   const who = [contactName.trim(), relation && `(${relation})`].filter(Boolean).join(' ');
   return [who, contactPhone.trim()].filter(Boolean).join(', ');
 }
 
 /** Has the name box a number in it already (an older line kept whole)? */
-export const hasNumber = (name: string): boolean => /\d{6}/.test(name.replace(/[\s-]/g, ''));
+export const hasNumber = (name = ''): boolean => /\d{6}/.test(name.replace(/[\s-]/g, ''));

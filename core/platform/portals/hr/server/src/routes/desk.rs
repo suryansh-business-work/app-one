@@ -2,7 +2,7 @@
 
 use super::desk_user;
 use crate::rules::employee::{TemplateLine, template_problem};
-use crate::rules::payroll::{BLOCKING, months_due_for_draft};
+use crate::rules::payroll::BLOCKING;
 use crate::store::{self, Settings, b, n, opt, s, save, sweep_exits};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -185,10 +185,7 @@ pub async fn desk_overview(st: &AppState, org: &str, actor: &Actor) -> ApiResult
         })
     });
     let settings = Settings::from(&store::settings(records, org, actor).await?);
-    let due: Vec<String> = months_due_for_draft(&day, &settings.schedule)
-        .into_iter()
-        .filter(|m| !runs.iter().any(|r| s(&r.values, "month") == m))
-        .collect();
+    let due = super::payroll::due_months(&day, &settings, &runs);
     let mut holidays: Vec<Value> = records
         .all(org, "holidays", &none)
         .await?
@@ -250,14 +247,12 @@ pub struct SettingsBody {
 }
 
 /// The settings a save may change.
-const KEYS: [&str; 22] = [
+const KEYS: [&str; 23] = [
     "codePrefix",
     "codeDigits",
     "nextCode",
     "defaultNoticeDays",
     "probationMonths",
-    "departments",
-    "locations",
     "weeklyOffDays",
     "leaveYearStartMonth",
     "backdateDays",
@@ -272,24 +267,11 @@ const KEYS: [&str; 22] = [
     "targetReminders",
     "targetRemindBefore",
     "targetRemindAfter",
+    "country",
+    "hoursPerDay",
+    "runFromDay",
     "name",
 ];
-
-/// A list trimmed, without blanks or repeats (ignoring case), in the order given.
-pub fn clean_list(list: &[Value]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for item in list
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if !out.iter().any(|o| o.eq_ignore_ascii_case(item)) {
-            out.push(item.to_owned());
-        }
-    }
-    out
-}
 
 fn whole_in(
     c: &mut crate::rules::input::Check,
@@ -373,6 +355,19 @@ pub async fn put_settings(
         28.0,
         "Draft 0 to 28 days ahead",
     );
+    if let Some(h) = patch.get("hoursPerDay").filter(|h| !h.is_null())
+        && !h.as_f64().is_some_and(|h| (0.25..=24.0).contains(&h))
+    {
+        c.fail("hoursPerDay", "Use 0.25 to 24 hours");
+    }
+    whole_in(
+        &mut c,
+        &patch,
+        "runFromDay",
+        1.0,
+        31.0,
+        "Choose a day from 1 to 31",
+    );
     for key in ["targetRemindBefore", "targetRemindAfter"] {
         whole_in(&mut c, &patch, key, 0.0, 28.0, "Choose 0 to 28 days");
     }
@@ -393,15 +388,6 @@ pub async fn put_settings(
             "At least one day of the week must be a working day",
         );
     }
-    for key in ["departments", "locations"] {
-        if let Some(list) = patch.get(key).and_then(Value::as_array) {
-            let cleaned = clean_list(list);
-            if cleaned.len() > 100 {
-                c.fail(key, "At most 100 entries");
-            }
-            patch.insert(key.into(), json!(cleaned));
-        }
-    }
     if let Some(t) = patch
         .get("salaryTemplate")
         .and_then(Value::as_str)
@@ -420,21 +406,11 @@ pub async fn put_settings(
         patch.insert("codePrefix".into(), json!(p.trim().to_uppercase()));
     }
     c.done()?;
+    let usual = |r: &RecordView| ["country", "hoursPerDay"].map(|k| r.values.get(k).cloned());
+    let before = usual(&current);
     let saved = save(records, &org, "settings", &current, patch, &actor).await?;
-    Ok(Json(json!({ "settings": saved })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clean_list;
-    use serde_json::json;
-
-    #[test]
-    fn cleans_lists_trimmed_without_blanks_or_case_insensitive_repeats_in_order() {
-        let list = json!([" Ops", "growth", "OPS", "", "Growth ", "Sales"]);
-        assert_eq!(
-            clean_list(list.as_array().unwrap()),
-            ["Ops", "growth", "Sales"]
-        );
+    if usual(&saved) != before {
+        crate::details::usual_changed(records, &org, &actor).await?;
     }
+    Ok(Json(json!({ "settings": saved })))
 }

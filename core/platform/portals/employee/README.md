@@ -24,7 +24,9 @@ Self-service for every member: their record, leave, payslips, bank details, targ
 | delegations | fromEmail | The person: approvals handed over to a colleague for some days |
 
 Announcements are not a module, because their generic list would show drafts and news for managers to everyone: the
-extension keeps a copy of Communications' `announcements` in `_announcements`.
+extension keeps a copy of Communications' `announcements` in `_announcements`. Copies of what HR says about how people
+work and what they show (`_people`, from `hr.people-details.updated`) and of exits (`_exits`, from `hr.exits.updated`) are
+its own too, because everyone may see only a part of them. `_notice_choices` holds which notices each person wants.
 
 Every module except `expense-claims` and `requests` is `"writes": "extension"`: the generic records API and MCP
 refuse to write them (403). People change them only through the routes below, and HR's records arrive through
@@ -46,6 +48,10 @@ creates it. The portal does not start without it; `PORTAL_DEV=1` uses a developm
 | `GET me` | My record, manager, balances, work rules, leave types and number of reports |
 | `GET me/home` | The home page: balances, latest payslip, this month's targets, coming leave, next holiday, notices and what waits |
 | `PUT me/contact` | Update my contact details. The emergency contact is a name, relation and phone; HR gets them as one line. With `version`, a stale form answers 409. |
+| `PUT me/about` | My photo (a data URL, at most 100 KB), bio and links; what is left out stays. HR hears `employee.about-me.updated` |
+| `GET me/directory` | Everyone who works here: name, work email, job, department, team, manager, place, bio and links; no phone, address or pay |
+| `GET me/people/{email}/photo` | A colleague's photo |
+| `GET`, `PUT me/notices/settings` | Which kinds of notices come by the bell and by email. Notices about the bank account always come |
 | `GET me/notices` | My notices and how many are unread; the bell in the header of every page shows them |
 | `GET me/payslips/{id}/pdf` | My payslip as a PDF, never cached. Somebody else's is 404, also for owners; 422 when a name has letters the PDF cannot print (Print works then) |
 | `POST me/notices/read`, `POST me/notices/{id}/read` | Mark all or one as read |
@@ -76,13 +82,14 @@ creates it. The portal does not start without it; `PORTAL_DEV=1` uses a developm
 
 Leave checks:
 
-- The leave type must be active.
+- The leave type must be active, and offered in the country the person works in.
 - Half days are allowed only where the type allows them.
 - Backdating is limited.
 - The request must not overlap other leave.
 - The person must have enough balance.
 
-Weekly offs and holidays are skipped. One person's requests are saved one at a time, so two quick ones cannot take the same
+Weekly offs and holidays are skipped: the person's own work days when HR set any, and only the holidays kept where they
+work. One person's requests are saved one at a time, so two quick ones cannot take the same
 day.
 
 "Today" is the day in HR's time zone (`work-rules.timeZone`, from `hr.settings`), else the day in the time zone of Admin's app settings (`records.today(org)`),
@@ -118,6 +125,9 @@ amount or an account number. An event that arrives twice tells once (`_notice_ke
 Notices about requests, growth (goals, trainings, reviews), records on file, checklists and announcements show in the bell
 only: their `channel` is `none`, because Communications does not email those kinds yet.
 
+HR's own notices (`hr.notices.created`) come to the people they name, an approved exit tells the person, and a finished
+checklist tells the owners and admins. Each person chooses on the Notices page which kinds come, and how.
+
 Every other notice has `channel: email`, `status: queued`, `to`, `subject` and `body`, and Communications
 emails it when it hears `employee.notices.created`.
 
@@ -131,6 +141,7 @@ emails it when it hears `employee.notices.created`.
 | `employee.reviews.updated` with a new `selfAt` or `managerAt` | The self-assessment or the manager's part; HR's record follows |
 | `employee.checklists.updated` with `tick` | A step was ticked; HR decides whether it stands and answers with the checklist |
 | `employee.attendance.created`, `.updated` with `markedFrom` `employee` | The person marked today |
+| `employee.about-me.updated` | The person changed their photo, bio or links; HR's record follows |
 | `employee.expense-claims.updated` with `status` `withdrawn` | The person took the claim back; Finance only sees the note yet |
 
 ## MCP tools
@@ -142,24 +153,26 @@ contact details: `get_my_home`, `list_my_leave`, `preview_my_leave`, `apply_for_
 `mark_notices_read`, `withdraw_bank_change`, `list_my_goals`, `report_my_goal`, `report_my_training`,
 `send_my_self_assessment`, `list_my_records`, `list_announcements`, `get_my_attendance`, `mark_my_attendance`,
 `list_my_checklists`, `tick_my_step`, `list_my_requests`, `send_request`, `withdraw_my_request`, `get_my_team`,
-`decide_team_request`, `finish_team_review`, `note_team_goal`, `list_my_hand_overs`, `hand_over_approvals` and
-`end_hand_over`. Cancelling, withdrawing, handing over and a manager's answer need `confirm: true`.
+`decide_team_request`, `finish_team_review`, `note_team_goal`, `list_my_hand_overs`, `hand_over_approvals`,
+`end_hand_over`, `list_colleagues`, `get_my_work_arrangement`, `change_my_bio`, `get_my_notice_settings` and
+`change_my_notice_settings`. Cancelling, withdrawing, handing over and a manager's answer need `confirm: true`.
 
 ## Web (`web/src`)
 
 Custom pages:
 
 - home (the overview: to do, announcements, leave, pay, targets, notices), with cards each person can arrange; owners and admins also see the organization's numbers
-- notices
+- notices, and which ones reach me (`?selectedtab=settings`)
+- people (the directory; `?person=` opens someone, `?department=` and `?team=` filter)
 - announcements
 - attendance (mark today, the month as a calendar; `?month=2026-11` opens a month)
 - documents and benefits (also equipment)
-- joining and leaving (the checklists)
+- joining and leaving (the checklists, and how far my exit is)
 - goals, reviews and trainings
 - my team (what to answer, who is here, goals and trainings, reviews)
 - hand over approvals
 - requests (mine with the answers; everyone's for owners and admins)
-- my record
+- my record (with how I work, and my photo, bio and links)
 - leave (mine and my team's)
 - team calendar, with the month as a list; `?month=2026-11` opens a month
 - targets

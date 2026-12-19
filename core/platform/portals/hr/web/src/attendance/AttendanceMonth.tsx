@@ -13,7 +13,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrApi, hrPost } from '../api.ts';
-import { Choice, Loaded, NoAccess, useHr } from '../common.tsx';
+import { asChoices, Choice, Loaded, NoAccess, useHr } from '../common.tsx';
 
 export type DayMark = { id: string; status: string; hours: number | null; from: string };
 export type MonthRow = {
@@ -164,7 +164,7 @@ export function AttendanceMonth({ title }: Readonly<{ title: string }>) {
             <Stack spacing={1.5}>
               {departments.length > 1 && (
                 <Stack sx={{ maxWidth: 280 }}>
-                  <Choice label="Department" value={department} onChange={setDepartment} options={departments.map((d) => [d, d])} allowEmpty="All departments" />
+                  <Choice label="Department" value={department} onChange={setDepartment} options={asChoices(departments)} none="All departments" />
                 </Stack>
               )}
               {rows.length === 0 ? <Empty>Nobody worked here in this month.</Empty> : <Grid month={m} rows={rows} kinds={kinds} onMark={setMarking} />}

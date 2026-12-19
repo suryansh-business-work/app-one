@@ -4,7 +4,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Profile as ProfileData, Rec } from '../api.ts';
-import { HR, M, admin, asha, page, ravi, settings } from '../fixtures.ts';
+import { HR, M, admin, asha, details, page, ravi, settings } from '../fixtures.ts';
 import { People } from './People.tsx';
 
 const PROFILE = `${HR}/employees/e1/profile`;
@@ -15,7 +15,7 @@ const current = record({ employee: 'e1', effectiveFrom: '2025-01-06', reason: 'h
 const profile = (employee: Rec = asha, patch: Partial<ProfileData> = {}): ProfileData => ({
   employee, history: [], compensation: [revision, current], current: { fixed: 60000, variable: 0, deductions: 0, employer: 0, gross: 60000, net: 60000, annualCtc: 720000 },
   balances: { year: 2026, from: '2026-01-01', to: '2026-12-31', balances: [] }, adjustments: [], leave: [], targets: [], lines: [],
-  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], seats: [], ...patch,
+  manager: { id: 'e2', name: 'Ravi Kumar' }, reports: [], seats: [], details, ...patch,
 });
 const routes = (p = profile()) => ({ [`GET ${PROFILE}`]: p, [`GET ${HR}/settings`]: { settings }, [`GET ${M('employees')}`]: page([asha, ravi]) });
 const open = () => renderPage(<People title="People" />, { ...admin, path: '/o/acme?employee=e1' });
@@ -101,7 +101,7 @@ describe('Employee profile', () => {
     expect(within(dialog()).getByText('Add at least one earning above zero')).toBeInTheDocument();
     await userEvent.clear(amounts[0]!);
     await userEvent.type(amounts[0]!, '70000');
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Remove pay line 2' }));
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Remove Pay line 2' }));
     await save();
     await vi.waitFor(() => expect(api.to(`POST ${HR}/employees/e1/compensation`)).toHaveLength(1));
     expect(api.to(`POST ${HR}/employees/e1/compensation`)[0]!.body).toEqual({

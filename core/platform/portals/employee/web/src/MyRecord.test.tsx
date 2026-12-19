@@ -41,7 +41,7 @@ describe('My record', () => {
     await userEvent.clear(email);
     await userEvent.type(email, 'not-an-email');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter a valid personal email')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a valid email address')).toBeInTheDocument();
     expect(api.to(`PUT ${ME}/contact`)).toHaveLength(0);
     await userEvent.clear(email);
     await userEvent.type(email, 'asha@new.in');
@@ -75,7 +75,7 @@ describe('My record', () => {
     expect(screen.getByText('apprentice')).toBeInTheDocument();
     expect(screen.getByText('Leave balances')).toBeInTheDocument();
     expect(screen.getByText('HR has not set up leave types yet.')).toBeInTheDocument();
-    expect(screen.queryByText(/days$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ days$/)).not.toBeInTheDocument();
   });
 
   it('shows a notice period and no status chip when HR has not set a status', async () => {

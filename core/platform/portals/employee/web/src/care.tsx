@@ -150,6 +150,10 @@ export function TeamSteps({ steps, onDone }: Readonly<{ steps: TeamStep[]; onDon
   );
 }
 
+const EXIT_STAGE: Record<string, string> = {
+  resigned: 'Waits for approval', approved: 'Approved', notice: 'Serving notice', clearance: 'Clearance', settlement: 'Final settlement', exited: 'Finished',
+};
+
 export function Checklists({ title }: Page) {
   const { org } = usePortal();
   const state = useApi<ChecklistPage>(checklistsPath(org.slug));
@@ -170,6 +174,11 @@ export function Checklists({ title }: Page) {
                 {`Your last day is ${formatDate(p.leaving.lastDay)} (${daysText(p.leaving.daysLeft)} left).`}
                 {p.held.length > 0 && ` Please give back: ${p.held.join(', ')}.`}
               </Alert>
+            )}
+            {p.exit && (
+              <Card title="Your exit">
+                <KeyValues columns={3} items={[['Stage', EXIT_STAGE[p.exit.stage]], ['Resigned on', p.exit.resignedOn && formatDate(p.exit.resignedOn)], ['Last working day', p.exit.lastDay ? formatDate(p.exit.lastDay) : 'HR sets it when it approves']]} />
+              </Card>
             )}
             {p.items.length === 0 && <Empty>You have no checklist.</Empty>}
             {p.items.map((c) => (

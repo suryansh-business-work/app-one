@@ -4,6 +4,7 @@
  */
 import { listQuery, moduleApi, orgApi, recordApi, request, useApi, withQuery, type PortalRecord, type RecordPage } from '@dashapp/platform-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Details } from './people/details.ts';
 
 export type Rec = PortalRecord;
 
@@ -134,19 +135,21 @@ export type Profile = {
   reports: Array<{ id: string; name: string; jobTitle?: string | null }>;
   /** Where they sit on the org chart. */
   seats: Array<{ id: string; title: string; structure: { id: string; name: string } }>;
+  details: Details;
 };
 
 /** One page of the employee directory: the job only. */
 export type Directory = {
   items: Array<{
     id: string; name: string; email: string; employeeCode: string | null; jobTitle: string | null; department: string | null; location: string | null;
-    employmentType: string | null; status: string; joinDate: string | null; manager: { id: string; name: string } | null;
+    employmentType: string | null; status: string; joinDate: string | null; manager: { id: string; name: string } | null; team: string | null; photo: number | null;
   }>;
   total: number;
   page: number;
   pageSize: number;
   /** Every department in use, for the filter. */
   departments: string[];
+  teams: string[];
 };
 
 /** A team of the org chart with its seats counted and their monthly cost; optional seats are never budgeted. */

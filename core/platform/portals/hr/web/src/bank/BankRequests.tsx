@@ -1,5 +1,5 @@
 /** Salary-account changes employees asked for: search them, check each against its proof, then approve or decline it; `?request=<id>` opens one, `?status=` filters. */
-import { Card, FormDialog, KeyValues, SectionHeader, StatusChip, check, formatDateTime, listQuery, moduleApi, OpenRow, recordApi, ScrollBox, useApi, useDebounced, withQuery, z, type RecordPage } from '@dashapp/platform-ui';
+import { Card, KeyValues, SectionHeader, StatusChip, formatDateTime, listQuery, moduleApi, OpenRow, recordApi, ScrollBox, useApi, useDebounced, withQuery, type RecordPage } from '@dashapp/platform-ui';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -15,16 +15,12 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrPost, text, type Rec } from '../api.ts';
-import { Choice, Field, LoadError, Loaded, Loading, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
-import { BANK_STATUS, BANK_TONE, label, options } from '../labels.ts';
+import { Choice, LoadError, Loaded, Loading, NoAccess, PAGE_SIZE, Pager, useHr, useParam } from '../common.tsx';
+import { BANK_STATUS, BANK_TONE, label, picks } from '../labels.ts';
+import { NoteDialog } from '../NoteDialog.tsx';
 import { employeesPath } from '../people/fields.tsx';
 import { Proof } from './Proof.tsx';
 import { RevealNumber } from './Reveal.tsx';
-
-export const bankDecisionSchema = z
-  .object({ approve: z.boolean(), note: z.string().trim().max(500, 'Must be at most 500 characters') })
-  .refine((v) => v.approve || v.note.length >= 3, { message: 'Say why the request is rejected', path: ['note'] })
-  .transform((v) => (v.note ? { approve: v.approve, note: v.note } : { approve: v.approve }));
 
 /** "••••1234": the last four digits of an account number (the server keeps only the masked `•••• 1234`). */
 export const masked = (n: string) => (n.length > 4 ? `••••${n.slice(-4)}` : n);
@@ -62,7 +58,7 @@ export function BankRequests({ title }: Readonly<{ title: string }>) {
       <SectionHeader title={title} description="Salary-account changes employees asked for. Check each one against its proof before approving." />
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         <TextField size="small" label="Search by employee" value={q} onChange={(e) => { setQ(e.target.value); setPageNo(1); }} sx={{ flexGrow: 1 }} />
-        <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={options(BANK_STATUS)} allowEmpty="All" />
+        <Choice label="Status" value={status} onChange={(v) => { setStatus(v || null); setPageNo(1); }} options={picks(BANK_STATUS)} none="All" />
       </Stack>
       <Loaded state={state}>
         {(page) => page.items.length === 0 ? <Typography color="text.secondary">{search || status ? 'No bank change matches.' : 'No salary-account changes have been asked for.'}</Typography> : (
@@ -137,23 +133,16 @@ function Detail({ org, rec, onBack, onDecided }: Readonly<{ org: string; rec: Re
   );
 }
 
-export function BankDecisionDialog({ org, rec, approve, onClose, onDone }: Readonly<{ org: string; rec: Rec; approve: boolean; onClose: () => void; onDone: () => void }>) {
-  const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const save = async () => {
-    const r = check(bankDecisionSchema, { approve, note });
-    setErrors(r.errors);
-    if (!r.ok) return;
-    await hrPost(org, `bank-requests/${encodeURIComponent(rec.id)}/decision`, r.value);
-    onDone();
-  };
+type DecisionProps = Readonly<{ org: string; rec: Rec; approve: boolean; onClose: () => void; onDone: () => void }>;
+
+export function BankDecisionDialog({ org, rec, approve, ...dialog }: DecisionProps) {
   return (
-    <FormDialog
+    <NoteDialog
+      {...dialog} danger={!approve} submitLabel={approve ? 'Approve' : 'Decline'}
       title={approve ? 'Approve the new salary account' : 'Decline the salary-account change'}
       description={approve ? 'It becomes the salary account on the HR record. Check the number and IFSC against the proof first.' : 'The employee is told why and can ask again.'}
-      submitLabel={approve ? 'Approve' : 'Decline'} danger={!approve} onClose={onClose} onFieldErrors={setErrors} onSubmit={save}
-    >
-      <Field label={approve ? 'Note (optional)' : 'Why it is declined'} value={note} onChange={setNote} error={errors.note} multiline />
-    </FormDialog>
+      label={approve ? 'Note (optional)' : 'Why it is declined'} why={approve ? undefined : 'Say why the request is rejected'}
+      send={(note) => hrPost(org, `bank-requests/${encodeURIComponent(rec.id)}/decision`, { approve, note })}
+    />
   );
 }

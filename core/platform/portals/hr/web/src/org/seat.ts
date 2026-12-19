@@ -13,7 +13,7 @@ export const payOf = (seat: Rec): SeatPay[] => parseJson<SeatPay[]>(seat.values.
 export const krasOf = (seat: Rec): Kra[] => parseJson<Kra[]>(seat.values.kras, []);
 
 /** What pay lines cost a month: a yearly amount counts as a twelfth, pay per unit is not budgeted. Worked out in paise. */
-export const seatCost = (lines: ReadonlyArray<Pick<SeatPay, 'every' | 'amount'>>): number =>
+export const seatCost = (lines: ReadonlyArray<{ every: string; amount: number }>): number =>
   lines.reduce((paise, l) => paise + (l.every === 'unit' ? 0 : Math.round((l.amount * 100) / (l.every === 'year' ? 12 : 1))), 0) / 100;
 
 export const costOf = (seats: readonly Rec[]): number => seats.reduce((sum, s) => sum + (num(s, 'monthlyCost') ?? 0), 0);

@@ -8,7 +8,7 @@ import { Notices, NoticesBell } from './Notices.tsx';
 const LIST = `GET ${ME}/notices`;
 const fresh = record({ subject: 'Your payslip is ready', text: 'HR released it.', link: 'https://employee.example/o/acme/payslips' }, { id: 'n1' });
 const old = record({ subject: 'Your leave was approved', text: 'HR approved it.', readAt: '2026-12-01T10:00:00Z' }, { id: 'n2' });
-const page = () => renderPage(<Notices title="Notices" />, { definition, session: member });
+const page = (path = '/o/acme/notices') => renderPage(<Notices title="Notices" />, { definition, session: member, path });
 
 describe('Notices', () => {
   it('marks one or all as read', async () => {
@@ -20,7 +20,7 @@ describe('Notices', () => {
     await waitFor(() => expect(api.to(`POST ${ME}/notices/n1/read`)).toHaveLength(1));
     api.set(LIST, { items: [old], unread: 0 });
     await userEvent.click(screen.getByRole('button', { name: 'Mark all as read' }));
-    expect(await screen.findByText(/^What happened with your leave/)).toBeInTheDocument();
+    expect(await screen.findByText('You have read everything.')).toBeInTheDocument();
     expect(api.to(`POST ${ME}/notices/read`)).toHaveLength(1);
   });
 
@@ -49,7 +49,26 @@ describe('Notices', () => {
     link.addEventListener('click', (e) => e.preventDefault());
     await userEvent.click(link);
     await waitFor(() => expect(api.to(`POST ${ME}/notices/n1/read`)).toHaveLength(1));
-    expect(await screen.findByText(/^What happened with your leave/)).toBeInTheDocument();
+    expect(await screen.findByText('You have read everything.')).toBeInTheDocument();
+  });
+
+  it('chooses which kinds come, and how', async () => {
+    const way = (kind: string, label: string, over = {}) => ({ kind, label, bell: true, email: true, canEmail: true, fixed: false, ...over });
+    const items = [way('leave', 'Leave'), way('news', 'News', { email: false, canEmail: false }), way('bank', 'Bank account', { fixed: true })];
+    const api = mockApi({ [`${LIST}/settings`]: { items }, [`PUT ${ME}/notices/settings`]: { items } });
+    page('/o/acme/notices?selectedtab=settings');
+    const leave = within(await screen.findByRole('group', { name: 'Leave' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    const news = within(screen.getByRole('group', { name: 'News' }));
+    expect(news.getByText('Only in the portal.')).toBeInTheDocument();
+    expect(news.getByRole('switch', { name: 'By email' })).toBeDisabled();
+    const bank = within(screen.getByRole('group', { name: 'Bank account' }));
+    expect(bank.getByRole('switch', { name: 'On the bell' })).toBeDisabled();
+    await userEvent.click(leave.getByRole('switch', { name: 'By email' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Notice settings saved.', undefined, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.to(`PUT ${ME}/notices/settings`)[0]!.body).toEqual({ ways: { leave: { bell: true, email: false }, news: { bell: true, email: false }, bank: { bell: true, email: true } } });
   });
 
   it('shows a failed load with a retry', async () => {

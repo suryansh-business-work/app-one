@@ -1,13 +1,12 @@
-/** Pieces every HR page shares: who may act, loading and error states, form fields and in-section navigation. */
-import { canManage, Problem, usePortal } from '@dashapp/platform-ui';
+/** Pieces every HR page shares: who may act, loading and error states, filters. */
+import { canManage, Loading, Problem, usePortal, type FormOption } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import TablePagination from '@mui/material/TablePagination';
 import TextField from '@mui/material/TextField';
 import type { ReactNode } from 'react';
-
-import { Loading } from '@dashapp/platform-ui';
+import { text, type Rec } from './api.ts';
 
 export { Loading };
 
@@ -38,38 +37,17 @@ export function Loaded<T>({ state, children }: Readonly<{ state: ApiState<T>; ch
 
 export { useParam } from '@dashapp/platform-ui';
 
-type FieldProps = Readonly<{
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  help?: string;
-  type?: string;
-  required?: boolean;
-  multiline?: boolean;
-  maxLength?: number;
-  disabled?: boolean;
-}>;
+/** Names as choices. */
+export const asChoices = (names: readonly string[]): FormOption[] => names.map((value) => ({ value, label: value }));
 
-/** A labelled text box with its error under it. */
-export function Field({ label, value, onChange, error, help, type = 'text', required, multiline, maxLength, disabled }: FieldProps) {
-  return (
-    <TextField
-      label={label} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error ?? help}
-      type={type} required={required} multiline={multiline} minRows={multiline ? 2 : undefined} size="small" fullWidth disabled={disabled}
-      slotProps={{ inputLabel: type === 'date' || type === 'month' ? { shrink: true } : undefined, htmlInput: maxLength ? { maxLength } : undefined }}
-    />
-  );
-}
+type ChoiceProps = Readonly<{ label: string; value: string; onChange: (value: string) => void; options: readonly FormOption[]; none?: string }>;
 
-/** A labelled drop-down of `[value, label]` options. */
-export function Choice({ label, value, onChange, options, error, help, allowEmpty }: Readonly<{
-  label: string; value: string; onChange: (value: string) => void; options: Array<[string, string]>; error?: string; help?: string; allowEmpty?: string;
-}>) {
+/** A filter of a list: one of a few, or `none` for all of them (when it may be all). */
+export function Choice({ label, value, onChange, options, none }: ChoiceProps) {
   return (
-    <TextField select label={label} value={value} onChange={(e) => onChange(e.target.value)} error={!!error} helperText={error ?? help} size="small" fullWidth>
-      {allowEmpty !== undefined && <MenuItem value="">{allowEmpty}</MenuItem>}
-      {options.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+    <TextField select label={label} value={value} onChange={(e) => onChange(e.target.value)} size="small" fullWidth slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+      {none && <MenuItem value="">{none}</MenuItem>}
+      {options.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
     </TextField>
   );
 }
@@ -89,6 +67,9 @@ export function Pager({ total, page, onPage }: Readonly<{ total: number; page: n
 /** "Asha, Ravi and 3 more": the first `max` of a list of names. */
 export const someNames = (names: string[], max: number): string =>
   names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', ');
+
+/** People as the choices of a form: name and work email. */
+export const peopleOptions = (people: Rec[]): FormOption[] => people.map((p) => ({ value: p.id, label: `${text(p, 'name')} (${text(p, 'email')})` }));
 
 /** Two fields side by side on wide screens. */
 export function Row({ children }: Readonly<{ children: ReactNode }>) {

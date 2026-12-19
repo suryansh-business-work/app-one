@@ -119,7 +119,12 @@ impl World {
 
 /// Asha reports to Meera, Ravi too; Saturdays and Sundays off; casual leave with 2 days left, unpaid leave.
 pub async fn world() -> World {
-    let h = Harness::with_ext(DEFINITION, true, false, Some(Arc::new(test_employee()))).await;
+    world_that(false).await
+}
+
+/// The same; `tells` queues the events it has for others.
+pub async fn world_that(tells: bool) -> World {
+    let h = Harness::with_ext(DEFINITION, true, tells, Some(Arc::new(test_employee()))).await;
     h.send(org_event(ORG, 1, "Acme")).await;
     for (email, role) in [
         ("asha@acme.com", "member"),

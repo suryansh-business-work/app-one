@@ -5,11 +5,11 @@ use crate::Employee;
 use crate::routes::{Answer, viewer, who};
 use crate::rules::TeamDecision;
 use crate::store::view;
-use crate::{attendance, checklists, growth, news, papers, requests, team};
+use crate::{attendance, checklists, growth, news, notices, papers, people, requests, team};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use portal_engine::error::ApiResult;
 use portal_engine::http::AppState;
@@ -19,6 +19,10 @@ use std::sync::Arc;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/o/{org}/me/about", put(about))
+        .route("/o/{org}/me/directory", get(directory))
+        .route("/o/{org}/me/people/{email}/photo", get(photo))
+        .route("/o/{org}/me/notices/settings", get(choices).put(choose))
         .route("/o/{org}/me/goals/{id}/progress", post(goal))
         .route("/o/{org}/me/reviews/{id}/self", post(own_review))
         .route("/o/{org}/me/trainings/{id}/status", post(training))
@@ -37,6 +41,52 @@ pub fn router() -> Router<AppState> {
 }
 
 type Ids = Path<(String, String)>;
+
+async fn about(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<people::AboutInput>,
+) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    let work = people::save_about(&who(&s, &org, &email), &input).await?;
+    Ok(Json(json!({ "work": work })))
+}
+
+async fn directory(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    people::directory(&who(&s, &org, &email)).await.map(Json)
+}
+
+async fn photo(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((org, of)): Ids,
+) -> ApiResult<Response> {
+    let email = viewer(&s, &headers, &org).await?;
+    people::photo(&who(&s, &org, &email), &of).await
+}
+
+async fn choices(State(s): State<AppState>, headers: HeaderMap, Path(org): Path<String>) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    notices::choices(&who(&s, &org, &email)).await.map(Json)
+}
+
+async fn choose(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(input): Json<notices::ChoicesInput>,
+) -> Answer {
+    let email = viewer(&s, &headers, &org).await?;
+    notices::choose(&who(&s, &org, &email), &input)
+        .await
+        .map(Json)
+}
 
 async fn goal(
     State(s): State<AppState>,

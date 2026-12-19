@@ -1,7 +1,7 @@
 //! Notices: what happened with a person's leave, salary, bank account, targets and claims, for the Notices page.
 //! Those kinds are queued for an email too (`channel`, `status` and `body` of the record, for Communications); requests,
-//! growth, records, checklists and news stay in the portal. Texts never carry an amount or an account: an email is not
-//! a private place.
+//! growth, records, checklists and news stay in the portal. Each person chooses which kinds come, and how. Texts never
+//! carry an amount or an account: an email is not a private place.
 
 use crate::rules::{self, same_email, text};
 use crate::store::{self, Me};
@@ -12,13 +12,19 @@ use portal_engine::config::portal_url;
 use portal_engine::error::ApiResult;
 use portal_engine::records::{Actor, RecordView, Records};
 use portal_engine::tenancy;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Who writes what nobody in the portal wrote.
 pub const SYSTEM: &str = "employee@events";
 /// The kinds that Communications sends by email.
-const BY_EMAIL: [&str; 5] = ["leave", "salary", "bank", "target", "expense"];
+const BY_EMAIL: [&str; 6] = ["leave", "salary", "bank", "target", "expense", "hr"];
+/// Kinds nobody can switch off: a change of the salary account may be someone else's doing.
+const ALWAYS: [&str; 1] = ["bank"];
+/// What each person chose, by kind.
+const CHOICES: &str = "_notice_choices";
 /// One key per notice and person, so that an event that arrives twice tells them once.
 const KEYS: &str = "_notice_keys";
 /// Keys are kept longer than any event may be sent again.
@@ -46,7 +52,7 @@ pub fn link(portal: &str, org: &str, section: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub struct Notice {
-    /// leave, salary, bank, target, expense, request, growth, record, checklist or news.
+    /// leave, salary, bank, target, expense, request, growth, record, checklist, news or hr.
     pub kind: &'static str,
     pub subject: String,
     pub text: String,
@@ -77,7 +83,11 @@ pub async fn tell(
             Err(e) if store::duplicate(&e) => continue,
             other => other?,
         };
-        let (channel, status) = if BY_EMAIL.contains(&n.kind) {
+        let way = kept(records, org, &person).await?.way(n.kind);
+        if !way.bell && !way.email {
+            continue;
+        }
+        let (channel, status) = if way.email {
             ("email", "queued")
         } else {
             ("none", "none")
@@ -91,6 +101,8 @@ pub async fn tell(
             ("text", json!(n.text)),
             ("link", json!(n.link)),
             ("body", json!(format!("{}\n\n{}", n.text, n.link))),
+            // By email only: it is on the page, but the bell does not ring.
+            ("readAt", json!((!way.bell).then(rules::now_rfc3339))),
         ]);
         if let Err(e) = records.create(org, "notices", &values, None, &actor).await {
             // The next try of the same event may tell them.
@@ -99,6 +111,84 @@ pub async fn tell(
         }
     }
     Ok(())
+}
+
+/// How notices of one kind come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    pub bell: bool,
+    pub email: bool,
+}
+
+/// The ways one person chose, by kind; a kind that is not there comes as usual.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Chosen {
+    #[serde(rename = "_id")]
+    key: String,
+    ways: BTreeMap<String, Way>,
+}
+
+impl Chosen {
+    fn way(&self, kind: &str) -> Way {
+        let usual = Way {
+            bell: true,
+            email: BY_EMAIL.contains(&kind),
+        };
+        let chosen = self.ways.get(kind).filter(|_| !ALWAYS.contains(&kind));
+        chosen.map_or(usual, |w| Way {
+            bell: w.bell,
+            email: w.email && usual.email,
+        })
+    }
+}
+
+async fn kept(records: &Records, org: &str, person: &str) -> ApiResult<Chosen> {
+    let key = format!("{org}|{}", person.to_lowercase());
+    let all = records.db.collection::<Chosen>(CHOICES);
+    let found = all.find_one(doc! { "_id": &key }).await?;
+    Ok(found.unwrap_or(Chosen {
+        key,
+        ways: BTreeMap::new(),
+    }))
+}
+
+/// Every kind with how it comes to this person.
+pub async fn choices(me: &Me<'_>) -> ApiResult<Value> {
+    let chosen = kept(me.records, me.org, me.email).await?;
+    let kinds = me.records.choices(me.org, "notices", "kind");
+    let row = |(kind, label): &(String, String)| {
+        let way = chosen.way(kind);
+        json!({
+            "kind": kind, "label": label, "bell": way.bell, "email": way.email,
+            "canEmail": BY_EMAIL.contains(&kind.as_str()), "fixed": ALWAYS.contains(&kind.as_str()),
+        })
+    };
+    Ok(json!({ "items": kinds.iter().map(row).collect::<Vec<_>>() }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ChoicesInput {
+    /// By kind; a kind left out stays as it is.
+    pub ways: BTreeMap<String, Way>,
+}
+
+pub async fn choose(me: &Me<'_>, i: &ChoicesInput) -> ApiResult<Value> {
+    let mut chosen = kept(me.records, me.org, me.email).await?;
+    let kinds = me.records.choices(me.org, "notices", "kind");
+    for (kind, way) in &i.ways {
+        if !kinds.iter().any(|(k, _)| k == kind) {
+            return Err(store::refuse("There is no such kind of notice"));
+        }
+        if ALWAYS.contains(&kind.as_str()) && !(way.bell && way.email) {
+            return Err(store::refuse("Notices about your bank account always come"));
+        }
+        chosen.ways.insert(kind.clone(), *way);
+    }
+    let all = me.records.db.collection::<Chosen>(CHOICES);
+    all.replace_one(doc! { "_id": &chosen.key }, &chosen)
+        .upsert(true)
+        .await?;
+    choices(me).await
 }
 
 /// [`tell`] after something was saved: the saving stands when the notice fails.

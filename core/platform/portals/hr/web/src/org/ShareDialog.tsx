@@ -1,37 +1,46 @@
 /** Public links to a team's chart: make one, copy it while it is shown, and revoke those that still work. */
-import { check, errorMessage, FormDialog, formatDate, StatusChip, useApi, z } from '@dashapp/platform-ui';
+import { errorMessage, FormCheckbox, FormDialog, formatDate, FormSelect, FormText, rules, StatusChip, useApi, useSchemaForm, y } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { hrDelete, hrPost, text, type Rec } from '../api.ts';
-import { Choice, Field, Loaded } from '../common.tsx';
+import { Loaded } from '../common.tsx';
 import { teamPath } from './seat.ts';
 
 export type Share = {
   id: string; label: string; pay: boolean; scorecard: boolean; status: string; url: string | null; createdBy: string; createdAt: string; expiresAt: string | null;
 };
 
-const LASTS: Array<[string, string]> = [['7', 'A week'], ['30', '30 days'], ['90', '90 days'], ['365', 'A year'], ['', 'Until it is revoked']];
+const LASTS = [{ value: '7', label: 'A week' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: '365', label: 'A year' }];
 const STATUS: Record<string, string> = { active: 'Works', expired: 'Expired', revoked: 'Revoked' };
 
-const shareSchema = z
-  .object({ label: z.string().trim().max(80, 'At most 80 characters'), pay: z.boolean(), scorecard: z.boolean(), days: z.string() })
-  .transform(({ days, ...v }) => ({ ...v, expiresInDays: days ? Number(days) : null }));
+const shareSchema = y.object({
+  label: rules.text(80),
+  pay: y.boolean().required(),
+  scorecard: y.boolean().required(),
+  expiresInDays: y.number().nullable().default(null),
+});
 
 const shows = (s: Share) => ['Seats and names', s.pay && 'pay', s.scorecard && 'scorecards'].filter(Boolean).join(', ');
 
 export function ShareDialog({ org, team, onClose }: Readonly<{ org: string; team: Rec; onClose: () => void }>) {
   const state = useApi<{ shares: Share[] }>(`${teamPath(org, team.id)}/shares`);
-  const [value, setValue] = useState({ label: '', pay: false, scorecard: false, days: '30' });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [made, setMade] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const form = useSchemaForm(shareSchema, {
+    defaultValues: { label: '', pay: false, scorecard: false, expiresInDays: '30' },
+    onSubmit: async (values) => {
+      const share = await hrPost<Share>(org, `org/teams/${encodeURIComponent(team.id)}/shares`, values);
+      setMade(share.url);
+      setNote(null);
+      form.reset();
+      state.reload();
+    },
+  });
   const copy = async (link: string) => {
     try {
       await navigator.clipboard.writeText(link);
@@ -51,25 +60,15 @@ export function ShareDialog({ org, team, onClose }: Readonly<{ org: string; team
     }
   };
   return (
-    <FormDialog title={`Share ${text(team, 'name')}`} submitLabel="Make a link" onClose={onClose} onFieldErrors={setErrors}
-      description="Anyone with the link sees this team’s seats and who sits in them, without signing in. Notes are never shown."
-      onSubmit={async () => {
-        const result = check(shareSchema, value);
-        setErrors(result.errors);
-        if (!result.ok) return;
-        const share = await hrPost<Share>(org, `org/teams/${encodeURIComponent(team.id)}/shares`, result.value);
-        setMade(share.url);
-        setNote(null);
-        setValue({ label: '', pay: false, scorecard: false, days: '30' });
-        state.reload();
-      }}>
-      <Field label="Who it is for" value={value.label} onChange={(label) => setValue({ ...value, label })} error={errors.label} maxLength={80} />
-      <Choice label="Works for" value={value.days} onChange={(days) => setValue({ ...value, days })} options={LASTS} error={errors.expiresInDays} />
+    <FormDialog title={`Share ${text(team, 'name')}`} submitLabel="Make a link" form={form} onClose={onClose}
+      description="Anyone with the link sees this team’s seats and who sits in them, without signing in. Notes are never shown.">
+      <FormText name="label" label="Who it is for" />
+      <FormSelect name="expiresInDays" label="Works for" options={LASTS} none="Until it is revoked" />
       <Box>
-        <FormControlLabel label="Show scorecards (key results and their measures)" control={<Checkbox checked={value.scorecard} onChange={(e) => setValue({ ...value, scorecard: e.target.checked })} />} />
-        <FormControlLabel label="Show pay" control={<Checkbox checked={value.pay} onChange={(e) => setValue({ ...value, pay: e.target.checked })} />} />
+        <FormCheckbox name="scorecard" label="Show scorecards (key results and their measures)" />
+        <FormCheckbox name="pay" label="Show pay" />
       </Box>
-      {value.pay && <Alert severity="warning">Anyone who gets this link can read what each seat pays and costs.</Alert>}
+      {form.watch('pay') && <Alert severity="warning">Anyone who gets this link can read what each seat pays and costs.</Alert>}
       {made && (
         <Alert severity="success">
           <Typography variant="body2">Copy the link now: it is not shown again.</Typography>
