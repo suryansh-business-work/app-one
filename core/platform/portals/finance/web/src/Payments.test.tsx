@@ -204,7 +204,7 @@ describe('Payments', () => {
     expect(await screen.findByText('This payment is gone.')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('tab', { name: 'Add or correct' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Add or correct' }));
     expect(await screen.findByText('Payment records')).toBeInTheDocument();
   });
 });

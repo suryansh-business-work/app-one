@@ -135,7 +135,7 @@ describe('ModuleSection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete deal' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete deal' }));
     expect(await screen.findByText('Deleted “Acme”.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });

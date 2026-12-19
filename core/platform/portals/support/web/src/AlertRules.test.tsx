@@ -77,7 +77,7 @@ describe('Alert rules', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Edit alert rule' })).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Slack channel'), { target: { value: '#help' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

@@ -109,7 +109,7 @@ describe('API keys', () => {
     expect(await screen.findByText('dtk_k3_secret')).toBeInTheDocument();
     expect(api.to(`POST ${KEYS}`)[0]?.body).toEqual({ name: 'Build server', use: 'releases' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Copy key' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy key' }));
     expect(write).toHaveBeenCalledWith('dtk_k3_secret');
     await userEvent.click(screen.getByRole('button', { name: 'I have copied it' }));
     expect(screen.queryByText('dtk_k3_secret')).not.toBeInTheDocument();

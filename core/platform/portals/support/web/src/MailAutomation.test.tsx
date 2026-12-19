@@ -117,7 +117,7 @@ describe('Mail automation', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Add mailbox' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Add mailbox' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Add mailbox' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Mailbox address'), { target: { value: ' help@acme.com ' } });
     fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: ' Help desk ' } });

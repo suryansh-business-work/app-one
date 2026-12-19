@@ -271,7 +271,7 @@ describe('Ticket page, more', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reopen' }));
     dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'x'.repeat(501) } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reopen' }));

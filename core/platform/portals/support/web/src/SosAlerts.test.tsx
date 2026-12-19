@@ -77,7 +77,7 @@ describe('Urgent alerts', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Log an alert' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Log an alert' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Log an alert' }));
     const dialog = within(screen.getByRole('dialog'));
     await userEvent.click(dialog.getByRole('button', { name: 'Raise the alert' }));
     expect(await dialog.findByText('Enter a phone number, so we can reach you')).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('Urgent alerts', () => {
     const dialog = within(screen.getByRole('dialog'));
     await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Resolve' }));
     const again = within(screen.getByRole('dialog'));
     await userEvent.click(again.getByRole('button', { name: 'Resolve' }));
     expect(await again.findByText('Write how it ended')).toBeInTheDocument();

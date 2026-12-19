@@ -83,7 +83,7 @@ describe('Word rules', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Word rules' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Word rules' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Word rules' }));
     const colleague = await screen.findByRole('combobox', { name: 'Give it to' });
     await waitFor(() => expect(colleague).toHaveValue('Sam Rao'));
     await userEvent.hover(colleague);

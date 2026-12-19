@@ -77,7 +77,7 @@ describe('Status page', () => {
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'New address' }));
     await waitFor(() => expect(api.to(`POST ${TECH}/status/link`)).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Take offline' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Take offline' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take offline' }));
     // The message about the new address shows first.
     expect(await screen.findByText('Try later', {}, { timeout: 10_000 })).toBeInTheDocument();

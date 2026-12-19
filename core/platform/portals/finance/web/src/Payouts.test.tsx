@@ -181,10 +181,10 @@ describe('Payouts', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Record payout' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Record payout' }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: 'Record payout' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Record payout' }));
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByLabelText('Outcome'));
     await userEvent.click(await screen.findByRole('option', { name: 'Failed' }));
