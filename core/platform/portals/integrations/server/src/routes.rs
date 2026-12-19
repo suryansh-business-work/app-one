@@ -151,6 +151,8 @@ fn can(id: &str) -> Vec<&'static str> {
             providers::provider(id).is_some_and(|p| p.category == Category::Ai),
         ),
         ("mail", crate::mailbox::supported(id)),
+        ("social", crate::social_read::supported(id)),
+        ("hooks", crate::social_sync::posts(id)),
         (
             "rates",
             providers::provider(id).is_some_and(|p| p.category == Category::Shipping),

@@ -347,6 +347,7 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
     };
     let templates = last("templates");
     let mail = last("mail");
+    let social = last("social");
     let provider = d.get_str("provider").unwrap_or_default();
     let slot = d.get_str("slot").ok().map_or_else(
         || providers::provider(provider).map_or_else(String::new, |p| p.slot().to_owned()),
@@ -379,6 +380,9 @@ pub fn view(vault: &Vault, d: &Document) -> Value {
         },
         "mail": if mail.is_null() { Value::Null } else {
             json!({ "at": mail["at"], "told": mail["told"], "error": mail["error"] })
+        },
+        "social": if social.is_null() { Value::Null } else {
+            json!({ "at": social["at"], "told": social["told"], "error": social["error"] })
         },
         "createdBy": d.get_str("createdBy").unwrap_or_default(),
         "createdAt": date("createdAt"),
