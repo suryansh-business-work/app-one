@@ -60,7 +60,7 @@ Hourly, on one replica at a time (`portal_engine::schedule`), in every organizat
 | Bank requests | `POST bank-requests/{id}/decision`<br>`POST bank-requests/{id}/proof`: the proof's address; who opened it and when is kept on the request and in the history |
 | Bank numbers (owners and admins) | `POST employees/{id}/bank/reveal`<br>`POST bank-requests/{id}/reveal` |
 | Payroll runs | `GET` and `POST payroll/runs`<br>`GET` and `DELETE payroll/runs/{id}`<br>`POST payroll/runs/{id}/{recompute, approve, return, release}` |
-| Payroll lines | `POST payroll/lines/{id}/adjustments`<br>`DELETE payroll/lines/{id}/adjustments/{index}`<br>`POST payroll/lines/{id}/{hold, unhold}` |
+| Payroll lines | `GET payroll/lines/{id}/payslip` (the payslip as a PDF, marked "Draft, not released" until it is)<br>`POST payroll/lines/{id}/adjustments`<br>`DELETE payroll/lines/{id}/adjustments/{index}`<br>`POST payroll/lines/{id}/{hold, unhold}` |
 
 Nobody in HR decides about themselves: their own bank change or account, pay, leave, leave balance and salary line (adjustments, hold) answer 403 and wait for another owner or admin. When the organization has no other owner or admin, they may.
 
@@ -158,4 +158,5 @@ Every page has a Vitest file next to it.
   through reactions on `finance.payroll.updated` (released: status and `releasedAt`; returned: back to draft with
   the note; completed: when every salary was paid, and the reference). `finance.salaries.updated` brings back each salary's
   payment (to pay, held, being paid, paid, failed with the reason).
-- "Today" is the day in `settings.timeZone`, and the UTC day until there is one.
+- "Today" is the day in `settings.timeZone`; while that is empty, the day in the time zone of Admin's app settings
+  (`records.today(org)`), and the UTC day until there is one.

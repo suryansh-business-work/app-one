@@ -94,6 +94,11 @@ type Props = Readonly<{
   onOpen?: (record: PortalRecord) => void;
   /** More of the side panel, under the values (actions, a related view). */
   detailExtra?: (record: PortalRecord) => ReactNode;
+  /**
+   * Buttons at the end of each row (edit, sign, switch off). A press on one never opens the row. Name the record in each
+   * button's `aria-label` ("Edit Vendor NDA"), as the same words stand in every row.
+   */
+  rowActions?: (record: PortalRecord) => ReactNode;
   /** Buttons at the right of the search box. */
   actions?: ReactNode;
   /** Changing it reloads the list (after an import). */
@@ -111,7 +116,7 @@ function defaultColumns(module: Module): Field[] {
  * A read-mostly log of one module: search, tabs over a status-like field, filter menus, newest first, paged, and a
  * side panel with every value of the row (long text as code). For audit and delivery logs that are read, not edited.
  */
-export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone, onOpen, detailExtra, actions, reloadKey = 0, empty = t('Nothing logged yet.') }: Props) {
+export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone, onOpen, detailExtra, rowActions, actions, reloadKey = 0, empty = t('Nothing logged yet.') }: Props) {
   const { org } = usePortal();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('');
@@ -176,12 +181,18 @@ export function LogView({ module, pinned = {}, tabs, filters = [], columns, tone
         <Box>
           <ScrollBox label={module.name}><Table size="small" aria-label={module.name}>
             <TableHead>
-              <TableRow>{fields.map((f) => <TableCell key={f.key}>{f.label}</TableCell>)}</TableRow>
+              <TableRow>
+                {fields.map((f) => <TableCell key={f.key}>{f.label}</TableCell>)}
+                {rowActions && <TableCell align="right">{t('Actions')}</TableCell>}
+              </TableRow>
             </TableHead>
             <TableBody>
               {items.map((r) => (
                 <OpenRow key={r.id} onOpen={() => (onOpen ? onOpen(r) : setOpen(r))}>
                   {fields.map((f) => <TableCell key={f.key} sx={{ maxWidth: 360 }}>{cell(f, r)}</TableCell>)}
+                  {rowActions && (
+                    <TableCell align="right" onClick={(e) => e.stopPropagation()} sx={{ cursor: 'default', whiteSpace: 'nowrap' }}>{rowActions(r)}</TableCell>
+                  )}
                 </OpenRow>
               ))}
             </TableBody>

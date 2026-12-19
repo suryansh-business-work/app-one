@@ -5,7 +5,7 @@ use crate::settings::Settings;
 use portal_engine::error::ApiResult;
 use portal_engine::mail::{Mail, MailOutbox, button, escape};
 use portal_engine::records::{Actor, Records};
-use portal_engine::tenancy::ORGS;
+use portal_engine::tenancy;
 use serde_json::Value;
 
 pub fn outbox() -> MailOutbox {
@@ -14,14 +14,7 @@ pub fn outbox() -> MailOutbox {
 
 /// The organization's name as people know it.
 pub async fn org_name(records: &Records, org: &str) -> ApiResult<String> {
-    let found = records
-        .db
-        .collection::<mongodb::bson::Document>(ORGS)
-        .find_one(mongodb::bson::doc! { "_id": org })
-        .await?;
-    Ok(found
-        .and_then(|o| o.get_str("name").ok().map(str::to_owned))
-        .unwrap_or_else(|| org.to_owned()))
+    Ok(tenancy::org_name(&records.db, org).await?)
 }
 
 /// One email, in plain text; sending lays it out as HTML.

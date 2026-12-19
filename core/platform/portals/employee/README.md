@@ -37,7 +37,8 @@ creates it. The portal does not start without it; `PORTAL_DEV=1` uses a developm
 | `GET me` | My record, manager, balances, work rules, leave types and number of reports |
 | `GET me/home` | The home page: balances, latest payslip, this month's targets, coming leave, next holiday, notices and what waits |
 | `PUT me/contact` | Update my contact details. The emergency contact is a name, relation and phone; HR gets them as one line. With `version`, a stale form answers 409. |
-| `GET me/notices` | My notices and how many are unread |
+| `GET me/notices` | My notices and how many are unread; the bell in the header of every page shows them |
+| `GET me/payslips/{id}/pdf` | My payslip as a PDF, never cached. Somebody else's is 404, also for owners; 422 when a name has letters the PDF cannot print (Print works then) |
 | `POST me/notices/read`, `POST me/notices/{id}/read` | Mark all or one as read |
 | `POST me/leave/preview` | The working days a request would take, what is left after it and why it would be refused |
 | `POST me/leave` | Apply for leave |
@@ -63,7 +64,8 @@ Leave checks:
 Weekly offs and holidays are skipped. One person's requests are saved one at a time, so two quick ones cannot take the same
 day.
 
-"Today" is the day in HR's time zone (`work-rules.timeZone`, from `hr.settings`), and the UTC day until HR has one.
+"Today" is the day in HR's time zone (`work-rules.timeZone`, from `hr.settings`), else the day in the time zone of Admin's app settings (`records.today(org)`),
+and the UTC day until there is one.
 
 PAN and UAN arrive from HR and are kept as their last four characters (`profiles.panMasked`, `uanMasked`).
 
@@ -111,7 +113,7 @@ Custom pages:
 - leave (mine and my team's)
 - team calendar, with the month as a list; `?month=2026-11` opens a month
 - targets
-- payslips
+- payslips (each as a PDF or printed)
 - salary (the structure HR agreed)
 - bank change
 - expenses (editable until Finance decides)

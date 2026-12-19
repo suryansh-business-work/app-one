@@ -71,7 +71,7 @@ function Agenda({ events }: Readonly<{ events: MonthEvent[] }>) {
       {byDay.map((e) => (
         <ListItem key={e.id} disableGutters>
           <ListItemText
-            primary={e.section ? <Link href={sectionPath(org.slug, e.section)}>{e.title}</Link> : e.title}
+            primary={e.section ? <Link variant="body2" href={sectionPath(org.slug, e.section)}>{e.title}</Link> : e.title}
             secondary={e.from === e.to ? formatDate(e.from) : `${formatDate(e.from)} – ${formatDate(e.to)}`}
           />
         </ListItem>

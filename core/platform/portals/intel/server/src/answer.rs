@@ -134,15 +134,6 @@ pub struct Outcome {
     pub error: String,
 }
 
-fn today() -> String {
-    DateTime::now()
-        .try_to_rfc3339_string()
-        .unwrap_or_default()
-        .chars()
-        .take(10)
-        .collect()
-}
-
 fn day_of(ms: i64) -> String {
     DateTime::from_millis(ms)
         .try_to_rfc3339_string()
@@ -362,7 +353,7 @@ pub async fn run(
         .system(SYSTEM)
         .var("assistant", s.assistant_name.as_str())
         .var("business", rules::fenced(&reach.org_name))
-        .var("today", today())
+        .var("today", records.today(&reach.org).await)
         .var(
             "instructions",
             if s.instructions.is_empty() {

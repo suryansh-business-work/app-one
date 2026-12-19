@@ -22,6 +22,54 @@ struct Score {
     reason: String,
 }
 
+/// A picked model and pictures travel in a part of their own; an Integrations portal that does not know it refuses the
+/// question, and the person reads that it is not available yet.
+#[tokio::test]
+async fn a_question_with_a_picked_model_and_a_picture() {
+    let h = harness().await;
+    let png = b"\x89PNG\r\n\x1a\n....".to_vec();
+    let ask = || {
+        AiAsk::new("score.user")
+            .var("lead", "Cafe Blue")
+            .var("city", "Pune")
+            .model("big-1")
+            .image(png.clone())
+    };
+    let outbox = h.records.db.collection::<Document>(crate::events::OUTBOX);
+    let asked = doc! { "routingKey": "crm.ai-requests.created" };
+    let (r, a) = (h.records.clone(), ask());
+    let task = tokio::spawn(async move { r.ai().ask_text("acme", a).await });
+    h.ai_reply("acme", Ok("8"), 4).await;
+    assert_eq!(task.await.unwrap().unwrap().text, "8");
+    let sent = outbox.find_one(asked.clone()).await.unwrap().unwrap();
+    let ev: Value = serde_json::from_str(sent.get_str("body").unwrap()).unwrap();
+    let v = &ev["data"]["values"];
+    assert_eq!(
+        (&v["prompt"], &v["ask"]["prompt"], &v["ask"]["model"]),
+        (
+            &json!(""),
+            &json!("Score Cafe Blue in Pune."),
+            &json!("big-1")
+        )
+    );
+    assert_eq!(v["ask"]["images"][0]["mime"], "image/png");
+
+    let (r, a) = (h.records.clone(), ask());
+    let task = tokio::spawn(async move { r.ai().ask_text("acme", a).await });
+    h.ai_reply("acme", Err("The question is empty."), 0).await;
+    let e = task.await.unwrap().unwrap_err();
+    assert_eq!(e.status, StatusCode::NOT_IMPLEMENTED);
+    assert!(e.message.contains("not available yet"), "{}", e.message);
+
+    // Nothing is sent or counted for a question that cannot be asked.
+    let bad = ask().image(b"<svg/>".to_vec());
+    let e = h.records.ai().ask_text("acme", bad).await.unwrap_err();
+    assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(outbox.count_documents(asked).await.unwrap(), 2);
+    assert_eq!(h.records.ai().usage("acme", None).await.unwrap().calls, 2);
+    h.drop().await;
+}
+
 /// AI from an extension: prompts with placeholders go out as `<portal>.ai-requests.created`, Integrations'
 /// delivery brings the answer back; JSON answers are checked; usage is counted and limited; prompts and settings
 /// are edited by admins.

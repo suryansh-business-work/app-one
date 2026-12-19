@@ -62,6 +62,23 @@ describe('LogView', () => {
     expect(screen.queryByRole('region', { name: 'Message log details' })).not.toBeInTheDocument();
   });
 
+  it('puts buttons at the end of each row that do not open it', async () => {
+    const onOpen = vi.fn();
+    const onSign = vi.fn();
+    mockApi({ [`GET ${PATH}`]: { items: [failed], total: 1, page: 1, pageSize: 25 } });
+    renderPage(<LogView module={module} columns={['summary']} onOpen={onOpen} rowActions={(r) => <button type="button" aria-label={`Send ${r.id} again`} onClick={() => onSign(r.id)}>Send again</button>} />);
+    const button = await screen.findByRole('button', { name: 'Send m1 again' });
+    expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Summary', 'Actions']);
+    await userEvent.click(button);
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onSign).toHaveBeenCalledTimes(2);
+    await userEvent.click(button.closest('td')!);
+    expect(onOpen).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText('Welcome mail'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('hands a row to onOpen instead, says when nothing is logged and shows errors', async () => {
     const onOpen = vi.fn();
     const api = mockApi({ [`GET ${PATH}`]: { items: [failed], total: 1, page: 1, pageSize: 25 } });

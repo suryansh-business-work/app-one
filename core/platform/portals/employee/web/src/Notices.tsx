@@ -1,5 +1,7 @@
 /** Notices: what happened with my leave, salary, bank account, targets and claims, newest first. */
-import { errorMessage, formatDateTime, notifyError, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import {
+  errorMessage, formatDateTime, NoticeBell, noticesChanged, notifyError, sectionPath, SectionHeader, useApi, useNoticesChanged, usePortal, type PortalRecord,
+} from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -31,13 +33,32 @@ export function NoticeList({ items, onRead }: Readonly<{ items: PortalRecord[]; 
   );
 }
 
+/** The bell in the header: the latest notices on every page. */
+export function NoticesBell() {
+  const { org } = usePortal();
+  const page = sectionPath(org.slug, 'notices');
+  return (
+    <NoticeBell<Answer>
+      path={noticesPath(org.slug)}
+      read={({ items, unread }) => ({
+        unread,
+        items: items.map((n) => ({ id: n.id, title: str(n.values.subject), detail: str(n.values.text), at: n.createdAt, unread: isUnread(n), href: str(n.values.link) || page })),
+      })}
+      onSeen={() => readNotices(org.slug)}
+      onOpen={(n) => readNotices(org.slug, n.id)}
+      page={page}
+    />
+  );
+}
+
 export function Notices({ title }: Readonly<{ title: string }>) {
   const { org } = usePortal();
   const all = useApi<Answer>(noticesPath(org.slug));
+  useNoticesChanged(all.reload);
   if (all.loading && !all.data) return <Loading />;
   if (all.error && !all.data) return <Problem error={all.error} retry={all.reload} />;
   const { items, unread } = all.data!;
-  const read = (id?: string) => readNotices(org.slug, id).then(all.reload, (e: unknown) => notifyError(errorMessage(e)));
+  const read = (id?: string) => readNotices(org.slug, id).then(noticesChanged, (e: unknown) => notifyError(errorMessage(e)));
 
   return (
     <Stack spacing={2}>

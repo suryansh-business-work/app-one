@@ -208,11 +208,11 @@ pub fn exited(p: &RecordView) -> bool {
     text(&p.values, "status").as_deref() == Some("exited")
 }
 
-/// Today's day key where the organization is (the time zone of HR's settings; UTC without one, or with one that the
-/// database does not know).
+/// Today's day key where the organization is: the time zone of HR's settings, else (none, or one that the database
+/// does not know) the one of Admin's app settings.
 pub async fn today(records: &Records, org: &str) -> String {
     let set = doc! { "$gt": ["$values.timeZone", ""] };
-    let zone = doc! { "$cond": [set, "$values.timeZone", "UTC"] };
+    let zone = doc! { "$cond": [set, "$values.timeZone", Bson::Null] };
     let day = doc! { "$dateToString": { "date": "$$NOW", "format": "%Y-%m-%d", "timezone": zone } };
     let read = async {
         let mut rows = records
@@ -229,7 +229,10 @@ pub async fn today(records: &Records, org: &str) -> String {
         let row: Document = rows.deserialize_current().ok()?;
         row.get_str("day").ok().map(str::to_owned)
     };
-    read.await.unwrap_or_else(rules::today)
+    match read.await {
+        Some(day) => day,
+        None => records.today(org).await,
+    }
 }
 
 pub async fn work_rules(records: &Records, org: &str) -> ApiResult<WorkRules> {

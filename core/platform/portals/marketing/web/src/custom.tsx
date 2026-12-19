@@ -1,6 +1,6 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Activity } from './Activity.tsx';
-import { Alerts } from './Alerts.tsx';
+import { Alerts, AlertsBell } from './Alerts.tsx';
 import { Analytics } from './Analytics.tsx';
 import { Approvals } from './Approvals.tsx';
 import { Audiences } from './Audiences.tsx';
@@ -20,8 +20,9 @@ import { PushDevices } from './PushDevices.tsx';
 import { Sequences } from './Sequences.tsx';
 import { Website } from './website/Website.tsx';
 
-/** Pages for the `custom` sections in portal.json. */
+/** Pages for the `custom` sections in portal.json, and the bell in the header. */
 export const custom: CustomSections = {
+  header: AlertsBell,
   alerts: Alerts,
   campaigns: Campaigns,
   calendar: Calendar,

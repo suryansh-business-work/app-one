@@ -23,7 +23,10 @@ export function currencySymbol(code: string = orgCurrency()): string {
 /** A form label with the organization's currency: `Amount ({currency})` → "Amount (₹)". Call it while rendering. */
 export const moneyLabel = (label: string): string => label.replace('{currency}', currencySymbol());
 
-/** Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). */
+/**
+ * Numbers, money and percentages in the viewer's locale. Percent values are fractions (0.25 → 25%). A currency that came
+ * with a record may be no code at all: the amount then follows what was written.
+ */
 export function formatValue(value: number | null | undefined, format: ValueFormat, currency: string = orgCurrency(), compact = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   if (format === 'percent') return new Intl.NumberFormat(uiLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(value + 0);
@@ -31,7 +34,9 @@ export function formatValue(value: number | null | undefined, format: ValueForma
     ? { style: 'currency', currency, maximumFractionDigits: compact ? 0 : 2 }
     : { maximumFractionDigits: 2 };
   if (compact && Math.abs(value) >= 10_000) Object.assign(options, { notation: 'compact', maximumFractionDigits: 1 });
-  return new Intl.NumberFormat(uiLocale(), options).format(value + 0); // -0, an empty sum, shows as 0
+  const write = (how: Intl.NumberFormatOptions) => new Intl.NumberFormat(uiLocale(), how).format(value + 0); // -0, an empty sum, shows as 0
+  if (format !== 'currency' || /^[a-z]{3}$/i.test(currency)) return write(options);
+  return `${currency} ${write({ ...options, style: 'decimal', currency: undefined })}`.trim();
 }
 
 /** "15 Aug 2026" from YYYY-MM-DD, read as a local calendar date. */

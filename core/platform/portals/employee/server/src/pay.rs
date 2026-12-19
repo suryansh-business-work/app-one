@@ -2,9 +2,13 @@
 
 use crate::rules::{WorkRules, text};
 use crate::store::{Me, exited, today, view, views};
+use axum::response::Response;
 use portal_engine::error::ApiResult;
 use portal_engine::extension::{Draft, Via};
+use portal_engine::files;
+use portal_engine::payslip::Payslip;
 use portal_engine::records::RecordView;
+use portal_engine::tenancy::org_name;
 use serde_json::{Value, json};
 
 const STRUCTURES: &str = "pay-structures";
@@ -40,6 +44,21 @@ pub async fn structure(me: &Me<'_>) -> ApiResult<Value> {
         "next": later.last().map(view),
         "past": views(&past),
     }))
+}
+
+/// One of the person's own payslips as a PDF; another person's is "not found" for everyone, owners too.
+pub async fn slip_pdf(me: &Me<'_>, id: &str) -> ApiResult<Response> {
+    let slip = me.own_record("payslips", id, "Payslip not found").await?;
+    let profile = me.profile().await?;
+    let paper = Payslip {
+        organization: &org_name(&me.records.db, me.org).await?,
+        currency: &me.records.currency(me.org),
+        salary: &slip.values,
+        person: profile.as_ref().map(|p| &p.values),
+        banner: "",
+    };
+    let (name, bytes) = paper.pdf()?;
+    Ok(files::made(&name, "application/pdf", bytes))
 }
 
 /// The days of `month` on which a salary is paid to the person: the date of a released payslip, or the one HR's pay

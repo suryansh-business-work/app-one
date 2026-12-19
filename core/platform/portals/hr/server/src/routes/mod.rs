@@ -110,6 +110,10 @@ pub fn router(ext: Arc<Hr>) -> Router<AppState> {
             "/o/{org}/hr/payroll/lines/{id}/adjustments/{index}",
             delete(payroll::remove_adjustment),
         )
+        .route(
+            "/o/{org}/hr/payroll/lines/{id}/payslip",
+            get(payroll::payslip_pdf),
+        )
         .route("/o/{org}/hr/payroll/lines/{id}/hold", post(payroll::hold))
         .route(
             "/o/{org}/hr/payroll/lines/{id}/unhold",

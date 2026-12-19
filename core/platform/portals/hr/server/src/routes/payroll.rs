@@ -22,8 +22,11 @@ use axum::response::{IntoResponse, Response};
 use mongodb::bson::doc;
 use portal_engine::calendar::{first_day_of, last_day_of, shift_month};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::files;
 use portal_engine::http::AppState;
+use portal_engine::payslip::Payslip;
 use portal_engine::records::{Actor, RecordView, Records};
+use portal_engine::tenancy::org_name;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -1067,6 +1070,33 @@ pub async fn hold_line(
         actor,
     )
     .await
+}
+
+/// The payslip of a salary line as a PDF; marked as a draft until it is released.
+pub async fn payslip_pdf(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((org, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    desk_user(&st, &headers, &org).await?;
+    let records = &st.records;
+    let line = store::live(records, &org, "payroll-lines", &id, "No such salary line.").await?;
+    let person = records
+        .get(&org, "employees", s(&line.values, "employee"))
+        .await?;
+    let paper = Payslip {
+        organization: &org_name(&records.db, &org).await?,
+        currency: &records.currency(&org),
+        salary: &line.values,
+        person: person.as_ref().map(|p| &p.values),
+        banner: if b(&line.values, "published") {
+            ""
+        } else {
+            "Draft, not released"
+        },
+    };
+    let (name, bytes) = paper.pdf()?;
+    Ok(files::made(&name, "application/pdf", bytes))
 }
 
 pub async fn unhold(

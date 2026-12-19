@@ -57,10 +57,14 @@ export function visibleSections(definition: PortalDefinition, session: Session, 
   return definition.sections.filter((section) => (!['members', 'lists'].includes(section.kind) || canManage(session, org)) && (!section.admin || session.user.admin));
 }
 
-type HeaderProps = Readonly<{ session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void }>;
+type HeaderProps = Readonly<{
+  session: Session; org: SessionOrg | null; portalName: string; section?: string; onMenu?: () => void;
+  /** What the portal puts in the header itself (its bell). */
+  extra?: ReactNode;
+}>;
 
-/** The header: organization (switcher), portal name, app launcher and account menu. */
-export function Header({ session, org, portalName, section, onMenu }: HeaderProps) {
+/** The header: organization (switcher), portal name, the portal's own part, app launcher and account menu. */
+export function Header({ session, org, portalName, section, onMenu, extra }: HeaderProps) {
   return (
     <Box
       component="header"
@@ -76,6 +80,7 @@ export function Header({ session, org, portalName, section, onMenu }: HeaderProp
           <Box component="span" sx={{ color: tokens.borderStrong, mr: 0.75 }} aria-hidden>·</Box>{portalName}
         </Typography>
       </Box>
+      {extra}
       {org && <AppLauncher apps={session.apps} org={org} currentId={session.portal.id} />}
       <ThemeToggle />
       <UserMenu session={session} org={org} />
@@ -240,10 +245,10 @@ const FRAME = { height: '100vh', '@supports (height: 100dvh)': { height: '100dvh
 /** The room between the sections of a page: every page is a stack of them. */
 const SECTIONS = { '& > .MuiStack-root > :not(style) ~ :not(style)': { mt: tokens.section } } as const;
 
-type ShellProps = Readonly<{ definition: PortalDefinition; session: Session; org: SessionOrg; section: string; children: ReactNode }>;
+type ShellProps = Readonly<{ definition: PortalDefinition; session: Session; org: SessionOrg; section: string; header?: ReactNode; children: ReactNode }>;
 
 /** Header, section navigation (full or icons; a drawer under 900px), main content and footer. */
-export function Shell({ definition, session, org, section, children }: ShellProps) {
+export function Shell({ definition, session, org, section, header, children }: ShellProps) {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
   const [open, setOpen] = useState(false);
@@ -256,7 +261,7 @@ export function Shell({ definition, session, org, section, children }: ShellProp
   return (
     <Box sx={FRAME}>
       <SkipLink />
-      <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} />
+      <Header session={session} org={org} portalName={definition.name} section={section} onMenu={wide ? undefined : () => setOpen(true)} extra={header} />
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
         {wide ? (
           <Box

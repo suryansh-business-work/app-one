@@ -1,5 +1,5 @@
 /** Payslips: every month HR has released, and one payslip in full (earnings, deductions, adjustments), printable. */
-import { Card, dates, formatDate, formatDateTime, formatMoney, KeyValues, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
+import { Card, dates, DownloadButton, formatDate, formatDateTime, formatMoney, KeyValues, orgApi, ScrollBox, SectionHeader, useApi, usePortal, type PortalRecord } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -93,6 +93,7 @@ export function LineCards({ lines, labelOf, currency }: Readonly<{ lines: PayLin
 }
 
 export function PayslipDetail({ slip, onBack }: Readonly<{ slip: PortalRecord; onBack: () => void }>) {
+  const { org } = usePortal();
   const v = slip.values;
   const lines = jsonList<PayLine>(v.breakdown);
   const adjustments = jsonList<Adjustment>(v.adjustments);
@@ -104,7 +105,8 @@ export function PayslipDetail({ slip, onBack }: Readonly<{ slip: PortalRecord; o
         actions={
           <Stack direction="row" spacing={1} className="no-print">
             <Button color="inherit" onClick={onBack}>All payslips</Button>
-            <Button variant="contained" color="inherit" onClick={() => window.print()}>Print</Button>
+            <Button color="inherit" onClick={() => window.print()}>Print</Button>
+            <DownloadButton variant="contained" path={`${orgApi(org.slug)}/me/payslips/${slip.id}/pdf`} fileName={`payslip-${str(v.month)}.pdf`}>Download PDF</DownloadButton>
           </Stack>
         }
       />

@@ -26,7 +26,7 @@ describe('Payslips', () => {
   });
 
   it('lists them and opens one in full, ready to print', async () => {
-    mockApi({ [`GET ${ME}/records/payslips`]: { items: [slip] } });
+    mockApi({ [`GET ${ME}/records/payslips`]: { items: [slip] }, [`GET ${ME}/payslips/s1/pdf`]: { status: 422, body: { error: 'No PDF of this one' } } });
     const print = vi.spyOn(window, 'print').mockImplementation(() => {});
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'View' }));
@@ -38,6 +38,8 @@ describe('Payslips', () => {
     expect(screen.getByText('Client visit')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Print' }));
     expect(print).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+    expect(await screen.findByText('No PDF of this one')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'All payslips' }));
     expect(screen.getByRole('button', { name: 'View' })).toBeInTheDocument();
   });

@@ -291,13 +291,14 @@ async fn day_in(records: &Records, org: &str, zone: Bson) -> Option<String> {
     row.get_str("day").ok().map(str::to_owned)
 }
 
-/// Today's day key where the organization is: the time zone of its settings, UTC without one.
+/// Today's day key where the organization is: the time zone of HR's settings, else the one of Admin's app settings.
 pub async fn today(records: &Records, org: &str) -> String {
     let set = doc! { "$gt": ["$values.timeZone", ""] };
-    let zone = doc! { "$cond": [set, "$values.timeZone", "UTC"] };
-    day_in(records, org, zone.into())
-        .await
-        .unwrap_or_else(rules::today)
+    let zone = doc! { "$cond": [set, "$values.timeZone", Bson::Null] };
+    match day_in(records, org, zone.into()).await {
+        Some(day) => day,
+        None => records.today(org).await,
+    }
 }
 
 /// Is `zone` a time zone the database can work with? (The settings document exists by now.)

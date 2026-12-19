@@ -47,6 +47,18 @@ describe('PortalApp', () => {
     expect(screen.getByRole('link', { name: 'dashapp.cloud website' })).toHaveAttribute('href', 'https://dashapp.cloud/');
   });
 
+  it('puts the portal’s own part in the header of every page of an organization', async () => {
+    mockServer();
+    goTo('/o/acme/deals');
+    const { unmount } = render(<PortalApp definition={definition} custom={{ header: ({ title }) => <button type="button">Bell of {title}</button> }} />);
+    expect(within(await screen.findByRole('banner')).getByRole('button', { name: 'Bell of CRM' })).toBeInTheDocument();
+    unmount();
+    goTo('/o/umbrella/deals');
+    render(<PortalApp definition={definition} custom={{ header: () => <p>Never</p> }} />);
+    expect(await screen.findByText('Organization not found')).toBeInTheDocument();
+    expect(screen.queryByText('Never')).not.toBeInTheDocument();
+  });
+
   it('says so when the user has no organization', async () => {
     mockServer({ ...session, orgs: [] });
     render(<PortalApp definition={definition} />);

@@ -5,6 +5,7 @@ use portal_engine::calendar::{
     add_days, calendar_days, days_in_month, each_day, parse_month, round_days, shift_month,
     weekday_numbers, working_days,
 };
+pub use portal_engine::calendar::{day_name, month_name};
 use portal_engine::values::{FieldErrors, is_date, is_email};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -37,7 +38,8 @@ fn since_epoch() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Today in UTC as a day key; people work by the organization's own day (`store::today`).
+/// Today in UTC as a day key, for tests; people work by the organization's own day (`store::today`).
+#[cfg(test)]
 pub fn today() -> String {
     let days = i64::try_from(since_epoch() / SECONDS_A_DAY).unwrap_or(0);
     add_days("1970-01-01", days)
@@ -380,42 +382,6 @@ pub fn left_after(
         .as_f64()?;
     let need: f64 = days.iter().map(|(_, d)| d).sum();
     Some((available, round_days(available - need)))
-}
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// "2026-12" as "December 2026"; anything else as it is.
-pub fn month_name(month: &str) -> String {
-    parse_month(month).map_or_else(
-        || month.to_owned(),
-        |(y, m)| format!("{} {y}", MONTHS[m as usize - 1]),
-    )
-}
-
-/// "2026-12-04" as "4 December 2026"; anything else as it is.
-pub fn day_name(day: &str) -> String {
-    match (
-        day.get(..7),
-        day.get(8..).and_then(|d| d.parse::<u32>().ok()),
-    ) {
-        (Some(month), Some(d)) if parse_month(month).is_some() => {
-            format!("{d} {}", month_name(month))
-        }
-        _ => day.to_owned(),
-    }
 }
 
 /// The holidays HR keeps that fall from `from` to `to` (removed ones left out).

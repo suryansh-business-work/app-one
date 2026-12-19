@@ -1,9 +1,9 @@
 import { mockApi, record, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { definition, member, ME } from './fixtures.ts';
-import { Notices } from './Notices.tsx';
+import { Notices, NoticesBell } from './Notices.tsx';
 
 const LIST = `GET ${ME}/notices`;
 const fresh = record({ subject: 'Your payslip is ready', text: 'HR released it.', link: 'https://employee.example/o/acme/payslips' }, { id: 'n1' });
@@ -33,6 +33,23 @@ describe('Notices', () => {
     api.set(LIST, { items: [], unread: 0 });
     page();
     expect(await screen.findByText(/^Nothing yet/)).toBeInTheDocument();
+  });
+
+  it('rings in the header, and marks what is opened or everything as read', async () => {
+    const api = mockApi({ [LIST]: { items: [fresh, { ...old, values: { ...old.values, text: '' } }], unread: 1 }, [`POST ${ME}/notices/n1/read`]: { unread: 0 }, [`POST ${ME}/notices/read`]: { unread: 0 } });
+    renderPage(<><NoticesBell /><Notices title="Notices" /></>, { definition, session: member });
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 1 new' }));
+    const panel = within(await screen.findByRole('dialog', { name: 'Notifications' }));
+    expect(panel.getByRole('link', { name: /^Your leave was approved/ })).toHaveAttribute('href', '/o/acme/notices');
+    await userEvent.click(panel.getByRole('button', { name: 'Mark all as seen' }));
+    await waitFor(() => expect(api.to(`POST ${ME}/notices/read`)).toHaveLength(1));
+    const link = panel.getByRole('link', { name: /^Your payslip is ready \(new\)/ });
+    expect(link).toHaveAttribute('href', 'https://employee.example/o/acme/payslips');
+    api.set(LIST, { items: [old], unread: 0 });
+    link.addEventListener('click', (e) => e.preventDefault());
+    await userEvent.click(link);
+    await waitFor(() => expect(api.to(`POST ${ME}/notices/n1/read`)).toHaveLength(1));
+    expect(await screen.findByText(/^What happened with your leave/)).toBeInTheDocument();
   });
 
   it('shows a failed load with a retry', async () => {

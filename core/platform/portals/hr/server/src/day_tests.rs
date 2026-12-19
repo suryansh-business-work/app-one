@@ -67,8 +67,12 @@ async fn the_day_is_the_organizations_and_follows_admin_until_hr_chooses() {
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{key}");
         assert!(v["fields"][key].is_string(), "{v}");
     }
+    // Without one of its own, HR's day is the one of Admin's settings.
+    w.settings(json!({ "timeZone": LATEST })).await;
+    w.admin_set(updated, EARLIEST, json!(["currency"])).await;
+    assert_eq!(today(&w.h.records, ORG).await, late);
     w.settings(json!({ "timeZone": "" })).await;
-    assert_eq!(today(&w.h.records, ORG).await, crate::rules::today());
+    assert_eq!(today(&w.h.records, ORG).await, early);
     w.h.drop().await;
 }
 

@@ -2,7 +2,7 @@
 //! published policies, its grievance officer, and the forms for a grievance, an appeal, a request to legal and a report of content. The
 //! hosted pages are at `/p/{org}`; an organization's own website or app may call the same addresses (any origin).
 
-use crate::copies::{file_answer, pdf_of};
+use crate::copies::pdf_of;
 use crate::mail::org_name;
 use crate::reports::{self, ReportInput};
 use crate::routes::{OFFICER, field_error, find_one, having, new_appeal, new_grievance, wording};
@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use mongodb::bson::{Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::files;
 use portal_engine::http::AppState;
 use portal_engine::ratelimit::{Limit, client_ip};
 use portal_engine::records::{RecordView, Records};
@@ -204,7 +205,7 @@ async fn policy_pdf(
 ) -> ApiResult<Response> {
     let p = by_slug(&state, &headers, &org, &slug).await?;
     let (name, bytes) = pdf_of(&state.records, &org, "policies", &p).await?;
-    Ok(file_answer(&name, "application/pdf", bytes))
+    Ok(files::made(&name, "application/pdf", bytes))
 }
 
 pub fn read_form<T: DeserializeOwned>(body: Value) -> ApiResult<T> {

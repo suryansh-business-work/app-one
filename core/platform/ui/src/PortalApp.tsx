@@ -27,7 +27,10 @@ import { LanguageTheme } from './i18n/LanguageTheme.tsx';
 import { applySetup, withSetup } from './setup.ts';
 import type { PortalDefinition, Section, Session, SessionOrg } from './types.ts';
 
-/** Pages a portal supplies itself, by section id (sections of kind `custom`). */
+/**
+ * Pages a portal supplies itself, by section id (sections of kind `custom`). `header` is no page: it is the portal's
+ * own part of the header on every page of an organization, its `NoticeBell`; `title` is then the portal's name.
+ */
 export type CustomSections = Record<string, ComponentType<{ title: string }>>;
 type DefinitionProps = Readonly<{ definition: PortalDefinition; custom?: CustomSections }>;
 type SessionProps = Readonly<{ definition: PortalDefinition; session: Session; custom?: CustomSections; reload?: () => void }>;
@@ -126,10 +129,11 @@ function OpenOrg({ org, wanted, definition: shared, session, custom, reload }: S
   }, [section, org, definition.name]);
 
   if (!section) return <Navigate to={sectionPath(org.slug, undefined)} replace />;
+  const Extra = custom?.header;
 
   return (
     <PortalContext.Provider value={context}>
-      <Shell definition={definition} session={session} org={org} section={section.id}>
+      <Shell definition={definition} session={session} org={org} section={section.id} header={Extra && <Extra key={org.slug} title={definition.name} />}>
         <PanelBoundary key={`${org.slug}/${section.id}`}>
           <SectionBody section={section} definition={definition} custom={custom} />
         </PanelBoundary>

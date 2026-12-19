@@ -2,7 +2,8 @@
 
 use crate::store::today;
 use crate::tests::{ORG, World, world};
-use axum::http::{Method, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, StatusCode, header};
 use portal_engine::calendar::{add_days, shift_month};
 use portal_engine::records::Actor;
 use serde_json::{Value, json};
@@ -111,6 +112,59 @@ async fn a_payslip_says_when_the_money_came_and_tells_once() {
             "Your payslip for November 2026 is ready",
             "Your salary for November 2026 is paid"
         ]
+    );
+    w.h.drop().await;
+}
+
+#[tokio::test]
+async fn a_payslip_is_a_pdf_for_its_own_person_only() {
+    let w = world().await;
+    let boss = w.boss().await;
+    let slip = |who: &str, name: &str| {
+        json!({ "month": "2026-11", "employee": who, "employeeName": name, "employeeCode": "EMP-0042", "gross": 50_000, "net": 45_000,
+            "deductions": 5_000, "payOn": "2026-11-30", "daysInMonth": 30, "payableDays": 30,
+            "breakdown": json!([{ "label": "Basic", "kind": "earning", "amount": 50_000 }]).to_string() })
+    };
+    let asha = w.seed("payslips", slip("asha@acme.com", "Asha Rao")).await;
+    let ravi = w.seed("payslips", slip("ravi@acme.com", "रवि कुमार")).await;
+
+    let path = format!("/api/o/{ORG}/me/payslips/{asha}/pdf");
+    let res =
+        w.h.raw(Method::GET, &path, Body::empty(), None, Some(&w.asha))
+            .await;
+    assert_eq!(res.status(), OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    let named = res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(named.starts_with("attachment"), "{named}");
+    assert!(named.contains("payslip-2026-11-EMP-0042.pdf"), "{named}");
+    let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+
+    // Nobody else's: not a colleague's, not for the manager, not for an admin.
+    for who in [&w.ravi, &w.meera, &boss] {
+        let path = format!("/me/payslips/{asha}/pdf");
+        let (s, v) = w.call(who, Method::GET, &path, None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+        assert_eq!(v["error"], "Payslip not found");
+    }
+    let (s, _) = w
+        .call(&w.asha, Method::GET, "/me/payslips/nothing/pdf", None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let res = w.h.raw(Method::GET, &path, Body::empty(), None, None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // A name the PDF cannot print yet says so and what to do.
+    let path = format!("/me/payslips/{ravi}/pdf");
+    let (s, v) = w.call(&w.ravi, Method::GET, &path, None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("Print in your browser"),
+        "{v}"
     );
     w.h.drop().await;
 }
@@ -261,6 +315,12 @@ async fn the_day_is_where_the_organization_is() {
     );
     w.rules(json!({ "timeZone": "Nowhere/Land" })).await;
     assert_eq!(today(&w.h.records, ORG).await, crate::rules::today());
+    // Until HR has a zone the day is the one of Admin's app settings.
+    w.rules(json!({ "timeZone": "" })).await;
+    let admin = json!({ "title": "App settings", "timeZone": "Pacific/Kiritimati" });
+    w.event("admin.app-settings.updated", &["timeZone"], None, admin)
+        .await;
+    assert_eq!(today(&w.h.records, ORG).await, early);
     // HR's settings bring the zone and the pay day.
     w.event("hr.settings.updated", &["timeZone"], None, json!({ "title": "default", "timeZone": "Asia/Kolkata", "payDay": 7, "targetReminders": true, "targetRemindBefore": 1, "targetRemindAfter": 2 }))
         .await;

@@ -4,7 +4,7 @@
  * for signature and signed; once signed it is locked. `?open=<id>` opens one.
  */
 import {
-  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, plainTextOf, StatusChip, useApi, usePortal, type PortalRecord,
+  Card, check, errorMessage, FormDialog, formatDateTime, KeyValues, LogView, notifyError, plainTextOf, StatusChip, useApi, usePortal, type PortalRecord,
 } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -30,11 +30,34 @@ import { printWording, toHtml, WordingField, WordingView } from './wording.tsx';
 export const LOCKED = 'This document is signed and can no longer be edited.';
 
 export function Documents({ title }: Readonly<{ title: string }>) {
+  const { org } = usePortal();
   const module = useModule('documents');
   const [creating, setCreating] = useState(false);
   const { opened, problem, open: setOpen } = useOpened('documents');
   const [reloadKey, setReloadKey] = useState(0);
   const refresh = () => setReloadKey((k) => k + 1);
+  const [row, setRow] = useState<{ doc: PortalRecord; does: 'edit' | 'sign' } | null>(null);
+  const rowDone = () => { setRow(null); refresh(); };
+  const turn = async (doc: PortalRecord) => {
+    try {
+      await api.setActive(org.slug, doc.id, doc.values.active === false, doc.version);
+    } catch (e) {
+      notifyError(errorMessage(e));
+    }
+    refresh();
+  };
+  const rowActions = (doc: PortalRecord) => {
+    const name = str(doc.values.title);
+    const signed = isSigned(doc);
+    const onOff = doc.values.active === false ? 'Switch on' : 'Switch off';
+    return (
+      <>
+        <Button size="small" color="inherit" disabled={signed} aria-label={`Edit ${name}`} onClick={() => setRow({ doc, does: 'edit' })}>Edit</Button>
+        <Button size="small" color="inherit" disabled={signed} aria-label={`Sign ${name}`} onClick={() => setRow({ doc, does: 'sign' })}>Sign</Button>
+        <Button size="small" color="inherit" aria-label={`${onOff} ${name}`} onClick={() => void turn(doc)}>{onOff}</Button>
+      </>
+    );
+  };
 
   return (
     <Stack spacing={2}>
@@ -48,6 +71,7 @@ export function Documents({ title }: Readonly<{ title: string }>) {
         tone={toneOf}
         reloadKey={reloadKey}
         onOpen={setOpen}
+        rowActions={rowActions}
         empty="No documents yet. Create the first one."
         actions={<Button variant="contained" color="inherit" onClick={() => setCreating(true)}>New document</Button>}
       />
@@ -58,6 +82,8 @@ export function Documents({ title }: Readonly<{ title: string }>) {
           onSaved={(doc) => { setCreating(false); refresh(); setOpen(doc); }}
         />
       )}
+      {row?.does === 'edit' && <DocumentForm document={row.doc} onClose={() => setRow(null)} onSaved={rowDone} />}
+      {row?.does === 'sign' && <SignDialog module="documents" record={row.doc} onClose={() => setRow(null)} onSigned={rowDone} />}
       {opened && (
         <DocumentDetail
           key={opened.id}

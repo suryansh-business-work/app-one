@@ -2,7 +2,8 @@
 //! turned away; records that other portals would send arrive through the store as the reactions would put them.
 
 use crate::Hr;
-use axum::http::{Method, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mongodb::bson::{Document, doc};
@@ -409,11 +410,47 @@ async fn a_payroll_run_is_held_approved_returned_and_released() {
         let paid = l["values"]["employeeEmail"] == "asha@acme.com";
         assert_eq!(l["values"]["published"] == json!(true), paid, "{l}");
     }
+    payslips_as_pdf(&w, &asha_line, &ravi_line).await;
     let (s, _) = w
         .call(&w.hr, Method::DELETE, &format!("/payroll/runs/{run}"), None)
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "a released run stays");
     w.h.drop().await;
+}
+
+/// The payslips of Asha (released) and Ravi (on hold) as PDF files, for HR only.
+async fn payslips_as_pdf(w: &World, asha: &str, ravi: &str) {
+    for line in [asha, ravi] {
+        let path = format!("/api/o/{ORG}/hr/payroll/lines/{line}/payslip");
+        let res =
+            w.h.raw(Method::GET, &path, Body::empty(), None, Some(&w.hr))
+                .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/pdf");
+        let named = res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(named.contains("payslip-2024-03-EMP-000"), "{named}");
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
+        let (s, _) = w
+            .call(
+                &w.member,
+                Method::GET,
+                &format!("/payroll/lines/{line}/payslip"),
+                None,
+            )
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "not even the person's own here");
+    }
+    w.h.send(org_event("other", 1, "Other")).await;
+    w.h.send(member_event("other", "hr@acme.com", "owner", &["hr"], 1))
+        .await;
+    for path in [
+        format!("/api/o/other/hr/payroll/lines/{asha}/payslip"),
+        format!("/api/o/{ORG}/hr/payroll/lines/nothing/payslip"),
+    ] {
+        let (s, v) = w.h.call(Method::GET, &path, None, Some(&w.hr)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    }
 }
 
 /// Every stored record of `module` as raw BSON text, to check no full number is in it.

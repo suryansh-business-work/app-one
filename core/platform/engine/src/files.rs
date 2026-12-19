@@ -617,6 +617,27 @@ pub async fn download(
     Ok(res)
 }
 
+/// Bytes made just now (a PDF) as a file to save. Never cached: the next one may say something else.
+pub fn made(name: &str, mime: &str, bytes: Vec<u8>) -> Response {
+    let value = |v: &str| {
+        HeaderValue::from_str(v).unwrap_or(HeaderValue::from_static("application/octet-stream"))
+    };
+    let named = content_disposition("application/octet-stream", name);
+    (
+        [
+            (header::CONTENT_TYPE, value(mime)),
+            (header::CONTENT_DISPOSITION, value(&named)),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

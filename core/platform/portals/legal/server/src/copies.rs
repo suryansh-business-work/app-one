@@ -10,8 +10,8 @@ use crate::routes::{
 use crate::rules::{self, Signatory, text};
 use crate::signing::{self, REQUESTS, SIGN, Visit};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use mongodb::bson::{Document, doc};
@@ -20,6 +20,7 @@ use portal_engine::files::{self, BUCKET, FileMeta};
 use portal_engine::http::AppState;
 use portal_engine::links::{NewLink, PageCtx, PublicPage};
 use portal_engine::mcp::schemars;
+use portal_engine::pdf::{colour_jpeg, or_print};
 use portal_engine::records::{RecordView, Records};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -188,7 +189,7 @@ async fn signed_rows(
             Some(id) => bytes_of(records, org, id).await?,
             None => None,
         };
-        let image = image.and_then(|(_, b)| pdf::colour_jpeg(&b).map(|(w, h)| (b, w, h)));
+        let image = image.and_then(|(_, b)| colour_jpeg(&b).map(|(w, h)| (b, w, h)));
         let how = match s.method.as_deref() {
             Some("draw") => "drawn",
             Some("type") => "typed",
@@ -249,32 +250,8 @@ pub async fn pdf_of(
         },
         proof: format!("SHA-256 of what was signed: {}", fingerprint(module, r)),
     };
-    let bytes = pdf::render(&sheet).map_err(|c| {
-        refuse(format!(
-            "The PDF cannot print “{c}” yet. Use Print in your browser to save this text as a PDF."
-        ))
-    })?;
+    let bytes = or_print(pdf::render(&sheet), "text")?;
     Ok((format!("{}.pdf", sheet.number), bytes))
-}
-
-pub fn file_answer(name: &str, mime: &str, bytes: Vec<u8>) -> Response {
-    let value = |v: &str| {
-        HeaderValue::from_str(v).unwrap_or(HeaderValue::from_static("application/octet-stream"))
-    };
-    let named = files::content_disposition("application/octet-stream", name);
-    (
-        [
-            (header::CONTENT_TYPE, value(mime)),
-            (header::CONTENT_DISPOSITION, value(&named)),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
-        bytes,
-    )
-        .into_response()
 }
 
 fn printable(module: &str) -> ApiResult<()> {
@@ -294,7 +271,7 @@ async fn pdf_route(
     printable(&module)?;
     let record = find(&state.records, &org, &module, &id).await?;
     let (name, bytes) = pdf_of(&state.records, &org, &module, &record).await?;
-    Ok(file_answer(&name, "application/pdf", bytes))
+    Ok(files::made(&name, "application/pdf", bytes))
 }
 
 // ---- Links to a signed copy ----
@@ -333,7 +310,7 @@ async fn public_pdf(
     let v = signing::visit(&state, &headers, &token).await?;
     let (module, record) = opened(&state.records, &v).await?;
     let (name, bytes) = pdf_of(&state.records, &v.org, &module, &record).await?;
-    Ok(file_answer(&name, "application/pdf", bytes))
+    Ok(files::made(&name, "application/pdf", bytes))
 }
 
 async fn public_file(
@@ -349,7 +326,7 @@ async fn public_file(
     let (meta, bytes) = bytes_of(&state.records, &v.org, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No file is attached"))?;
-    Ok(file_answer(&meta.name, &meta.mime, bytes))
+    Ok(files::made(&meta.name, &meta.mime, bytes))
 }
 
 /// Emails each person a link of their own to the signed copy.

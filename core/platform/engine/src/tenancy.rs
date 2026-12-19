@@ -249,6 +249,17 @@ pub async fn access(
         .find(|o| o.slug == slug))
 }
 
+/// The organization's name, its slug while it has none.
+pub async fn org_name(db: &Database, slug: &str) -> Result<String, Error> {
+    let org = db
+        .collection::<Document>(ORGS)
+        .find_one(doc! { "_id": slug })
+        .await?;
+    Ok(org
+        .and_then(|o| o.get_str("name").ok().map(str::to_owned))
+        .unwrap_or_else(|| slug.to_owned()))
+}
+
 pub async fn logo(db: &Database, slug: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
     let org = db
         .collection::<Document>(ORGS)

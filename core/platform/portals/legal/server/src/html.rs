@@ -1,32 +1,7 @@
 //! Legal wording is plain text (older records, imports) or the rich text editor's HTML. This reads either as the
 //! same list of blocks, for the PDF and for counting what a person actually reads.
 
-/// A stretch of text in one weight.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Run {
-    pub text: String,
-    pub bold: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind {
-    Heading,
-    Text,
-    /// A list item with its marker: "•" or "3.".
-    Item(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Block {
-    pub kind: Kind,
-    pub runs: Vec<Run>,
-}
-
-impl Block {
-    pub fn plain(&self) -> String {
-        self.runs.iter().map(|r| r.text.as_str()).collect()
-    }
-}
+pub use portal_engine::pdf::{Block, Kind, Run};
 
 /// Whether the wording came from the rich text editor: it opens with one of the tags the editor writes.
 pub fn is_html(content: &str) -> bool {

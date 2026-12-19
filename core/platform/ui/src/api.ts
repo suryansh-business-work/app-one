@@ -58,21 +58,32 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     signal: options.signal,
   });
   const text = response.status === 204 ? '' : await response.text();
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  if (!response.ok) {
-    if (response.status === 401 && isObject(data) && typeof data.login === 'string') {
-      window.location.assign(loginUrl(data.login, window.location.href));
-    }
-    throw toApiError(response.status, data);
-  }
+  const data = parsed(text);
+  if (!response.ok) throw refused(response.status, data);
   return data as T;
+}
+
+function parsed(text: string): unknown {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The error of an answer; a 401 that names the sign-in page also sends the browser there. */
+function refused(status: number, data: unknown): ApiError {
+  if (status === 401 && isObject(data) && typeof data.login === 'string') {
+    window.location.assign(loginUrl(data.login, window.location.href));
+  }
+  return toApiError(status, data);
+}
+
+/** A file the server makes (a PDF, an export), with the errors of `request`: a plain link would show them as JSON. */
+export async function requestFile(path: string): Promise<Blob> {
+  const response = await fetch(path, { credentials: 'same-origin' });
+  if (!response.ok) throw refused(response.status, parsed(await response.text()));
+  return response.blob();
 }
 
 export function errorMessage(error: unknown): string {

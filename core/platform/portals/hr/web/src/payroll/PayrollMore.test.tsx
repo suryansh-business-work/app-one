@@ -134,8 +134,8 @@ describe('A salary with little worked out, more', () => {
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   }, SLOW);
 
-  it('previews the payslip of a held salary, prints it and closes it', async () => {
-    mockApi(routes());
+  it('previews the payslip of a held salary, prints it, asks for its PDF and closes it', async () => {
+    mockApi({ ...routes(), [`GET ${HR}/payroll/lines/l1/payslip`]: { status: 422, body: { error: 'No PDF of this one' } } });
     const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     await openSalary();
     await userEvent.click(within(drawer()).getByRole('button', { name: 'Preview payslip' }));
@@ -146,6 +146,8 @@ describe('A salary with little worked out, more', () => {
     expect(within(slip).getByText('Laptop damage')).toBeInTheDocument();
     expect(within(slip).getByText(`This salary is on hold: Documents pending (${formatMoney(5000)} not paid yet).`)).toBeInTheDocument();
     await userEvent.click(within(slip).getByRole('button', { name: 'Print' }));
+    await userEvent.click(within(slip).getByRole('button', { name: 'Download PDF' }));
+    expect(await screen.findByText('No PDF of this one')).toBeInTheDocument();
     expect(print).toHaveBeenCalled();
     await userEvent.click(within(slip).getByRole('button', { name: 'Close' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Payslip/ })).not.toBeInTheDocument());

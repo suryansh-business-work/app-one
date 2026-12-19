@@ -9,7 +9,7 @@
 //! | `localization.languages.snapshot` | [`LANGUAGES`]: which languages are on, and the default |
 //! | `localization.texts-<portal>.snapshot` | [`TEXTS`]: one bundle per organization and language |
 //! | `localization.people.snapshot`, `*.person-languages.updated` | [`PEOPLE`]: the language each person chose |
-//! | `admin.app-settings.*`, `admin.screen-formats.snapshot` | [`FORMATS`]: how dates and times read |
+//! | `admin.app-settings.*`, `admin.screen-formats.snapshot` | [`FORMATS`]: how dates and times read, and the time zone ([`Records::today`]) |
 //!
 //! The other way round a portal tells Localization which texts it shows (`<portal>.screen-texts.snapshot`): those of
 //! its definition, and those its web app was built with (`texts.json` in the web folder, written by
@@ -221,6 +221,11 @@ pub(crate) async fn on_event(records: &Records, ev: &Envelope) -> Result<(), Str
         k if k.ends_with(CHOICE_SUFFIX) => choice(records, &ev.data).await,
         k if k == FORMATS_EVENT || k.starts_with("admin.app-settings.") => {
             let v = &ev.data["values"];
+            // With a time of its own: a portal that heard these settings before they told it the zone takes it now.
+            if let Some(zone) = v["timeZone"].as_str() {
+                let set = doc! { "timeZone": zone.trim() };
+                keep(records, FORMATS, &ev.org_id, "zoneAt", &ev.occurred_at, set).await?;
+            }
             let format = |k: &str| v[k].as_str().map(str::to_owned);
             let (Some(date), Some(time)) = (format("dateFormat"), format("timeFormat")) else {
                 return Ok(());
@@ -249,7 +254,38 @@ async fn choice(records: &Records, v: &Value) -> Result<(), String> {
     keep(records, PEOPLE, &email.to_lowercase(), "at", at, set).await
 }
 
-/// Admin's answer to a portal that starts: how dates and times read, for every organization that set it. A version of
+impl Records {
+    /// Today's day key (`2026-12-19`) where `org` is: in the time zone of Admin's app settings, which a portal hears when
+    /// it starts and at every change. The UTC day while there is none, or one that the database does not know.
+    pub async fn today(&self, org: &str) -> String {
+        let set = doc! { "$gt": ["$timeZone", ""] };
+        let zone = doc! { "$cond": [set, "$timeZone", "UTC"] };
+        let day =
+            doc! { "$dateToString": { "date": "$$NOW", "format": "%Y-%m-%d", "timezone": zone } };
+        let read = async {
+            let mut rows = self
+                .db
+                .collection::<Document>(FORMATS)
+                .aggregate([
+                    doc! { "$match": { "_id": org } },
+                    doc! { "$project": { "_id": 0, "day": day } },
+                ])
+                .await
+                .ok()?;
+            rows.advance().await.ok()?.then_some(())?;
+            let row: Document = rows.deserialize_current().ok()?;
+            row.get_str("day").ok().map(str::to_owned)
+        };
+        let utc = || {
+            let now = mongodb::bson::DateTime::now();
+            let now = now.try_to_rfc3339_string().unwrap_or_default();
+            now.chars().take(10).collect()
+        };
+        read.await.unwrap_or_else(utc)
+    }
+}
+
+/// Admin's answer to a portal that starts: how dates and times read and the time zone, for every organization that set it. A version of
 /// the settings always travels under the same event id.
 async fn send_formats(records: &Records) -> Result<(), Error> {
     if !records.events {
@@ -272,9 +308,9 @@ async fn send_formats(records: &Records) -> Result<(), Error> {
             row.get_str("orgId").unwrap_or_default(),
             "",
             0,
-            json!({ "title": "Formats", "values": { "dateFormat": of("dateFormat"), "timeFormat": of("timeFormat") } }),
+            json!({ "title": "Formats", "values": { "dateFormat": of("dateFormat"), "timeFormat": of("timeFormat"), "timeZone": of("timeZone") } }),
         );
-        ev.id = format!("screen-formats-{id}-{version}");
+        ev.id = format!("screen-formats-zone-{id}-{version}");
         if let Ok(at) = row.get_datetime("updatedAt") {
             ev.occurred_at = at.try_to_rfc3339_string().unwrap_or(ev.occurred_at);
         }

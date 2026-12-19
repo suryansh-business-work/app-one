@@ -214,7 +214,7 @@ async fn admin_answers_a_portal_that_starts_with_the_formats() {
         .replace("\"deals\"", "\"app-settings\"");
     let h = harness(&def).await;
     let row = doc! { "_id": "s1", "orgId": "acme", "version": 4_i64, "deletedAt": null, "updatedAt": mongodb::bson::DateTime::now(),
-    "values": { "key": "default", "dateFormat": "yyyy-MM-dd", "timeFormat": "HH:mm" } };
+    "values": { "key": "default", "dateFormat": "yyyy-MM-dd", "timeFormat": "HH:mm", "timeZone": "Pacific/Kiritimati" } };
     h.records
         .coll("app-settings")
         .insert_one(row)
@@ -228,6 +228,51 @@ async fn admin_answers_a_portal_that_starts_with_the_formats() {
     assert_eq!(sent.len(), 1, "one event per version of the settings");
     assert_eq!(sent[0].org_id, "acme");
     assert_eq!(sent[0].data["values"]["dateFormat"], "yyyy-MM-dd");
+    assert_eq!(sent[0].data["values"]["timeZone"], "Pacific/Kiritimati");
+    h.drop().await;
+}
+
+#[tokio::test]
+async fn the_day_follows_the_time_zone_of_the_organization() {
+    let h = harness(crate::testdata::SAMPLE).await;
+    let set = |kind: &str, at: &str, values: Value| {
+        let mut ev = from("admin", kind, "acme", json!({ "values": values }));
+        ev.occurred_at = at.to_owned();
+        ev
+    };
+    let (changed, snapshot) = (
+        "admin.app-settings.updated",
+        "admin.screen-formats.snapshot",
+    );
+    let utc = h.records.today("acme").await;
+    assert_eq!(utc.len(), 10);
+    // What an earlier version of this portal kept of the same settings: the formats without the zone.
+    let at = "2026-12-18T10:00:00Z";
+    let formats = json!({ "dateFormat": "dd/MM/yyyy", "timeFormat": "HH:mm" });
+    h.send(set(changed, at, formats.clone())).await;
+    // 26 hours apart: never the same day.
+    let zone = |zone: &str| {
+        let mut v = formats.clone();
+        v["timeZone"] = json!(zone);
+        v
+    };
+    h.send(set(snapshot, at, zone("Pacific/Kiritimati"))).await;
+    let early = h.records.today("acme").await;
+    h.send(set(changed, "2026-12-18T11:00:00Z", zone("Etc/GMT+12")))
+        .await;
+    let late = h.records.today("acme").await;
+    assert!(late < early, "{late} {early}");
+    // Older news changes nothing, and another organization has a day of its own.
+    h.send(set(snapshot, at, zone("Pacific/Kiritimati"))).await;
+    assert_eq!(h.records.today("acme").await, late);
+    assert_eq!(h.records.today("beta").await, h.records.today("none").await);
+    h.send(set(changed, "2026-12-18T12:00:00Z", zone("Nowhere/Land")))
+        .await;
+    assert_eq!(
+        h.records.today("acme").await,
+        h.records.today("beta").await,
+        "an unknown zone is UTC"
+    );
     h.drop().await;
 }
 

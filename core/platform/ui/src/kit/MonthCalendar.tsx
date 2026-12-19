@@ -13,11 +13,12 @@ import { tokens } from '../theme.ts';
 /** Something on the calendar: one day or a range of days. */
 export type CalendarEvent = { id: string; from: string; to: string; title: string; tone?: 'accent' | 'violet' | 'success' | 'warning' | 'muted' };
 
+// Mixed with the card's colour, not see-through: the text stays readable on a shaded day too.
 const TONES: Record<NonNullable<CalendarEvent['tone']>, { bg: string; fg: string }> = {
   accent: { bg: tokens.accentSoft, fg: tokens.accentText },
   violet: { bg: tokens.violetSoft, fg: tokens.violet },
-  success: { bg: 'color-mix(in srgb, var(--dash-success) 12%, transparent)', fg: tokens.success },
-  warning: { bg: 'color-mix(in srgb, var(--dash-warning) 12%, transparent)', fg: tokens.warning },
+  success: { bg: 'color-mix(in srgb, var(--dash-success) 10%, var(--dash-card))', fg: tokens.success },
+  warning: { bg: 'color-mix(in srgb, var(--dash-warning) 10%, var(--dash-card))', fg: tokens.warning },
   muted: { bg: tokens.raised, fg: tokens.textSecondary },
 };
 

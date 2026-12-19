@@ -136,7 +136,8 @@ The shared web component is `RevealNumber`.
 - `module` sections list one module. `members` (admin only) lists the organization's members and their portal
   access, read from the super-admin. `events` (logs, `store: "audit"`) is the event stream. `activity`
   (analytics, `store: "stats"`) charts events per portal and per day. `custom` renders the page the portal's
-  `web/src/custom.tsx` exports under the section id (its server adds the API it needs through an engine `Extension`).
+  `web/src/custom.tsx` exports under the section id (its server adds the API it needs through an engine `Extension`). The same map may hold
+  `header`: a component of the portal's own at the right of the header, such as the bell of its notices (`NoticeBell`).
 
 **Reaction** — how portals work together without calling each other:
 ```jsonc
@@ -400,6 +401,8 @@ guard, `:org` access); "admins" means the organization's owners and admins and p
 | Image groups per record | `media.rs` | `Extension::media` | `/api/o/:org/media/…` |
 | Languages of the screens | `i18n.rs` | always | `/api/o/:org/i18n/:locale`, `/api/o/:org/language` |
 | Read, create and save one record for a person (404 and 409 in words) | `writes.rs` | always | none |
+| PDF files: text, tables, pictures, page numbers | `pdf.rs` | always | none (`files::made` answers one as a download) |
+| A salary's payslip as a PDF, the same for HR and the employee | `payslip.rs` | always | none |
 | Is an address on the open internet | `net.rs` | always | none |
 | MCP confirmation for risky tools | `mcp.rs` | `McpTool::confirmed` | MCP `confirm: true` |
 | MCP for signed-in people, calls log, tools list | `mcp_access.rs` | always (`McpTool::for_members` for a portal's own tools) | `/mcp`, `/.well-known/oauth-protected-resource` |
@@ -487,11 +490,19 @@ the JSON asked for 502, a portal running without events 503.
 `<portal>.ai-requests.created` with `data = { id, title, values, changed: [], source: null }`, where `values` is
 `{ status: 'queued', channel: 'ai', feature: <prompt key>, system: <system text>, prompt: <user text>,
 responseFormat: 'text' | 'json_schema', schema: <JSON Schema as text> | null, model: <model or "">, maxTokens,
-person }`. Integrations asks the organization's AI provider and answers with the event `integrations.ai-answers.created`, whose
+person }`, and `ask` for a question with a model somebody picked or with pictures (next paragraph). Integrations asks the organization's AI provider and answers with the event `integrations.ai-answers.created`, whose
 `source` is `<portal>.ai-requests:<id>` and whose values carry `answer` (the model's text), `model`, `tokensIn` and
 `tokensOut`, or `status: 'failed'` and `error`; its own `deliveries` log keeps the call (feature, model, tokens,
 outcome) without the text. The waiting call takes the answer (polling every 250 ms up to `timeoutSeconds`), and the
 tokens are added to the usage.
+
+*A picked model and pictures.* `AiAsk::new(key).model("…").image(bytes)` asks one question of a model a person picked, or
+about up to 4 pictures (PNG, JPEG or WebP, 3 MB together; 422 otherwise). The request then carries `ask: { prompt, model |
+null, images: [{ mime, data: <base64> }] }`, and its own `prompt` is empty on purpose: an Integrations that does not know
+`ask` refuses the question at once (501 here, "not available yet") instead of asking another model or answering without the
+pictures. Integrations must take the prompt from `ask`, ask `ask.model` only when a connection the portal may use offers it
+(`model` itself is what an admin set on the prompt), and send the pictures along. The audit log keeps no picture. Until
+Integrations does this no page offers it.
 
 **Staff directory.** `GET /api/o/:org/staff?q=&emails=a@x.com,b@x.com&limit=20` (any member): `{ items: Staff[] }`,
 the organization's members who may open this portal, sorted by name, matched by name or email (`limit` 1 to 50,
@@ -797,6 +808,22 @@ let groups = records.media().list(&org, "leads", &id).await?;
 The files sweep keeps every file used as an image, and a file used as an image is readable by whoever may see its
 record.
 
+**PDF files** (`portal_engine::pdf`). The writer needs no library: A4 pages in Helvetica with the portal's own text, tables
+whose head repeats on each page, JPEG pictures and a foot with the page number. It prints Western European letters; `₹`
+becomes "Rs.". Any other letter (Hindi, Tamil, …) is refused with the letter named, never printed wrong: `or_print` turns
+that into a 422 that tells the person to print from the browser.
+
+```rust
+let mut pdf = Pdf::new();
+pdf.line("Stock list", true, 16.0)?;
+pdf.table(&[Column { title: "Item", share: 3.0, right: false }, Column { title: "Left", share: 1.0, right: true }], &rows, 10.0)?;
+let bytes = pdf::or_print(pdf.finish("Acme", ""), "list")?;
+Ok(files::made("stock.pdf", "application/pdf", bytes))
+```
+
+**The organization's day.** `records.today(&org).await` is the day key where the organization is, in the time zone of Admin's
+app settings. A portal hears the zone when it starts and at every change; until then it is the UTC day.
+
 **Tests.** The `testing` feature's `Harness` drives them without the background loops: `h.run_jobs()` runs every
 waiting job step, `h.run_schedules()` the due schedules, `h.ai_reply(org, Ok(text), tokens)` answers the newest AI
 request as Integrations would, `h.upload(path, file_name, bytes, cookie)` posts a file, and `h.raw(...)` reads a
@@ -839,7 +866,7 @@ applied once. Every event:
 | `localization.text-requests.created` | Localization at start | asks every portal for its texts |
 | `<portal>.screen-texts.snapshot` | every portal at start, and as that answer | `{ title, portal, hash, texts: [{ text, one?, uses: [{ place, kind }] }] }` |
 | `<portal>.person-languages.updated` | a portal where someone chose a language | `{ email, language, at }` |
-| `admin.screen-formats.snapshot` | Admin | how an organization writes dates and times |
+| `admin.screen-formats.snapshot` | Admin | how an organization writes dates and times, and its time zone (`values: { dateFormat, timeFormat, timeZone }`): `records.today(org)` is the day it is there |
 | `<portal>.option-lists.updated` | a portal whose list changed | `{ title, list, options, savedAt }` |
 | `<portal>.definition.snapshot` | every portal at start, and as the answer below | `{ id, name, hash, since, modules: [{ id, name, singular, titleField, owner?, adminOnly, section?, fields: [{ key, label, type, private, options?, currency?, module? }] }] }` (Definitions) |
 | `<portal>.definition-requests.created` | a portal that keeps definitions, at start | `{}`: every portal tells its definition again |

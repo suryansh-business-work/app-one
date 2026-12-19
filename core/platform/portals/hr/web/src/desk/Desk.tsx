@@ -22,7 +22,7 @@ function People({ title, people, empty, org }: Readonly<{ title: string; people:
           {people.map((p) => (
             <ListItem key={p.id} disableGutters>
               <ListItemText
-                primary={<Link component={RouterLink} to={`${sectionPath(org, 'people')}?employee=${encodeURIComponent(p.id)}`}>{p.name}</Link>}
+                primary={<Link variant="body2" component={RouterLink} to={`${sectionPath(org, 'people')}?employee=${encodeURIComponent(p.id)}`}>{p.name}</Link>}
                 secondary={[p.jobTitle, formatDate(p.date)].filter(Boolean).join(' · ')}
               />
             </ListItem>

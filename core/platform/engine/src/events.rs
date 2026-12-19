@@ -498,6 +498,16 @@ fn mask_accounts(data: &mut Value) -> bool {
     changed
 }
 
+/// The pictures of a question to the AI (`ai.rs`) are not for a log: it keeps that there were some.
+fn leave_out_pictures(data: &mut Value) {
+    let images = data
+        .pointer_mut("/values/ask/images")
+        .and_then(Value::as_array_mut);
+    for image in images.into_iter().flatten() {
+        image["data"] = json!("(image)");
+    }
+}
+
 /// Masks account numbers that the audit log kept in full before portals sealed them. Answers how many it changed.
 pub async fn mask_audit(db: &Database) -> Result<usize, mongodb::error::Error> {
     let digits = doc! { "$regex": "^[0-9]+$" };
@@ -538,6 +548,7 @@ async fn store_audit(db: &Database, ev: &Envelope) -> Result<(), mongodb::error:
         *logo = json!({ "mime": logo.get("mime"), "data": "(image)" });
     }
     mask_accounts(&mut data);
+    leave_out_pictures(&mut data);
     crate::links::hide_links(&mut data);
     let at = DateTime::parse_rfc3339_str(&ev.occurred_at).unwrap_or_else(|_| DateTime::now());
     let row = doc! {
@@ -578,6 +589,19 @@ mod tests {
         assert_eq!(data["values"]["payee"], "Asha");
         assert!(!mask_accounts(&mut data));
         assert!(!mask_accounts(&mut json!({ "name": "Acme" })));
+    }
+
+    #[test]
+    fn the_audit_log_leaves_out_the_pictures_of_a_question() {
+        let mut data = json!({ "values": { "ask": { "images": [{ "mime": "image/png", "data": "iVBORw0KGgo=" }] } } });
+        leave_out_pictures(&mut data);
+        assert_eq!(
+            data["values"]["ask"]["images"],
+            json!([{ "mime": "image/png", "data": "(image)" }])
+        );
+        let mut other = json!({ "name": "Acme" });
+        leave_out_pictures(&mut other);
+        assert_eq!(other, json!({ "name": "Acme" }));
     }
 
     #[test]

@@ -119,7 +119,7 @@ Reading the modules works through the generic tools. Besides them: `create_docum
 
 ## Known gaps
 
-- The PDF writes Latin letters only; for other scripts use Print.
+- The PDF (the engine's writer, `portal_engine::pdf`) writes Latin letters only; for other scripts use Print.
 - Emails link to papers instead of attaching them.
 - A wording holds at most 100,000 characters, tags included; put a longer one in an attached file.
 - Accepting an appeal does not undo the penalty in the portal it came from.

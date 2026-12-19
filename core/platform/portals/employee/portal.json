@@ -316,7 +316,7 @@
         { "key": "weeklyOffDays", "label": "Weekly days off", "type": "multiselect", "list": true, "options": [{ "value": "sun", "label": "Sunday" }, { "value": "mon", "label": "Monday" }, { "value": "tue", "label": "Tuesday" }, { "value": "wed", "label": "Wednesday" }, { "value": "thu", "label": "Thursday" }, { "value": "fri", "label": "Friday" }, { "value": "sat", "label": "Saturday" }] },
         { "key": "leaveYearStartMonth", "label": "Leave year starts in", "type": "select", "options": [{ "value": "1", "label": "January" }, { "value": "2", "label": "February" }, { "value": "3", "label": "March" }, { "value": "4", "label": "April" }, { "value": "5", "label": "May" }, { "value": "6", "label": "June" }, { "value": "7", "label": "July" }, { "value": "8", "label": "August" }, { "value": "9", "label": "September" }, { "value": "10", "label": "October" }, { "value": "11", "label": "November" }, { "value": "12", "label": "December" }] },
         { "key": "backdateDays", "label": "Leave can be backdated by (days)", "type": "number" },
-        { "key": "timeZone", "label": "Time zone", "type": "text", "help": "Where a day starts and ends; empty is UTC." },
+        { "key": "timeZone", "label": "Time zone", "type": "text", "help": "Where a day starts and ends; empty follows the organization's app settings." },
         { "key": "payTiming", "label": "Salary is paid", "type": "select", "options": [{ "value": "same-month", "label": "In the month worked" }, { "value": "next-month", "label": "In the next month" }] },
         { "key": "payDay", "label": "Pay day", "type": "number" },
         { "key": "targetReminders", "label": "Reminders to report on targets", "type": "boolean" },

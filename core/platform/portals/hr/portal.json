@@ -441,7 +441,7 @@
         { "key": "autoDraft", "label": "Prepare the run automatically", "type": "boolean", "defaultValue": false, "help": "Drafts a month's run when its drafting day comes." },
         { "key": "managerDecides", "label": "The manager's answer decides leave", "type": "boolean", "defaultValue": false, "help": "Their manager's answer settles a leave request when the balance and the payroll allow it. Off: HR decides every request." },
         { "key": "salaryTemplate", "label": "Salary template", "type": "longtext", "help": "Lines offered when a salary is set (written by the HR desk)." },
-        { "key": "timeZone", "label": "Time zone", "type": "text", "help": "Where a day starts and ends, such as Asia/Kolkata. Follows Admin's app settings until it is set here; empty is UTC." },
+        { "key": "timeZone", "label": "Time zone", "type": "text", "help": "Where a day starts and ends, such as Asia/Kolkata. Follows Admin's app settings until it is set here." },
         { "key": "targetReminders", "label": "Remind people to report on their targets", "type": "boolean", "defaultValue": true },
         { "key": "targetRemindBefore", "label": "Remind from (days before the due day)", "type": "number", "defaultValue": 3 },
         { "key": "targetRemindAfter", "label": "Keep reminding (days after the due day)", "type": "number", "defaultValue": 3 }

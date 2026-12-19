@@ -27,6 +27,41 @@ describe('Documents', () => {
     expect(await screen.findByText('No documents yet. Create the first one.')).toBeInTheDocument();
   });
 
+  it('edits, signs and switches a document on or off from its row', async () => {
+    const off = record({ ...nda.values, title: 'Old lease', active: false }, { id: 'd3', version: 2 });
+    const done = record({ ...signedNda.values, title: 'Signed lease' }, { id: 'd4' });
+    const api = mockApi({
+      [`GET ${M}/documents`]: page([nda, off, done]),
+      [`PUT ${LEGAL}/documents/d1`]: { ...nda, version: 5 },
+      [`POST ${LEGAL}/documents/d1/active`]: { status: 409, body: { error: 'Somebody changed it' } },
+      [`POST ${LEGAL}/documents/d3/active`]: { ...off, version: 3 },
+    });
+    list();
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Vendor NDA' }));
+    const form = screen.getByRole('dialog', { name: 'Edit document' });
+    await userEvent.type(within(form).getByLabelText('Document name'), ' v2');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.to(`PUT ${LEGAL}/documents/d1`)[0]?.body).toMatchObject({ title: 'Vendor NDA v2', version: 4 });
+    expect(api.to(`GET ${M}/documents`)).toHaveLength(2);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch on Old lease' }));
+    expect(api.to(`POST ${LEGAL}/documents/d3/active`)[0]?.body).toEqual({ active: true, version: 2 });
+    await waitFor(() => expect(api.to(`GET ${M}/documents`)).toHaveLength(3));
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch off Vendor NDA' }));
+    expect(await screen.findByText('Somebody changed it')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Edit Signed lease' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sign Signed lease' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Vendor NDA' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Sign Vendor NDA' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Sign');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('shows the error of a list that failed to load', async () => {
     mockApi({ [`GET ${M}/documents`]: { status: 500, body: { error: 'The database is down' } } });
     list();

@@ -1,7 +1,7 @@
 import { mockApi, renderPage } from '@dashapp/platform-ui/testing';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Alerts, type AlertsAnswer } from './Alerts.tsx';
+import { Alerts, AlertsBell, type AlertsAnswer } from './Alerts.tsx';
 import { API, definition, member } from './fixtures.ts';
 import { choose } from './planner/fixtures.ts';
 
@@ -37,6 +37,20 @@ it('shows what needs somebody, with the page to open', async () => {
   api.set(`GET ${API}/alerts`, { ...answer, new: 0, items: [] });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark all as seen' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Mark all as seen' }));
+  await waitFor(() => expect(api.to(`PUT ${API}/alerts`).at(-1)?.body).toEqual({ seenAt: at }));
+  expect(await screen.findByText(/You have seen everything/)).toBeInTheDocument();
+});
+
+it('rings in the header of every page, and the page of alerts follows what was seen there', async () => {
+  const api = mockApi({ [`GET ${API}/alerts`]: answer, [`PUT ${API}/alerts`]: answer });
+  renderPage(<><AlertsBell /><Alerts title="Alerts" /></>, { definition, session: member });
+  await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 1 new' }));
+  const panel = within(await screen.findByRole('dialog', { name: 'Notifications' }));
+  expect(panel.getByRole('link', { name: /^Launch \(new\)\s*Not published: Too long/ })).toHaveAttribute('href', '/o/acme/posts?post=p1');
+  expect(panel.getByRole('link', { name: /^Asha\s*New message ·/ })).toHaveAttribute('href', '/o/acme/inbox');
+  expect(panel.getByRole('link', { name: 'See all notifications' })).toHaveAttribute('href', '/o/acme/alerts');
+  api.set(`GET ${API}/alerts`, { ...answer, new: 0 });
+  await userEvent.click(panel.getByRole('button', { name: 'Mark all as seen' }));
   await waitFor(() => expect(api.to(`PUT ${API}/alerts`).at(-1)?.body).toEqual({ seenAt: at }));
   expect(await screen.findByText(/You have seen everything/)).toBeInTheDocument();
 });

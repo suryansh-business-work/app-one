@@ -29,6 +29,7 @@ say so; the routes are in "Engine contract" below.
 | --- | --- | --- |
 | Confirm dialog | `ConfirmProvider, useConfirm, useConfirmOrNative` | `if (await confirm({ title: 'Delete Asha?', destructive: true, confirmLabel: 'Delete' })) …` (`useConfirmOrNative` falls back to `window.confirm` outside a provider) |
 | Toasts | `notify, notifySuccess, notifyError, notifyWarning, useNotify, ToastHost` | `notify('Saved', { action: { label: 'Undo', onClick: undo } })`; toasts queue and show one at a time |
+| Bell of the header | `NoticeBell, noticesChanged, useNoticesChanged` | `custom = { …pages, header: Bell }` puts a portal's own component in the header of every page; `Bell` returns `<NoticeBell path={…} read={(answer) => ({ items, unread })} onSeen={(answer) => markAll()} onOpen={(n) => markOne(n.id)} page="/o/acme/alerts" />`. It shows how many are new, opens a panel with the latest eight, and looks again every minute. The portal's page of notices calls `noticesChanged()` after marking some as read and `useNoticesChanged(reload)`, so both stay the same |
 | Polling | `usePolling` | `usePolling(reload, { intervalMs: 5000, enabled: running })`: pauses while the tab is hidden |
 
 ### Data table
@@ -83,6 +84,8 @@ the parts of a page use `tokens.section`, inside cards the theme's spacing (`p: 
 
 | Block | Import | Use |
 | --- | --- | --- |
+| Read-mostly list | `LogView, LogDetail, CodeBlock` | `<LogView module={m} tabs={{ field: 'status' }} onOpen={open} rowActions={(r) => <Button aria-label={`Edit ${r.values.title}`}>Edit</Button>} />`: search, tabs, filters, pages and a side panel; `rowActions` puts buttons at the end of each row that never open it |
+| Download button | `DownloadButton, requestFile` | `<DownloadButton path={orgApi(org.slug) + '/papers/p1/pdf'} fileName="paper.pdf">Download PDF</DownloadButton>`: a file the server makes; when it refuses, its reason is a message and not a page of JSON |
 | Dashboard grid | `DashboardGrid, isLayout, resolveLayout, downloadPng` | `<DashboardGrid dashboardId="crm-home" widgets={[{ id: 'leads', title: 'Leads', w: 6, h: 3, render: () => <LeadsChart /> }]} />`: Customise lets a person drag (handle or arrow keys) and resize widgets, then save the layout per person; export as PNG |
 | Funnel | `FunnelChart, funnelRows` | `<FunnelChart title="Lead funnel" stages={[{ key: 'new', label: 'New', count: 120 }, …]} phases={[{ label: 'Qualify', from: 'new', to: 'contacted' }]} onStageClick={…} />` |
 | Doughnut / polar | `PartsChart, partsSummary` | `<PartsChart title="By source" parts={[{ label: 'Web', value: 42 }]} kind="doughnut" />` (`kind="polar"` for a polar area); a text summary for screen readers |

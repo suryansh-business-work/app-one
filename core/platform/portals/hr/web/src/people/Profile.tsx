@@ -123,7 +123,7 @@ function OverviewTab({ org, profile }: Readonly<{ org: string; profile: ProfileD
           <List dense disablePadding>
             {profile.seats.map((seat) => (
               <ListItem key={seat.id} disableGutters>
-                <ListItemText primary={<Link component={RouterLink} to={`${sectionPath(org, 'org-chart')}?structure=${encodeURIComponent(seat.structure.id)}&seat=${encodeURIComponent(seat.id)}`}>{seat.title}</Link>}
+                <ListItemText primary={<Link variant="body2" component={RouterLink} to={`${sectionPath(org, 'org-chart')}?structure=${encodeURIComponent(seat.structure.id)}&seat=${encodeURIComponent(seat.id)}`}>{seat.title}</Link>}
                   secondary={seat.structure.name} />
               </ListItem>
             ))}
