@@ -177,7 +177,9 @@ pub fn format_value(v: Option<f64>, format: &str, currency: &str) -> String {
         "currency" => money(v, currency),
         "percent" => format!("{}%", trim(v, 1)),
         "duration" => {
-            if v >= 60_000.0 {
+            if v >= 3_600_000.0 {
+                format!("{} h", trim(v / 3_600_000.0, 1))
+            } else if v >= 60_000.0 {
                 format!("{} min", trim(v / 60_000.0, 1))
             } else if v >= 1000.0 {
                 format!("{} sec", trim(v / 1000.0, 1))

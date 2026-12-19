@@ -37,8 +37,10 @@ pub struct Settings {
     pub goal_events: Vec<String>,
     /// Minutes east of UTC every report is cut at; None reads each report in its viewer's own time zone.
     pub utc_offset_minutes: Option<i64>,
-    /// Days events and sessions are kept; None keeps them.
+    /// Days events are kept; None keeps them.
     pub retention_days: Option<i64>,
+    /// Days visits are kept: None is as long as events, 0 for good.
+    pub visit_retention_days: Option<i64>,
     /// Plain members may look at single people, visits and events; off, only with a grant (access.rs).
     pub members_see_people: bool,
     /// Who opens one person's page says why; the audit trail keeps it.
@@ -58,6 +60,7 @@ impl Default for Settings {
             goal_events: vec![SIGN_UP.into(), PURCHASE.into()],
             utc_offset_minutes: None,
             retention_days: None,
+            visit_retention_days: None,
             members_see_people: true,
             reason_to_open_people: false,
             keep_names: false,
@@ -119,16 +122,35 @@ impl Settings {
         {
             e.insert("utcOffsetMinutes".into(), "Choose a time zone.".into());
         }
-        if self
-            .retention_days
-            .is_some_and(|d| !(MIN_KEEP_DAYS..=MAX_KEEP_DAYS).contains(&d))
-        {
-            e.insert(
-                "retentionDays".into(),
-                format!("Keep events for {MIN_KEEP_DAYS} to {MAX_KEEP_DAYS} days."),
-            );
+        for (key, what, days) in [
+            ("retentionDays", "events", self.retention_days),
+            (
+                "visitRetentionDays",
+                "visits",
+                self.visit_retention_days.filter(|d| *d != 0),
+            ),
+        ] {
+            if days.is_some_and(|d| !(MIN_KEEP_DAYS..=MAX_KEEP_DAYS).contains(&d)) {
+                e.insert(
+                    key.into(),
+                    format!("Keep {what} for {MIN_KEEP_DAYS} to {MAX_KEEP_DAYS} days."),
+                );
+            }
         }
         if e.is_empty() { Ok(self) } else { Err(e) }
+    }
+
+    /// How long visits are really kept; None for good.
+    pub fn visit_days(&self) -> Option<i64> {
+        self.visit_retention_days
+            .map_or(self.retention_days, |d| Some(d).filter(|d| *d != 0))
+    }
+
+    /// Whether `next` keeps events or visits for less long, so that the older ones go.
+    pub fn shorter_in(&self, next: &Self) -> bool {
+        let less =
+            |now: Option<i64>, next: Option<i64>| next.is_some_and(|d| d < now.unwrap_or(i64::MAX));
+        less(self.retention_days, next.retention_days) || less(self.visit_days(), next.visit_days())
     }
 }
 
@@ -176,19 +198,23 @@ pub async fn sweep(
 ) -> Result<(u64, u64), mongodb::error::Error> {
     let settings = load(db, org).await?;
     known::sweep(db, org, &settings, now).await?;
-    let Some(days) = settings.retention_days else {
-        return Ok((0, 0));
-    };
-    let cutoff = DateTime::from_millis(now - days * DAY_MS);
-    let events = store::coll(db, EVENTS)
-        .delete_many(doc! { "orgId": org, "occurredAt": { "$lt": cutoff } })
-        .await?
-        .deleted_count;
-    let sessions = store::coll(db, SESSIONS)
-        .delete_many(doc! { "orgId": org, "startedAt": { "$lt": cutoff } })
-        .await?
-        .deleted_count;
-    Ok((events, sessions))
+    let mut gone = [0, 0];
+    for (i, (name, field, days)) in [
+        (EVENTS, "occurredAt", settings.retention_days),
+        (SESSIONS, "startedAt", settings.visit_days()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some(days) = days else { continue };
+        let mut old = doc! { "orgId": org };
+        old.insert(
+            field,
+            doc! { "$lt": DateTime::from_millis(now - days * DAY_MS) },
+        );
+        gone[i] = store::coll(db, name).delete_many(old).await?.deleted_count;
+    }
+    Ok((gone[0], gone[1]))
 }
 
 #[cfg(test)]
@@ -214,11 +240,16 @@ mod tests {
             goal_events: (0..11).map(|i| format!("goal_{i}")).collect(),
             utc_offset_minutes: Some(2000),
             retention_days: Some(3),
+            visit_retention_days: Some(2000),
             ..Settings::default()
         }
         .checked()
         .unwrap_err();
-        assert_eq!(bad.len(), 6);
+        assert_eq!(bad.len(), 7);
+        assert_eq!(
+            bad["visitRetentionDays"],
+            "Keep visits for 30 to 1095 days."
+        );
         assert_eq!(bad["goalEvents"], "Name at most 10 events.");
         let many = Settings {
             excluded_paths: (0..51).map(|i| format!("/{i}")).collect(),
@@ -228,6 +259,23 @@ mod tests {
             many.checked().unwrap_err()["excludedPaths"],
             "Name at most 50 paths."
         );
+    }
+
+    #[test]
+    fn keeps_visits_as_long_as_events_or_on_their_own() {
+        let of = |events, visits| Settings {
+            retention_days: events,
+            visit_retention_days: visits,
+            ..Settings::default()
+        };
+        assert!(of(Some(90), Some(0)).checked().is_ok());
+        assert_eq!(of(Some(90), None).visit_days(), Some(90));
+        assert_eq!(of(Some(90), Some(0)).visit_days(), None);
+        assert_eq!(of(None, Some(30)).visit_days(), Some(30));
+        assert!(of(None, None).shorter_in(&of(Some(90), Some(0))));
+        assert!(of(Some(90), Some(0)).shorter_in(&of(Some(90), None)));
+        assert!(!of(Some(90), None).shorter_in(&of(Some(365), Some(90))));
+        assert!(of(Some(90), None).shorter_in(&of(None, Some(60))));
     }
 
     #[test]

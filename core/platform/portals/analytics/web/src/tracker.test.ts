@@ -265,6 +265,13 @@ describe('tracker.js', () => {
     expect(v.sent).toHaveLength(3);
   });
 
+  it('tells when somebody installs the website as an app', async () => {
+    const v = visit();
+    v.w.dispatchEvent(new v.w.Event('appinstalled'));
+    await leave(v);
+    expect(v.names()).toEqual(['screen_view', 'app_install']);
+  });
+
   it('sends by itself after a few seconds and in batches', async () => {
     const v = visit({ attrs: { 'data-endpoint': 'https://own.test/in' } });
     for (let i = 0; i < 25; i += 1) v.w.dashapp.track('scroll');

@@ -126,7 +126,8 @@ struct PeopleArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct BoardArgs {
-    /// product, growth, revenue, costs or tracker.
+    /// product, growth, revenue, costs, installs, payments, payouts, support, people, staff, legal, forms, links or
+    /// tracker.
     dashboard: String,
     #[serde(default)]
     period: Span,
@@ -154,6 +155,8 @@ struct SettingsArgs {
     utc_offset_minutes: Option<i64>,
     /// Days events are kept, 30 to 1095: older ones are deleted for good. 0 keeps everything.
     retention_days: Option<i64>,
+    /// Days visits are kept when that differs from events, 30 to 1095. 0 keeps every visit, -1 is as long as events.
+    visit_retention_days: Option<i64>,
     /// false closes single people, visits and events to plain members without a grant (give_data_access).
     members_see_people: Option<bool>,
     /// true asks whoever opens one person's page for a reason, which the audit trail keeps.
@@ -175,6 +178,11 @@ impl SettingsArgs {
                 Some(0) => None,
                 Some(d) => Some(d),
                 None => s.retention_days,
+            },
+            visit_retention_days: match self.visit_retention_days {
+                Some(-1) => None,
+                Some(d) => Some(d),
+                None => s.visit_retention_days,
             },
             members_see_people: self.members_see_people.unwrap_or(s.members_see_people),
             reason_to_open_people: self
@@ -220,6 +228,7 @@ async fn check_alert(call: &ToolCall, id: &str) -> ApiResult<Value> {
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = crate::mcp_data::tools();
+    all.extend(crate::mcp_control::tools());
     all.extend(crate::mcp_plan::tools());
     all.extend(crate::mcp_boards::tools());
     all.extend(crate::mcp_targets::tools());
@@ -349,7 +358,7 @@ fn reports() -> Vec<McpTool> {
         ),
         McpTool::read(
             "get_business_dashboard",
-            "One dashboard's figures, trends and breakdowns against the compared period: product, growth (sign-up to repeat purchase), revenue, costs or tracker (everybody's working time from the Time Tracker).",
+            "One dashboard's figures, trends and breakdowns against the compared period: product, growth (sign-up to repeat purchase), revenue, costs, installs (app downloads and first starts to sign-up), tracker (everybody's working time from the Time Tracker), and what the other portals told: payments (failures, reasons, retries), payouts, support (first reply, per agent), people (joiners and leavers), staff (targets per team), legal (acceptances per policy), forms (view to submit) and links (short links and coupons). `since` is when Analytics first heard of those records: nothing earlier is known.",
             |call: ToolCall, a: BoardArgs| async move {
                 // Test runs are the platform team's, as on the page.
                 if a.dashboard == "testing" {

@@ -14,6 +14,7 @@ import { useDebounced } from '@dashapp/platform-ui';
 import { useState } from 'react';
 import { analyticsApi, type Heat, type HeatmapAnswer } from './api.ts';
 import { formatFigure } from './format.ts';
+import { WithImage } from './PageChart.tsx';
 import { PeriodBar, PLATFORMS, usePeriod } from './Period.tsx';
 import { grid, halves, Loaded } from './Shared.tsx';
 
@@ -68,7 +69,7 @@ function Clicks({ title, heat, rows, columns, tableId }: Readonly<{ title: strin
       {top ? (
         <Stack spacing={1.5}>
           <Typography variant="body2">{`${heat.clicks.toLocaleString()} clicks. Most are in ${placeOf(top).toLowerCase()}${top.element && `, on “${top.element}”`}: ${top.share}%.`}</Typography>
-          <PageGrid label={`${title}: where the page is clicked, from top to bottom. The table below has every figure.`} rows={rows} columns={columns} spots={spots} />
+          <WithImage name={title}><PageGrid label={`${title}: where the page is clicked, from top to bottom. The table below has every figure.`} rows={rows} columns={columns} spots={spots} /></WithImage>
           <DataTable<Place> tableId={tableId} ariaLabel={`${title} by place`} columns={PLACES} rows={places} getRowId={(p) => p.key} savedViews={false} searchPlaceholder="Find an element" />
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">No clicks with a place here. The tracking script sends where a click was; apps send click_x and click_y, 0 to 100.</Typography>}
@@ -83,7 +84,7 @@ function Depth({ heat, compared, beside }: Readonly<{ heat: Heat; compared: Heat
   return (
     <Card title="How far people scroll">
       {heat.visits === 0 ? <Typography variant="body2" color="text.secondary">Nothing is known about scrolling here. The tracking script sends it; apps send scroll_depth, 0 to 100, when a screen is left.</Typography> : (
-        <Table size="small" aria-label="How far people scroll">
+        <WithImage name="How far people scroll"><Table size="small" aria-label="How far people scroll">
           <TableHead>
             <TableRow><TableCell>Saw at least</TableCell><TableCell aria-hidden sx={{ width: '40%' }} /><TableCell align="right">Visits</TableCell>{compared && <TableCell align="right">{beside}</TableCell>}</TableRow>
           </TableHead>
@@ -100,7 +101,7 @@ function Depth({ heat, compared, beside }: Readonly<{ heat: Heat; compared: Heat
               );
             })}
           </TableBody>
-        </Table>
+        </Table></WithImage>
       )}
     </Card>
   );
@@ -121,7 +122,7 @@ function Difference({ moved, rows, columns, beside }: Readonly<{ moved: NonNulla
       {moved.length === 0 ? <Typography variant="body2" color="text.secondary">Both sides are clicked in the same places.</Typography> : (
         <Stack spacing={1.5}>
           <Typography variant="body2">{`Each place’s share of the clicks, less its share under “${beside}”, in percentage points. + is clicked more here, − less.`}</Typography>
-          <PageGrid label="Difference by place. The table below has every figure." rows={rows} columns={columns} spots={spots} />
+          <WithImage name="Difference by place"><PageGrid label="Difference by place. The table below has every figure." rows={rows} columns={columns} spots={spots} /></WithImage>
           <DataTable<Moved> tableId="analytics-heatmap-difference" ariaLabel="Difference by place" columns={MOVED} rows={moved.map((m) => ({ key: `${m.row}|${m.column}`, place: placeOf(m), points: m.points }))} getRowId={(m) => m.key} savedViews={false} />
         </Stack>
       )}

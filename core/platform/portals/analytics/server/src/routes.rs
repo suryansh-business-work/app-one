@@ -8,7 +8,9 @@ use crate::access::{self, Right, holder};
 use crate::alerts;
 use crate::audit;
 use crate::boards;
+use crate::bulk;
 use crate::dashboards;
+use crate::departments;
 use crate::erase;
 use crate::explain;
 use crate::explorer;
@@ -18,11 +20,13 @@ use crate::health;
 use crate::heatmap;
 use crate::ingest::{self, PLATFORMS};
 use crate::insights;
+use crate::installs;
 use crate::intake;
+use crate::jobs;
 use crate::known;
 use crate::live;
 use crate::mails::{self, Schedule};
-use crate::metrics::OWN_FIGURE;
+use crate::metrics::Viewer;
 use crate::notes;
 use crate::paths;
 use crate::period::{self, PeriodQuery, Window, day_key, iso};
@@ -30,8 +34,10 @@ use crate::plan;
 use crate::planner;
 use crate::predictions;
 use crate::product::{self, Ev};
+use crate::readers;
 use crate::reports;
 use crate::settings::{self, Settings};
+use crate::storage;
 use crate::store::{self, EVENTS, KEYS, Narrow, SESSIONS};
 use crate::targets;
 use crate::team_targets;
@@ -65,6 +71,7 @@ pub fn public_router() -> Router<AppState> {
     Router::new()
         .route("/analytics/ingest", post(intake::ingest_batch))
         .route("/analytics/site", get(google::site))
+        .merge(installs::public_router())
 }
 
 pub fn router() -> Router<AppState> {
@@ -102,6 +109,11 @@ pub fn router() -> Router<AppState> {
             post(send_mail),
         )
         .merge(access::router())
+        .merge(readers::router())
+        .merge(jobs::router())
+        .merge(storage::router())
+        .merge(bulk::router())
+        .merge(installs::router())
         .merge(plan::router())
         .merge(predictions::router())
         .merge(explorer::router())
@@ -1140,11 +1152,7 @@ async fn board(
     Query(s): Query<SuiteQuery>,
 ) -> ApiResult<Json<Value>> {
     let (user, access) = state.org(&headers, &org).await?;
-    if area == boards::WORK && !can_manage(&user, &access) {
-        return Err(ApiError::forbidden(
-            "Everybody’s working time is for the organization’s owners and admins.",
-        ));
-    }
+    readers::allow(&state.records.db, &org, &Viewer::of(&user, &access), &area).await?;
     if area == "testing" && !user.admin {
         return Err(ApiError::forbidden(
             "Test runs are for dashapp's platform team.",
@@ -1182,7 +1190,9 @@ pub async fn board_of(
     let mut board = json!(b);
     let set = targets::of_org(db, org).await?;
     targets::attach(&mut board["tiles"], &set, w.days);
-    Ok(json!({ "window": window_json(&w), "board": board }))
+    // Where the numbers are other portals' records, they are known only from when Analytics listened.
+    let since = departments::since(db, org, area).await?.map(iso);
+    Ok(json!({ "window": window_json(&w), "board": board, "since": since }))
 }
 
 // ---- Alerts ----
@@ -1211,10 +1221,10 @@ async fn alert_state(
     let (user, access) = state.org(&headers, &org).await?;
     let mut rows = alerts::state_of(&state.records.db, &org).await?;
     if !can_manage(&user, &access) {
-        // An alert on somebody's own dashboard may watch a portal this person does not open: they see that it
-        // tripped, and the number only on that dashboard.
-        let own = doc! { "orgId": &org, "values.tile": OWN_FIGURE };
-        let hidden = state.records.coll("alerts").distinct("_id", own).await?;
+        // An alert may watch a dashboard or a portal this person does not open: they see that it tripped, not the
+        // number.
+        let viewer = Viewer::of(&user, &access);
+        let hidden = readers::hidden_alerts(&state.records, &org, &viewer).await?;
         for d in &mut rows {
             if d.get("recordId").is_some_and(|id| hidden.contains(id)) {
                 d.insert("value", Bson::Null);

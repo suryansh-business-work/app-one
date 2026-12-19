@@ -10,6 +10,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { formatUnit } from './format.ts';
+import { WithImage } from './PageChart.tsx';
 import { halves } from './Shared.tsx';
 import type { PlanChart } from './teamApi.ts';
 
@@ -118,7 +119,7 @@ export function PlanCharts({ charts, currency }: Readonly<{ charts: PlanChart[];
     <Box sx={halves}>
       {charts.map((chart) => {
         const Chart = chart.kind === 'year' ? Year : Compare;
-        return <Chart key={chart.title} chart={chart} show={(v) => formatUnit(v, chart.unit, currency)} />;
+        return <WithImage key={chart.title} name={chart.title}><Chart chart={chart} show={(v) => formatUnit(v, chart.unit, currency)} /></WithImage>;
       })}
     </Box>
   );

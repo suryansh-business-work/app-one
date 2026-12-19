@@ -18,7 +18,9 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+mod control;
 mod data;
+mod departments;
 mod own;
 mod places;
 mod plan;
@@ -129,7 +131,6 @@ async fn world_with(events: bool) -> World {
         events,
         Some(Arc::new(Analytics::new(
             "https://analytics.example.test".into(),
-            false,
         ))),
     )
     .await;

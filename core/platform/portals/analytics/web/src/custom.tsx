@@ -1,13 +1,16 @@
 import type { CustomSections } from '@dashapp/platform-ui';
 import { Alerts } from './Alerts.tsx';
+import { AppDownloads } from './AppDownloads.tsx';
 import { Costs, Growth, Revenue, Testing, WorkingTime } from './Dashboards.tsx';
 import { DataAccess } from './DataAccess.tsx';
+import { Forms, Legal, Links, Payments, Payouts, People, Staff, Support } from './Departments.tsx';
 import { Events } from './Events.tsx';
 import { Funnels } from './Funnels.tsx';
 import { Journeys } from './Journeys.tsx';
 import { GoogleTags } from './GoogleTags.tsx';
 import { Heatmaps } from './Heatmaps.tsx';
 import { Insights } from './Insights.tsx';
+import { Jobs } from './Jobs.tsx';
 import { Live } from './Live.tsx';
 import { Mails } from './Mails.tsx';
 import { MyDashboards } from './MyDashboards.tsx';
@@ -18,6 +21,7 @@ import { Reports } from './Reports.tsx';
 import { Retention } from './Retention.tsx';
 import { Clickstream, Screens } from './Screens.tsx';
 import { Sessions } from './Sessions.tsx';
+import { StoredData } from './StoredData.tsx';
 import { TeamTargets } from './TeamTargets.tsx';
 import { TimeSpent } from './TimeSpent.tsx';
 import { Tracking } from './Tracking.tsx';
@@ -49,14 +53,25 @@ export const custom: CustomSections = {
   'tracking-health': TrackingHealth,
   'tracking-rules': TrackingRules,
   'data-access': DataAccess,
+  'stored-data': StoredData,
   'team-targets': TeamTargets,
   planner: Planner,
   growth: Growth,
+  installs: AppDownloads,
   revenue: Revenue,
   costs: Costs,
   'working-time': WorkingTime,
+  payments: Payments,
+  payouts: Payouts,
+  support: Support,
+  people: People,
+  staff: Staff,
+  legal: Legal,
+  forms: Forms,
+  links: Links,
   testing: Testing,
   alerts: Alerts,
   mails: Mails,
   reports: Reports,
+  jobs: Jobs,
 };

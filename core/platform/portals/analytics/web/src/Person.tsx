@@ -1,4 +1,4 @@
-import { ApiError, Card, Form, FormDialog, FormSubmit, FormText, KeyValues, notifySuccess, request, ScrollBox, TrendChart, useApi, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
+import { ApiError, Card, Form, FormDialog, FormSubmit, FormText, KeyValues, notifySuccess, request, ScrollBox, useApi, usePortal, useSchemaForm, y } from '@dashapp/platform-ui';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -15,6 +15,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type Count, type EventListAnswer, type Facts, type PersonData, type ProfileAnswer } from './api.ts';
 import { describeEvent, formatDuration, KINDS, originLabel, personLabel, when } from './format.ts';
+import { PageChart } from './PageChart.tsx';
 import { viewerOffset } from './Period.tsx';
 import { useRight } from './rights.ts';
 import { Loaded } from './Shared.tsx';
@@ -170,9 +171,9 @@ export function Profile({ actor, onClose, onDeleted }: Readonly<{ actor: string;
                 <MenuItem value="month">Month</MenuItem>
               </TextField>
               {by === 'day' ? (
-                <TrendChart title="Daily time (minutes)" labels={t.daily.map((x) => x.date)} series={[{ key: 't', label: 'Minutes', data: t.daily.map((x) => minutes(x.timeMs)) }]} />
+                <PageChart title="Daily time (minutes)" labels={t.daily.map((x) => x.date)} series={[{ key: 't', label: 'Minutes', data: t.daily.map((x) => minutes(x.timeMs)) }]} />
               ) : (
-                <TrendChart title="Monthly time (minutes)" type="bar" axis="category" labels={t.monthly.map((x) => x.month.slice(0, 7))} series={[{ key: 't', label: 'Minutes', data: t.monthly.map((x) => minutes(x.timeMs)) }]} />
+                <PageChart title="Monthly time (minutes)" type="bar" axis="category" labels={t.monthly.map((x) => x.month.slice(0, 7))} series={[{ key: 't', label: 'Minutes', data: t.monthly.map((x) => minutes(x.timeMs)) }]} />
               )}
               <Timeline actor={actor} why={why} />
             </Stack>

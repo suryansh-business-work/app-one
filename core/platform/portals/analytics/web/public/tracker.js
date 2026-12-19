@@ -218,6 +218,8 @@
     }
   });
   addEventListener('pagehide', send);
+  // Somebody put the website on their phone or computer as an app.
+  addEventListener('appinstalled', function () { add('app_install'); });
 
   // ---- Clicks and errors ----
 

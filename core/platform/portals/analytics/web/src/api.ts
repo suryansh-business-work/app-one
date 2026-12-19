@@ -30,7 +30,46 @@ export type Slice = { key: string; label: string; value: number };
 export type Breakdown = { key: string; title: string; format: FigureFormat; slices: Slice[] };
 export type Table = { title: string; columns: Array<[string, FigureFormat]>; rows: Array<[string, Array<number | null>]> };
 export type Board = { tiles: Tile[]; trends: Trend[]; breakdowns: Breakdown[]; table: Table | null };
-export type BoardAnswer = { window: Window; board: Board };
+/** The dashboards made of what other portals told about single records. */
+export type DepartmentArea = 'payments' | 'payouts' | 'support' | 'people' | 'staff' | 'legal' | 'forms' | 'links';
+
+/** `since`: when Analytics first heard of the records behind a department's dashboard. */
+export type BoardAnswer = { window: Window; board: Board; since?: string | null };
+
+/** A file of downloads as it was read: what it holds, the days that have numbers already, and its wrong lines. */
+export type InstallsImport = {
+  days: number;
+  first: string | null;
+  last: string | null;
+  platforms: string[];
+  installs: number;
+  replaced: number;
+  problems: Array<{ line: number; problem: string }>;
+  wrong: number;
+};
+
+export type JobRun = { id: string; startedAt: string; tookMs: number | null; outcome: 'done' | 'failed' | 'running' | 'stopped'; detail: string; by: string };
+export type Job = { key: string; title: string; about: string; everySeconds: number; running: boolean; nextAt: string | null; last: JobRun | null; runs: number; failed: number };
+
+type StorageLimit = { bytes: number; percent: number; step: 0 | 80 | 100; reason: string; by: string; at: string };
+export type StorageAnswer = {
+  countedAt: string | null;
+  bytes: number;
+  kinds: Array<{ key: string; label: string; count: number; bytes: number }>;
+  /** Null before a week was counted. */
+  growthPerDay: number | null;
+  limit: StorageLimit | null;
+  fullInDays: number | null;
+  days: Array<{ day: string; bytes: number }>;
+};
+export type OrgStorage = { org: string; name: string; countedAt: string | null; bytes: number; limit: StorageLimit | null };
+
+export type DataPart = { from: string; to: string; source: string; events: boolean; visits: boolean };
+export type CountedPart = { until: string; events: number; visits: number; first: string | null; last: string | null };
+
+/** Who opens a ready dashboard. `portals`: whose people usually do, besides owners and admins. */
+export type BoardReaders = { area: string; label: string; who: 'usual' | 'managers' | 'people' | 'team'; emails: string[]; portals: string[] };
+export type ReadersAnswer = { boards: BoardReaders[]; members: string[] };
 
 export type Count = { key: string; count: number };
 export type CountSeries = { buckets: string[]; counts: number[]; people: number[] };
@@ -323,6 +362,8 @@ export type TrackingSettings = {
   goalEvents: string[];
   utcOffsetMinutes: number | null;
   retentionDays: number | null;
+  /** Null: as long as events. 0: for good. */
+  visitRetentionDays: number | null;
   /** Plain members may look at single people; off, only with a grant. */
   membersSeePeople: boolean;
   /** Who opens one person's page says why; the audit log keeps it. */
@@ -411,7 +452,7 @@ export type CheckAnswer = { status: AlertState['status']; value: number | null; 
 export type MailRun = { status: 'queued' | 'sent' | 'skipped' | 'failed' | null; error: string | null; lastSentAt: string | null; nextAt: string | null };
 
 export type ReportPage = { area: string; label: string; board: Board };
-export type ReportAnswer = { id: string; name: string; description: string; madeAt: string; window: Window; pages: ReportPage[] };
+export type ReportAnswer = { id: string; name: string; description: string; madeAt: string; window: Window; pages: ReportPage[]; /** Dashboards in it that the viewer may not open. */ closed?: string[] };
 
 type Tally = { accepted: number; duplicates: number; left: Record<string, number>; refused: Record<string, number> };
 export type SourceHealth = Tally & {
