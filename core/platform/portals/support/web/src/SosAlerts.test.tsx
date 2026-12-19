@@ -86,7 +86,7 @@ describe('Urgent alerts', () => {
     }
     await userEvent.click(dialog.getByRole('button', { name: 'Raise the alert' }));
     expect(await screen.findByRole('heading', { name: 'SOS-1 · Asha' })).toBeInTheDocument();
-    expect(api.to(LOG)[0]?.body).toEqual({ name: 'Asha', phone: '+91 98000 00000', email: '', place: 'Hall 2', message: 'Locked in' });
+    expect(api.to(LOG)[0]?.body).toEqual({ name: 'Asha', phone: '+91 98000 00000', email: '', place: 'Hall 2', message: 'Locked in', photos: [] });
   });
 
   it('is taken, and resolved with how it ended', async () => {
