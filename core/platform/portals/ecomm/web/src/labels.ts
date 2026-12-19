@@ -29,7 +29,7 @@ export const STOCK_LABELS: Record<string, string> = { 'in-stock': 'In stock', 'l
 export const CREDIT_LABELS: Record<string, string> = {
   given: 'Given', taken: 'Taken away', refund: 'Refund', 'gift-card': 'Gift card', referral: 'Friend who bought', used: 'Used', 'given-back': 'Given back', expired: 'Ran out',
 };
-export const GIFT_LABELS: Record<string, string> = { waiting: 'Waiting for payment', scheduled: 'Sent later', active: 'Can be used', used: 'Used', expired: 'Ran out', cancelled: 'Cancelled' };
+export const GIFT_LABELS: Record<string, string> = { waiting: 'Waiting for payment', printed: 'On paper, not sold', scheduled: 'Sent later', active: 'Can be used', used: 'Used', expired: 'Ran out', cancelled: 'Cancelled' };
 export const CART_LABELS: Record<string, string> = { open: 'Left behind', reminded: 'Reminded', ordered: 'Ordered', stopped: 'No more emails' };
 export const SUBSCRIPTION_LABELS: Record<string, string> = { active: 'Active', paused: 'Paused', failing: 'Could not be ordered', cancelled: 'Cancelled' };
 export const CASE_LABELS: Record<string, string> = { booking: 'Not booked', pickup: 'Not fetched', delivery: 'Could not be delivered', back: 'Coming back' };

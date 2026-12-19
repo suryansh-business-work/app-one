@@ -15,6 +15,9 @@ import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useStore, type ProductCard } from './api.ts';
 
+/** What makes a link of something: a page of the shop, or another website in a new tab. */
+export const leading = (to: string) => (to.startsWith('/') ? { component: RouterLink, to } : { component: 'a', href: to, target: '_blank', rel: 'noopener noreferrer' });
+
 export function Title({ children, text }: Readonly<{ children: ReactNode; text?: string | null }>) {
   return (
     <Box>

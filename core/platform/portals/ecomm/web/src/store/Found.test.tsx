@@ -20,28 +20,28 @@ describe('what a page says of itself', () => {
     visit('/item/mug?ref=ASHA', { [GET('/products/mug')]: mug, [GET('/products/mug/reviews')]: none, [GET('/products')]: listing() });
     await screen.findByRole('heading', { name: 'Mug', level: 1 });
     const at = `${window.location.origin}/p/acme/item/mug`;
-    expect([meta('description'), meta('og:title'), meta('og:url'), canonical()]).toEqual(['Holds tea', 'Mug | Acme Store', at, at]);
-    expect(meta('og:image')).toBe(`${window.location.origin}/api/public/shop/acme/images/f1`);
-    expect(meta('robots')).toBeUndefined();
-    expect(facts()).toEqual([{ '@type': 'Product', name: 'Mug </script>' }]);
+    await waitFor(() => expect([meta('description'), meta('og:title'), meta('og:url'), canonical()]).toEqual(['Holds tea', 'Mug | Acme Store', at, at]));
+    await waitFor(() => expect(meta('og:image')).toBe(`${window.location.origin}/api/public/shop/acme/images/f1`));
+    await waitFor(() => expect(meta('robots')).toBeUndefined());
+    await waitFor(() => expect(facts()).toEqual([{ '@type': 'Product', name: 'Mug </script>' }]));
     fireEvent.click(screen.getByRole('link', { name: 'All products' }));
     await screen.findByText('1 product');
-    expect([facts(), meta('og:image'), canonical()]).toEqual([[], undefined, `${window.location.origin}/p/acme/shop`]);
+    await waitFor(() => expect([facts(), meta('og:image'), canonical()]).toEqual([[], undefined, `${window.location.origin}/p/acme/shop`]));
   });
 
   test('a list keeps its one address, and a search or a cart is nothing to find', async () => {
     const { unmount } = visit('/shop?sort=price&category=men', { [GET('/products')]: listing() }, { logo: '/logo.png' });
     await screen.findByText('1 product');
-    expect(canonical()).toBe(`${window.location.origin}/p/acme/shop?category=men`);
-    expect(meta('og:image')).toBe(`${window.location.origin}/logo.png`);
+    await waitFor(() => expect(canonical()).toBe(`${window.location.origin}/p/acme/shop?category=men`));
+    await waitFor(() => expect(meta('og:image')).toBe(`${window.location.origin}/logo.png`));
     unmount();
     const second = visit('/shop?q=mug', { [GET('/products')]: listing() });
     await screen.findByText('1 product');
-    expect([meta('robots'), canonical()]).toEqual(['noindex', undefined]);
+    await waitFor(() => expect([meta('robots'), canonical()]).toEqual(['noindex', undefined]));
     second.unmount();
-    visit('', { [GET('/home')]: { rows: [] } }, { testOn: true });
+    visit('', { [GET('/home')]: { sections: [], rows: [] } }, { testOn: true });
     await screen.findByText('New products are on their way.');
-    expect([meta('robots'), canonical()]).toEqual(['noindex', undefined]);
+    await waitFor(() => expect([meta('robots'), canonical()]).toEqual(['noindex', undefined]));
   });
 });
 
@@ -49,7 +49,7 @@ describe('deals', () => {
   const DEALS = GET('/deals');
   test('have a tab for each step, and are found from everywhere', async () => {
     const row = { title: 'Reduced', text: null, more: { sale: '1' }, products: [card()] };
-    const { api } = visit('', { [GET('/home')]: { rows: [row] }, [DEALS]: { tabs: [{ off: 0, count: 30 }, { off: 20, count: 1 }] }, [GET('/products')]: listing({ total: 30, pages: 2 }) }, { dealsOn: true });
+    const { api } = visit('', { [GET('/home')]: { sections: [], rows: [row] }, [DEALS]: { sections: [], tabs: [{ off: 0, count: 30 }, { off: 20, count: 1 }] }, [GET('/products')]: listing({ total: 30, pages: 2 }) }, { dealsOn: true });
     expect(within(await screen.findByRole('contentinfo')).getByRole('link', { name: 'Deals' })).toHaveAttribute('href', '/p/acme/deals');
     click('Browse');
     expect(within(await screen.findByRole('navigation', { name: 'Everything in the shop' })).getByRole('link', { name: 'Deals' })).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe('deals', () => {
   });
 
   test('say so when there are none', async () => {
-    visit('/deals?off=50&page=x', { [DEALS]: { tabs: [] } });
+    visit('/deals?off=50&page=x', { [DEALS]: { sections: [], tabs: [] } });
     expect(await screen.findByText('Nothing is reduced at the moment.')).toBeInTheDocument();
   });
 });
@@ -87,7 +87,7 @@ describe('the cart at the side', () => {
   test('shows what is in it and what is missing for free delivery', async () => {
     keep('cart', [{ variant: 'v1', quantity: 2 }]);
     const free = { from: 50, left: 30, everywhere: true };
-    const { api } = visit('', { [GET('/home')]: { rows: [] }, [CART]: { status: 500, body: { error: 'Broken.' } } });
+    const { api } = visit('', { [GET('/home')]: { sections: [], rows: [] }, [CART]: { status: 500, body: { error: 'Broken.' } } });
     await open();
     expect(await screen.findByText('Broken.')).toBeInTheDocument();
     api.set(CART, quote({ freeDelivery: free }));
@@ -111,7 +111,7 @@ describe('the cart at the side', () => {
   });
 
   test('is empty, and closes', async () => {
-    visit('', { [GET('/home')]: { rows: [] } });
+    visit('', { [GET('/home')]: { sections: [], rows: [] } });
     await open();
     expect(screen.getByText('Your cart is empty.')).toBeInTheDocument();
     click('Keep looking');
@@ -127,7 +127,7 @@ describe('the cart and saved products of an account', () => {
   const MINE = GET('/account/bag');
   const line = (variant: string, quantity = 1) => ({ variant, quantity });
   const signed = (routes: Record<string, unknown> = {}, email = 'asha@example.com') => visit('/saved', {
-    [GET('/account')]: { account: account({ email }) }, [GET('/products')]: listing(), [GET('/home')]: { rows: [] }, ...routes,
+    [GET('/account')]: { account: account({ email }) }, [GET('/products')]: listing(), [GET('/home')]: { sections: [], rows: [] }, ...routes,
   }, { accountsOn: true });
   const syncedOf = (saved: string[], cart: unknown[], of = 'asha@example.com') => keep('synced', { of, bag: JSON.stringify({ saved, cart }) });
 

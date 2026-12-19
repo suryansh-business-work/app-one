@@ -147,6 +147,8 @@ pub struct Parcel {
     pub order_id: String,
     /// Which of the order's parcels it is, from 1 on.
     pub n: usize,
+    /// It brings a return to the shop; `order_id` is the return's id then.
+    pub back: bool,
     /// The order's number as the courier knows it, `ORD-1001-2` for its second parcel.
     pub number: String,
     /// Empty before anything was booked, then asked, failed, cancelled or one of [`rank`]'s.

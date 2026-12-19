@@ -98,7 +98,7 @@ async fn search_engines_read_every_page() {
             "<title>Cups | ",
             "content=\"All cups\"",
             "<link rel=\"canonical\" href=\"http",
-            "/p/acme/shop?category=cups\" /></head>",
+            "/p/acme/shop?category=cups\" />",
         ],
         &["noindex", "sort=price"],
     )
@@ -119,6 +119,14 @@ async fn search_engines_read_every_page() {
         json!([{ "slug": "cups", "name": "Cups" }]),
         "{v}"
     );
+
+    // The shop can be kept as an app of its own.
+    let link = "<link rel=\"manifest\" href=\"/p/acme/app.webmanifest\" />";
+    w.reads("", &[link], &[]).await;
+    let (s, app) = w.page("/app.webmanifest").await;
+    let app: Value = serde_json::from_str(&app).unwrap();
+    assert_eq!((s, &app["start_url"]), (OK, &json!("/p/acme")));
+    assert!(app["name"].is_string() && app["icons"][0]["src"].is_string());
 
     let (s, map) = w.page("/sitemap.xml").await;
     assert_eq!(s, OK);

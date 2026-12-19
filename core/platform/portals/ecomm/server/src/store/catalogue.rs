@@ -1,7 +1,7 @@
 //! What shoppers look at: the first page, lists with filters and search, and a product with its reviews. Only products
 //! on sale are ever found.
 
-use super::{Answer, READS, active, head, opened, shown_collections};
+use super::{Answer, READS, active, head, opened, sections, shown_collections};
 use crate::activity;
 use crate::collections::{self, cheaper_by, in_stock, matching, with_below};
 use crate::money;
@@ -32,9 +32,9 @@ const BY_NAME: usize = 60;
 const FILTERS: usize = 12;
 
 /// What products on sale are called by id, for brands and the like.
-type Names = HashMap<String, (String, String)>;
+pub(super) type Names = HashMap<String, (String, String)>;
 
-fn names(list: &[RecordView]) -> Names {
+pub(super) fn names(list: &[RecordView]) -> Names {
     list.iter()
         .map(|r| {
             let of = |k| s(&r.values, k).to_owned();
@@ -47,7 +47,7 @@ pub fn on_sale(org: &str) -> Document {
     doc! { "orgId": org, "deletedAt": Bson::Null, "values.status": "active" }
 }
 
-fn card(p: &Stored, brands: &Names) -> ApiResult<Value> {
+pub(super) fn card(p: &Stored, brands: &Names) -> ApiResult<Value> {
     let v = p.values();
     let variants = p.detail::<Detail>()?.variants;
     let mut on = variants.iter().filter(|v| v.active);
@@ -67,7 +67,7 @@ fn sold_out(v: &Values) -> bool {
     s(v, "stockStatus") == "out-of-stock" && !yes(v, "allowBackorder")
 }
 
-async fn find(
+pub(super) async fn find(
     records: &Records,
     filter: Document,
     sort: Document,
@@ -84,10 +84,15 @@ async fn find(
     Ok(docs.into_iter().map(Stored::new).collect())
 }
 
-/// The first page: a row for every collection that is shown there, then what is featured, new, cheaper and popular.
+/// The first page: the sections the shop arranged. Without any, a row for every collection that is shown there, then what
+/// is featured, new, cheaper and popular.
 pub async fn home(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
-    opened(&st, &h, &org, READS).await?;
+    let settings = opened(&st, &h, &org, READS).await?;
     let records = &st.records;
+    let arranged = sections::live(records, &org, &settings, "home").await?;
+    if !arranged.is_empty() {
+        return Ok(Json(json!({ "rows": [], "sections": arranged })));
+    }
     let brands = names(&active(records, &org, "brands").await?);
     let mut wanted: Vec<(Value, Document, Document, Vec<String>)> = Vec::new();
     for c in shown_collections(records, &org).await? {
@@ -142,11 +147,11 @@ pub async fn home(State(st): State<AppState>, Path(org): Path<String>, h: Header
             rows.push(row);
         }
     }
-    Ok(Json(json!({ "rows": rows })))
+    Ok(Json(json!({ "rows": rows, "sections": [] })))
 }
 
 /// What finds a collection's products, and their order when they were chosen by hand.
-async fn in_collection(
+pub(super) async fn in_collection(
     records: &Records,
     org: &str,
     c: &RecordView,
@@ -506,7 +511,8 @@ pub async fn deals(State(st): State<AppState>, Path(org): Path<String>, h: Heade
             tabs.push(json!({ "off": off, "count": count }));
         }
     }
-    Ok(Json(json!({ "tabs": tabs })))
+    let arranged = sections::live(&st.records, &org, &settings, "deals").await?;
+    Ok(Json(json!({ "tabs": tabs, "sections": arranged })))
 }
 
 #[derive(Deserialize)]

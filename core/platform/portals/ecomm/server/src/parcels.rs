@@ -4,8 +4,9 @@
 //!
 //! An order has a parcel for every warehouse its products lie in (see [`packs`]), each under an id of its own, so two
 //! clicks or two people cannot book it twice. News takes an order only forward, once all its parcels are that far:
-//! booked is packed, on its way is shipped, delivered is delivered.
+//! booked is packed, on its way is shipped, delivered is delivered. A return can be fetched the same way (see [`back`]).
 
+pub mod back;
 pub mod desk;
 pub mod packs;
 mod shape;
@@ -14,7 +15,7 @@ use crate::in_tx;
 use crate::money;
 use crate::notices;
 use crate::orders::steps::Cancel;
-use crate::orders::{Detail, Line, MISSING, MODULE, steps};
+use crate::orders::{Address, Detail, Line, MISSING, MODULE, steps};
 use crate::own;
 use crate::settings::Settings;
 use crate::tx::{self, Save, Stored, Tx};
@@ -28,8 +29,8 @@ use portal_engine::records::{Actor, Records};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use shape::{After, Dealt, Parcel, Then, Waiting, chosen, rank, size_of, title};
-pub use shape::{Measure, Tell};
+use shape::{After, Dealt, Parcel, Rates, Size, Then, Waiting, chosen, rank, size_of, title};
+pub use shape::{Measure, Parcel as Kept, Tell};
 use std::collections::HashMap;
 
 pub const COLL: &str = "_shop_parcels";
@@ -155,6 +156,22 @@ impl Parcel {
         }
     }
 
+    /// The couriers' prices for the record as it is (`version`), when they count in the shop's currency.
+    fn offer(&self, version: i64, ours: &str) -> ApiResult<&Rates> {
+        let Some(prices) = self.prices(version) else {
+            return Err(conflict(
+                "Ask for the couriers' prices first. Old ones do not count, or ones from before something changed.",
+            ));
+        };
+        if prices.currency.eq_ignore_ascii_case(ours) {
+            return Ok(prices);
+        }
+        Err(conflict(format!(
+            "The courier counts in {}, but the shop sells in {ours}.",
+            prices.currency
+        )))
+    }
+
     /// Refuses while the courier still thinks about what it was asked last.
     fn answered_last(&self) -> ApiResult<()> {
         if self.waits(SOON).is_some() {
@@ -230,9 +247,8 @@ fn first<'a>(a: &'a str, b: &'a str) -> &'a str {
     if a.is_empty() { b } else { a }
 }
 
-/// Whom the parcel goes to, or what is missing.
-fn receiver(v: &Values, d: &Detail) -> ApiResult<Value> {
-    let a = &d.delivery;
+/// Whom the courier visits for an order (`v`), at `a`; or what is missing.
+fn receiver(v: &Values, a: &Address) -> ApiResult<Value> {
     let name = first(&a.name, s(v, "customerName"));
     let phone = first(&a.phone, s(v, "phone"));
     let digits = phone.chars().filter(char::is_ascii_digit).count();
@@ -259,6 +275,14 @@ fn receiver(v: &Values, d: &Detail) -> ApiResult<Value> {
         "name": name, "phone": phone, "email": s(v, "email"), "line1": a.line1, "line2": a.line2, "city": a.city,
         "state": a.region, "postcode": code, "country": a.country,
     }))
+}
+
+/// A product in a parcel, as Integrations wants it.
+fn item(l: &Line) -> Value {
+    json!({
+        "name": l.title(), "sku": l.sku, "hsn": l.tax_code, "quantity": l.quantity, "price": money::major(l.price),
+        "tax": money::major(l.tax_rate),
+    })
 }
 
 /// What the courier collects at the door, minor units.
@@ -303,7 +327,7 @@ async fn ask_prices(
         let o = tx.live(MODULE, id, MISSING).await?;
         let d: Detail = o.detail()?;
         ready(&o, &d, &settings)?;
-        let to = receiver(o.values(), &d)?;
+        let to = receiver(o.values(), &d.delivery)?;
         let mut p = Parcel::of(tx, &o, &pack(&d, n)?).await?;
         p.free()?;
         (p.rates, p.size, p.version) = (None, size, o.view.version);
@@ -340,37 +364,17 @@ pub async fn book(
         let o = tx.live(MODULE, id, MISSING).await?;
         let mut d: Detail = o.detail()?;
         ready(&o, &d, &settings)?;
-        let to = receiver(o.values(), &d)?;
+        let to = receiver(o.values(), &d.delivery)?;
         let one = pack(&d, n)?;
         let mut p = Parcel::of(tx, &o, &one).await?;
         p.free()?;
-        let Some(prices) = p.prices(o.view.version) else {
-            return Err(conflict(
-                "Ask for the couriers' prices first. Old ones do not count, or ones from before the order changed.",
-            ));
-        };
-        if !prices.currency.eq_ignore_ascii_case(&ours) {
-            return Err(conflict(format!(
-                "The courier counts in {}, but the shop sells in {ours}.",
-                prices.currency
-            )));
-        }
+        let prices = p.offer(o.view.version, &ours)?;
         let cod = share(&d, n, to_collect(&o, &d));
         let rate = chosen(prices, input.courier.as_deref(), cod > 0)?.clone();
-        let items: Vec<Value> = one
-            .lines
-            .iter()
-            .map(|l| {
-                json!({
-                    "name": l.title(), "sku": l.sku, "hsn": l.tax_code, "quantity": l.quantity,
-                    "price": money::major(l.price), "tax": money::major(l.tax_rate),
-                })
-            })
-            .collect();
         let mut with = p.size.asked();
         for (k, v) in [
             ("to", to),
-            ("items", json!(items)),
+            ("items", one.lines.iter().map(item).collect()),
             ("cod", money::major(cod)),
             ("value", money::major(share(&d, n, d.total))),
             ("orderDate", json!(o.view.created_at)),
@@ -392,6 +396,23 @@ pub async fn book(
     })
 }
 
+/// Refuses what cannot be asked about a parcel as it is now; `whose` is the order or return.
+fn open_to(p: &Parcel, what: Act, whose: &str) -> ApiResult<()> {
+    let answers = matches!(what, Act::Retry | Act::Return);
+    let why = match rank(&p.status) {
+        0 => &format!("{whose} has no parcel at a courier."),
+        9 => "This parcel has come to its end.",
+        n if n > 1 && what == Act::Cancel => {
+            "The courier already has the parcel: it cannot be called back here."
+        }
+        _ if answers && p.status != "failed-delivery" => {
+            "The courier only asks this about a parcel that could not be delivered."
+        }
+        _ => return Ok(()),
+    };
+    Err(conflict(why))
+}
+
 /// Asks for a new label, where the parcel is, to call it back, or what to do with one that could not be delivered.
 pub async fn act(
     records: &Records,
@@ -406,21 +427,7 @@ pub async fn act(
     in_tx!(records, org, actor, |tx| {
         let o = tx.live(MODULE, id, MISSING).await?;
         let mut p = Parcel::of(tx, &o, &pack(&o.detail()?, n)?).await?;
-        match rank(&p.status) {
-            0 => return Err(conflict("This order has no parcel at a courier.")),
-            9 => return Err(conflict("This parcel has come to its end.")),
-            n if n > 1 && what == Act::Cancel => {
-                return Err(conflict(
-                    "The courier already has the parcel: it cannot be called back here.",
-                ));
-            }
-            _ if answers && p.status != "failed-delivery" => {
-                return Err(conflict(
-                    "The courier only asks this about a parcel that could not be delivered.",
-                ));
-            }
-            _ => {}
-        }
+        open_to(&p, what, "This order")?;
         p.answered_last()?;
         p.then = None;
         if !answers {
@@ -616,7 +623,11 @@ async fn hear(
             p.save(tx).await?;
         }
         if p.status != old.status {
-            tell(tx, &p, &old, &settings).await?;
+            if p.back {
+                back::tell(tx, &p, &settings).await?;
+            } else {
+                tell(tx, &p, &old, &settings).await?;
+            }
         }
         Ok(next.filter(|n| n.1).map(|n| (p, n.0)))
     });
@@ -817,6 +828,15 @@ async fn view_of(
     } else {
         p.size
     };
+    let mut v = shown(p, settings, o.view.version, may, size);
+    v["collect"] = money::major(share(d, one.n, to_collect(o, d)));
+    v["cancelling"] = json!(p.cancelling());
+    v["can"]["answer"] = json!(p.status == "failed-delivery");
+    Ok(v)
+}
+
+/// What a parcel of an order and one of a return show alike. `may`: it can be booked now.
+fn shown(p: &Parcel, settings: &Settings, version: i64, may: bool, size: Size) -> Value {
     let waiting = p.waits(PATIENCE);
     let late = p.waiting.is_some() && waiting.is_none();
     let error = if late { NO_ANSWER } else { p.error.as_str() };
@@ -825,19 +845,19 @@ async fn view_of(
     } else {
         p.status.as_str()
     };
-    let prices = p.prices(o.view.version).filter(|_| may);
+    let prices = p.prices(version).filter(|_| may);
     let on = rank(status);
     let open = (1..9).contains(&on);
-    Ok(json!({
+    json!({
         "on": settings.shipping.on, "status": status, "text": p.text, "courier": p.courier, "awb": p.awb,
         "trackingUrl": p.tracking_url, "labelUrl": p.label_url, "pickupAt": p.pickup_at, "eta": p.eta, "price": p.price,
         "currency": p.currency, "steps": p.steps, "error": error, "waiting": waiting, "size": size,
-        "collect": money::major(share(d, one.n, to_collect(o, d))), "prices": prices, "cancelling": p.cancelling(), "dealt": p.dealt,
+        "collect": 0, "prices": prices, "cancelling": false, "dealt": p.dealt,
         "can": {
             "rates": may, "book": prices.is_some_and(|r| !r.rates.is_empty()), "label": open, "track": open,
-            "cancel": on == 1, "answer": status == "failed-delivery",
+            "cancel": on == 1, "answer": false,
         },
-    }))
+    })
 }
 
 /// What a shopper sees of the parcels of an order.

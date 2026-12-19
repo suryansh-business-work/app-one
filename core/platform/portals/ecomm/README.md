@@ -12,16 +12,16 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   organization has its own.
 - `server/`: the `portal-ecomm` crate. `routes.rs` the API, `mcp.rs` the MCP tools (both call the same functions),
   `products.rs` (`products/shape.rs` variants and page texts), `stock.rs`, `pricing.rs` the sums of an order, `orders.rs`
-  (`orders/steps.rs` payments, status, refunds, cancelling), `parcels.rs` couriers (`parcels/shape.rs` size, prices and news, `parcels/packs.rs` what lies where, `parcels/desk.rs` parcels that need somebody and many orders at once), `warehouses.rs`, `remittances.rs` money collected at the door, `activity.rs` what happened with a product, `returns.rs`, `customers.rs` (customers and points),
+  (`orders/steps.rs` payments, status, refunds, cancelling), `parcels.rs` couriers (`parcels/shape.rs` size, prices and news, `parcels/packs.rs` what lies where, `parcels/desk.rs` parcels that need somebody and many orders at once), `warehouses.rs`, `remittances.rs` money collected at the door, `activity.rs` what happened with a product, `returns.rs` (`parcels/back.rs` the courier that fetches one), `sections.rs` what stands on the first page and over the deals (`store/sections.rs` as shoppers see it), `pictures.rs` its pictures, `menus.rs` the shop's own links, `customers.rs` (customers and points),
   `reviews.rs`, `collections.rs`, `coupons.rs`, `bulk.rs` changes to many products and the parcel file, `alerts.rs` back in
   stock, `accounts.rs` shoppers who sign in, `credit.rs` store credit, `giftcards.rs`, `referrals.rs`, `carts.rs` carts left
   behind, `bags.rs` the cart and saved products of an account, `subscriptions.rs`, `postcodes.rs`, `own.rs` the collections these keep beside the records, `notices.rs` the emails, `store.rs` the public API (`store/catalogue.rs` lists and product pages,
-  `store/checkout.rs` cart and checkout, `store/mine.rs` a shopper's own order, `store/account.rs` the account, `store/head.rs` what search engines read), `settings.rs`, `dashboard.rs`, `ai.rs` the product texts, `guard.rs` the rules of the plain lists,
+  `store/checkout.rs` cart and checkout, `store/mine.rs` a shopper's own order, `store/account.rs` the account, `store/head.rs` what search engines read), `settings.rs`, `dashboard.rs`, `ai.rs` the texts of products and shop pages, `guard.rs` the rules of the plain lists,
   `money.rs` whole minor units, `tx.rs` transactions.
 - `web/`: the pages in `web/src/` (`custom.tsx` lists them): dashboard, `orders/`, `shipping/` (parcels that need somebody, money at the door, warehouses), `returns/`, `products/`, stock,
-  customers, loyalty, reviews, collections, coupons, back in stock and settings; `print/` has labels with barcodes and the print window; `programs/` has store credit, gift cards, friends,
+  customers, loyalty, reviews, collections, coupons, back in stock and settings; `page/` arranges the first page, the deals page, the menu and the footer; `print/` has labels with barcodes, gift cards on paper and the print window; `programs/` has store credit, gift cards, friends,
   subscriptions, carts and postal codes. Payments, categories, brands, filters,
-  shop pages, emails and rates are the standard lists. `web/src/store/` is the shop page; `main.tsx` opens it for `/p/:org`.
+  emails and rates are the standard lists; shop pages are one too, with a button for the AI. `web/src/store/` is the shop page; `main.tsx` opens it for `/p/:org`.
 
 ## How it works
 
@@ -57,7 +57,17 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   refund is never more than what was paid.
 - **Returns** are for delivered orders, within the days the shop sets; later ones need an owner or admin. `requested`,
   `approved`, `received`, then `refunded` or `closed` (without a refund); or `rejected`. Receiving says how many pieces go back on the shelf; the refund is
-  at most what the pieces cost the customer.
+  at most what the pieces cost the customer. The customer can add up to five photos; the browser makes them small enough first, and a photo belongs to its order, so no other return can take it.
+- **A courier for a return**: while a return is approved and its goods are not here, staff ask for prices, book a courier that fetches the goods at the customer, follow it and call it
+  back. The courier knows it by the number of the return, which no order has. Integrations gets the kind `book-return`; the address is the customer's, where it goes is the warehouse of the goods or the shop. The
+  customer gets an email and sees the day, the courier and the label on their order. That the parcel is back at the shop changes neither the return nor its refund: staff still take the goods in.
+- **First page and deals page**: sections that owners and admins put in order, turn off, copy and give a first and last time: slides, banners, products (chosen, a collection, a category, bestsellers, new,
+  reduced, featured), a sale with a countdown, categories, brands, reasons to buy, text and free delivery. The preview is drawn by the same code as the shop page. Changes are saved together;
+  who saves over somebody else's change is told. A first page without sections shows the usual rows. Pictures are seen by shoppers only while a section shows them.
+- **Menu and footer**: the shop's own links, to a page of the shop or another website, after the categories and pages that show there by themselves.
+- **Invoice for the customer**: who can prove the order (signed in, its key, or email and phone) opens and prints the same invoice as staff, without the notes and history of the desk. A cancelled order has none.
+- **A page written by the AI** is kept turned off, with gaps in square brackets where a fact is missing.
+- **The shop as an app**: every shop has its own manifest, so a phone can keep it with the shop's name and logo. Nothing works offline.
 - **Products** go on sale when they have a price and what the settings ask for (photo, category, description, stock, tax code, weight and size of every variant, a warehouse).
   Up to 60 variants over the product's options; SKUs are unique and made when left empty. A variant can have a batch with the day
   it was made and the day it keeps until, and a smallest and largest number for one order. Past that day it is not sold on the shop page; the stock page
@@ -102,6 +112,8 @@ order on the shop page at `/p/:org`, as a guest or with an account, once the org
   staff write the payment down (or on the day that was chosen). Staff can also give or sell cards. Only a hash and the
   last four characters of a code are kept, so sending it again makes a new code. A card is used once, as a whole, into the
   store credit of who signed in with it; after five wrong codes an account has to wait.
+  **Cards on paper** are made in a batch of up to 100. Their codes are shown once, to print them; a code works only after staff wrote down the payment of that card, so one taken from the shelf
+  is worth nothing. A bad print is cancelled together. No MCP tool makes them, because the codes would stay in a chat.
 - **Friends**: every account has a code and a link. Who signs up with it counts as the friend of one customer; that customer
   gets store credit or a coupon once, when the friend's first order that is large enough was delivered and paid. A friend with the
   same phone number as the customer does not count. A later return does not take the reward back.
@@ -159,6 +171,12 @@ Any member of the organization with this portal is shop staff. (M) is for owners
 | `GET gift-cards`, `GET gift-cards/:id`, `POST gift-cards` (M) | Cards and their story; `{ card, method, reference }` gives or sells new ones. |
 | `POST gift-cards/:id/payment` | Writes the payment down for the whole purchase and sends its codes. |
 | `POST gift-cards/:id/send` (M), `cancel` (M) | A new code to an address (the old one stops working); cancel, with the money given back. |
+| `POST gift-cards/print` (M) | `{ amount, quantity, note }`: cards to print. The answer has their codes, once. |
+| `POST returns/:id/parcel/rates`, `book`, `label`, `track`, `cancel` | The courier that fetches a return, as with an order; `rates` also takes the `address` where the goods are. |
+| `GET sections/:page`, `PUT` (M), `POST sections/:page/preview` | What is arranged on `home` or `deals`: `{ version, sections }`; the preview answers what shoppers would see. |
+| `GET menus`, `PUT menus` (M) | The shop's own links: `{ version, header, footer }`. |
+| `GET places`, `GET pictures/:id` | Where a link can lead; a picture of a section before it is saved. |
+| `POST pages/write` | `{ title, notes }`: the AI writes a page, which stays turned off. |
 | `GET referrals` | Friends, what they bought, what was given for them and who sends the most. |
 | `GET subscriptions?status=`, `GET/POST subscriptions/:id` | Subscriptions, what comes next first; change, pause, skip or cancel one. |
 | `GET carts`, `POST carts/:id/remind` | Carts left behind; one more reminder. |
@@ -178,12 +196,13 @@ No session; any origin, so an organization's own website or app can use it too. 
 | Route | What it does |
 | --- | --- |
 | `GET ` (the shop itself), `logo`, `images/:id`, `pages/:slug` | Name, contact, menu and rules of the shop; only photos shoppers may see; its own texts. |
-| `GET deals` | The tabs of the deals page: `{ off, count }`, at least so many percent off; 0 for all. `GET products?sale=20` lists one. |
-| `GET home`, `GET products`, `GET suggest?q=` | Rows of the first page; products by category, collection, brand, type, filters, price, sale, stock and search, with counts and an order, or by `slugs`; suggestions. |
+| `GET deals` | The sections and tabs of the deals page: `{ off, count }`, at least so many percent off; 0 for all. `GET products?sale=20` lists one. |
+| `GET home`, `GET products`, `GET suggest?q=` | Sections of the first page, or its usual rows; products by category, collection, brand, type, filters, price, sale, stock and search, with counts and an order, or by `slugs`; suggestions. |
 | `GET products/:slug`, `GET products/:slug/reviews` | A product with its variants, related products and the facts of schema.org; its reviews and stars. |
 | `POST delivery`, `POST cart` | Does the shop deliver there and for how much; the sums of a cart with a coupon, and what is missing for free delivery. |
 | `POST orders` | Places an order with the browser's own random `key`, paid on delivery or afterwards. |
 | `POST orders/find`, `cancel`, `return`, `review` | A shopper's own order. |
+| `POST orders/invoice`, `photo` | Its invoice; `{ proof, photo }` keeps a photo (base64, at most about 180 KB) whose `id` goes in `photos` of a return. |
 | `POST alerts` | Asks for one email when a variant is back. |
 | `GET account` | Who is signed in: details, addresses, points, store credit and the code for friends; `{ account: null }` for a guest. |
 | `POST account/code`, `verify`, `sign-out` | Sends a code to an email; opens the session with it; ends this session or all of them. |
@@ -195,7 +214,7 @@ No session; any origin, so an organization's own website or app can use it too. 
 | `GET gift-cards`, `POST gift-cards` | Amounts and designs; orders a card. |
 | `POST cart/keep`, `cart/restore`, `cart/stop` | Keeps a cart for a reminder; the two links of the reminder. |
 
-Beside the API: `GET /p/:org/...` (the shop page with its head), `/p/:org/sitemap.xml` and `/robots.txt`.
+Beside the API: `GET /p/:org/...` (the shop page with its head), `/p/:org/sitemap.xml`, `/p/:org/app.webmanifest` and `/robots.txt`.
 
 ## Events
 
@@ -208,7 +227,7 @@ other portals hear of a sale. Stock movements send none; a product sends `update
 Communications can send email, notices stay `queued` and nobody gets one, also no sign-in code and no gift card. The text of a code or a
 gift card is never kept here, only in the event.
 
-`ecomm.shipping-requests.created` asks Integrations for a courier (`kind`: rates, book, label, track, cancel, retry, return; and `pickup` to register the address of a warehouse), see "Parcels" in its README.
+`ecomm.shipping-requests.created` asks Integrations for a courier (`kind`: rates, book, book-return, label, track, cancel, retry, return; and `pickup` to register the address of a warehouse), see "Parcels" in its README.
 
 In: `integrations.shipping-answers.created` answers that, and `integrations.shipments.created` and `.updated` are news of a parcel;
 they may come twice, late or in another order.
@@ -231,25 +250,27 @@ Staff: `get_shop_dashboard`, `get_product`, `save_product`, `set_product_status`
 `moderate_review`, `change_products`, `import_parcels`, `get_collection`, `preview_collection`, `save_collection`,
 `delete_collection` (confirm), `send_stock_alerts`, `list_store_credit`, `list_gift_cards`, `get_gift_card`,
 `record_gift_card_payment` (confirm), `get_referral_report`, `list_carts`, `send_cart_reminder` (confirm),
-`list_delivery_postcodes`, `list_subscriptions`, `get_subscription`, `change_subscription`, `list_warehouses`.
+`list_delivery_postcodes`, `list_subscriptions`, `get_subscription`, `change_subscription`, `list_warehouses`,
+`ask_return_pickup_prices`, `book_return_pickup` (confirm), `get_return_pickup_label`, `track_return_pickup`, `cancel_return_pickup` (confirm),
+`get_page_sections`, `list_shop_links`, `get_shop_menus`, `write_shop_page`.
 
 Owners and admins: `delete_product`, `save_shop_settings`, `refund_order`, `refund_return`, `delete_customer`,
 `adjust_points`, `delete_review`, `adjust_store_credit`, `issue_gift_cards`, `resend_gift_card`, `cancel_gift_card`,
 `delete_test_orders`, `delete_delivery_postcodes`, all with confirm; `save_delivery_postcodes`, `import_delivery_postcodes`,
-`suggest_postcodes`, `save_warehouse`, `delete_warehouse` (confirm), `register_warehouse`; and a refund with `cancel_order` or a `late` return.
+`suggest_postcodes`, `save_warehouse`, `delete_warehouse` (confirm), `register_warehouse`,
+`save_page_sections` (confirm), `save_shop_menus` (confirm); and a refund with `cancel_order` or a `late` return.
 
 The engine's record tools read every list and write categories, brands, filters, shop pages, gift card designs, occasions and rates.
 
 ## Not here yet
 
-A payment gateway, stock per warehouse (a product lies in one), a courier that fetches returns, signing in with a password, phone or Google, a code by phone before paying on delivery,
-WhatsApp messages, an own domain, a builder for the first page, invoices
-made on the server (they print from the browser), paying for a gift card online, printed
-gift cards, subscriptions paid online and other sellers. Marketing
+A payment gateway, stock per warehouse (a product lies in one), signing in with a password, phone or Google, a code by phone before paying on delivery,
+WhatsApp messages, an own domain, the shop page in other languages, invoices
+made on the server (they print from the browser), paying for a gift card online, gift cards sent by courier, QR codes, subscriptions paid online and other sellers. Marketing
 does not hear how often a coupon was used here.
 
 ## Tests
 
 - Rust (`server/src/tests/`, with `TEST_MONGODB_URI`): every route and rule, two orders for the last piece or the last use
-  of a coupon, one subscription on two servers, one parcel booked twice, two carts that join at once, two checkouts with the same store credit, wrong codes, what strangers may see and do on the shop page, other organizations, members and owners, the MCP tools.
+  of a coupon, one subscription on two servers, one parcel booked twice, two carts that join at once, two checkouts with the same store credit, wrong codes, photos and returns of somebody else, what strangers may see and do on the shop page, other organizations, members and owners, the MCP tools.
 - Web: every page and dialog and the whole shop page, 100% covered.

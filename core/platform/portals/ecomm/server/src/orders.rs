@@ -925,8 +925,21 @@ pub async fn view(records: &Records, org: &str, o: &Stored) -> ApiResult<Value> 
     let mut all = parcels::view(records, org, o, &d, &settings).await?;
     out["parcel"] = all.remove(0);
     out["otherParcels"] = json!(all);
-    let shop = settings.json();
-    out["shop"] = [
+    out["shop"] = letterhead(&settings);
+    Ok(out)
+}
+
+/// The parts of `of` with these names.
+fn picked(of: &Value, keys: &[&str]) -> Value {
+    keys.iter()
+        .map(|k| ((*k).to_owned(), of[*k].clone()))
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+/// What the shop writes over its invoices.
+fn letterhead(settings: &Settings) -> Value {
+    let keys = [
         "shopName",
         "legalName",
         "taxNumber",
@@ -935,11 +948,34 @@ pub async fn view(records: &Records, org: &str, o: &Stored) -> ApiResult<Value> 
         "phone",
         "website",
         "invoiceNote",
-    ]
-    .into_iter()
-    .map(|k| (k.to_owned(), shop[k].clone()))
-    .collect::<Map<_, _>>()
-    .into();
+    ];
+    picked(&settings.json(), &keys)
+}
+
+/// The invoice as the customer gets it: what is printed on it and nothing else of the order.
+pub fn invoice(o: &Stored, settings: &Settings) -> ApiResult<Value> {
+    let keys = [
+        "lines",
+        "delivery",
+        "billing",
+        "pricesIncludeTax",
+        "taxes",
+        "pointsUsed",
+        "pointsWorth",
+        "subtotal",
+        "discount",
+        "shipping",
+        "shippingName",
+        "fee",
+        "roundOff",
+        "total",
+        "creditUsed",
+    ];
+    let mut out = picked(&o.detail::<Detail>()?.json(), &keys);
+    let named = ["number", "customerName", "note", "paid", "refunded", "due"];
+    let values = picked(&json!(o.values()), &named);
+    out["record"] = json!({ "createdAt": o.view.created_at, "values": values });
+    out["shop"] = letterhead(settings);
     Ok(out)
 }
 

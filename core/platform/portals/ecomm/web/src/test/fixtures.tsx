@@ -84,7 +84,7 @@ type ReturnChange = { values?: PortalRecord['values']; actions?: Partial<Return[
 export const returned = ({ values, actions, version = 2, ...change }: ReturnChange = {}): Return => ({
   record: record({ number: 'RET-1001', status: 'requested', order: 'o1', orderNumber: 'ORD-1001', customerName: 'Asha Rao', email: 'asha@acme.com', reason: 'damaged', units: 2, refundAmount: 190, comments: 'A hole', items: '2 x Cotton shirt', ...values }, { id: 'r1', version }),
   lines: [{ product: 'p1', variant: 'v1', title: 'Cotton shirt (M)', sku: 'SKU-1', image: 'f1', quantity: 2, amount: 190, restocked: 0 }],
-  events: [], worth: 190, toCredit: false, actions: { approve: false, reject: false, receive: false, refund: false, close: false, ...actions }, ...change,
+  events: [], worth: 190, toCredit: false, parcel: { ...parcel({ on: false, number: 'RET-1001' }), from: null, warehouse: null }, actions: { approve: false, reject: false, receive: false, refund: false, close: false, ...actions }, ...change,
 });
 
 export const buyer = record({

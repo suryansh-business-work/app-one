@@ -1,6 +1,9 @@
 //! The shop's MCP tools, next to the engine's generic record tools. They call the same functions as the routes, so the
 //! same rules hold. Amounts are in the organization's currency, with at most two decimals.
 
+mod back;
+mod page;
+
 use crate::orders::steps::{self, Cancel, Pay, Refund, Step};
 use crate::own::Find;
 use crate::parcels::packs::first;
@@ -395,6 +398,8 @@ pub fn tools() -> Vec<McpTool> {
     all.extend(shelf_tools());
     all.extend(order_tools());
     all.extend(parcel_tools());
+    all.extend(back::tools());
+    all.extend(page::tools());
     all.extend(desk_tools());
     all.extend(people_tools());
     all.extend(program_tools());
@@ -402,7 +407,9 @@ pub fn tools() -> Vec<McpTool> {
     all.extend(warehouse_tools());
     all.into_iter()
         .map(|t| {
-            if STAFF.contains(&t.name.as_str()) {
+            let name = t.name.as_str();
+            let staff = STAFF.iter().chain(&back::STAFF).chain(&page::STAFF);
+            if { staff }.any(|s| *s == name) {
                 t.for_members()
             } else {
                 t
@@ -956,7 +963,7 @@ fn program_tools() -> Vec<McpTool> {
         .confirmed(),
         McpTool::read(
             "list_gift_cards",
-            "Digital gift cards with what they come to by status: waiting (for the payment), scheduled, active, used, expired or cancelled. Codes are never shown, only their last four characters.",
+            "Gift cards with what they come to by status: waiting (for the payment), printed (on paper, not sold yet), scheduled, active, used, expired or cancelled. Codes are never shown, only their last four characters.",
             |c: ToolCall, a: Find| async move {
                 giftcards::list(&c.state.records, &c.org, &a).await
             },
@@ -978,7 +985,7 @@ fn program_tools() -> Vec<McpTool> {
         .confirmed(),
         McpTool::write(
             "record_gift_card_payment",
-            "Records the money for a whole gift card purchase and emails the codes, or keeps them for their day.",
+            "Records the money for a whole gift card purchase and emails the codes, or keeps them for their day. Of a printed card it sells only that card, and its code works from then on.",
             |c: ToolCall, a: CardPaid| async move {
                 giftcards::pay(&c.state.records, &c.org, &a.id, &a.payment, &c.actor).await
             },

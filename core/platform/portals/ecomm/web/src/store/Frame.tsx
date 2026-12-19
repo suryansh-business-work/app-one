@@ -18,9 +18,10 @@ import Typography from '@mui/material/Typography';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { listOf, useStore, type Suggestions } from './api.ts';
+import { InstallApp } from './InstallApp.tsx';
 import { MegaMenu } from './MegaMenu.tsx';
 import { onColour } from './Occasion.tsx';
-import { To } from './parts.tsx';
+import { leading, To } from './parts.tsx';
 
 type Hit = { key: string; label: string; kind: string; to: string };
 const KINDS = { category: 'Category', brand: 'Brand' } as const;
@@ -80,6 +81,7 @@ function Browse({ onClose }: Readonly<{ onClose: () => void }>) {
         <Button component={RouterLink} to="/shop" onClick={onClose} variant="outlined">All products</Button>
         {facts.dealsOn && <Button component={RouterLink} to="/deals" onClick={onClose} sx={{ justifyContent: 'flex-start' }}>Deals</Button>}
         {facts.giftCardsOn && <Button component={RouterLink} to="/gift-cards" onClick={onClose} sx={{ justifyContent: 'flex-start' }}>Gift cards</Button>}
+        {facts.links.header.map((l) => <Button key={`${l.label} ${l.link}`} {...leading(l.link)} onClick={onClose} sx={{ justifyContent: 'flex-start' }}>{l.label}</Button>)}
         <Tree parent={null} onGo={onClose} />
         {lists.map(([title, key, all]) => (
           <Box key={key}>
@@ -145,6 +147,7 @@ export function Footer() {
           {facts.address && <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{facts.address}</Typography>}
           {facts.legalName && <Typography variant="caption" color="text.secondary">{facts.legalName}</Typography>}
           {facts.taxNumber && <Typography variant="caption" color="text.secondary">Tax number {facts.taxNumber}</Typography>}
+          <InstallApp />
         </Stack>
         <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="h3" component="h2">Help</Typography>
@@ -162,6 +165,12 @@ export function Footer() {
             {facts.socialLinks.map((url) => <Link key={url} href={url} target="_blank" rel="noopener noreferrer">{hostOf(url)}</Link>)}
           </Stack>
         )}
+        {facts.links.footer.map((c) => (
+          <Stack key={c.title} spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+            <Typography variant="h3" component="h2">{c.title}</Typography>
+            {c.links.map((l) => <Link key={`${l.label} ${l.link}`} {...leading(l.link)}>{l.label}</Link>)}
+          </Stack>
+        ))}
       </Box>
     </Box>
   );

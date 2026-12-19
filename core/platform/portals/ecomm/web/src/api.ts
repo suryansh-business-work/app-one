@@ -102,6 +102,8 @@ export type Return = {
   record: PortalRecord; lines: ReturnLine[]; events: TimelineEvent[]; worth: number;
   /** The customer wants store credit instead of the money. */
   toCredit: boolean;
+  /** The courier that fetches the goods from the customer; `from`: where, while one can be booked. */
+  parcel: Omit<Parcel, 'lines' | 'n' | 'warehouse'> & { from: Address | null; warehouse: string | null };
   actions: Record<'approve' | 'reject' | 'receive' | 'refund' | 'close', boolean>;
 };
 
@@ -231,13 +233,13 @@ export type Found = { products: CollectionProduct[]; total: number };
 export type Collection = Found & { record: PortalRecord };
 
 /** A record's value as text ('' for none). */
-export const text = (record: PortalRecord, key: string): string => {
+export const text = (record: Pick<PortalRecord, 'values'>, key: string): string => {
   const value = record.values[key];
   return value === null || value === undefined ? '' : String(value);
 };
-export const num = (record: PortalRecord, key: string): number => Number(record.values[key] ?? 0);
+export const num = (record: Pick<PortalRecord, 'values'>, key: string): number => Number(record.values[key] ?? 0);
 export const yes = (record: PortalRecord, key: string): boolean => record.values[key] === true;
-export const photosOf = (record: PortalRecord): FileValue[] => (record.values.images ?? []) as FileValue[];
+export const photosOf = (record: PortalRecord, field = 'images'): FileValue[] => (record.values[field] ?? []) as FileValue[];
 
 /** An amount typed with at most two decimals. */
 export const isAmount = (value: string): boolean => /^\d{1,10}(\.\d{1,2})?$/.test(value.trim());

@@ -11,6 +11,7 @@ mod parcels;
 mod people;
 mod programs;
 mod returns;
+mod sections;
 mod shelves;
 mod store;
 mod subscriptions;

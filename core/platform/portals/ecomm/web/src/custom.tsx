@@ -5,6 +5,8 @@ import { CustomersPage } from './CustomersPage.tsx';
 import { Dashboard } from './Dashboard.tsx';
 import { LoyaltyPage } from './LoyaltyPage.tsx';
 import { OrdersPage } from './orders/OrdersPage.tsx';
+import { ShopPage } from './page/ShopPage.tsx';
+import { PagesPage } from './PagesPage.tsx';
 import { ProductsPage } from './products/ProductsPage.tsx';
 import { CartsPage } from './programs/CartsPage.tsx';
 import { CreditPage } from './programs/CreditPage.tsx';
@@ -21,7 +23,7 @@ import { ShippingPage } from './shipping/ShippingPage.tsx';
 import { StockAlertsPage } from './StockAlertsPage.tsx';
 import { StockPage } from './StockPage.tsx';
 
-/** The shop's own pages, by section id of portal.json. Payments, categories, brands, filters, shop pages, occasions, gift card designs, emails and the rates use the engine's record pages. */
+/** The shop's own pages, by section id of portal.json. Payments, categories, brands, filters, occasions, gift card designs, emails and the rates use the engine's record pages. */
 export const custom: CustomSections = {
   overview: Dashboard,
   orders: OrdersPage,
@@ -38,6 +40,8 @@ export const custom: CustomSections = {
   coupons: CouponsPage,
   warehouses: WarehousesPage,
   postcodes: PostcodesPage,
+  'shop-page': ShopPage,
+  pages: PagesPage,
   products: ProductsPage,
   stock: StockPage,
   collections: CollectionsPage,

@@ -13,27 +13,32 @@ use crate::credit;
 use crate::customers;
 use crate::dashboard::{self, Query as DashboardQuery};
 use crate::giftcards;
+use crate::menus;
 use crate::orders::{self, steps};
 use crate::own::Find;
-use crate::parcels::{self, Act, desk, packs::At};
+use crate::parcels::{self, Act, back, desk, packs::At};
+use crate::pictures;
 use crate::postcodes;
 use crate::products;
 use crate::referrals;
 use crate::remittances;
 use crate::returns;
 use crate::reviews;
+use crate::sections;
 use crate::settings::{Patch, Settings};
 use crate::stock::{self, LevelQuery};
+use crate::store;
 use crate::subscriptions;
 use crate::tx;
 use crate::util::managers_only;
 use crate::warehouses;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use portal_engine::error::{ApiError, ApiResult};
+use portal_engine::files;
 use portal_engine::http::{AppState, limited};
 use portal_engine::records::{Actor, Records};
 use serde::Deserialize;
@@ -46,6 +51,19 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/o/{org}/shop/dashboard", get(show_dashboard))
         .route("/o/{org}/shop/settings", get(settings).put(save_settings))
+        .route(
+            "/o/{org}/shop/sections/{page}",
+            get(page_sections).put(save_page_sections),
+        )
+        .route(
+            "/o/{org}/shop/sections/{page}/preview",
+            post(preview_sections),
+        )
+        .route("/o/{org}/shop/places", get(all_places))
+        .route("/o/{org}/shop/pages/write", post(write_page))
+        .route("/o/{org}/shop/gift-cards/print", post(print_cards))
+        .route("/o/{org}/shop/menus", get(own_links).put(save_own_links))
+        .route("/o/{org}/shop/pictures/{id}", get(section_picture))
         .route("/o/{org}/shop/products", post(create_product))
         .route("/o/{org}/shop/products/status", post(product_status))
         .route("/o/{org}/shop/products/bulk", post(change_products))
@@ -110,6 +128,10 @@ pub fn router() -> Router<AppState> {
         .route("/o/{org}/shop/returns/{id}", get(show_return))
         .route("/o/{org}/shop/returns/{id}/status", post(return_status))
         .route("/o/{org}/shop/returns/{id}/refund", post(refund_return))
+        .route(
+            "/o/{org}/shop/returns/{id}/parcel/{what}",
+            post(return_parcel),
+        )
         .route("/o/{org}/shop/customers", post(create_customer))
         .route(
             "/o/{org}/shop/customers/{id}",
@@ -222,6 +244,78 @@ pub async fn change_settings(
         products::new_low_level(records, org, actor).await?;
     }
     Ok(after.json())
+}
+
+async fn page_sections(State(st): State<AppState>, Path((org, page)): One, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(sections::view(&w.records, &org, &page).await?))
+}
+
+async fn save_page_sections(
+    State(st): State<AppState>,
+    Path((org, page)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("arrange the shop's pages")?;
+    let out = sections::save(&w.records, &org, &page, &read(body)?, &w.actor).await?;
+    Ok(Json(out))
+}
+
+/// What sections would show, before they are saved. Nothing is kept.
+async fn preview_sections(
+    State(st): State<AppState>,
+    Path((org, _)): One,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let input: sections::Input = read(body)?;
+    let all = sections::all_checked(&input.sections)?;
+    let settings = Settings::of(&w.records, &org).await?;
+    let shown = store::sections::shown(&w.records, &org, &settings, &all).await?;
+    Ok(Json(json!({ "sections": shown })))
+}
+
+async fn own_links(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(menus::view(&w.records, &org).await?))
+}
+
+async fn save_own_links(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("change the shop's links")?;
+    let out = menus::save(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(out))
+}
+
+/// Where a link in the shop can lead.
+async fn all_places(State(st): State<AppState>, Path(org): Path<String>, h: HeaderMap) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    Ok(Json(store::sections::places(&w.records, &org).await?))
+}
+
+/// A picture of a section, also one that was only just uploaded.
+async fn section_picture(
+    State(st): State<AppState>,
+    Path((org, id)): One,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let w = Staff::of(&st, &h, &org).await?;
+    let missing = || ApiError::not_found("No such image.");
+    if let Some(mime) = pictures::kind(&w.records, &org, &id).await? {
+        return Ok(store::sent(pictures::bucket(&w.records), id, &mime).await?);
+    }
+    let found = files::lookup(&w.records.db, &org, std::slice::from_ref(&id)).await?;
+    let meta = found.get(&id).filter(|m| m.mime.starts_with("image/"));
+    let mime = meta.ok_or_else(missing)?.mime.clone();
+    Ok(store::sent(files::bucket(&w.records.db), id, &mime).await?)
 }
 
 async fn create_product(
@@ -436,6 +530,17 @@ async fn describe(
     let b: DescribeBody = read(body)?;
     let t = ai::describe(&w.records, &org, &id, &b.notes, &w.actor.email).await?;
     Ok(Json(json!(t)))
+}
+
+async fn write_page(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let made = ai::write_page(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(json!(made)))
 }
 
 async fn levels(
@@ -763,6 +868,26 @@ async fn return_status(
     Ok(Json(returns::view(&w.records, &org, &r).await?))
 }
 
+/// The courier that fetches a return.
+async fn return_parcel(
+    State(st): State<AppState>,
+    Path((org, id, what)): Path<(String, String, String)>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    let (records, actor) = (&w.records, &w.actor);
+    let r = match what.as_str() {
+        "rates" => back::rates(records, &org, &id, &read(body)?, actor).await?,
+        "book" => back::book(records, &org, &id, &read(body)?, actor).await?,
+        "label" => back::act(records, &org, &id, Act::Label, actor).await?,
+        "track" => back::act(records, &org, &id, Act::Track, actor).await?,
+        "cancel" => back::act(records, &org, &id, Act::Cancel, actor).await?,
+        _ => return Err(ApiError::not_found("There is no such step.")),
+    };
+    Ok(Json(returns::view(records, &org, &r).await?))
+}
+
 async fn refund_return(
     State(st): State<AppState>,
     Path((org, id)): One,
@@ -899,6 +1024,18 @@ async fn give_cards(
     w.must_manage("make gift cards")?;
     let made = giftcards::give(&w.records, &org, &read(body)?, &w.actor).await?;
     Ok(Json(json!({ "cards": made })))
+}
+
+async fn print_cards(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    let w = Staff::of(&st, &h, &org).await?;
+    w.must_manage("print gift cards")?;
+    let made = giftcards::print(&w.records, &org, &read(body)?, &w.actor).await?;
+    Ok(Json(made))
 }
 
 async fn gift_card(State(st): State<AppState>, Path((org, id)): One, h: HeaderMap) -> Answer {

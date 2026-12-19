@@ -41,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/p/{org}", get(front))
         .route("/p/{org}/", get(front))
         .route("/p/{org}/sitemap.xml", get(sitemap))
+        .route("/p/{org}/app.webmanifest", get(manifest))
         .route("/p/{org}/{*path}", get(page))
 }
 
@@ -325,6 +326,8 @@ fn tags(org: &str, name: &str, h: &Head) -> String {
         "summary"
     };
     meta("name", "twitter:card", card);
+    let app = format!("/p/{org}/app.webmanifest");
+    let _ = write!(out, "<link rel=\"manifest\" href=\"{app}\" />");
     if !h.hidden {
         let _ = write!(out, "<link rel=\"canonical\" href=\"{}\" />", escape(&url));
     }
@@ -407,6 +410,27 @@ fn entry(out: &mut String, url: &str, changed: &str, images: &[String]) {
         );
     }
     out.push_str("</url>");
+}
+
+/// What a phone or a computer needs to keep the shop as an app.
+async fn manifest(
+    State(st): State<AppState>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> ApiResult<Response> {
+    let settings = opened(&st, &h, &org, READS).await?;
+    let name = shop_name(&st.records, &org, &settings).await?;
+    let mut icons = vec![json!({ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" })];
+    if let Some(logo) = logo(&st.records, &org).await? {
+        icons.insert(0, json!({ "src": logo, "sizes": "any" }));
+    }
+    let start = format!("/p/{org}");
+    let out = json!({
+        "id": start, "start_url": start, "scope": start, "name": name, "short_name": name, "description": settings.page.tagline,
+        "display": "standalone", "icons": icons,
+    });
+    let kind = [(header::CONTENT_TYPE, "application/manifest+json")];
+    Ok((kind, out.to_string()).into_response())
 }
 
 /// Every address of the shop worth finding.
