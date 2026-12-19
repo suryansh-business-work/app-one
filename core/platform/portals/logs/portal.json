@@ -552,6 +552,7 @@
           "label": "Error",
           "type": "text"
         },
+        { "key": "cost", "label": "Cost", "type": "number", "list": true, "help": "From the message prices in Settings on the day it went out, in the currency of the organization." },
         {
           "key": "sentAt",
           "label": "Sent at",
