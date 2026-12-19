@@ -19,33 +19,34 @@ impl World {
             .await;
     }
 
-    /// What HR hears about requests, oldest first: the event, its source, its status and why.
-    async fn told(&self, org: &str) -> Vec<Value> {
+    /// The events that wait to go out whose kind matches, oldest first.
+    pub(super) async fn queued(&self, kind: &str) -> Vec<Envelope> {
         let mut found = self
             .h
             .records
             .db
             .collection::<Document>(OUTBOX)
-            .find(doc! { "routingKey": { "$regex": r"^legal\.signature-requests\." } })
+            .find(doc! { "routingKey": { "$regex": kind } })
             .sort(doc! { "$natural": 1 })
             .await
             .unwrap();
         let mut out = Vec::new();
         while found.advance().await.unwrap() {
             let d = found.deserialize_current().unwrap();
-            let ev: Envelope = serde_json::from_str(d.get_str("body").unwrap()).unwrap();
-            if ev.org_id == org {
-                let v = &ev.data["values"];
-                let what = ev.kind.rsplit('.').next().unwrap();
-                out.push(json!([
-                    what,
-                    ev.data["source"],
-                    v["status"],
-                    v["declineReason"]
-                ]));
-            }
+            out.push(serde_json::from_str(d.get_str("body").unwrap()).unwrap());
         }
         out
+    }
+
+    /// What HR hears about requests, oldest first: the event, its source, its status and why.
+    async fn told(&self, org: &str) -> Vec<Value> {
+        let all = self.queued(r"^legal\.signature-requests\.").await;
+        let told = all.iter().filter(|ev| ev.org_id == org).map(|ev| {
+            let v = &ev.data["values"];
+            let what = ev.kind.rsplit('.').next().unwrap();
+            json!([what, ev.data["source"], v["status"], v["declineReason"]])
+        });
+        told.collect()
     }
 }
 

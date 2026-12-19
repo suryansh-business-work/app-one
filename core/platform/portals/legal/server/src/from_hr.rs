@@ -6,9 +6,10 @@
 use crate::routes::find;
 use crate::rules::{self, text};
 use crate::signing::{self, AskInput, Person, REQUESTS};
-use mongodb::bson::{Document, doc};
+use crate::snapshots;
+use mongodb::bson::doc;
 use portal_engine::error::{ApiError, ApiResult};
-use portal_engine::events::{Envelope, OUTBOX};
+use portal_engine::events::Envelope;
 use portal_engine::reactions::source_ref;
 use portal_engine::records::Records;
 use serde_json::{Map, Value, json};
@@ -105,7 +106,7 @@ async fn try_ask(
 }
 
 /// What an error says to a person: the first of its fields, else itself.
-fn said(e: &ApiError) -> String {
+pub fn said(e: &ApiError) -> String {
     let field = e.extra.as_ref().and_then(|(_, fields)| {
         let first = fields.as_object()?.values().next()?;
         first.as_str()
@@ -119,9 +120,6 @@ async fn refuse(
     v: &Map<String, Value>,
     why: &str,
 ) -> ApiResult<()> {
-    if !records.events {
-        return Ok(());
-    }
     let kind = text(v, "kind").unwrap_or_default();
     let mut values = json!({
         "title": ev.data["title"], "kind": kind, "signerName": v.get("signerName"), "signerEmail": v.get("signerEmail"),
@@ -134,18 +132,7 @@ async fn refuse(
     let mut answer = Envelope::new(REFUSED, "legal", &ev.org_id, &ev.actor, ev.hops + 1, data);
     // The same event twice is answered once.
     answer.id = format!("refused-{}", ev.id);
-    let saved = records
-        .db
-        .collection::<Document>(OUTBOX)
-        .insert_one(answer.outbox_doc())
-        .await;
-    match saved {
-        Err(e) if !e.to_string().contains("E11000") => Err(e.into()),
-        _ => {
-            records.outbox_ready.notify_one();
-            Ok(())
-        }
-    }
+    snapshots::send(records, &answer).await
 }
 
 /// HR took it back: who has not answered yet can no longer sign. A signature that was given stays.
