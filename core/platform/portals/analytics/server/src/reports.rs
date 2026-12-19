@@ -3,7 +3,7 @@
 //! first of the month.
 
 use crate::boards;
-use crate::mails::{self, Every};
+use crate::mails::{self, Cover, Every};
 use crate::period::{PeriodQuery, iso};
 use crate::routes::{self, manager, portal_link};
 use crate::store;
@@ -106,14 +106,19 @@ pub async fn deliver(
         ));
     }
     let link = format!("{link}/reports");
-    let body = mails::write(records, org, "", days_of(report), &pages, now, &link).await?;
-    let subject = format!("Report: {}", boards::text(&report.values, "name"));
-    let about = boards::text(&report.values, "description");
-    let text = if about.is_empty() {
-        body.1
-    } else {
-        format!("{about}\n\n{}", body.1)
+    let name = boards::text(&report.values, "name");
+    let subject = format!("Report: {name}");
+    let cover = Cover {
+        title: &name,
+        name: "",
+        about: &boards::text(&report.values, "description"),
+        days: days_of(report),
+        areas: &pages,
+        summary: boards::flag(&report.values, "aiSummary"),
+        open: &link,
+        why: "You get this because you are on this report's list. An admin can change or stop it in Reports.",
     };
+    let text = mails::write(records, org, &cover, now).await?;
     let source = format!("report:{}", report.id);
     for email in &to {
         mails::queue(records, org, (&subject, &text), email, &source).await?;

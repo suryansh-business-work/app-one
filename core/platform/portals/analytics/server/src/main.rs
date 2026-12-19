@@ -1,22 +1,31 @@
 //! The Analytics portal (analytics.dashapp.cloud). Goals, reports, revenue, provider costs, test runs, alerts and mail
 //! subscribers are records of its definition, `../portal.json`. This extension adds what records cannot do: an
 //! ingestion API for an organization's own apps and websites, the product views computed from those events, the
-//! business dashboards, and the hourly alert checks and scheduled mails.
+//! business dashboards, dashboards people build themselves from what every portal tells, insights, and the hourly
+//! alert checks and scheduled mails.
 
+mod activity;
 mod alerts;
 mod audit;
 mod boards;
 mod business;
+mod dashboards;
 mod erase;
+mod explain;
 mod explorer;
 mod habits;
 mod health;
 mod ingest;
+mod insights;
 mod intake;
+mod letter;
 mod live;
 mod mails;
 mod mcp;
+mod mcp_boards;
 mod mcp_data;
+mod metrics;
+mod notes;
 mod paths;
 mod period;
 mod product;
@@ -25,14 +34,17 @@ mod routes;
 mod settings;
 mod store;
 mod targets;
+mod templates;
 #[cfg(test)]
 mod tests;
 mod traffic;
 mod visit;
 mod zones;
 
+use portal_engine::ai::PromptDef;
+use portal_engine::error::ApiResult;
 use portal_engine::events::Envelope;
-use portal_engine::extension::{BoxFuture, Extension};
+use portal_engine::extension::{BoxFuture, Draft, Extension, WriteKind};
 use portal_engine::http::AppState;
 use portal_engine::mcp::McpTool;
 use portal_engine::records::Records;
@@ -81,9 +93,10 @@ async fn sweep(records: &Records) -> Result<(), String> {
 /// One pass of the scheduler: every due alert, then every due mail.
 pub async fn tick(records: &Records, origin: &str) -> (usize, usize) {
     let now = store::now();
-    let checked = alerts::check_due(records, now).await;
     let origin = origin.trim_end_matches('/').to_owned();
-    let sent = mails::run_due(records, now, |org| format!("{origin}/o/{org}")).await;
+    let link = |org: &str| format!("{origin}/o/{org}");
+    let checked = alerts::check_due(records, now, link).await;
+    let sent = mails::run_due(records, now, link).await;
     (checked, sent)
 }
 
@@ -124,6 +137,29 @@ impl Extension for Analytics {
                 store::close_org(&records.db, slug)
                     .await
                     .map_err(|e| e.to_string())?;
+            }
+            activity::count(records, ev).await
+        })
+    }
+
+    /// What the other portals are made of: which of their records can be counted, and by what.
+    fn definitions(&self) -> bool {
+        true
+    }
+
+    fn ai_prompts(&self) -> Vec<PromptDef> {
+        explain::prompts()
+    }
+
+    fn before_write<'a>(
+        &'a self,
+        records: &'a Records,
+        draft: &'a mut Draft,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            let saved = matches!(draft.kind, WriteKind::Create | WriteKind::Update);
+            if draft.module == "alerts" && saved {
+                dashboards::check_alert(records, draft).await?;
             }
             Ok(())
         })

@@ -365,3 +365,87 @@ export type Schedule = { enabled: boolean; time: string; weekday: number; offset
 
 /** `/api/o/<org>/analytics/<path>`. */
 export const analyticsApi = (org: string, path: string) => `${orgApi(org)}/analytics/${path}`;
+
+// ---- Figures people choose themselves, and the dashboards they make of them ----
+
+/** Which figure: `source` says which of the other parts count. */
+export type Metric = {
+  source: 'records' | 'events' | 'figures';
+  portal?: string;
+  module?: string;
+  measure?: 'created' | 'reached' | 'average' | 'deleted' | '';
+  number?: string;
+  field?: string;
+  value?: string;
+  event?: string;
+  figure?: string;
+};
+
+/** One value's share of a figure, now and in the compared period. */
+export type Part = { key: string; label: string; value: number; previous: number };
+export type Split = { key: string; label: string; format: FigureFormat; parts: Part[] };
+
+/** A figure read for a period: ok, hidden (not for this person), gone (no longer exists) or waiting (nothing counted yet). */
+export type Reading = {
+  state: 'ok' | 'hidden' | 'gone' | 'waiting';
+  label: string;
+  format: FigureFormat;
+  higherIsBetter: boolean;
+  value: number | null;
+  previous: number | null;
+  buckets: string[];
+  series: number[];
+  parts: Part[];
+  /** The first day records were counted, when that is inside the compared time. */
+  since: string | null;
+  /** Where the records behind it are listed. */
+  place: { portal: string; section: string; label: string } | null;
+};
+export type ReadAnswer = { window: Window; reading: Reading };
+export type BehindAnswer = ReadAnswer & { splits: Split[] };
+/** What the AI wrote, and the numbers in it that are not in the figures it was given. */
+export type Explained = { text: string; unsupported: string[] };
+
+export type ChartKind = 'number' | 'line' | 'bar' | 'parts' | 'list';
+export type Widget = { id: string; title: string; chart: ChartKind; metric: Metric };
+export type DashboardDraft = {
+  name: string;
+  description: string;
+  widgets: Widget[];
+  days: number;
+  compare: Compare;
+  sharing: 'private' | 'people' | 'team';
+  people: string[];
+  mail: { every: '' | 'daily' | 'weekly' | 'monthly'; recipients: string[]; summary: boolean };
+};
+export type SavedDashboard = DashboardDraft & { id: string; owner: string; version: number; updatedAt: string; mayEdit: boolean };
+export type Template = { key: string; name: string; description: string; widgets: Widget[] };
+export type DashboardsAnswer = { dashboards: SavedDashboard[]; templates: Template[] };
+
+/** A figure on a dashboard; `metric` is null for one this person may not see. */
+export type WidgetReading = Reading & { id: string; title: string; chart: ChartKind; metric: Metric | null };
+export type ChartNote = { id: string; text: string; date: string; details: string };
+export type DashboardData = { dashboard: SavedDashboard; window: Window; widgets: WidgetReading[]; notes: ChartNote[] };
+export type NotesAnswer = { window: Window; notes: ChartNote[] };
+
+export type Choice = { value: string; label: string };
+/** Everything this person can put on a dashboard. */
+export type Catalog = {
+  portals: Array<{ id: string; name: string; modules: Array<{ id: string; name: string; fields: Array<{ key: string; label: string; options: Choice[] }>; numbers: Choice[] }> }>;
+  figures: Choice[];
+  eventSplits: Choice[];
+};
+
+export type Insight = {
+  /** A missed target, a figure that moved, or one that is new. */
+  kind: 'target' | 'change' | 'new';
+  title: string;
+  format: FigureFormat;
+  value: number | null;
+  previous: number | null;
+  change: number | null;
+  good: boolean | null;
+  target: number | null;
+  metric: Metric;
+};
+export type InsightsAnswer = { window: Window; insights: Insight[] };

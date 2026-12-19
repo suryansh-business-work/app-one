@@ -7,7 +7,10 @@
 use crate::alerts::{SYSTEM, format_value};
 use crate::boards;
 use crate::business::{Board, change_pct};
-use crate::period::{DAY_MS, day_key, iso, last_days};
+use crate::dashboards;
+use crate::explain;
+use crate::letter::{Letter, Part, Row};
+use crate::period::{DAY_MS, day_key, iso, last_days, round1};
 use crate::product::shift_month;
 use crate::reports;
 use crate::settings;
@@ -126,57 +129,64 @@ pub fn is_due(s: &Schedule, every: Every, last_sent: Option<i64>, now: i64) -> b
     }
 }
 
-/// The mail of one subscriber: its subject and plain-text body.
-pub fn compose(
-    name: &str,
-    days: i64,
-    pages: &[(String, Option<Board>)],
-    (now, offset): (i64, i64),
-    link: &str,
-    currency: &str,
-) -> (String, String) {
-    let to = day_key(now - 1, offset);
-    let from = day_key(now - days * DAY_MS, offset);
-    let subject = format!("Analytics report: the last {days} days");
-    let mut body = format!(
-        "Hello {},\n\nHere is how the last {days} days ({from} to {to}) compare with the {days} days before.\n",
-        if name.is_empty() { "there" } else { name }
-    );
+/// What a mail of the ready dashboards says besides their figures.
+pub struct Cover<'a> {
+    pub title: &'a str,
+    /// Who it greets; nobody by name when empty.
+    pub name: &'a str,
+    pub about: &'a str,
+    pub days: i64,
+    pub areas: &'a [String],
+    /// Two or three sentences by the AI at the top.
+    pub summary: bool,
+    /// The page its button opens.
+    pub open: &'a str,
+    pub why: &'a str,
+}
+
+/// The figures of these dashboards, each under its name.
+fn figures(pages: &[(String, Option<Board>)], currency: &str) -> Vec<Part> {
+    let mut out = Vec::new();
     for (area, board) in pages {
-        body.push_str(&format!("\n{}\n", boards::area_label(area).to_uppercase()));
+        let title = boards::area_label(area).to_owned();
         let Some(board) = board else {
-            body.push_str("This dashboard could not be read this time.\n");
+            let sorry = "This dashboard could not be read this time.";
+            out.push(Part::Text(format!("{title}: {sorry}")));
             continue;
         };
-        for t in &board.tiles {
-            let change = change_pct(t).map_or_else(String::new, |c| {
-                let good = (c >= 0.0) == t.higher_is_better;
-                format!(
-                    " ({}{:.1}%{})",
-                    if c >= 0.0 { "+" } else { "" },
-                    c,
-                    if c == 0.0 {
-                        ""
-                    } else if good {
-                        ", better"
-                    } else {
-                        ", worse"
-                    }
-                )
-            });
-            body.push_str(&format!(
-                "- {}: {}{}\n",
-                t.label,
-                format_value(t.value, t.format, currency),
-                change
-            ));
-        }
+        let rows = board.tiles.iter().map(|t| Row {
+            label: t.label.clone(),
+            value: format_value(t.value, t.format, currency),
+            change: dashboards::change_words(t.value, t.previous),
+            good: change_pct(t)
+                .filter(|c| *c != 0.0)
+                .map(|c| (c > 0.0) == t.higher_is_better),
+        });
+        out.push(Part::Figures(title, rows.collect()));
     }
-    if !link.is_empty() {
-        body.push_str(&format!("\nOpen the dashboards: {link}\n"));
-    }
-    body.push_str("\nYou get this because you are subscribed to analytics mails. An admin can change or stop them in Settings.");
-    (subject, body)
+    out
+}
+
+/// The same figures as the AI reads them.
+fn given(pages: &[(String, Option<Board>)], (from, to): (&str, &str)) -> Value {
+    let tiles = pages.iter().flat_map(|(area, board)| {
+        let tiles = board.iter().flat_map(|b| b.tiles.iter());
+        tiles.map(move |t| {
+            json!({
+                "dashboard": boards::area_label(area), "name": t.label, "unit": t.format, "now": t.value,
+                "before": t.previous, "changePercent": change_pct(t).map(round1), "higherIsBetter": t.higher_is_better,
+            })
+        })
+    });
+    json!({ "period": { "from": from, "to": to }, "figures": tiles.collect::<Vec<_>>() })
+}
+
+/// The organization's name as its people know it; its address when it has none.
+pub async fn org_name(db: &Database, org: &str) -> String {
+    let d = store::coll(db, "_orgs").find_one(doc! { "_id": org }).await;
+    let name = d.ok().flatten().map(|d| store::s(&d, "name"));
+    name.filter(|n| !n.is_empty())
+        .unwrap_or_else(|| org.to_owned())
 }
 
 // ---- Storage ----
@@ -232,7 +242,7 @@ async fn outcomes(
     let rows: Vec<Document> = records
         .coll("deliveries")
         .aggregate([
-            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "source": { "$regex": "^(mail|report):" } } },
+            doc! { "$match": { "orgId": org, "deletedAt": Bson::Null, "source": { "$regex": "^(mail|report|dashboard):" } } },
             doc! { "$sort": { "createdAt": -1 } },
             doc! { "$group": { "_id": "$source", "values": { "$first": "$values" } } },
         ])
@@ -252,7 +262,7 @@ async fn outcomes(
         .collect())
 }
 
-/// Every subscriber and report: when it last went out and how that ended, and when it goes out next (None while it
+/// Every subscriber, report and mailed dashboard: when it last went out and how that ended, and when it goes out next (None while it
 /// is off).
 pub async fn states(records: &Records, org: &str, now: i64) -> ApiResult<Value> {
     let db = &records.db;
@@ -293,6 +303,10 @@ pub async fn states(records: &Records, org: &str, now: i64) -> ApiResult<Value> 
             .and_then(|every| next_due_at(&schedule, every, now));
         tell(&report.id, next);
     }
+    for (_, saved) in dashboards::mailed(db, org).await? {
+        let next = saved.owed().and_then(|e| next_due_at(&schedule, e, now));
+        tell(&saved.id, next);
+    }
     Ok(Value::Object(out))
 }
 
@@ -328,27 +342,30 @@ pub async fn send(
         .unwrap_or(7)
         .clamp(7, 365);
     let name = boards::text(v, "name");
-    let (subject, body) = write(records, org, &name, days, &pages_of(v), now, link).await?;
+    let subject = format!("Analytics report: the last {days} days");
+    let cover = Cover {
+        title: "Analytics report",
+        name: &name,
+        about: "",
+        days,
+        areas: &pages_of(v),
+        summary: boards::flag(v, "aiSummary"),
+        open: link,
+        why: "You get this because you are subscribed to analytics mails. An admin can change or stop them in Settings.",
+    };
+    let body = write(records, org, &cover, now).await?;
     let source = format!("mail:{}", sub.id);
     let id = queue(records, org, (&subject, &body), &email, &source).await?;
     sent(&records.db, org, &sub.id, now).await?;
     Ok(id)
 }
 
-/// The subject and text of a mail of these dashboards.
-pub async fn write(
-    records: &Records,
-    org: &str,
-    name: &str,
-    days: i64,
-    areas: &[String],
-    now: i64,
-    link: &str,
-) -> ApiResult<(String, String)> {
+/// The body of a mail of these dashboards.
+pub async fn write(records: &Records, org: &str, c: &Cover<'_>, now: i64) -> ApiResult<String> {
     let offset = settings::offset_for(&records.db, org).await?;
-    let w = last_days(days, offset, now);
+    let w = last_days(c.days, offset, now);
     let mut pages = Vec::new();
-    for area in areas {
+    for area in c.areas {
         let board = match boards::load(&records.db, org, area, &w, now).await {
             Ok(b) => b,
             Err(e) => {
@@ -358,8 +375,34 @@ pub async fn write(
         };
         pages.push((area.clone(), board));
     }
-    let currency = records.currency(org);
-    Ok(compose(name, days, &pages, (now, offset), link, &currency))
+    let days = c.days;
+    let (from, to) = (
+        day_key(now - days * DAY_MS, offset),
+        day_key(now - 1, offset),
+    );
+    let mut parts = Vec::new();
+    if c.summary {
+        let written = explain::summary(records, org, &given(&pages, (&from, &to))).await;
+        parts.extend(written.map(Part::Summary));
+    }
+    let hello = if c.name.is_empty() {
+        "Hello,".to_owned()
+    } else {
+        format!("Hello {},", c.name)
+    };
+    parts.push(Part::Text(format!(
+        "{hello}\n{}\nHere is how the last {days} days ({from} to {to}) compare with the {days} days before.",
+        c.about
+    )));
+    parts.extend(figures(&pages, &records.currency(org)));
+    Ok(Letter {
+        from: org_name(&records.db, org).await,
+        title: c.title.to_owned(),
+        parts,
+        open: Some(("Open the dashboards".into(), c.open.to_owned())),
+        why: c.why.to_owned(),
+    }
+    .html())
 }
 
 /// Queues one mail (the Communications portal sends it). Answers the delivery's id.
@@ -491,6 +534,16 @@ pub async fn run_due(records: &Records, now: i64, link: impl Fn(&str) -> String)
             match reports::deliver(records, org, &report, now, &link(org)).await {
                 Ok(n) => sent += n,
                 Err(e) => tracing::error!(error = %e.message, "scheduled report failed"),
+            }
+        }
+        for (d, saved) in dashboards::mailed(db, org).await.unwrap_or_default() {
+            let Some(every) = saved.owed() else { continue };
+            if !claim(db, org, &d, (&schedule, every), now).await {
+                continue;
+            }
+            match dashboards::deliver(records, org, &saved, now, &link(org)).await {
+                Ok(n) => sent += n,
+                Err(e) => tracing::error!(error = %e.message, "dashboard mail failed"),
             }
         }
     }
@@ -669,24 +722,24 @@ mod tests {
             breakdowns: vec![],
             table: None,
         };
-        let (subject, body) = compose(
-            "Asha",
-            7,
-            &[("revenue".into(), Some(board)), ("costs".into(), None)],
-            (t("2026-03-15T12:00:00Z"), 0),
-            "https://analytics.example.test/",
-            "INR",
+        let pages = [("revenue".into(), Some(board)), ("costs".into(), None)];
+        let parts = figures(&pages, "INR");
+        let Part::Figures(title, rows) = &parts[0] else {
+            panic!("figures");
+        };
+        assert_eq!(title, "Revenue");
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.value.as_str(), r.change.as_str(), r.good))
+            .collect();
+        assert_eq!(
+            shown,
+            [("₹1,500", "+50%", Some(true)), ("12%", "+20%", Some(false))]
         );
-        assert_eq!(subject, "Analytics report: the last 7 days");
-        assert!(
-            body.starts_with(
-                "Hello Asha,\n\nHere is how the last 7 days (2026-03-08 to 2026-03-15)"
-            )
-        );
-        assert!(body.contains(
-            "REVENUE\n- Collected: ₹1,500 (+50.0%, better)\n- Refund rate: 12% (+20.0%, worse)\n"
-        ));
-        assert!(body.contains("COSTS\nThis dashboard could not be read this time.\n"));
-        assert!(body.contains("Open the dashboards: https://analytics.example.test/"));
+        let sorry = "Costs: This dashboard could not be read this time.";
+        assert_eq!(parts[1], Part::Text(sorry.into()));
+        let v = given(&pages, ("2026-03-08", "2026-03-15"));
+        assert_eq!(v["figures"][0]["changePercent"], 50.0);
+        assert_eq!(v["figures"].as_array().unwrap().len(), 2);
     }
 }

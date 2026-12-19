@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 import portal from '../../portal.json';
-import type { Board, EventItem, EventListAnswer, Facts, ListedEvent, Origin, ProfileAnswer, Tile, Window } from './api.ts';
+import type { Board, Catalog, DashboardData, EventItem, EventListAnswer, Facts, ListedEvent, Origin, ProfileAnswer, Reading, SavedDashboard, Tile, WidgetReading, Window } from './api.ts';
 
 export const definition = portal as PortalDefinition;
 export const admin = sessionAs('analytics', 'admin');
@@ -65,3 +65,26 @@ export async function toast(text: string | RegExp) {
 }
 
 export const emptyPage = { items: [], total: 0, page: 1, pageSize: 100 };
+
+/** A figure as the server reads it. */
+export const reading = (over: Partial<Reading> = {}): Reading => ({
+  state: 'ok', label: 'Deals created', format: 'number', higherIsBetter: true, value: 12, previous: 8, buckets: window2.buckets, series: [5, 7], parts: [], since: null, place: null, ...over,
+});
+
+export const catalog: Catalog = {
+  portals: [{ id: 'crm', name: 'CRM', modules: [
+    { id: 'deals', name: 'Deals', fields: [{ key: 'stage', label: 'Stage', options: [{ value: 'won', label: 'Won' }, { value: 'lost', label: 'Lost' }] }, { key: 'open', label: 'Region', options: [] }], numbers: [{ value: 'value', label: 'Value' }] },
+    { id: 'notes', name: 'Notes', fields: [], numbers: [] },
+  ] }],
+  figures: [{ value: 'revenue-collected', label: 'Revenue: collected' }],
+  eventSplits: [{ value: 'platform', label: 'Platform' }],
+};
+
+export const saved = (over: Partial<SavedDashboard> = {}): SavedDashboard => ({
+  id: 'd1', owner: 'asha@acme.com', version: 3, updatedAt: '2026-12-02T10:00:00Z', mayEdit: true, name: 'Sales', description: 'What we sell', days: 30, compare: 'previous',
+  sharing: 'private', people: [], mail: { every: '', recipients: [], summary: false },
+  widgets: [{ id: 'won', title: 'Deals won', chart: 'line', metric: { source: 'records', portal: 'crm', module: 'deals', measure: 'reached', field: 'stage', value: 'won' } }], ...over,
+});
+
+export const widgetReading = (over: Partial<WidgetReading> = {}): WidgetReading => ({ ...reading(), id: 'won', title: 'Deals won', chart: 'line', metric: saved().widgets[0]!.metric, ...over });
+export const opened = (over: Partial<DashboardData> = {}): DashboardData => ({ dashboard: saved(), window: window2, widgets: [widgetReading()], notes: [], ...over });

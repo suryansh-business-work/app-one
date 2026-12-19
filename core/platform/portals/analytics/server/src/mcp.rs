@@ -188,13 +188,14 @@ async fn check_alert(call: &ToolCall, id: &str) -> ApiResult<Value> {
         .await?
         .filter(|a| a.deleted_at.is_none())
         .ok_or_else(|| ApiError::not_found("No such alert."))?;
-    Ok(json!(
-        alerts::check(r, &call.org, &alert, store::now(), true).await
-    ))
+    let link = routes::portal_link(&call.state, &call.org);
+    let how = (store::now(), true);
+    Ok(json!(alerts::check(r, &call.org, &alert, how, &link).await))
 }
 
 pub fn tools() -> Vec<McpTool> {
     let mut all = crate::mcp_data::tools();
+    all.extend(crate::mcp_boards::tools());
     all.extend(reports());
     all
 }

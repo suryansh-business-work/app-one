@@ -14,8 +14,8 @@ const FORMATS = [
   ['json', 'JSON'],
 ] as const;
 
-/** Export for owners and admins: what the page shows for its period and filters, as a file. */
-export function ExportButton({ what, query }: Readonly<{ what: ExportWhat; query: string }>) {
+/** Export for owners and admins: what the page shows for its period and filters, as a file. `path` is for what has an address of its own. */
+export function ExportButton({ what, query, path }: Readonly<{ what: ExportWhat | 'dashboard'; query: string; path?: string }>) {
   const { org, session } = usePortal();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,7 +25,7 @@ export function ExportButton({ what, query }: Readonly<{ what: ExportWhat; query
     setAnchor(null);
     setBusy(true);
     try {
-      const response = await fetch(`${analyticsApi(org.slug, `export/${what}`)}?${query}&format=${format}`, { credentials: 'same-origin' });
+      const response = await fetch(`${path ?? analyticsApi(org.slug, `export/${what}`)}?${query}&format=${format}`, { credentials: 'same-origin' });
       if (!response.ok) {
         const told = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(told.error ?? 'The export failed. Try again.');

@@ -72,6 +72,8 @@ pub async fn ensure_indexes(db: &Database) -> Result<(), mongodb::error::Error> 
     coll(db, MAIL_SETTINGS)
         .create_index(index(doc! { "orgId": 1 }, true))
         .await?;
+    crate::activity::ensure_indexes(db).await?;
+    crate::dashboards::ensure_indexes(db).await?;
     crate::health::ensure_indexes(db).await
 }
 

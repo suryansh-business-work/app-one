@@ -1,4 +1,4 @@
-import { Card, ModuleSection, ScrollBox, TrendChart, usePortal, type Module } from '@dashapp/platform-ui';
+import { Card, formatValue, ModuleSection, ScrollBox, TrendChart, usePortal, type Module } from '@dashapp/platform-ui';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -9,9 +9,11 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TableSortLabel from '@mui/material/TableSortLabel';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
-import type { Board, Compare, Count, FigureFormat, Tile, Trend } from './api.ts';
+import { useState, type ReactNode } from 'react';
+import type { Board, Breakdown, Compare, Count, FigureFormat, Table as RankedRows, Tile, Trend } from './api.ts';
 import { changeLine, formatFigure } from './format.ts';
 import { TargetButton, TargetLine } from './Targets.tsx';
 
@@ -40,26 +42,37 @@ export const grid = { display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'min
 export const halves = { display: 'grid', gap: 1.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' } } as const;
 
 /**
- * A tile: its figure, how it moved against the compared period, and its target. `onTarget` lets owners and admins set
- * one; it runs after a change, for the page to load again.
+ * What a tile says: its figure, how it moved against the compared period, and its target. `onTarget` lets owners and
+ * admins set one; it runs after a change, for the page to load again.
  */
-export function TileCard({ tile, compare, onTarget }: Readonly<{ tile: Tile; compare?: Compare; onTarget?: () => void }>) {
+export function TileBody({ tile, compare, onTarget }: Readonly<{ tile: Tile; compare?: Compare; onTarget?: () => void }>) {
   const change = changeLine(tile, compare);
   const color = { good: 'success.main', bad: 'error.main', neutral: 'text.secondary' }[change.tone];
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }} aria-label={tile.label}>
-      <Typography variant="caption" color="text.secondary">{tile.label}</Typography>
+    <>
       <Typography sx={{ fontSize: '1.375rem', fontWeight: 650, lineHeight: 1.3 }}>{formatFigure(tile.value, tile.format)}</Typography>
       <Typography variant="caption" component="p" sx={{ color }}>{change.text}</Typography>
       <TargetLine tile={tile} />
       {tile.hint && <Typography variant="caption" component="p" color="text.secondary">{tile.hint}</Typography>}
       {onTarget && <TargetButton tile={tile} onSaved={onTarget} />}
+    </>
+  );
+}
+
+type TileOptions = { compare?: Compare; onTarget?: () => void; action?: (tile: Tile) => ReactNode };
+
+export function TileCard({ tile, action, ...rest }: Readonly<{ tile: Tile } & TileOptions>) {
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5, minWidth: 0 }} aria-label={tile.label}>
+      <Typography variant="caption" color="text.secondary">{tile.label}</Typography>
+      <TileBody tile={tile} {...rest} />
+      {action?.(tile)}
     </Paper>
   );
 }
 
-export function TileGrid({ tiles, compare, onTarget }: Readonly<{ tiles: Tile[]; compare?: Compare; onTarget?: () => void }>) {
-  return <Box sx={grid}>{tiles.map((t) => <TileCard key={t.key} tile={t} compare={compare} onTarget={onTarget} />)}</Box>;
+export function TileGrid({ tiles, ...rest }: Readonly<{ tiles: Tile[] } & TileOptions>) {
+  return <Box sx={grid}>{tiles.map((t) => <TileCard key={t.key} tile={t} {...rest} />)}</Box>;
 }
 
 /** Chart values: percentages become fractions, durations minutes, as the shared chart expects. */
@@ -76,6 +89,59 @@ export function TrendCard({ trend, description = '' }: Readonly<{ trend: Trend; 
   return <TrendChart title={`${trend.title}${unit}`} description={description} labels={trend.buckets} series={series} format={format} />;
 }
 
+/** The parts of a whole, such as payments by method. */
+export function BreakdownChart({ breakdown: b }: Readonly<{ breakdown: Breakdown }>) {
+  const { data, format } = chartData(b.slices.map((s) => s.value), b.format);
+  return <TrendChart title={b.title} type="doughnut" axis="category" labels={b.slices.map((s) => s.label)} series={[{ key: b.key, label: b.title, data }]} format={format} />;
+}
+
+/** A longer list than this gets a search box. */
+const SEARCH_FROM = 8;
+
+/** A ranked table as the server sent it: search by name, and sort by any of its figures. */
+export function RankedTable({ table }: Readonly<{ table: RankedRows }>) {
+  const [find, setFind] = useState('');
+  const [sort, setSort] = useState<{ by: number; up: boolean } | null>(null);
+  const wanted = find.trim().toLowerCase();
+  const rows = table.rows.filter(([name]) => name.toLowerCase().includes(wanted));
+  if (sort) {
+    const of = (row: RankedRows['rows'][number]) => row[1][sort.by] ?? Number.NEGATIVE_INFINITY;
+    rows.sort((a, b) => (sort.up ? of(a) - of(b) : of(b) - of(a)));
+  }
+  return (
+    <>
+      {table.rows.length > SEARCH_FROM && <TextField size="small" type="search" label="Find by name" value={find} onChange={(e) => setFind(e.target.value)} sx={{ my: 1, maxWidth: 280 }} />}
+      <ScrollBox label={table.title}>
+        <Table size="small" aria-label={table.title}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Name</TableCell>
+              {table.columns.map(([name], i) => {
+                const on = sort?.by === i;
+                const direction = on && sort.up ? 'asc' : 'desc';
+                return (
+                  <TableCell key={name} align="right" sortDirection={on ? direction : false}>
+                    <TableSortLabel active={on} direction={direction} onClick={() => setSort({ by: i, up: on && !sort.up })}>{name}</TableSortLabel>
+                  </TableCell>
+                );
+              })}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map(([name, values]) => (
+              <TableRow key={name}>
+                <TableCell>{name}</TableCell>
+                {table.columns.map(([column, format], i) => <TableCell key={column} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatFigure(values[i], format)}</TableCell>)}
+              </TableRow>
+            ))}
+            {rows.length === 0 && <TableRow><TableCell colSpan={table.columns.length + 1}>Nothing by that name.</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </ScrollBox>
+    </>
+  );
+}
+
 /** A ranked list of counts. */
 export function CountList({ title, counts, empty = 'Nothing yet.', label = (k: string) => k }: Readonly<{ title: string; counts: Count[]; empty?: string; label?: (key: string) => string }>) {
   return (
@@ -89,7 +155,7 @@ export function CountList({ title, counts, empty = 'Nothing yet.', label = (k: s
               {counts.map((c) => (
                 <TableRow key={c.key}>
                   <TableCell sx={{ overflowWrap: 'anywhere' }}>{label(c.key) || '—'}</TableCell>
-                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{c.count.toLocaleString()}</TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatValue(c.count, 'number')}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -101,53 +167,15 @@ export function CountList({ title, counts, empty = 'Nothing yet.', label = (k: s
 }
 
 /** A dashboard from the server: tiles, trends, breakdowns and a ranked table. */
-export function BoardView({ board, compare, onTarget }: Readonly<{ board: Board; compare?: Compare; onTarget?: () => void }>) {
+export function BoardView({ board, compare }: Readonly<{ board: Board; compare?: Compare }>) {
   return (
     <>
-      <TileGrid tiles={board.tiles} compare={compare} onTarget={onTarget} />
+      <TileGrid tiles={board.tiles} compare={compare} />
       <Box sx={halves}>
         {board.trends.map((t) => <TrendCard key={t.key} trend={t} />)}
-        {board.breakdowns.map((b) => {
-          const { data, format } = chartData(b.slices.map((s) => s.value), b.format);
-          return (
-            <TrendChart
-              key={b.key}
-              title={b.title}
-              type="doughnut"
-              axis="category"
-              labels={b.slices.map((s) => s.label)}
-              series={[{ key: b.key, label: b.title, data }]}
-              format={format}
-            />
-          );
-        })}
+        {board.breakdowns.map((b) => <BreakdownChart key={b.key} breakdown={b} />)}
       </Box>
-      {board.table && board.table.rows.length > 0 && (
-        <Card title={board.table.title}>
-          <ScrollBox label={board.table.title}>
-            <Table size="small" aria-label={board.table.title}>
-              <TableHead>
-                <TableRow>
-                  <TableCell />
-                  {board.table.columns.map(([name]) => <TableCell key={name} align="right">{name}</TableCell>)}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {board.table.rows.map(([name, values]) => (
-                  <TableRow key={name}>
-                    <TableCell>{name}</TableCell>
-                    {values.map((v, i) => (
-                      <TableCell key={board.table!.columns[i]?.[0] ?? i} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {formatFigure(v, board.table!.columns[i]?.[1] ?? 'number')}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </ScrollBox>
-        </Card>
-      )}
+      {board.table && board.table.rows.length > 0 && <Card title={board.table.title}><RankedTable table={board.table} /></Card>}
     </>
   );
 }

@@ -406,6 +406,11 @@ pub async fn product_board(
     })
 }
 
+/// Whether a yes-or-no field says yes.
+pub fn flag(v: &Map<String, Value>, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool) == Some(true)
+}
+
 /// One dashboard by name; None for a name there is no dashboard of.
 pub async fn load(
     db: &Database,

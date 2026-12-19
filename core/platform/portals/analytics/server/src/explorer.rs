@@ -19,6 +19,7 @@ use mongodb::Database;
 use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::error::{ApiError, ApiResult};
 use portal_engine::http::AppState;
+use portal_engine::records::Records;
 use portal_engine::sheets;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -227,11 +228,21 @@ async fn one(
 // ---- Files ----
 
 /// A table on its way to a file.
-struct Sheet {
+pub struct Sheet {
     headers: Vec<&'static str>,
     rows: Vec<Vec<Value>>,
     /// The file holds only the first part of what there is.
     cut: bool,
+}
+
+impl Sheet {
+    pub fn whole(headers: &[&'static str], rows: Vec<Vec<Value>>) -> Self {
+        Self {
+            headers: headers.to_vec(),
+            rows,
+            cut: false,
+        }
+    }
 }
 
 /// The columns of `headers` from a list of JSON objects.
@@ -419,13 +430,26 @@ async fn export(
     Query(f): Query<FileQuery>,
 ) -> ApiResult<Response> {
     let user = manager(&state, &headers, &org, "download analytics data").await?;
-    let format = match f.format.as_str() {
+    let sheet = sheet_of(&state.records.db, &org, &what, &q, &e).await?;
+    let about = (what.as_str(), format!("Export of {what}"));
+    let by = (org.as_str(), user.email.as_str());
+    file(&state.records, by, (about.0, &about.1), &f.format, &sheet).await
+}
+
+/// The table as a download, told to the rest of the platform: `what` names the file.
+pub async fn file(
+    records: &Records,
+    (org, by): (&str, &str),
+    (what, title): (&str, &str),
+    format: &str,
+    sheet: &Sheet,
+) -> ApiResult<Response> {
+    let format = match format {
         "" | "csv" => "csv",
         "xlsx" => "xlsx",
         "json" => "json",
         _ => return Err(ApiError::bad_request("Choose csv, xlsx or json.")),
     };
-    let sheet = sheet_of(&state.records.db, &org, &what, &q, &e).await?;
     let (mime, bytes) = match format {
         "json" => {
             let rows: Vec<Value> = sheet
@@ -441,7 +465,7 @@ async fn export(
         }
         "xlsx" => (
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            sheets::write_xlsx(&what, &sheet.headers, &sheet.rows)
+            sheets::write_xlsx(what, &sheet.headers, &sheet.rows)
                 .map_err(|e| ApiError::internal(&e))?,
         ),
         _ => (
@@ -450,15 +474,8 @@ async fn export(
         ),
     };
     let told = json!({ "what": what, "format": format, "rows": sheet.rows.len() });
-    audit::publish(
-        &state.records,
-        &org,
-        &user.email,
-        "tracking-data.exported",
-        (&what, &format!("Export of {what}")),
-        told,
-    )
-    .await;
+    let about = (what, title);
+    audit::publish(records, org, by, "tracking-data.exported", about, told).await;
     let mut res = ([(header::CONTENT_TYPE, mime)], bytes).into_response();
     let name = format!("attachment; filename=\"analytics-{what}.{format}\"");
     if let Ok(v) = HeaderValue::from_str(&name) {

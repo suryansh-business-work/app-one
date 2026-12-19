@@ -405,6 +405,12 @@
           "key": "url",
           "label": "Link",
           "type": "url"
+        },
+        {
+          "key": "aiSummary",
+          "label": "AI summary",
+          "type": "boolean",
+          "help": "Two or three sentences by the AI at the top, written only from the figures in the mail. Needs an AI connection in Integrations."
         }
       ]
     },
@@ -1219,8 +1225,18 @@
             {
               "value": "testing-stress-p95",
               "label": "Testing: stress p95 latency (ms)"
+            },
+            {
+              "value": "dashboard-figure",
+              "label": "A figure of a dashboard of ours"
             }
           ]
+        },
+        {
+          "key": "figure",
+          "label": "Figure of the dashboard",
+          "type": "text",
+          "help": "Filled in by Watch on a dashboard's card; only for a figure of a dashboard of ours."
         },
         {
           "key": "condition",
@@ -1411,6 +1427,12 @@
           "defaultValue": true,
           "list": true,
           "filter": true
+        },
+        {
+          "key": "aiSummary",
+          "label": "AI summary",
+          "type": "boolean",
+          "help": "Two or three sentences by the AI at the top, written only from the figures in the mail. Needs an AI connection in Integrations."
         }
       ]
     },
@@ -1505,6 +1527,40 @@
           "key": "error",
           "label": "Error",
           "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "chart-notes",
+      "name": "Chart notes",
+      "singular": "Note",
+      "description": "What happened on a day, shown under every chart that has the day in it.",
+      "titleField": "text",
+      "defaultSort": {
+        "field": "date",
+        "dir": "desc"
+      },
+      "fields": [
+        {
+          "key": "text",
+          "label": "What happened",
+          "type": "text",
+          "required": true,
+          "list": true,
+          "search": true,
+          "help": "Short, e.g. \"New prices\" or \"Website was down\"."
+        },
+        {
+          "key": "date",
+          "label": "Day",
+          "type": "date",
+          "required": true,
+          "list": true
+        },
+        {
+          "key": "details",
+          "label": "Details",
+          "type": "longtext"
         }
       ]
     }
@@ -1796,6 +1852,16 @@
       "kind": "overview"
     },
     {
+      "id": "dashboards",
+      "label": "Dashboards",
+      "kind": "custom"
+    },
+    {
+      "id": "insights",
+      "label": "Insights",
+      "kind": "custom"
+    },
+    {
       "id": "product",
       "label": "Product overview",
       "kind": "custom",
@@ -1941,6 +2007,13 @@
       "label": "Reports",
       "kind": "custom",
       "module": "reports",
+      "group": "Settings"
+    },
+    {
+      "id": "notes",
+      "label": "Chart notes",
+      "kind": "module",
+      "module": "chart-notes",
       "group": "Settings"
     },
     {

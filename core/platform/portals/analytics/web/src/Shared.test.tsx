@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { board, show, tile } from './fixtures.ts';
-import { BoardView, chartData, CountList, Loaded, Records, TileCard, TrendCard } from './Shared.tsx';
+import { BoardView, chartData, CountList, Loaded, RankedTable, Records, TileCard, TrendCard } from './Shared.tsx';
 
 /** Switches the chart titled `title` to its table and returns that card. */
 async function chartTable(title: string) {
@@ -82,14 +82,38 @@ describe('BoardView', () => {
     expect(plans.getByRole('cell', { name: 'Pro' })).toBeInTheDocument();
     const share = await chartTable('Refund share');
     expect(share.getByRole('cell', { name: '40%' })).toBeInTheDocument();
-    // A value past the last named column is written as a plain number.
+    // A value past the last named column has no meaning, so it is left out.
     expect(screen.getByRole('cell', { name: '12%' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: '7' })).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: '7' })).not.toBeInTheDocument();
   });
 
   it('leaves out a ranked table with no rows', () => {
     show(<BoardView board={board([], { table: { title: 'Top customers', columns: [['Collected', 'currency']], rows: [] } })} />);
     expect(screen.queryByText('Top customers')).not.toBeInTheDocument();
+  });
+});
+
+describe('RankedTable', () => {
+  const table = { title: 'Top', columns: [['Paid', 'number'], ['Back', 'number']] as Array<[string, 'number']>, rows: 'ABCDEFGHI'.split('').map((n, i): [string, Array<number | null>] => [`Shop ${n}`, [i, i === 4 ? null : 10 - i]]) };
+  const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0]!.textContent);
+
+  it('sorts by a figure, largest first and then smallest', async () => {
+    show(<RankedTable table={table} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Paid' }));
+    expect(names()[0]).toBe('Shop I');
+    await userEvent.click(screen.getByRole('button', { name: 'Paid' }));
+    expect(names()[0]).toBe('Shop A');
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(names()[0]).toBe('Shop A');
+    expect(names().at(-1)).toBe('Shop E');
+  });
+
+  it('finds a row by name', async () => {
+    show(<RankedTable table={table} />);
+    await userEvent.type(screen.getByLabelText('Find by name'), 'shop c');
+    expect(names()).toEqual(['Shop C']);
+    await userEvent.type(screen.getByLabelText('Find by name'), 'x');
+    expect(screen.getByText('Nothing by that name.')).toBeInTheDocument();
   });
 });
 

@@ -38,7 +38,7 @@ export function changeOf(tile: Pick<Tile, 'value' | 'previous'>): number | null 
 }
 
 /** "+12.5% vs the period before", and whether that is good news. */
-export function changeLine(tile: Tile, compare: Compare = 'previous'): { text: string; tone: 'good' | 'bad' | 'neutral' } {
+export function changeLine(tile: Pick<Tile, 'value' | 'previous' | 'higherIsBetter'>, compare: Compare = 'previous'): { text: string; tone: 'good' | 'bad' | 'neutral' } {
   const before = compare === 'year' ? 'the same time last year' : 'the period before';
   const change = changeOf(tile);
   if (tile.value === null) return { text: 'No data yet', tone: 'neutral' };

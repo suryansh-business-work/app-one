@@ -110,6 +110,7 @@ export function PeriodBar({ value, onChange, platforms = false, compares = false
     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, alignItems: 'flex-start' }}>
       <TextField select size="small" label="Period" value={editing ? 'custom' : chosen} onChange={(e) => choose(e.target.value)} sx={{ minWidth: 150 }}>
         {NAMED.slice(0, 2).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+        {!PRESETS.some((d) => d === value.days) && <MenuItem value={String(value.days)}>{`Last ${value.days} days`}</MenuItem>}
         {PRESETS.map((d) => <MenuItem key={d} value={String(d)}>{`Last ${d} days`}</MenuItem>)}
         {NAMED.slice(2).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
         <MenuItem value="month">A month…</MenuItem>

@@ -69,7 +69,8 @@ async fn a_saved_report_is_made_when_opened_and_sent_by_hand() {
     let first = &mails[0]["values"];
     assert_eq!(first["subject"], "Report: Money");
     let body = first["body"].as_str().unwrap();
-    assert!(body.starts_with("For the board\n\nHello there,") && body.contains("REVENUE"));
+    assert!(body.contains(">For the board</p>") && body.contains(">Revenue</h2>"));
+    assert!(body.contains("href=") && body.contains("/o/acme/reports"));
 
     // Nobody to send to, or nothing in it.
     let nobody = w.report(json!({ "recipients": [] })).await;

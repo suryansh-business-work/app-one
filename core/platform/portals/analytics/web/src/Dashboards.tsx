@@ -6,8 +6,10 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { analyticsApi, type BoardAnswer } from './api.ts';
 import { ExportButton, type ExportWhat } from './Exports.tsx';
+import { BoardFrames } from './Frames.tsx';
+import { PeriodNotes } from './Notes.tsx';
 import { PeriodBar, usePeriod } from './Period.tsx';
-import { BoardView, Loaded, Records } from './Shared.tsx';
+import { Loaded, Records } from './Shared.tsx';
 
 type Props = Readonly<{ title: string; area: ExportWhat | 'testing'; description: string; extra?: string; empty: string }>;
 
@@ -32,7 +34,8 @@ function Dashboard({ title, area, description, extra = '', empty }: Props) {
         {(d) => (
           <Stack spacing={2}>
             {d.board.tiles.every((t) => !t.value && !t.previous) && <Typography variant="body2" color="text.secondary">{empty}</Typography>}
-            <BoardView board={d.board} compare={d.window.compare} onTarget={state.reload} />
+            <BoardFrames page={area} title={title} board={d.board} compare={d.window.compare} query={query} onTarget={state.reload} />
+            {area !== 'testing' && <PeriodNotes query={query} />}
           </Stack>
         )}
       </Loaded>

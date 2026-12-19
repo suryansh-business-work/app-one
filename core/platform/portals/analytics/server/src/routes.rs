@@ -7,14 +7,19 @@
 use crate::alerts;
 use crate::audit;
 use crate::boards;
+use crate::dashboards;
 use crate::erase;
+use crate::explain;
 use crate::explorer;
 use crate::habits;
 use crate::health;
 use crate::ingest::{self, PLATFORMS};
+use crate::insights;
 use crate::intake;
 use crate::live;
 use crate::mails::{self, Schedule};
+use crate::metrics::OWN_FIGURE;
+use crate::notes;
 use crate::paths;
 use crate::period::{self, PeriodQuery, Window, day_key, iso};
 use crate::product::{self, Ev};
@@ -89,6 +94,10 @@ pub fn router() -> Router<AppState> {
         .merge(erase::router())
         .merge(targets::router())
         .merge(reports::router())
+        .merge(dashboards::router())
+        .merge(insights::router())
+        .merge(explain::router())
+        .merge(notes::router())
 }
 
 fn can_manage(user: &User, access: &OrgAccess) -> bool {
@@ -1118,8 +1127,20 @@ async fn alert_state(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    state.org(&headers, &org).await?;
-    let rows = alerts::state_of(&state.records.db, &org).await?;
+    let (user, access) = state.org(&headers, &org).await?;
+    let mut rows = alerts::state_of(&state.records.db, &org).await?;
+    if !can_manage(&user, &access) {
+        // An alert on somebody's own dashboard may watch a portal this person does not open: they see that it
+        // tripped, and the number only on that dashboard.
+        let own = doc! { "orgId": &org, "values.tile": OWN_FIGURE };
+        let hidden = state.records.coll("alerts").distinct("_id", own).await?;
+        for d in &mut rows {
+            if d.get("recordId").is_some_and(|id| hidden.contains(id)) {
+                d.insert("value", Bson::Null);
+                d.insert("change", Bson::Null);
+            }
+        }
+    }
     Ok(Json(Value::Object(rows.iter().map(state_json).collect())))
 }
 
@@ -1135,7 +1156,9 @@ async fn check_alert(
         .await?
         .filter(|a| a.deleted_at.is_none())
         .ok_or_else(|| ApiError::not_found("No such alert."))?;
-    let result = alerts::check(&state.records, &org, &alert, store::now(), true).await;
+    let link = portal_link(&state, &org);
+    let how = (store::now(), true);
+    let result = alerts::check(&state.records, &org, &alert, how, &link).await;
     Ok(Json(serde_json::to_value(result).unwrap_or(Value::Null)))
 }
 

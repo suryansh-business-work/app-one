@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod data;
+mod own;
 mod saved;
 mod visitors;
 
@@ -508,12 +509,11 @@ async fn an_alert_trips_queues_a_notice_and_reminds_only_when_owed() {
     assert_eq!(state[&alert]["status"], "triggered");
 
     // The hourly check skips an alert checked within the hour, and does not repeat a notice inside the day.
-    assert_eq!(
-        crate::alerts::check_due(&w.h.records, store::now()).await,
-        0
-    );
+    let link = |org: &str| format!("https://analytics.example.test/o/{org}");
+    let checked = crate::alerts::check_due(&w.h.records, store::now(), link).await;
+    assert_eq!(checked, 0);
     let later = store::now() + 2 * 3_600_000;
-    assert_eq!(crate::alerts::check_due(&w.h.records, later).await, 1);
+    assert_eq!(crate::alerts::check_due(&w.h.records, later, link).await, 1);
     assert_eq!(w.deliveries().await.len(), 1);
     w.h.drop().await;
 }
@@ -573,7 +573,7 @@ async fn mails_go_out_on_schedule_once() {
         sent[0]["values"]["body"]
             .as_str()
             .unwrap()
-            .contains("REVENUE")
+            .contains(">Revenue</h2>")
     );
     assert_eq!(sent[0]["values"]["kind"], "report");
 

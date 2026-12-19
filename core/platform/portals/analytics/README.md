@@ -1,10 +1,11 @@
 # Analytics portal
 
 `analytics.dashapp.cloud`: product analytics for an organization's own apps and websites, the growth funnel, revenue,
-provider costs, test health, goals, alerts and scheduled report mails.
+provider costs, test health, dashboards people make themselves from the records of every portal, insights, goals, alerts
+and scheduled report mails.
 
 Records (`portal.json`): goals, reports, sources, funnels, revenue (payments), costs, test runs, alerts, mail
-subscribers and deliveries. The extension (`server/src`) adds event ingestion, the views computed from events, the
+subscribers, deliveries and chart notes. The extension (`server/src`) adds event ingestion, the views computed from events, the
 business dashboards, and the hourly alert checks and scheduled mails.
 
 ## Sending events
@@ -83,6 +84,9 @@ browsing before sign-in is not a second person; a device nobody signed in on is 
 | Users | `GET users?q=`, `GET users/<id>` |
 | Tracking health | `GET tracking-health`, `GET event-names`, `PUT event-names/<name>` `{ description }` |
 | Reports | `GET reports/<id>`, `POST reports/<id>/send` |
+| Dashboards | `GET/POST dashboards`, `GET/PUT/DELETE dashboards/<id>`, `GET dashboards/<id>/data`, `GET dashboards/<id>/export?format=`, `POST dashboards/<id>/send`, `GET metrics`, `POST metrics/<read\|behind\|explain>` (below) |
+| Insights | `GET insights`, `POST insights/explain` |
+| Chart notes | `GET notes` (those of a period; written as records of `chart-notes`) |
 | Growth, Revenue, Costs, Testing | `GET board/<growth\|revenue\|costs\|testing>` (`suite=` for testing) |
 
 A figure nobody measured is `null` and shown as "No data yet", never as 0. A screen's experience score (0 to 100) falls
@@ -100,6 +104,38 @@ Visitors groups visits by channel, source, medium, campaign, term, content, refe
 language, browser, system and device. A person counts once in each figure. Goals are the organization's goal events;
 their value is the `value`, `amount` or `total` property. A goal is credited to the visit it happened in, or to the
 person's first visit.
+
+## Dashboards people make themselves
+
+A dashboard (`_dashboards`) is a name, a usual period, who may open it (`private`, `people`, `team`), an optional mail
+schedule and at most 24 figures. A figure is a `metric` and how it is drawn (`number`, `line`, `bar`, `parts`, `list`):
+
+- `{ source: "records", portal, module, measure, number?, field?, value? }`: what records of a portal did. `measure` is
+  `created`, `deleted`, `reached` (got `value` of `field`, when added or later) or `average` of `number`; `number` adds
+  a number field up; `field` without `value` splits the figure.
+- `{ source: "events", event, field?, value? }`: an event of the own apps, split by platform, screen or version.
+- `{ source: "figures", figure }`: a figure of the ready dashboards, such as `revenue-collected`.
+
+Records are counted from the events every portal sends (`_activity_days`: one row per organization, day, portal, module,
+field and value, with how many were created, deleted and reached and the sums of their number fields). Nothing is read
+from another portal, and no record is loaded for a chart. Counting starts with the first event that arrives: a figure is
+`waiting` before that, and `since` says when days before it are not known. Private fields are never counted.
+
+- `GET metrics` lists what the caller may pick. `GET dashboards` also answers ready-made dashboards (`templates`) made of
+  what the organization's portals really have.
+- People see a figure only of portals they may open, also on a dashboard shared with them: its card is `hidden` for the
+  rest. Owners and admins see every figure. The owner changes a dashboard, and owners and admins a shared one.
+- `PUT dashboards/<id>` sends `{ version, dashboard }`; `409` when somebody else was first.
+- `POST metrics/behind` takes a figure apart by every field it can, what moved the most first. `POST metrics/explain`
+  has the organization's AI put exactly those figures into words; numbers it writes that are not among them come back as
+  `unsupported` and are shown as a warning.
+- Only owners and admins have a dashboard mailed (daily, weekly, monthly or by hand) or download it.
+- Each person arranges the frames for themselves (the engine's layouts) and saves them as images; so are the ready
+  dashboards.
+
+Insights compare a period with the one before: missed targets first, then bad news, then the largest changes, at most a
+few of one place. Small counts and small changes are left out. Chart notes say what happened on a day ("New prices") and
+are shown under every chart whose period has that day.
 
 ## Tracking settings
 
@@ -129,7 +165,8 @@ register of every event name (at most 500 an organization) with the meaning owne
 
 ## Alerts and mails
 
-- An alert watches one dashboard tile (`ABOVE`, `BELOW`, `RISES BY %`, `FALLS BY %` against the period before). Active
+- An alert watches one dashboard tile, or a figure of a dashboard of one's own (`tile: dashboard-figure`, `figure:
+  <dashboard>/<figure>`, set by Watch it) (`ABOVE`, `BELOW`, `RISES BY %`, `FALLS BY %` against the period before). Active
   alerts are checked hourly; a trip mails the recipients at once, then once a day while it stays tripped. Owners and
   admins can check one by hand (`POST alerts/<id>/check`).
 - Analytics mails: a schedule per organization (time, weekday for weekly mails, UTC offset; `GET/PUT mail-settings`)
@@ -138,6 +175,8 @@ register of every event name (at most 500 an organization) with the meaning owne
   weekday of the mails) or monthly (on the first) to their recipients.
 - `GET mail-state`: for each subscriber and report when a mail last went out, how it ended and why it failed, and when
   the next one goes.
+- Mails are HTML with the figures in a table, what moved and a button to the page. Reports, subscribers and dashboards
+  can start with a few sentences by AI (`aiSummary`); one with a number that is not among the figures is left out.
 - Alerts, mails and reports write `deliveries` records (status `queued`), one per recipient. Communications turns each into an email
   (its reaction on `analytics.deliveries.created`), and the reaction here on `communications.messages.updated`
   copies sent or failed, `sentAt` and `error` back. Run state lives in `_alert_state` and
@@ -149,7 +188,10 @@ Reading: `get_visitors_report`, `get_live_visitors`, `get_product_overview`, `ge
 `get_screen_report`, `get_click_report`, `list_visits`, `compute_funnel`, `get_retention`, `get_time_spent`,
 `list_active_people`, `get_business_dashboard`, `get_tracking_settings`, `list_events`, `get_event`, `get_person`,
 `get_journeys`, `list_funnel_steps`, `get_tracking_health`, `list_event_names`, `get_saved_report`,
-`get_report_mail_status`, `count_person_data`. Changing, for owners and admins: `check_alert_now`,
+`get_report_mail_status`, `count_person_data`, `list_figures_to_chart`, `read_figure`, `find_what_moved_a_figure`,
+`explain_figure`, `get_insights`, `list_chart_notes`, `list_dashboards`, `read_dashboard`. Changing, with the rights of the
+person: `create_dashboard`, `update_dashboard` and, after a confirmation, `delete_dashboard`. Changing, for owners and
+admins: `send_dashboard_mail` after a confirmation, `check_alert_now`,
 `describe_event_name`, `set_figure_target`, and after a confirmation `update_tracking_settings`, `send_saved_report`
 and `delete_person_data`.
 
