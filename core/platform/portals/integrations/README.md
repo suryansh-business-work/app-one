@@ -162,24 +162,29 @@ A portal that holds orders asks a courier with an event; it never sees the couri
 
 | `kind` | Also needed | Optional |
 | --- | --- | --- |
-| `rates` | `toPostcode`, `weightKg` | `fromPostcode` (else the pickup address), `lengthCm`, `widthCm`, `heightCm` (10 each), `cod` |
+| `rates` | `toPostcode`, `weightKg` | `fromPostcode` (else the pickup address), `lengthCm`, `widthCm`, `heightCm` (10 each), `cod`. For a return `back: true` and `fromPostcode` (the customer's); then `toPostcode` may be left out |
 | `book` | `order`, `weightKg`, `to` `{ name, phone, email, line1, line2, city, state, postcode, country }`, `items` `[{ name, sku, hsn, quantity, price, tax }]` | `value` (else the sum of the items), the sizes, `cod` (what is collected at the door), `orderDate`, `courier` (an id from the rates), `pickup` (the name of the pickup address) |
-| `cancel`, `label`, `track` | `order` | |
+| `book-return` | `order` (a number of its own, not the one of the parcel that went out), `weightKg`, `from` (the customer, with the same parts as `to`), `items` | `value`, the sizes, `orderDate`, `courier`, `pickup` (the registered address it comes back to). Nothing is paid at the door |
+| `pickup` | `pickup` (the name to give it), `name`, `phone`, `line1`, `city`, `state`, `postcode` (no `order`) | `email`, `line2`, `country` |
+| `cancel`, `label`, `track` | `order` (of a parcel or of a return) | |
 | `retry`, `return` | `order` | `note`, `date`: only for a parcel with the status `failed-delivery` |
 
-`to` and `items` may be objects or JSON text. A request older than 15 minutes is refused, not carried out.
+`to`, `from` and `items` may be objects or JSON text. A request older than 15 minutes is refused, not carried out.
 
 **Answer**: `integrations.shipping-answers.created`, whose `source` is `<portal>.shipping-requests:<id>`:
 `{ kind, status: "completed"|"failed", order, data, error }`.
 
 - `rates`: `{ currency, fromPostcode, toPostcode, rates: [{ courier, name, price, days, cod, recommended }] }`
-- the others: the parcel `{ shipment, order, status, statusText, courier, awb, trackingUrl, labelUrl, pickupAt, eta, price, currency,
+- `pickup`: `{ status: "ready"|"waiting", note }`. `waiting`: the courier checks the address first; ask the same again later, it is
+  registered once. The courier cannot change an address, so a name it has for another one is refused: give a new name
+- the others, `book-return` too: the parcel `{ shipment, order, status, statusText, courier, awb, trackingUrl, labelUrl, pickupAt, eta, price, currency,
   deliveredAt, error }`, and for `track` also `steps`
 
 **News**: every parcel is a record of `shipments` whose `source` is the booking request. It is asked about every three hours until it
 is delivered, returned, lost or cancelled (at most 45 days); each change is `integrations.shipments.updated`. `status` is one of
 `created`, `booked`, `picked-up`, `in-transit`, `out-for-delivery`, `failed-delivery`, `delivered`, `returning`, `returned`, `lost`,
-`cancelled`; old news never sets it back.
+`cancelled`; old news never sets it back. `direction` is `out`, or `return` for a parcel that comes from the customer: there
+`delivered` means that it is back at the shop.
 
 An order is booked once, however often it is asked; a booking that broke off goes on from where it was. After a cancel the same
 order can be booked again. A parcel that was picked up cannot be cancelled. The customer's name, phone and address go to the
@@ -253,6 +258,9 @@ drafts, spam and trash are not told. SMTP connections cannot be read: IMAP would
 
 A gateway's post is refused when its connection has no webhook secret.
 
+A WhatsApp delivery names what it is billed as in `category`: `marketing`, `utility`, `authentication` or `service`. It is the kind of
+its template, `service` without one, else the `category` the portal gave; what Meta's report says wins. Empty: not known.
+
 Signatures are compared in constant time; a wrong one is refused with 403. Posts are limited to 256 KB and to a number
 per minute and address. A report finds its delivery by the provider's message id and changes it like a "sent" does, so
 the asking portal hears `integrations.deliveries.updated` with `status`, `error`, `deliveredAt`, `readAt`,
@@ -289,7 +297,7 @@ content, and the site's service worker then fetches the newest notification.
 
 Working connections are tested once a day (not those whose test costs something). `GET /attention` lists what needs a
 person, worst first. `GET /connections/{id}/diagnostics` checks everything about one connection without calling its
-provider. The credit limit for the low-credit alert is a field of the connection.
+provider. The credit limit for the low-credit alert is a field of the connection; the courier's wallet counts as credit too.
 
 ## What an account has
 

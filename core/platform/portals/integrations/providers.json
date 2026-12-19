@@ -3767,6 +3767,14 @@
           "help": "The name of the address parcels are fetched from, as written at Shiprocket. Blank for the first one."
         },
         {
+          "key": "low_balance",
+          "label": "Warn when the wallet is below",
+          "secret": false,
+          "required": false,
+          "type": "number",
+          "help": "In rupees. Checked once a day."
+        },
+        {
           "key": "environment",
           "label": "Environment",
           "secret": false,
