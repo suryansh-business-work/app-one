@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http_body_util::BodyExt;
-use mongodb::bson::{DateTime, Document, doc};
+use mongodb::bson::{Bson, DateTime, Document, doc};
 use portal_engine::events::Envelope;
 use portal_engine::extension::Extension;
 use portal_engine::mcp_access;
@@ -53,7 +53,10 @@ async fn queued(from: &Harness) -> Vec<Envelope> {
         .try_collect()
         .await
         .unwrap();
-    outbox.delete_many(doc! {}).await.unwrap();
+    // Only what was read: the next event may have come in the meantime.
+    let read: Vec<&Bson> = rows.iter().filter_map(|r| r.get("_id")).collect();
+    let read = doc! { "_id": { "$in": read } };
+    outbox.delete_many(read).await.unwrap();
     rows.iter()
         .map(|r| serde_json::from_str(r.get_str("body").unwrap()).unwrap())
         .collect()
